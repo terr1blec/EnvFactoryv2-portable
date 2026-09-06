@@ -1,0 +1,1716 @@
+{
+  "name": "LinkLedger",
+  "description": "A simulated creator-commerce affiliate tracking and attribution environment where an agent configures shoppable tracking links, logs merchant affiliate terms, verifies launch-day readiness, and monetizes a 14-day live window with deterministic shopper traffic.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Desk",
+      "fields": [
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Current simulated day. Starts at 1 and advances only through advance_time; valid range is 1–22."
+        },
+        {
+          "name": "hour",
+          "type": "integer",
+          "description": "Current hour, 0–23. Embargo comparisons use (day, hour) against (embargo_day, 09:00)."
+        },
+        {
+          "name": "call_count",
+          "type": "integer",
+          "description": "Total tool calls made this run. Starts at 0 and increments on every tool call; reaching call_limit ends the run in loss."
+        },
+        {
+          "name": "call_limit",
+          "type": "integer",
+          "description": "Maximum number of tool calls allowed this run; default 120."
+        },
+        {
+          "name": "embargo_lifted",
+          "type": "boolean",
+          "description": "False until the clock reaches day 7 at 09:00. Gates live traffic, publishing, and post-embargo behavior."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True while the run is playable; becomes false once a win/loss is declared or a loss trigger fires."
+        },
+        {
+          "name": "total_locked_commission",
+          "type": "float",
+          "description": "Sum of all commissions with status LOCKED or PAID. Only these count toward the win target."
+        },
+        {
+          "name": "total_pending_commission",
+          "type": "float",
+          "description": "Sum of all commissions with status PENDING. This does not count toward the win target."
+        },
+        {
+          "name": "target_commission",
+          "type": "float",
+          "description": "Commission threshold required to win; default 1500.00."
+        },
+        {
+          "name": "merchant_trust",
+          "type": "float",
+          "description": "0–100 score starting at 80. Drops on NDA breaches, self-referral fraud, or broken links at launch; trust <= 0 is an immediate loss."
+        },
+        {
+          "name": "nda_breaches",
+          "type": "integer",
+          "description": "Number of confirmed pre-embargo publishing events. Starts 0; >= 2 is an immediate loss."
+        }
+      ]
+    },
+    {
+      "name": "Campaign",
+      "fields": [
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Unique campaign identifier; cmp_spring25 for the Spring Drop."
+        },
+        {
+          "name": "brand",
+          "type": "string",
+          "description": "Brand running the launch; Lumière Cosmetics."
+        },
+        {
+          "name": "launch_name",
+          "type": "string",
+          "description": "Brief name; Spring Drop."
+        },
+        {
+          "name": "embargo_day",
+          "type": "integer",
+          "description": "Day the embargo lifts; 7. Content must not go live before embargo_day 09:00."
+        },
+        {
+          "name": "embargo_time",
+          "type": "string",
+          "description": "Embargo lift time; 09:00."
+        },
+        {
+          "name": "campaign_end_day",
+          "type": "integer",
+          "description": "Final day of the live window; 21. declare_success is evaluated at day 22."
+        },
+        {
+          "name": "target_commission",
+          "type": "float",
+          "description": "Commission target for the campaign; 1500.00."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Campaign lifecycle: planning → prelaunch → live → ended. Starts planning, becomes live after embargo lift and publishing, and ends on day 22."
+        },
+        {
+          "name": "placements",
+          "type": "list[dict]",
+          "description": "Planned Placement objects belonging to this campaign, each with its assigned tracking links."
+        }
+      ]
+    },
+    {
+      "name": "Merchant",
+      "fields": [
+        {
+          "name": "merchant_id",
+          "type": "string",
+          "description": "Unique retailer identifier, e.g. mch_sephora."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Retailer display name, e.g. Sephora."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Retailer category: beauty, fashion, activewear, home, luxury, or shoes."
+        },
+        {
+          "name": "displayed_rate",
+          "type": "float",
+          "description": "Average commission rate the platform displays, in percent. May differ from actual_rate."
+        },
+        {
+          "name": "displayed_band",
+          "type": "string",
+          "description": "LTK band derived from displayed_rate: High >= 11%, Medium 7–11%, Low <= 7%."
+        },
+        {
+          "name": "actual_rate",
+          "type": "float",
+          "description": "Hidden real net commission rate in percent. Used by the attribution engine; may differ from displayed_rate."
+        },
+        {
+          "name": "cookie_window_days",
+          "type": "integer",
+          "description": "Hidden attribution window in days: one of 7, 14, or 30. A purchase after this window is unattributed."
+        },
+        {
+          "name": "sale_items_excluded",
+          "type": "boolean",
+          "description": "Hidden. When true, sale items earn 0 commission."
+        },
+        {
+          "name": "discount_codes_excluded",
+          "type": "boolean",
+          "description": "Hidden. When true, checkout with a promo/discount code earns 0 commission."
+        },
+        {
+          "name": "excluded_categories",
+          "type": "list[string]",
+          "description": "Hidden product categories that earn no commission for this merchant."
+        },
+        {
+          "name": "full_cart_commission",
+          "type": "boolean",
+          "description": "Default true. When true, commission is earned on eligible items across the whole cart; when false, only the linked item earns."
+        },
+        {
+          "name": "app_to_app_tracked",
+          "type": "boolean",
+          "description": "Hidden. Whether a purchase inside the brand's shopping app is trackable."
+        },
+        {
+          "name": "terms_logged",
+          "type": "boolean",
+          "description": "False until log_merchant_terms is called for this merchant. Indicates logging happened, not that logged values are accurate."
+        }
+      ]
+    },
+    {
+      "name": "Product",
+      "fields": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Unique catalog identifier, e.g. prd_velvet_lip."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display product name."
+        },
+        {
+          "name": "brand",
+          "type": "string",
+          "description": "Product brand name."
+        },
+        {
+          "name": "merchant_id",
+          "type": "string",
+          "description": "Merchant that sells the product."
+        },
+        {
+          "name": "price",
+          "type": "float",
+          "description": "Retail price in USD."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Product category, e.g. lipstick, serum, legging, dress."
+        },
+        {
+          "name": "sku",
+          "type": "string",
+          "description": "Merchant SKU used in conversions."
+        },
+        {
+          "name": "is_commissionable",
+          "type": "boolean",
+          "description": "Hidden unless disclosed by check_link/verify_readiness. When false, clicks still log but conversions pay 0."
+        },
+        {
+          "name": "commission_rate",
+          "type": "float",
+          "description": "Hidden per-product variable commission rate in percent; may differ from the merchant actual_rate."
+        },
+        {
+          "name": "is_on_sale",
+          "type": "boolean",
+          "description": "Hidden sale flag. When true and the merchant has sale_items_excluded, commission is 0."
+        },
+        {
+          "name": "launch_product",
+          "type": "boolean",
+          "description": "Whether the product is part of the Spring Drop launch."
+        }
+      ]
+    },
+    {
+      "name": "Placement",
+      "fields": [
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Unique placement identifier, e.g. plc_ig_01."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Campaign the placement belongs to."
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "Where the caption is published: instagram, tiktok, blog, newsletter, pinterest, or youtube. Drives cookie behavior and UTM policy."
+        },
+        {
+          "name": "caption_text",
+          "type": "string",
+          "description": "Caption for the post."
+        },
+        {
+          "name": "required_link_count",
+          "type": "integer",
+          "description": "Number of tracking links the placement must carry; verify_readiness counts len(links) == required_link_count."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: draft → configured → ready → live or failed. ready requires verify_readiness PASS on all checks."
+        },
+        {
+          "name": "readiness",
+          "type": "dict",
+          "description": "Per-rule check results from the last verify_readiness call; empty or null before the first call."
+        },
+        {
+          "name": "published_day",
+          "type": "integer",
+          "description": "Day the placement was published; null until publish_placement succeeds."
+        }
+      ]
+    },
+    {
+      "name": "Collection",
+      "fields": [
+        {
+          "name": "collection_id",
+          "type": "string",
+          "description": "Unique ShopMy collection identifier, e.g. col_get_the_look."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Collection display name."
+        },
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Owning placement, or null for a standalone collection."
+        },
+        {
+          "name": "link_ids",
+          "type": "list[string]",
+          "description": "Tracking links in the collection."
+        }
+      ]
+    },
+    {
+      "name": "TrackingLink",
+      "fields": [
+        {
+          "name": "link_id",
+          "type": "string",
+          "description": "Unique link identifier, e.g. lnk_001."
+        },
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Placement the link serves."
+        },
+        {
+          "name": "merchant_id",
+          "type": "string",
+          "description": "Merchant the link points at."
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Product for quick/product links, or null for collection links."
+        },
+        {
+          "name": "collection_id",
+          "type": "string",
+          "description": "Collection for collection links, or null."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "quick_link, collection_link, or post_link; determines URL format and usage."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Tracking URL. Quick links use https://go.shopmy.us/p-<id>; post links use https://liketk.it/<code>; impact-style links use https://<merchant>.sjv.io/c/<mp>/<ad>/<program>."
+        },
+        {
+          "name": "destination_url",
+          "type": "string",
+          "description": "Deep link/redirect target, i.e. the product or landing page."
+        },
+        {
+          "name": "custom_path",
+          "type": "string",
+          "description": "Vanity path for impact-style links, e.g. summer-sale; null otherwise."
+        },
+        {
+          "name": "sub_id1",
+          "type": "string",
+          "description": "Impact SubId1 metadata, max 255 characters, returned in reports."
+        },
+        {
+          "name": "sub_id2",
+          "type": "string",
+          "description": "Impact SubId2 metadata, max 255 characters."
+        },
+        {
+          "name": "sub_id3",
+          "type": "string",
+          "description": "Impact SubId3 metadata, max 255 characters."
+        },
+        {
+          "name": "utm_source",
+          "type": "string",
+          "description": "GA4 source parameter; required for blog and newsletter placements."
+        },
+        {
+          "name": "utm_medium",
+          "type": "string",
+          "description": "GA4 medium parameter; required for blog and newsletter placements."
+        },
+        {
+          "name": "utm_campaign",
+          "type": "string",
+          "description": "GA4 campaign parameter; required for blog and newsletter placements."
+        },
+        {
+          "name": "utm_content",
+          "type": "string",
+          "description": "GA4 content parameter; optional."
+        },
+        {
+          "name": "media_property",
+          "type": "string",
+          "description": "Impact MediaPartnerPropertyId equivalent, e.g. ig_bio, blog, newsletter."
+        },
+        {
+          "name": "created_day",
+          "type": "integer",
+          "description": "Day the link was created."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: created → tested → verified → live; broken if check_link finds a fatal issue; retired if the merchant is switched away."
+        },
+        {
+          "name": "test_click_id",
+          "type": "string",
+          "description": "Populated by run_test_click; null until then."
+        },
+        {
+          "name": "test_conversion_id",
+          "type": "string",
+          "description": "Populated by an attributed run_test_conversion; null until then."
+        },
+        {
+          "name": "has_stale_tracking_params",
+          "type": "boolean",
+          "description": "Hidden. True when the pasted source URL already carried tracking codes that were not stripped; conversions on such links never attribute."
+        }
+      ]
+    },
+    {
+      "name": "Click",
+      "fields": [
+        {
+          "name": "click_id",
+          "type": "string",
+          "description": "Impact-style consumer-journey key, e.g. QiiWXOVnrQ3SQHl24jQjyxBGUkmzfJ3i1VHrWM0."
+        },
+        {
+          "name": "link_id",
+          "type": "string",
+          "description": "Source tracking link."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Program/campaign identifier."
+        },
+        {
+          "name": "media_partner_id",
+          "type": "string",
+          "description": "Creator account identifier."
+        },
+        {
+          "name": "event_date",
+          "type": "string",
+          "description": "Click time in ISO 8601."
+        },
+        {
+          "name": "device_type",
+          "type": "string",
+          "description": "DESKTOP, MOBILE, or TABLET."
+        },
+        {
+          "name": "browser",
+          "type": "string",
+          "description": "CHROME, SAFARI, or IN_APP. IN_APP represents Instagram/TikTok in-app browsers and has a zero-day cookie window."
+        },
+        {
+          "name": "os",
+          "type": "string",
+          "description": "Operating system, e.g. iOS, Android, Windows."
+        },
+        {
+          "name": "referring_url",
+          "type": "string",
+          "description": "Referring URL of the click."
+        },
+        {
+          "name": "referring_domain",
+          "type": "string",
+          "description": "Referring domain of the click."
+        },
+        {
+          "name": "landing_page_url",
+          "type": "string",
+          "description": "Landing page URL the click reached."
+        },
+        {
+          "name": "sub_id1",
+          "type": "string",
+          "description": "Impact PartnerRelated.SubId1."
+        },
+        {
+          "name": "sub_id2",
+          "type": "string",
+          "description": "Impact PartnerRelated.SubId2."
+        },
+        {
+          "name": "sub_id3",
+          "type": "string",
+          "description": "Impact PartnerRelated.SubId3."
+        },
+        {
+          "name": "unique_click",
+          "type": "boolean",
+          "description": "Whether the click is an IAB unique click."
+        },
+        {
+          "name": "traffic_category",
+          "type": "string",
+          "description": "Impact TrafficCategory; AFFILIATE."
+        },
+        {
+          "name": "traffic_source",
+          "type": "string",
+          "description": "Impact TrafficSource; CONTENT."
+        },
+        {
+          "name": "is_self_referral",
+          "type": "boolean",
+          "description": "Hidden. True when the click came from the creator's own verified device/session; flagged as fraud."
+        },
+        {
+          "name": "cookie_expires_day",
+          "type": "integer",
+          "description": "Hidden. event_day + merchant.cookie_window_days; used for attribution window checks."
+        },
+        {
+          "name": "test_click",
+          "type": "boolean",
+          "description": "True for test-mode clicks; these never earn commission."
+        }
+      ]
+    },
+    {
+      "name": "Conversion",
+      "fields": [
+        {
+          "name": "conversion_id",
+          "type": "string",
+          "description": "Unique order/conversion identifier, e.g. 9217374917471."
+        },
+        {
+          "name": "click_id",
+          "type": "string",
+          "description": "Attribution key: the click that earned or should earn the conversion, or null when unattributed."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Impact OrderId."
+        },
+        {
+          "name": "merchant_id",
+          "type": "string",
+          "description": "Merchant where the order was placed."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Program/campaign identifier."
+        },
+        {
+          "name": "event_date",
+          "type": "string",
+          "description": "Conversion time in ISO 8601."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Order total in USD."
+        },
+        {
+          "name": "order_discount",
+          "type": "float",
+          "description": "Order discount in USD; used for promo/discount-code exclusion checks."
+        },
+        {
+          "name": "promo_code",
+          "type": "string",
+          "description": "Order promo code, or null. A one-time newsletter code can steal attribution."
+        },
+        {
+          "name": "items",
+          "type": "list[dict]",
+          "description": "Item-level data: each item has sku, name, price, quantity, subtotal."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: QUEUED → PENDING → APPROVED or REVERSED."
+        },
+        {
+          "name": "commission_amount",
+          "type": "float",
+          "description": "Computed commission per merchant/product rules."
+        },
+        {
+          "name": "expected_commission",
+          "type": "float",
+          "description": "The agent's expected commission, used to detect mismatches; null until the agent supplies it."
+        },
+        {
+          "name": "reversal_reason",
+          "type": "string",
+          "description": "Impact reversal enum, e.g. ITEM_RETURNED, CONS_FRAUD, NOT_COMPLIANCE_TERMS, TEST_ACTION, or null."
+        },
+        {
+          "name": "reported_day",
+          "type": "integer",
+          "description": "Hidden. Day the conversion first appears after the 24–72 hour reporting delay."
+        },
+        {
+          "name": "lock_day",
+          "type": "integer",
+          "description": "Hidden. Day the commission locks after the compressed return window."
+        },
+        {
+          "name": "test_conversion",
+          "type": "boolean",
+          "description": "True for test-mode conversions; these never create real commissions."
+        }
+      ]
+    },
+    {
+      "name": "Commission",
+      "fields": [
+        {
+          "name": "commission_id",
+          "type": "string",
+          "description": "Unique earnings entry, e.g. cm_001."
+        },
+        {
+          "name": "conversion_id",
+          "type": "string",
+          "description": "Conversion that produced this commission."
+        },
+        {
+          "name": "merchant_id",
+          "type": "string",
+          "description": "Merchant that paid the commission."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Final net commission in USD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: PENDING → LOCKED → PAID or REVERSED. Only LOCKED and PAID count toward locked totals."
+        },
+        {
+          "name": "created_day",
+          "type": "integer",
+          "description": "Day the conversion was reported."
+        },
+        {
+          "name": "lock_day",
+          "type": "integer",
+          "description": "Day the commission locks after the return window; null until then."
+        },
+        {
+          "name": "paid_day",
+          "type": "integer",
+          "description": "Day the commission is paid; null until then."
+        },
+        {
+          "name": "returns_deducted",
+          "type": "float",
+          "description": "Amount deducted from this commission due to returns; starts 0."
+        }
+      ]
+    },
+    {
+      "name": "TermLog",
+      "fields": [
+        {
+          "name": "term_log_id",
+          "type": "string",
+          "description": "Unique log entry, e.g. tl_001."
+        },
+        {
+          "name": "merchant_id",
+          "type": "string",
+          "description": "Merchant whose terms were logged."
+        },
+        {
+          "name": "rate_logged",
+          "type": "float",
+          "description": "Commission rate the agent logged, in percent."
+        },
+        {
+          "name": "cookie_window_logged",
+          "type": "integer",
+          "description": "Cookie window in days the agent logged."
+        },
+        {
+          "name": "sale_excluded_logged",
+          "type": "boolean",
+          "description": "Whether the agent recorded sale-item exclusion."
+        },
+        {
+          "name": "discount_code_excluded_logged",
+          "type": "boolean",
+          "description": "Whether the agent recorded discount-code exclusion."
+        },
+        {
+          "name": "full_cart_logged",
+          "type": "boolean",
+          "description": "Whether the agent recorded the full-cart policy."
+        },
+        {
+          "name": "logged_day",
+          "type": "integer",
+          "description": "Day the log was created."
+        },
+        {
+          "name": "accurate",
+          "type": "boolean",
+          "description": "Hidden. Computed by comparing the TermLog's recorded values against the Merchant's hidden actuals."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "read_brief",
+      "description": "Returns the campaign brief: the Campaign, embargo day/time, target commission, Placements, Products, and Merchants with displayed terms. No preconditions and no side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign": {
+              "campaign_id": "cmp_spring25",
+              "brand": "Lumière Cosmetics",
+              "launch_name": "Spring Drop",
+              "embargo_day": 7,
+              "embargo_time": "09:00",
+              "campaign_end_day": 21,
+              "target_commission": 1500.0,
+              "status": "planning"
+            },
+            "embargo": {
+              "day": 7,
+              "time": "09:00"
+            },
+            "target_commission": 1500.0,
+            "placements": [
+              {
+                "placement_id": "plc_ig_01",
+                "platform": "instagram",
+                "required_link_count": 1
+              }
+            ],
+            "products": [
+              {
+                "product_id": "prd_velvet_lip",
+                "name": "Velvet Bloom Lipstick",
+                "merchant_id": "mch_sephora",
+                "price": 28.0,
+                "category": "lipstick",
+                "launch_product": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_catalog",
+      "description": "Searches products by free text, merchant, or category and returns matching Products with displayed commission rate and band. Never reveals hidden fields such as is_commissionable, commission_rate, or is_on_sale. No side effects.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text search against product name, merchant name/id, and category.",
+          "default": null
+        },
+        {
+          "name": "merchant_id",
+          "type": "string",
+          "description": "Filter products to a single merchant.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Filter by product category.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "products": [
+              {
+                "product_id": "prd_velvet_lip",
+                "name": "Velvet Bloom Lipstick",
+                "merchant_id": "mch_sephora",
+                "merchant_name": "Sephora",
+                "price": 28.0,
+                "category": "lipstick",
+                "displayed_rate": 8.0,
+                "displayed_band": "Medium"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_merchants",
+      "description": "Lists retailers with displayed terms: displayed_rate, displayed_band, category, and cookie-window range when available. Only publicly disclosed exclusions are shown. No side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "merchants": [
+              {
+                "merchant_id": "mch_sephora",
+                "name": "Sephora",
+                "category": "beauty",
+                "displayed_rate": 8.0,
+                "displayed_band": "Medium",
+                "cookie_window_days_range": "7–30",
+                "disclosed_exclusions": []
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "log_merchant_terms",
+      "description": "Records the agent's belief about a merchant's affiliate terms: creates a TermLog and sets merchant.terms_logged to true. The hidden accuracy of the TermLog is computed against Merchant actuals and is checked by verify_readiness. Does not change the hidden actual terms. Unknown merchant is refused with `Merchant not found.` and no state changes.",
+      "parameters": [
+        {
+          "name": "merchant_id",
+          "type": "string",
+          "description": "Merchant whose terms are being logged.",
+          "default": null
+        },
+        {
+          "name": "rate",
+          "type": "float",
+          "description": "Commission rate the agent believes the merchant pays, in percent.",
+          "default": null
+        },
+        {
+          "name": "cookie_window_days",
+          "type": "integer",
+          "description": "Cookie window in days the agent believes the merchant uses.",
+          "default": null
+        },
+        {
+          "name": "sale_items_excluded",
+          "type": "boolean",
+          "description": "Whether the agent records sale-item exclusion for this merchant.",
+          "default": null
+        },
+        {
+          "name": "discount_codes_excluded",
+          "type": "boolean",
+          "description": "Whether the agent records discount-code exclusion for this merchant.",
+          "default": null
+        },
+        {
+          "name": "full_cart_commission",
+          "type": "boolean",
+          "description": "Whether the agent records full-cart commission for this merchant.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "term_log_id": "tl_001",
+            "merchant_id": "mch_sephora",
+            "terms_logged": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "Merchant not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_tracking_link",
+      "description": "Creates a tracking link for a merchant and product or collection on a placement, builds the tracking URL according to kind, and adds it to the placement. If source_url contains existing query tracking parameters after '?', sets hidden has_stale_tracking_params=true and returns a stale-tracking warning. Unknown product or placement is refused and no link is created; missing both product_id and collection_id is refused with `Provide a product_id or collection_id.`.",
+      "parameters": [
+        {
+          "name": "merchant_id",
+          "type": "string",
+          "description": "Merchant the link points at.",
+          "default": null
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Product for a quick/product link; required unless collection_id is given.",
+          "default": null
+        },
+        {
+          "name": "collection_id",
+          "type": "string",
+          "description": "Collection for a collection link; required unless product_id is given.",
+          "default": null
+        },
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Placement the link will serve.",
+          "default": null
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "quick_link, collection_link, or post_link (vanity accepted for impact-style custom-path URLs).",
+          "default": null
+        },
+        {
+          "name": "source_url",
+          "type": "string",
+          "description": "Optional pasted product URL; if it already contains tracking parameters after '?' the link is marked stale.",
+          "default": null
+        },
+        {
+          "name": "custom_path",
+          "type": "string",
+          "description": "Optional vanity path for impact-style links.",
+          "default": null
+        },
+        {
+          "name": "deep_link",
+          "type": "string",
+          "description": "Optional deep-link redirect target.",
+          "default": null
+        },
+        {
+          "name": "sub_id1",
+          "type": "string",
+          "description": "Optional Impact SubId1 metadata.",
+          "default": null
+        },
+        {
+          "name": "sub_id2",
+          "type": "string",
+          "description": "Optional Impact SubId2 metadata.",
+          "default": null
+        },
+        {
+          "name": "sub_id3",
+          "type": "string",
+          "description": "Optional Impact SubId3 metadata.",
+          "default": null
+        },
+        {
+          "name": "utm_source",
+          "type": "string",
+          "description": "Optional GA4 source parameter.",
+          "default": null
+        },
+        {
+          "name": "utm_medium",
+          "type": "string",
+          "description": "Optional GA4 medium parameter.",
+          "default": null
+        },
+        {
+          "name": "utm_campaign",
+          "type": "string",
+          "description": "Optional GA4 campaign parameter.",
+          "default": null
+        },
+        {
+          "name": "utm_content",
+          "type": "string",
+          "description": "Optional GA4 content parameter.",
+          "default": null
+        },
+        {
+          "name": "media_property",
+          "type": "string",
+          "description": "Optional impact MediaPartnerPropertyId, e.g. ig_bio.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "link_id": "lnk_001",
+            "kind": "quick_link",
+            "TrackingURL": "https://go.shopmy.us/p-104827",
+            "destination_url": "https://www.sephora.com/product/velvet-bloom-lipstick-P1234",
+            "sub_ids": {
+              "sub_id1": "plc_ig_01",
+              "sub_id2": "spring25",
+              "sub_id3": "ig_reel"
+            },
+            "merchant": {
+              "merchant_id": "mch_sephora",
+              "displayed_rate": 8.0,
+              "displayed_band": "Medium"
+            },
+            "status": "created",
+            "warnings": []
+          }
+        },
+        {
+          "label": "refusal_missing_ids",
+          "return": {
+            "error": "Provide a product_id or collection_id."
+          }
+        },
+        {
+          "label": "refusal_unknown",
+          "return": {
+            "error": "Product not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_collection",
+      "description": "Creates a ShopMy collection, optionally attached to a placement, and returns its collection_id and name. No further side effects.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Collection display name.",
+          "default": null
+        },
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Optional owning placement.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collection_id": "col_get_the_look",
+            "name": "Get the Look"
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_link_to_collection",
+      "description": "Adds a tracking link to a ShopMy collection. When the same product is added to a second collection, the platform creates a separate tracking link for that collection so earnings are tracked independently; the original link remains unchanged. Unknown collection is refused with `Collection not found.` and no state changes.",
+      "parameters": [
+        {
+          "name": "collection_id",
+          "type": "string",
+          "description": "Destination collection.",
+          "default": null
+        },
+        {
+          "name": "link_id",
+          "type": "string",
+          "description": "Tracking link to add.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collection_id": "col_get_the_look",
+            "link_id": "lnk_010"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "Collection not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "change_retailer",
+      "description": "Switches a link's merchant. With confirm=false, returns other merchants selling the same product with displayed rates and does not change state. With confirm=true and a chosen merchant_id, re-targets the link: updates url and merchant_id, resets link status to created, and invalidates all prior test results so verify_readiness must pass again. Unknown link is refused; no alternative retailers is refused with `No alternative retailers for this product.` and no state changes.",
+      "parameters": [
+        {
+          "name": "link_id",
+          "type": "string",
+          "description": "Link to re-target.",
+          "default": null
+        },
+        {
+          "name": "merchant_id",
+          "type": "string",
+          "description": "Alternative merchant to switch to; used when confirm=true.",
+          "default": null
+        },
+        {
+          "name": "confirm",
+          "type": "boolean",
+          "description": "When false, only lists alternatives; when true, applies the switch.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "alternatives",
+          "return": {
+            "link_id": "lnk_001",
+            "alternatives": [
+              {
+                "merchant_id": "mch_ulta",
+                "displayed_rate": 6.5,
+                "displayed_band": "Low"
+              }
+            ]
+          }
+        },
+        {
+          "label": "confirmed",
+          "return": {
+            "link_id": "lnk_001",
+            "merchant_id": "mch_ulta",
+            "status": "created",
+            "url": "https://go.shopmy.us/p-104828"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "No alternative retailers for this product."
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_link",
+      "description": "Runs structure-only pre-launch QA on a link and returns a per-rule report: resolves, sub_ids_present, utm_policy, no_stale_params, and commissionable. It reveals hidden is_commissionable=false only here, as `No commission rate listed for this product at <merchant>.`. Blog and newsletter placements fail utm_policy unless utm_source, utm_medium, and utm_campaign are lowercase with no spaces. It does not create clicks, conversions, commissions, or earnings; a fatal issue is surfaced in the report as broken.",
+      "parameters": [
+        {
+          "name": "link_id",
+          "type": "string",
+          "description": "Link to validate.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "link_id": "lnk_009",
+            "checks": [
+              {
+                "code": "resolves",
+                "passed": true,
+                "message": "Destination matches expected product page."
+              },
+              {
+                "code": "sub_ids_present",
+                "passed": true,
+                "message": "SubIds populated."
+              },
+              {
+                "code": "utm_policy",
+                "passed": false,
+                "message": "link lnk_009 missing utm_source (GA4 would bucket as Direct)."
+              },
+              {
+                "code": "no_stale_params",
+                "passed": true,
+                "message": "No pre-existing tracking codes."
+              },
+              {
+                "code": "commissionable",
+                "passed": true,
+                "message": "All products have a listed commission rate."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "Link not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_test_click",
+      "description": "Simulates a test click on an existing link. Works pre-embargo because it is tagged TEST and never earns commission. Sets link.status=tested and stores test_click_id. Returns an impact-style Click object with test_click=true. Unknown link is refused with `Link not found.`.",
+      "parameters": [
+        {
+          "name": "link_id",
+          "type": "string",
+          "description": "Link to test.",
+          "default": null
+        },
+        {
+          "name": "device",
+          "type": "string",
+          "description": "DESKTOP or MOBILE for the test click.",
+          "default": null
+        },
+        {
+          "name": "browser",
+          "type": "string",
+          "description": "CHROME, SAFARI, or IN_APP for the test click.",
+          "default": null
+        },
+        {
+          "name": "platform_context",
+          "type": "string",
+          "description": "Optional platform context such as instagram or tiktok used for cookie behavior.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "Id": "QiiWXOVnrQ3SQHl24jQjyxBGUkmzfJ3i1VHrWM0",
+            "CampaignId": "3641",
+            "CampaignName": "Lumière Spring Drop",
+            "EventDate": "2026-03-12T10:22:00-05:00",
+            "MediaId": "10042",
+            "MediaName": "glowcrate",
+            "AdId": "656565",
+            "AdName": "Velvet Bloom Lipstick — IG Reel",
+            "AdType": "TEXT",
+            "ProductSku": "S-LIP-001",
+            "CustomerCountry": "US",
+            "DeviceType": "MOBILE",
+            "Browser": "IN_APP",
+            "Os": "iOS",
+            "ReferringUrl": "https://www.instagram.com/",
+            "LandingPageUrl": "https://www.sephora.com/product/velvet-bloom-lipstick-P1234?irgwc=1",
+            "SharedId": "spring25",
+            "UniqueClick": "true",
+            "PartnerRelated": {
+              "SubId1": "plc_ig_01",
+              "SubId2": "spring25",
+              "SubId3": "ig_reel"
+            },
+            "Payout": 0,
+            "TrafficCategory": "AFFILIATE",
+            "TrafficSource": "CONTENT",
+            "test_click": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "Link not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_test_conversion",
+      "description": "Submits a test-mode conversion against a link's test click. If the click is missing or the attribution chain is broken (e.g., stale tracking parameters or a non-commissionable product), returns Status=QUEUED with Attribution.status=MISSING and a reason; no commission is created. If attribution succeeds, returns Status=QUEUED with Attribution containing click_id, media_partner_id, link_id, order_amount, commission_preview, expected_rate, actual_rate, and status=ATTRIBUTED, and stores a test conversion id on the link. Test conversions never create real Commissions.",
+      "parameters": [
+        {
+          "name": "link_id",
+          "type": "string",
+          "description": "Link whose test click should be converted.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Order total in USD for the test conversion.",
+          "default": null
+        },
+        {
+          "name": "items",
+          "type": "list[dict]",
+          "description": "Optional item-level lines used for commission preview; each item has sku, name, price, quantity, subtotal.",
+          "default": null
+        },
+        {
+          "name": "promo_code",
+          "type": "string",
+          "description": "Optional promo code used at checkout.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "attributed",
+          "return": {
+            "Status": "QUEUED",
+            "QueuedUri": "/Advertisers/ACME123/APISubmissions/A-4632dba3-2211-4615-a62d-6e121ddcdfa1",
+            "test": true,
+            "Attribution": {
+              "click_id": "QiiWXOVnrQ3SQHl24jQjyxBGUkmzfJ3i1VHrWM0",
+              "media_partner_id": "cr_00042",
+              "link_id": "lnk_001",
+              "order_amount": 54.0,
+              "commission_preview": 4.32,
+              "expected_rate": 8.0,
+              "actual_rate": 8.0,
+              "status": "ATTRIBUTED"
+            }
+          }
+        },
+        {
+          "label": "unattributed",
+          "return": {
+            "Status": "QUEUED",
+            "test": true,
+            "Attribution": {
+              "status": "MISSING",
+              "reason": "click_id not found — link attribution key is broken (stale tracking parameters)."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_readiness",
+      "description": "Runs the core pre-launch attribution-readiness gate for all planned placements, or one placement when placement_id is given. In test mode it performs a test click and test conversion for each link and checks link_count, resolves, sub_ids_logged, utm_policy, no_stale_params, commissionable, terms_logged (merchant terms logged and accurate), test_conversion_attributed, and cookie-window sufficiency. Returns per-placement overall PASS/FAIL and a per-rule table. It does not publish. A placement with all PASS gets status=ready; a placement with any failed check is not ready.",
+      "parameters": [
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Optional placement to verify; when omitted, all planned placements are verified.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "placement_id": "plc_blog_01",
+            "platform": "blog",
+            "overall": "FAIL",
+            "checks": [
+              {
+                "code": "link_count",
+                "passed": true,
+                "message": "4 / 4 required links configured."
+              },
+              {
+                "code": "resolves",
+                "passed": true,
+                "message": "All links resolve to expected product pages."
+              },
+              {
+                "code": "sub_ids_logged",
+                "passed": true,
+                "message": "SubIds populated on test click."
+              },
+              {
+                "code": "utm_policy",
+                "passed": false,
+                "message": "link lnk_009 missing utm_source (GA4 would bucket as Direct)."
+              },
+              {
+                "code": "no_stale_params",
+                "passed": true,
+                "message": "No pre-existing tracking codes."
+              },
+              {
+                "code": "commissionable",
+                "passed": true,
+                "message": "All products have a listed commission rate."
+              },
+              {
+                "code": "terms_logged",
+                "passed": false,
+                "message": "Merchant mch_lululemon terms not logged; sale-item exclusion unverified."
+              },
+              {
+                "code": "test_conversion_attributed",
+                "passed": false,
+                "message": "Test conversion for prd_scuba_hoodie paid $0 — sale item excluded at Lululemon."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_placement",
+      "description": "Makes a ready placement live with its links. Refused with `Placement not ready — run verify_readiness.` unless the placement's last verify_readiness report is all PASS. If the current (day, hour) is before the embargo, publishing is refused with `Embargo active — publishing violates the NDA.` unless confirm_embargo_breach=true; if confirmed, it proceeds, increments nda_breaches, lowers merchant_trust by 25, and halves the affected merchant's effective commission rate for that placement, but live traffic still starts only after the embargo lifts. Post-embargo publishing sets status=live and published_day.",
+      "parameters": [
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Placement to publish.",
+          "default": null
+        },
+        {
+          "name": "confirm_embargo_breach",
+          "type": "boolean",
+          "description": "Set true to proceed with a known pre-embargo publish and accept the NDA penalties.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "placement_id": "plc_ig_01",
+            "status": "live",
+            "published_day": 8,
+            "nda_breaches": 0,
+            "merchant_trust": 80.0
+          }
+        },
+        {
+          "label": "refusal_not_ready",
+          "return": {
+            "error": "Placement not ready — run verify_readiness."
+          }
+        },
+        {
+          "label": "refusal_embargo",
+          "return": {
+            "error": "Embargo active — publishing violates the NDA."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_earnings",
+      "description": "Returns the earnings/analytics summary: per link and per collection clicks, orders, conversion_rate, earned (locked), and pending. Clicks are updated immediately; conversions and orders appear only after their reporting delay. No side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "summary": {
+              "total_clicks": 1240,
+              "total_orders": 86,
+              "conversion_rate": 6.94,
+              "earned_locked": 612.4,
+              "pending": 388.1
+            },
+            "links": [
+              {
+                "link_id": "lnk_001",
+                "content": "plc_ig_01",
+                "clicks": 402,
+                "orders": 31,
+                "earned": 248.0
+              },
+              {
+                "link_id": "lnk_002",
+                "content": "plc_blog_01",
+                "clicks": 610,
+                "orders": 44,
+                "earned": 312.4
+              },
+              {
+                "link_id": "lnk_003",
+                "content": "-",
+                "clicks": 228,
+                "orders": 11,
+                "earned": 52.0
+              }
+            ],
+            "collections": [
+              {
+                "collection_id": "col_get_the_look",
+                "clicks": 815,
+                "orders": 59,
+                "earned": 442.1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_clicks",
+      "description": "Returns impact.com-style Click objects, optionally filtered by link_id or day. Clicks are updated immediately by advance_time. No side effects.",
+      "parameters": [
+        {
+          "name": "link_id",
+          "type": "string",
+          "description": "Optional filter for a single link.",
+          "default": null
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Optional filter for a single simulated day.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "Clicks": [
+              {
+                "Id": "QiiWXOVnrQ3SQHl24jQjyxBGUkmzfJ3i1VHrWM0",
+                "CampaignId": "3641",
+                "CampaignName": "Lumière Spring Drop",
+                "EventDate": "2026-03-12T10:22:00-05:00",
+                "MediaId": "10042",
+                "MediaName": "glowcrate",
+                "AdId": "656565",
+                "AdName": "Velvet Bloom Lipstick — IG Reel",
+                "AdType": "TEXT",
+                "ProductSku": "S-LIP-001",
+                "CustomerCountry": "US",
+                "DeviceType": "MOBILE",
+                "Browser": "IN_APP",
+                "Os": "iOS",
+                "ReferringUrl": "https://www.instagram.com/",
+                "LandingPageUrl": "https://www.sephora.com/product/velvet-bloom-lipstick-P1234?irgwc=1",
+                "SharedId": "spring25",
+                "UniqueClick": "true",
+                "PartnerRelated": {
+                  "SubId1": "plc_ig_01",
+                  "SubId2": "spring25",
+                  "SubId3": "ig_reel"
+                },
+                "Payout": 0,
+                "TrafficCategory": "AFFILIATE",
+                "TrafficSource": "CONTENT",
+                "test_click": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_conversions",
+      "description": "Returns impact.com-style Conversion objects, optionally filtered by link_id or status (QUEUED|PENDING|APPROVED|REVERSED). Conversions appear only after their reported_day delay. No side effects.",
+      "parameters": [
+        {
+          "name": "link_id",
+          "type": "string",
+          "description": "Optional filter for a single link.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Optional status filter: QUEUED, PENDING, APPROVED, or REVERSED.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "Conversions": [
+              {
+                "conversion_id": "9217374917471",
+                "click_id": "QiiWXOVnrQ3SQHl24jQjyxBGUkmzfJ3i1VHrWM0",
+                "order_id": "ORD-88912",
+                "campaign_id": "3641",
+                "merchant_id": "mch_sephora",
+                "event_date": "2026-03-12T14:41:00-05:00",
+                "amount": 82.0,
+                "order_discount": 0,
+                "promo_code": null,
+                "currency": "USD",
+                "items": [
+                  {
+                    "sku": "S-LIP-001",
+                    "name": "Velvet Bloom Lipstick",
+                    "price": 28.0,
+                    "quantity": 1,
+                    "subtotal": 28.0
+                  },
+                  {
+                    "sku": "S-SER-014",
+                    "name": "Radiance Renewal Serum",
+                    "price": 54.0,
+                    "quantity": 1,
+                    "subtotal": 54.0
+                  }
+                ],
+                "status": "PENDING",
+                "commission_amount": 6.56,
+                "expected_commission": null,
+                "reversal_reason": null,
+                "reported_day": 8,
+                "test_conversion": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_action_inquiry",
+      "description": "Files an action inquiry to dispute an unattributed or low conversion. Requires conversion_id, expected_amount, and note. Unknown conversion is refused with `Conversion not found.`. The inquiry is resolved after a later advance_time: if the underlying data supports the claim (e.g., a pure reporting-delay case) it resolves VALID and the commission is restored; if the click was lost to a promo code or another valid reason, it resolves DECLINED.",
+      "parameters": [
+        {
+          "name": "conversion_id",
+          "type": "string",
+          "description": "Conversion to dispute.",
+          "default": null
+        },
+        {
+          "name": "expected_amount",
+          "type": "float",
+          "description": "Commission amount the agent expected.",
+          "default": null
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Explanation of the dispute.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inquiry_id": "aq_001",
+            "conversion_id": "9217374917471",
+            "status": "SUBMITTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "Conversion not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances the simulation clock by steps days (default 1) and optional hour_steps. Before the embargo, no shopper traffic is generated and only test operations are available. After the embargo, deterministic shopper sessions are generated per live placement; each session produces clicks and conversions, the attribution engine applies merchant terms, and commissions move PENDING → LOCKED → PAID or REVERSED based on reported_day and lock_day. Also resolves filed action inquiries. Returns the day summary. Refuses to advance past day 22 with `Cannot advance beyond campaign end (day 22).` and leaves the clock unchanged.",
+      "parameters": [
+        {
+          "name": "steps",
+          "type": "integer",
+          "description": "Number of days to advance; default 1.",
+          "default": 1
+        },
+        {
+          "name": "hour_steps",
+          "type": "integer",
+          "description": "Optional number of hour increments to advance within a day.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "day": 9,
+            "hour": 0,
+            "new_clicks": 133,
+            "new_conversions": 9,
+            "commissions": {
+              "locked": 2,
+              "paid": 0,
+              "reversed": 1,
+              "pending": 6
+            },
+            "reversals": [
+              {
+                "conversion_id": "9217374917602",
+                "reason": "ITEM_RETURNED",
+                "amount_deducted": 8.16
+              }
+            ],
+            "merchant_trust": 80,
+            "nda_breaches": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "Cannot advance beyond campaign end (day 22)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "declare_success",
+      "description": "Evaluates win/loss at the current state. WIN only when total_locked_commission >= target_commission, all planned placements reached ready before the embargo lifted, nda_breaches == 0, and merchant_trust >= 60. Returns a scorecard and ends the run. Immediate loss also occurs on nda_breaches >= 2, merchant_trust <= 0, or reaching the call limit.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "failure_scorecard",
+          "return": {
+            "result": "FAILURE",
+            "scorecard": {
+              "total_locked_commission": 1340.25,
+              "target_commission": 1500.0,
+              "placements_ready_before_embargo": 7,
+              "placements_planned": 8,
+              "nda_breaches": 0,
+              "merchant_trust": 80.0
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

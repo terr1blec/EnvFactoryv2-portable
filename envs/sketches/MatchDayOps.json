@@ -1,0 +1,1955 @@
+{
+  "name": "MatchDayOps",
+  "description": "Venue-side event operations environment for The Hurlers' Rest pub preparing a GAA All-Ireland Final screening day: create and advance an Event through the sales lifecycle, build Functions, book external Contractors and Equipment, run commissioning tests and BS 7909 power certification, and survive lead-time, reliability, and weather mechanics before the Day 30 kickoff.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Venue",
+      "fields": [
+        {
+          "name": "venue_id",
+          "type": "string",
+          "description": "Fixed venue identifier 'hurlers_rest_001'."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Current simulation day 0..32; advance_day increments it by 1 and it is the temporal clock for booking deadlines, the event date, and weather."
+        },
+        {
+          "name": "cash",
+          "type": "float",
+          "description": "Venue funds in euros; bookings, deposits, fees, and penalties reduce it; bar revenue increases it when the screening function executes."
+        },
+        {
+          "name": "cumulative_profit",
+          "type": "float",
+          "description": "Running net profit in euros; winning requires >= 2500."
+        },
+        {
+          "name": "reputation_band",
+          "type": "string",
+          "description": "Visible reputation band only: struggling, steady, popular, or renowned; hidden numeric reputation rises with successful tests and the event and falls with incidents."
+        },
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "The active Match Day event id, or null when no event exists; only one active event is allowed per episode."
+        },
+        {
+          "name": "budget_remaining",
+          "type": "float",
+          "description": "Euro remaining in the committed contractor + equipment budget allocation; confirmed bookings reduce it and exceeding the allocation fails the episode."
+        },
+        {
+          "name": "incident_count",
+          "type": "integer",
+          "description": "Number of safety or quality incidents such as rigging damage, electrical fault, or a failed test left unfixed; must be 0 to win."
+        },
+        {
+          "name": "notes",
+          "type": "list",
+          "description": "Free-text hypotheses appended by record_hypothesis; never interpreted by any other tool."
+        }
+      ]
+    },
+    {
+      "name": "Space",
+      "fields": [
+        {
+          "name": "space_id",
+          "type": "string",
+          "description": "Bookable area id: function_room, beer_garden, or foyer."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the space."
+        },
+        {
+          "name": "capacity",
+          "type": "integer",
+          "description": "Maximum patron capacity: function_room 80, beer_garden 60, foyer 20."
+        },
+        {
+          "name": "outdoor",
+          "type": "boolean",
+          "description": "True for beer_garden; outdoor spaces expose the event to MUTA weather gates."
+        },
+        {
+          "name": "mains_amps",
+          "type": "integer",
+          "description": "Visible building supply amperage: function_room 32A (about 7.3 kW at 230V), beer_garden and foyer 16A (about 3.7 kW). Drives BS 7909 load planning."
+        },
+        {
+          "name": "power_system_id",
+          "type": "string",
+          "description": "Linked PowerSystem record id, or null until a power system is created for the space."
+        }
+      ]
+    },
+    {
+      "name": "Event",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Stable id such as evt_matchday_001; fixed at creation."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, typically 'All-Ireland Final Match Day'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle stage prospect|tentative|definite|closed|lost; starts as prospect, advances through update_event, becomes lost if not definite by Day 26, and becomes closed after teardown."
+        },
+        {
+          "name": "event_date",
+          "type": "integer",
+          "description": "Day number of the event, fixed at 30 (Saturday)."
+        },
+        {
+          "name": "event_start",
+          "type": "string",
+          "description": "Kickoff time, '15:00'."
+        },
+        {
+          "name": "event_end",
+          "type": "string",
+          "description": "Scheduled end time, '19:00'."
+        },
+        {
+          "name": "setup_time",
+          "type": "integer",
+          "description": "Setup buffer in minutes before event_start, 60."
+        },
+        {
+          "name": "teardown_time",
+          "type": "integer",
+          "description": "Teardown buffer in minutes after event_end, 60."
+        },
+        {
+          "name": "guest_count",
+          "type": "integer",
+          "description": "Visible booked headcount; can be updated on the event."
+        },
+        {
+          "name": "expected_attendance",
+          "type": "integer",
+          "description": "Attendance used for revenue; starts from guest_count and is raised by successful commissioning tests."
+        },
+        {
+          "name": "definite_by_day",
+          "type": "integer",
+          "description": "Hidden deadline Day 26; the event is LOST if not definite by then."
+        },
+        {
+          "name": "kickoff_min",
+          "type": "integer",
+          "description": "Kickoff in minutes from midnight, 900 (15:00); all readiness must be complete by kickoff_min - 60, i.e. 840 (14:00)."
+        },
+        {
+          "name": "event_style",
+          "type": "string",
+          "description": "Constant event style, 'Sports Screening'."
+        },
+        {
+          "name": "location_id",
+          "type": "integer",
+          "description": "Constant location id in the Tripleseat-style response shape, 901."
+        },
+        {
+          "name": "account_id",
+          "type": "integer",
+          "description": "Constant account id in the Tripleseat-style response shape, 702."
+        }
+      ]
+    },
+    {
+      "name": "Function",
+      "fields": [
+        {
+          "name": "function_id",
+          "type": "string",
+          "description": "Stable id such as fn_001."
+        },
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Parent Event id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name such as 'Marquee Rig — Beer Garden'."
+        },
+        {
+          "name": "function_type",
+          "type": "string",
+          "description": "setup|power_install|av_test|rig|sound_check|screening|teardown."
+        },
+        {
+          "name": "space_id",
+          "type": "string",
+          "description": "Space where the function happens, or null for event-wide functions."
+        },
+        {
+          "name": "start_day",
+          "type": "integer",
+          "description": "Day the function starts."
+        },
+        {
+          "name": "start_min",
+          "type": "integer",
+          "description": "Start time in minutes from midnight."
+        },
+        {
+          "name": "end_min",
+          "type": "integer",
+          "description": "End time in minutes from midnight."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "planning|ready|canceled|completed; created as planning, moved to ready or canceled by set_function_status, and set to completed when executed during advance_day."
+        },
+        {
+          "name": "required_roles",
+          "type": "list",
+          "description": "Contractor roles needed, e.g. av_tech, rigger, electrician, marquee_crew."
+        },
+        {
+          "name": "required_equipment",
+          "type": "list",
+          "description": "Equipment item ids that must be on site for the function."
+        },
+        {
+          "name": "required_power_cert",
+          "type": "boolean",
+          "description": "True for AV-test, outdoor-screen rig, and screening functions in powered spaces; blocks execution until the space power system is certified."
+        },
+        {
+          "name": "weather_gated",
+          "type": "boolean",
+          "description": "True for marquee_rig and outdoor_screen_rig functions; blocks execution when MUTA wind/rain gates are unsafe."
+        },
+        {
+          "name": "agreed_attendance",
+          "type": "integer",
+          "description": "Expected patrons at the function, used for planning and attendance-linked revenue."
+        }
+      ]
+    },
+    {
+      "name": "Contractor",
+      "fields": [
+        {
+          "name": "contractor_id",
+          "type": "string",
+          "description": "Stable id such as con_emerald_av."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the external supplier."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "av_tech|electrician|rigging|marquee|sound."
+        },
+        {
+          "name": "services",
+          "type": "list",
+          "description": "Service codes offered: projector_setup, flatscreen_setup, sound_setup, gaa_plus_setup, power_install, power_cert, screen_rig, marquee_install, marquee_derig."
+        },
+        {
+          "name": "rates",
+          "type": "dict",
+          "description": "Per-role hourly or fixed rates in euros, e.g. {av_tech: 85, spr_work: 60}."
+        },
+        {
+          "name": "working_hours",
+          "type": "dict",
+          "description": "Daily availability window, e.g. {start: 8, end: 18}; Saturday work is billed at 1.25x."
+        },
+        {
+          "name": "certifications",
+          "type": "list",
+          "description": "Visible/partial certification codes: public_liability, working_at_height, pat_testing, spr_qualified, mewp. Electricians need spr_qualified to issue BS 7909 certificates; riggers need working_at_height and mewp for outdoor screen rigging."
+        },
+        {
+          "name": "lead_time_days",
+          "type": "integer",
+          "description": "Hidden minimum notice in days; requests with less notice are declined or quoted at a 1.5x premium."
+        },
+        {
+          "name": "reliability_band",
+          "type": "string",
+          "description": "Hidden reliability band; drives no-show and late-arrival probability during advance_day."
+        },
+        {
+          "name": "on_site_today",
+          "type": "boolean",
+          "description": "True while a confirmed booking is in progress on the current day."
+        }
+      ]
+    },
+    {
+      "name": "ContractorBooking",
+      "fields": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Stable id such as cb_001."
+        },
+        {
+          "name": "contractor_id",
+          "type": "string",
+          "description": "Foreign key to Contractor."
+        },
+        {
+          "name": "function_id",
+          "type": "string",
+          "description": "Foreign key to Function."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Role performed; must match a required_roles entry on the function."
+        },
+        {
+          "name": "start_day",
+          "type": "integer",
+          "description": "Planned start day."
+        },
+        {
+          "name": "start_min",
+          "type": "integer",
+          "description": "Planned start time in minutes from midnight."
+        },
+        {
+          "name": "end_min",
+          "type": "integer",
+          "description": "Planned end time in minutes from midnight."
+        },
+        {
+          "name": "rate",
+          "type": "float",
+          "description": "Agreed rate for the booking; total billed is hourly rate times hours (or fixed quote), including Saturday 1.25x and any short-notice premium."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "requested|confirmed|declined|on_site|completed|cancelled; requested bookings are invitations resolved by advance_day or manually confirmed by confirm_contractor_booking."
+        },
+        {
+          "name": "quote_ref",
+          "type": "string",
+          "description": "Quote id from request_contractor_quote."
+        },
+        {
+          "name": "deposit_paid",
+          "type": "boolean",
+          "description": "True when a required deposit has been paid; deposits are required for marquee and rigging bookings."
+        },
+        {
+          "name": "no_show",
+          "type": "boolean",
+          "description": "Hidden flag set by advance_day when an unreliable contractor fails to arrive for a confirmed booking."
+        }
+      ]
+    },
+    {
+      "name": "EquipmentItem",
+      "fields": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Stable id such as eq_projector_4k, eq_flatscreen_55, eq_marquee_6x4, eq_outdoor_screen, eq_distro_32a, eq_generator_6kva, eq_gaa_plus_pass."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the rental item."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "projector|flatscreen|sound|big_screen|marquee|outdoor_screen|power|network|pass."
+        },
+        {
+          "name": "stock",
+          "type": "integer",
+          "description": "Units owned by the supplier; planning more than stock creates a shortage."
+        },
+        {
+          "name": "daily_rate",
+          "type": "float",
+          "description": "Rental rate in euros per day."
+        },
+        {
+          "name": "deposit_pct",
+          "type": "float",
+          "description": "Deposit percent due at confirmation; marquee and outdoor screen are 50%."
+        },
+        {
+          "name": "power_draw_kw",
+          "type": "float",
+          "description": "Visible power draw in kilowatts; used for BS 7909 load planning against space mains."
+        },
+        {
+          "name": "specs",
+          "type": "dict",
+          "description": "Visible specs such as resolution, wind_rating_mph, IP rating, and cast support."
+        },
+        {
+          "name": "condition",
+          "type": "dict",
+          "description": "Hidden latent condition: lamp_hours, dead_pixels, hdmi_ports_ok, channel_dropout, ballast_ok, rigging_integrity; revealed only by run_av_test or inspect_rig."
+        },
+        {
+          "name": "in_repair",
+          "type": "boolean",
+          "description": "Hidden flag; when true the unit is unavailable that week."
+        }
+      ]
+    },
+    {
+      "name": "EquipmentBooking",
+      "fields": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Stable id such as eb_001."
+        },
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Foreign key to EquipmentItem."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Planned units."
+        },
+        {
+          "name": "planperiod_start",
+          "type": "dict",
+          "description": "Rentman-style plan period start, e.g. {day: 29, min: 0}; a unit is unavailable for the whole plan period."
+        },
+        {
+          "name": "planperiod_end",
+          "type": "dict",
+          "description": "Rentman-style plan period end, e.g. {day: 31, min: 1439}."
+        },
+        {
+          "name": "unit_price",
+          "type": "float",
+          "description": "Agreed daily rate in euros."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending|confirmed|delivered|returned|cancelled."
+        },
+        {
+          "name": "has_missings",
+          "type": "boolean",
+          "description": "True when quantity planned exceeds stock; such a booking cannot be confirmed unless sub-rented."
+        },
+        {
+          "name": "warehouse_reservations",
+          "type": "integer",
+          "description": "Stock units reserved for this project after confirmation."
+        },
+        {
+          "name": "subrent_of",
+          "type": "string",
+          "description": "Set when a shortage is resolved by sub-renting; hidden subrent pool is billed at 1.4x the rate."
+        },
+        {
+          "name": "serial_numbers",
+          "type": "list",
+          "description": "Delivered unit serials after delivery."
+        },
+        {
+          "name": "delivered_on_day",
+          "type": "integer",
+          "description": "Day the units arrived; by default the day before the event."
+        }
+      ]
+    },
+    {
+      "name": "ChecklistItem",
+      "fields": [
+        {
+          "name": "task_id",
+          "type": "string",
+          "description": "Stable id such as t_proj_test, t_flat_test, t_sound_test, t_gaa_plus_test, t_marquee_rig, t_outdoor_rig, t_power_install, t_power_cert, t_sound_check."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the commissioning or test task."
+        },
+        {
+          "name": "function_id",
+          "type": "string",
+          "description": "Owning Function id."
+        },
+        {
+          "name": "requires_equipment",
+          "type": "list",
+          "description": "Equipment item ids that must be delivered before the task can run."
+        },
+        {
+          "name": "requires_role",
+          "type": "string",
+          "description": "Contractor role that must be on site before the task can run."
+        },
+        {
+          "name": "requires_power_cert",
+          "type": "boolean",
+          "description": "True for tasks that are blocked until the space power system is certified."
+        },
+        {
+          "name": "weather_gated",
+          "type": "boolean",
+          "description": "True for rig tasks blocked until MUTA weather gates are safe."
+        },
+        {
+          "name": "duration_min",
+          "type": "integer",
+          "description": "How long the task takes on site in minutes."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending|ready|passed|failed."
+        },
+        {
+          "name": "critical",
+          "type": "boolean",
+          "description": "True for t_power_cert, t_gaa_plus_test, and screening readiness; the event cannot run if any critical task is failed or unpassed."
+        },
+        {
+          "name": "result",
+          "type": "dict",
+          "description": "Populated by run_av_test, verify_power_system, or inspect_rig: symptoms, verdict, likely_fix, and possibly incident_risk."
+        }
+      ]
+    },
+    {
+      "name": "PowerSystem",
+      "fields": [
+        {
+          "name": "power_system_id",
+          "type": "string",
+          "description": "Stable id such as ps_function_room or ps_beer_garden."
+        },
+        {
+          "name": "space_id",
+          "type": "string",
+          "description": "Foreign key to Space."
+        },
+        {
+          "name": "design_status",
+          "type": "string",
+          "description": "none|designed; designing requires an electrician booking and a load calc against capacity."
+        },
+        {
+          "name": "installed",
+          "type": "boolean",
+          "description": "True when an electrician is on site and the power_install function is completed."
+        },
+        {
+          "name": "load_kw",
+          "type": "float",
+          "description": "Computed connected load in kilowatts of confirmed equipment booked in that space."
+        },
+        {
+          "name": "capacity_kw",
+          "type": "float",
+          "description": "Derived supply capacity in kilowatts: function_room 7.3 kW, beer_garden 3.7 kW unless upgraded by a 32A distro or 6 kVA generator; foyer 3.7 kW."
+        },
+        {
+          "name": "upgraded",
+          "type": "boolean",
+          "description": "True when a 32A distro or generator is hired and installed; raises capacity for an upgraded space."
+        },
+        {
+          "name": "tested",
+          "type": "boolean",
+          "description": "True when RCD/earth loop tests have been run under BS 7909."
+        },
+        {
+          "name": "certified",
+          "type": "boolean",
+          "description": "True when a completion certificate is issued by an spr_qualified electrician; required before powered commissioning."
+        },
+        {
+          "name": "certificate_ref",
+          "type": "string",
+          "description": "Issued BS 7909 certificate reference, e.g. BS7909-2024-1142, or null."
+        }
+      ]
+    },
+    {
+      "name": "Invoice",
+      "fields": [
+        {
+          "name": "invoice_id",
+          "type": "string",
+          "description": "Stable id such as inv_019."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "contractor|equipment|deposit|penalty|revenue."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Euro amount."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open|paid|void."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Day the invoice was created."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text note such as the booking or service it relates to."
+        }
+      ]
+    },
+    {
+      "name": "Weather",
+      "fields": [
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Day for the weather reading."
+        },
+        {
+          "name": "wind_mph",
+          "type": "float",
+          "description": "Hidden exact wind speed in mph."
+        },
+        {
+          "name": "rain_mm",
+          "type": "float",
+          "description": "Hidden exact rainfall in mm."
+        },
+        {
+          "name": "temp_c",
+          "type": "float",
+          "description": "Hidden exact temperature in Celsius."
+        },
+        {
+          "name": "forecast_band",
+          "type": "string",
+          "description": "Visible 3-day forecast band: calm|breezy|windy|storm plus dry|light_rain|heavy_rain; exact values remain hidden."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "view_dashboard",
+      "description": "Read-only global snapshot of the venue and event. No preconditions and no side effects. Returns day, cash, cumulative_profit, reputation band, event status, budget_remaining, incident_count, pending quotes, and tasks due today.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "day": 27,
+            "cash": 4200.0,
+            "cumulative_profit": -1800.0,
+            "reputation_band": "steady",
+            "event_status": "DEFINITE",
+            "budget_remaining": 2450.0,
+            "incident_count": 0,
+            "pending_quotes": [
+              "QT-1042"
+            ],
+            "tasks_due_today": [
+              "t_marquee_rig"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_event",
+      "description": "Creates the Match Day event with status PROSPECT. Preconditions: no active event already exists, otherwise EVENT_EXISTS. Effect: creates the Event, sets venue.event_id, and leaves cash and budget unchanged. Returns a Tripleseat-style Event object.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name for the event.",
+          "default": null
+        },
+        {
+          "name": "event_date",
+          "type": "integer",
+          "description": "Day number for the event; default is 30.",
+          "default": 30
+        },
+        {
+          "name": "kickoff",
+          "type": "string",
+          "description": "Kickoff time as HH:MM; default is 15:00.",
+          "default": "15:00"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "evt_matchday_001",
+            "name": "All-Ireland Final Match Day",
+            "event_date": "07/30/2026",
+            "event_date_iso8601": "2026-07-30",
+            "status": "PROSPECT",
+            "event_start": "07/30/2026 03:00 PM",
+            "event_end": "07/30/2026 07:00 PM",
+            "event_start_iso8601": "2026-07-30T15:00:00+01:00",
+            "event_end_iso8601": "2026-07-30T19:00:00+01:00",
+            "setup_time": 60,
+            "teardown_time": 60,
+            "event_style": "Sports Screening",
+            "guest_count": 0,
+            "location_id": 901,
+            "account_id": 702
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "EVENT_EXISTS",
+            "message": "An active Match Day event already exists."
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_event",
+      "description": "Advances the event lifecycle PROSPECT -> TENTATIVE -> DEFINITE (and CLOSED after teardown) and optionally updates guest_count. Preconditions: event must exist and the requested status must be the next valid status; setting DEFINITE after Day 26 is refused because the event is LOST. Effect: updates event.status and/or guest_count. Returns the updated Tripleseat-style Event object.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Event to update.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Target status: tentative, definite, or closed.",
+          "default": null
+        },
+        {
+          "name": "guest_count",
+          "type": "integer",
+          "description": "New booked headcount, if provided.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "evt_matchday_001",
+            "name": "All-Ireland Final Match Day",
+            "event_date": "07/30/2026",
+            "event_date_iso8601": "2026-07-30",
+            "status": "DEFINITE",
+            "event_start": "07/30/2026 03:00 PM",
+            "event_end": "07/30/2026 07:00 PM",
+            "event_start_iso8601": "2026-07-30T15:00:00+01:00",
+            "event_end_iso8601": "2026-07-30T19:00:00+01:00",
+            "setup_time": 60,
+            "teardown_time": 60,
+            "event_style": "Sports Screening",
+            "guest_count": 95,
+            "location_id": 901,
+            "account_id": 702
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "INVALID_STATUS_TRANSITION",
+            "from": "PROSPECT",
+            "to": "DEFINITE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_event",
+      "description": "Read-only view of the full Event, linked Functions, and readiness summary. No preconditions beyond an existing event and no side effects. Returns the Tripleseat-style Event object plus functions and readiness.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Event to view.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "evt_matchday_001",
+            "name": "All-Ireland Final Match Day",
+            "event_date": "07/30/2026",
+            "event_date_iso8601": "2026-07-30",
+            "status": "DEFINITE",
+            "event_start": "07/30/2026 03:00 PM",
+            "event_end": "07/30/2026 07:00 PM",
+            "event_start_iso8601": "2026-07-30T15:00:00+01:00",
+            "event_end_iso8601": "2026-07-30T19:00:00+01:00",
+            "setup_time": 60,
+            "teardown_time": 60,
+            "event_style": "Sports Screening",
+            "guest_count": 95,
+            "location_id": 901,
+            "account_id": 702,
+            "functions": [],
+            "readiness": {
+              "passed": 3,
+              "critical_total": 3
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_spaces",
+      "description": "Read-only list of bookable spaces with capacity, outdoor flag, mains amps, and linked power system id. No side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spaces": [
+              {
+                "space_id": "function_room",
+                "name": "Function Room",
+                "capacity": 80,
+                "outdoor": false,
+                "mains_amps": 32,
+                "power_system_id": "ps_function_room"
+              },
+              {
+                "space_id": "beer_garden",
+                "name": "Beer Garden",
+                "capacity": 60,
+                "outdoor": true,
+                "mains_amps": 16,
+                "power_system_id": "ps_beer_garden"
+              },
+              {
+                "space_id": "foyer",
+                "name": "Foyer",
+                "capacity": 20,
+                "outdoor": false,
+                "mains_amps": 16,
+                "power_system_id": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "inspect_space",
+      "description": "Read-only detailed view of one space including its current power system state. No side effects.",
+      "parameters": [
+        {
+          "name": "space_id",
+          "type": "string",
+          "description": "Space id to inspect.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "space_id": "beer_garden",
+            "name": "Beer Garden",
+            "capacity": 60,
+            "outdoor": true,
+            "mains_amps": 16,
+            "power_system": {
+              "power_system_id": "ps_beer_garden",
+              "design_status": "designed",
+              "installed": false,
+              "load_kw": 0.0,
+              "capacity_kw": 3.7,
+              "upgraded": false,
+              "tested": false,
+              "certified": false,
+              "certificate_ref": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_contractors",
+      "description": "Read-only contractor directory. Optional category filter. Returns name, category, services, rates, working hours, and certifications; lead time and reliability are hidden. No side effects.",
+      "parameters": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Filter by category such as av_tech, electrician, rigging, marquee, or sound.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contractors": [
+              {
+                "contractor_id": "con_emerald_av",
+                "name": "Emerald AV Solutions",
+                "category": "av_tech",
+                "services": [
+                  "projector_setup",
+                  "flatscreen_setup",
+                  "sound_setup",
+                  "gaa_plus_setup"
+                ],
+                "rates": {
+                  "av_tech": 85
+                },
+                "working_hours": {
+                  "start": 8,
+                  "end": 18
+                },
+                "certifications": [
+                  "public_liability",
+                  "pat_testing",
+                  "spr_qualified"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_contractor",
+      "description": "Read-only detailed contractor view. Adds certification detail and a qualitative reliability hint such as reliable history, mixed feedback, or no reviews; numeric reliability remains hidden. No side effects.",
+      "parameters": [
+        {
+          "name": "contractor_id",
+          "type": "string",
+          "description": "Contractor id to view.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contractor_id": "con_kk_rigging",
+            "name": "Kilkenny Rigging Co.",
+            "category": "rigging",
+            "services": [
+              "screen_rig",
+              "marquee_install",
+              "marquee_derig"
+            ],
+            "rates": {
+              "rigger": 150
+            },
+            "working_hours": {
+              "start": 8,
+              "end": 18
+            },
+            "certifications": [
+              "public_liability",
+              "working_at_height",
+              "mewp"
+            ],
+            "reliability_hint": "reliable history"
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_contractor_availability",
+      "description": "Read-only availability check for a contractor on a planned window. Returns AVAILABLE or UNAVAILABLE with a reason; no side effects. Unavailable reasons include overlapping non-cancelled ContractorBookings, outside working hours, a hidden weekly rest day, or an unknown contractor.",
+      "parameters": [
+        {
+          "name": "contractor_id",
+          "type": "string",
+          "description": "Contractor id to check.",
+          "default": null
+        },
+        {
+          "name": "start_day",
+          "type": "integer",
+          "description": "Planned start day.",
+          "default": null
+        },
+        {
+          "name": "start_min",
+          "type": "integer",
+          "description": "Planned start time in minutes from midnight.",
+          "default": null
+        },
+        {
+          "name": "end_min",
+          "type": "integer",
+          "description": "Planned end time in minutes from midnight.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contractor_id": "con_emerald_av",
+            "start_day": 26,
+            "start_min": 480,
+            "end_min": 840,
+            "status": "AVAILABLE",
+            "available": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "contractor_id": "con_emerald_av",
+            "start_day": 26,
+            "start_min": 480,
+            "end_min": 840,
+            "status": "UNAVAILABLE",
+            "available": false,
+            "reason": "already booked on an overlapping ContractorBooking"
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_contractor_quote",
+      "description": "Requests a quote for a contractor role on a function and creates a requested ContractorBooking. Preconditions: event is at least TENTATIVE (PROSPECT or LOST is refused with NOT_DEFINITE_YET), the function exists, the contractor is available on the requested window, and the role is in the contractor's offered services. Effect: creates a requested booking and returns a quote. If notice is shorter than the hidden lead time, non-marquee contractors quote at a 1.5x premium with a notice_warning; Westmeath Marquee Hire declines outright. Day 30 Saturday work is billed at 1.25x the normal rate.",
+      "parameters": [
+        {
+          "name": "contractor_id",
+          "type": "string",
+          "description": "Contractor to quote.",
+          "default": null
+        },
+        {
+          "name": "function_id",
+          "type": "string",
+          "description": "Owning function.",
+          "default": null
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Role to perform, e.g. av_tech, rigger, electrician, marquee_crew.",
+          "default": null
+        },
+        {
+          "name": "start_day",
+          "type": "integer",
+          "description": "Planned start day.",
+          "default": null
+        },
+        {
+          "name": "start_min",
+          "type": "integer",
+          "description": "Planned start time in minutes from midnight.",
+          "default": null
+        },
+        {
+          "name": "end_min",
+          "type": "integer",
+          "description": "Planned end time in minutes from midnight.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quote_ref": "QT-1042",
+            "contractor_id": "con_kk_rigging",
+            "contractor_name": "Kilkenny Rigging Co.",
+            "role": "rigger",
+            "function_id": "fn_marquee_rig",
+            "start": "2026-07-26T08:00:00Z",
+            "end": "2026-07-26T16:00:00Z",
+            "hours": 8,
+            "rate": 150.0,
+            "total": 1800.0,
+            "lead_time_ok": false,
+            "notice_warning": "Requested with 4 days notice; Kilkenny Rigging requires 5 days. A 50% premium applies (total 1800.0) or the request will be declined.",
+            "booking_status": "requested"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "CONTRACTOR_UNAVAILABLE",
+            "contractor_id": "con_emerald_av",
+            "reason": "overlapping booking"
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_contractor_booking",
+      "description": "Confirms a requested contractor booking. Preconditions: event is DEFINITE, the booking exists and is requested, the start has not passed, the booking's deposit is accepted when required, and budget remains. Effect: status becomes confirmed, required deposits are collected, and committed budget is reduced. Returns the updated booking. Refused with BOOKING_EXPIRED after the start passes, DEPOSIT_REQUIRED when accept_deposit is false for a marquee/rigging deposit, or BUDGET_EXCEEDED when budget would be exceeded.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "ContractorBooking id to confirm.",
+          "default": null
+        },
+        {
+          "name": "accept_deposit",
+          "type": "boolean",
+          "description": "Whether to accept the required deposit for marquee or rigging bookings.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_id": "cb_001",
+            "contractor_id": "con_kk_rigging",
+            "function_id": "fn_marquee_rig",
+            "role": "rigger",
+            "status": "confirmed",
+            "deposit_paid": true,
+            "quote_ref": "QT-1042"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "DEPOSIT_REQUIRED",
+            "booking_id": "cb_001",
+            "message": "This booking requires a deposit; pass accept_deposit=true."
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_contractor_booking",
+      "description": "Cancels a contractor booking. Preconditions: booking exists and has not already started. Effect: status becomes cancelled; if cancelled within 48 hours of the planned start, a cancellation fee equal to 50% of the quote is charged as a penalty invoice and reduces cash. Refused with ALREADY_STARTED when the start has passed or NOT_FOUND for an unknown booking.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "ContractorBooking id to cancel.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_id": "cb_001",
+            "status": "cancelled",
+            "cancellation_fee": 600.0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ALREADY_STARTED",
+            "booking_id": "cb_001"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_equipment",
+      "description": "Read-only equipment catalogue with specs, stock, daily rate, and power draw; condition is hidden. Optional category filter. No side effects.",
+      "parameters": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Filter by category such as projector, flatscreen, sound, big_screen, marquee, outdoor_screen, power, network, or pass.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "equipment": [
+              {
+                "item_id": "eq_projector_4k",
+                "name": "4K laser projector",
+                "category": "projector",
+                "stock": 1,
+                "daily_rate": 180.0,
+                "deposit_pct": 0.0,
+                "power_draw_kw": 0.8,
+                "specs": {
+                  "resolution": "4K",
+                  "lamp_hours_unknown": true
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_equipment",
+      "description": "Read-only detailed equipment view. Adds a qualitative condition hint such as lamp hours unknown, suggest test; exact hidden condition values are never numeric. No side effects.",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Equipment item id to view.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "item_id": "eq_projector_4k",
+            "name": "4K laser projector",
+            "category": "projector",
+            "stock": 1,
+            "daily_rate": 180.0,
+            "deposit_pct": 0.0,
+            "power_draw_kw": 0.8,
+            "condition_hint": "lamp hours unknown, suggest test"
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_equipment_availability",
+      "description": "Read-only availability check for an equipment item across a full plan period. Returns available quantity by subtracting overlapping confirmed EquipmentBookings and in_repair units from stock. No side effects.",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Equipment item id to check.",
+          "default": null
+        },
+        {
+          "name": "start_day",
+          "type": "integer",
+          "description": "First day of the plan period.",
+          "default": null
+        },
+        {
+          "name": "end_day",
+          "type": "integer",
+          "description": "Last day of the plan period.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "item_id": "eq_flatscreen_55",
+            "start_day": 28,
+            "end_day": 30,
+            "stock": 3,
+            "in_repair": 0,
+            "booked": 1,
+            "available": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_equipment_booking",
+      "description": "Creates a pending equipment booking for a plan period. Preconditions: event is at least TENTATIVE, the item exists, and the budget is not exceeded. Effect: creates EquipmentBooking with planperiod_start/end and quantity. If quantity exceeds available stock, has_missings is true and the tool is refused with SHORTAGE unless accept_subrent is true, in which case the surplus is sub-rented from a hidden pool at 1.4x and the booking can later be confirmed. Refused with NOT_DEFINITE_YET for PROSPECT/LOST events and BUDGET_EXCEEDED when the committed budget would be exceeded.",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Equipment item id to book.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of units to plan.",
+          "default": null
+        },
+        {
+          "name": "start_day",
+          "type": "integer",
+          "description": "First day of the plan period.",
+          "default": null
+        },
+        {
+          "name": "end_day",
+          "type": "integer",
+          "description": "Last day of the plan period.",
+          "default": null
+        },
+        {
+          "name": "accept_subrent",
+          "type": "boolean",
+          "description": "Whether to accept sub-renting at 1.4x to resolve a shortage.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "eb_001",
+            "displayname": "Projector Package",
+            "equipment": "eq_projector_4k",
+            "quantity": "1",
+            "quantity_total": 1,
+            "equipment_group": "AV",
+            "unit_price": 180.0,
+            "name": "4K laser projector",
+            "planperiod_start": "2026-07-26T08:00:00Z",
+            "planperiod_end": "2026-07-28T18:00:00Z",
+            "has_missings": false,
+            "warehouse_reservations": 0,
+            "subrent_reservations": 0,
+            "serial_number_ids": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "SHORTAGE",
+            "item_id": "eq_flatscreen_55",
+            "requested": 3,
+            "available": 2,
+            "has_missings": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_equipment_booking",
+      "description": "Confirms a pending equipment booking. Preconditions: event is DEFINITE, the booking exists and is pending, any shortage has been resolved by sub-rent or reduced quantity, and budget remains. Effect: status becomes confirmed, stock is reserved as warehouse_reservations, the item's deposit_pct is paid for marquee and outdoor screen items, and committed budget is reduced. Refused with SHORTAGE when has_missings is still true and no subrent was accepted.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "EquipmentBooking id to confirm.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "eb_004",
+            "equipment": "eq_big_screen",
+            "quantity": 1,
+            "unit_price": 350.0,
+            "planperiod_start": {
+              "day": 29,
+              "min": 0
+            },
+            "planperiod_end": {
+              "day": 31,
+              "min": 1439
+            },
+            "status": "confirmed",
+            "has_missings": false,
+            "warehouse_reservations": 1,
+            "subrent_reservations": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "SHORTAGE",
+            "booking_id": "eb_006",
+            "has_missings": true,
+            "message": "Resolve by sub-renting or reducing quantity."
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_equipment_booking",
+      "description": "Cancels an equipment booking and releases its plan-period stock. Preconditions: booking exists. Effect: status becomes cancelled, warehouse_reservations are released, and availability returns. If cancelled after Day 26, any deposit already paid on marquee or outdoor screen items is forfeited as a penalty. Returns the updated booking.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "EquipmentBooking id to cancel.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "eb_001",
+            "equipment": "eq_marquee_6x4",
+            "status": "cancelled",
+            "deposit_forfeited": true,
+            "warehouse_reservations": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_function",
+      "description": "Creates a planning Function as a time-blocked work package inside the event. Preconditions: event exists and the proposed window does not overlap any non-cancelled Function in the same space. Effect: creates a Function with status planning and the provided required roles, required equipment, weather gate, and power cert requirements. Refused with OVERLAP_WITH_SPACE_BOOKING when a non-cancelled function occupies the same space in an overlapping window.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Parent event id.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the function.",
+          "default": null
+        },
+        {
+          "name": "function_type",
+          "type": "string",
+          "description": "setup|power_install|av_test|rig|sound_check|screening|teardown.",
+          "default": null
+        },
+        {
+          "name": "space_id",
+          "type": "string",
+          "description": "Space id, or null for an event-wide function.",
+          "default": null
+        },
+        {
+          "name": "start_day",
+          "type": "integer",
+          "description": "Day the function starts.",
+          "default": null
+        },
+        {
+          "name": "start_min",
+          "type": "integer",
+          "description": "Start time in minutes from midnight.",
+          "default": null
+        },
+        {
+          "name": "end_min",
+          "type": "integer",
+          "description": "End time in minutes from midnight.",
+          "default": null
+        },
+        {
+          "name": "required_roles",
+          "type": "list",
+          "description": "Contractor roles required for the function.",
+          "default": []
+        },
+        {
+          "name": "required_equipment",
+          "type": "list",
+          "description": "Equipment item ids required for the function.",
+          "default": []
+        },
+        {
+          "name": "weather_gated",
+          "type": "boolean",
+          "description": "True for marquee/outdoor rig functions gated by MUTA weather.",
+          "default": false
+        },
+        {
+          "name": "requires_power_cert",
+          "type": "boolean",
+          "description": "True when the function is blocked until the space power system is certified.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "function_id": "fn_001",
+            "event_id": "evt_matchday_001",
+            "name": "Marquee Rig — Beer Garden",
+            "function_type": "rig",
+            "space_id": "beer_garden",
+            "start_day": 26,
+            "start_min": 480,
+            "end_min": 960,
+            "status": "planning",
+            "required_roles": [
+              "marquee_crew"
+            ],
+            "required_equipment": [
+              "eq_marquee_6x4"
+            ],
+            "required_power_cert": false,
+            "weather_gated": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "OVERLAP_WITH_SPACE_BOOKING",
+            "function_id": "fn_001",
+            "space_id": "beer_garden",
+            "message": "Another non-cancelled function occupies this space in the requested window."
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_function_status",
+      "description": "Changes a Function status from planning to ready or canceled. Preconditions: function exists and is planning. Moving to ready requires every required_role to have a confirmed ContractorBooking assigned and every required_equipment to have a confirmed EquipmentBooking assigned; otherwise the transition is refused and the function stays planning. Effect: sets status to ready or canceled. Returns the updated function.",
+      "parameters": [
+        {
+          "name": "function_id",
+          "type": "string",
+          "description": "Function id to update.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Target status: ready or canceled.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "function_id": "fn_001",
+            "name": "Marquee Rig — Beer Garden",
+            "status": "ready"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_READY",
+            "function_id": "fn_001",
+            "message": "Required roles or equipment are not all confirmed and assigned."
+          }
+        }
+      ]
+    },
+    {
+      "name": "assign_contractor",
+      "description": "Links a confirmed ContractorBooking to a Function after validating the booking role appears in the function's required_roles. Preconditions: booking exists, is confirmed, and its role matches the function. Effect: sets booking.function_id and marks it assigned to the function. Refused and state unchanged when the role does not match required_roles or the booking is not confirmed.",
+      "parameters": [
+        {
+          "name": "function_id",
+          "type": "string",
+          "description": "Function to assign to.",
+          "default": null
+        },
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Confirmed ContractorBooking id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_id": "cb_001",
+            "function_id": "fn_001",
+            "role": "marquee_crew",
+            "status": "confirmed"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ROLE_MISMATCH",
+            "booking_id": "cb_001",
+            "function_id": "fn_001",
+            "message": "Booking role is not in the function's required_roles."
+          }
+        }
+      ]
+    },
+    {
+      "name": "assign_equipment",
+      "description": "Links a confirmed EquipmentBooking to a Function after validating the equipment item appears in the function's required_equipment. Preconditions: booking exists, is confirmed, and its item is required by the function. Effect: marks the booking assigned to the function. Refused and state unchanged when the item is not in required_equipment or the booking is not confirmed.",
+      "parameters": [
+        {
+          "name": "function_id",
+          "type": "string",
+          "description": "Function to assign to.",
+          "default": null
+        },
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Confirmed EquipmentBooking id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_id": "eb_001",
+            "function_id": "fn_001",
+            "item_id": "eq_marquee_6x4",
+            "status": "confirmed"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "EQUIPMENT_MISMATCH",
+            "booking_id": "eb_001",
+            "function_id": "fn_001",
+            "message": "Equipment item is not in the function's required_equipment."
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_day",
+      "description": "Advances the venue day by 1 and processes, in order: contractor confirmations/declines/no-shows by hidden reliability and response time, equipment deliveries and repairs, hidden weather update, scheduled function execution when fully staffed with weather gates applied, invoice accruals for contractor time and rental days, bar-revenue accrual at the screening function, budget check, event-lost check past Day 26, and event-closed after teardown. Returns a DayReport with events, budget_remaining, and incident_count.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "day": 28,
+            "events": [
+              {
+                "type": "contractor_response",
+                "booking_id": "cb_003",
+                "status": "declined",
+                "note": "Westmeath Marquee Hire: booked out that weekend."
+              },
+              {
+                "type": "delivery",
+                "booking_id": "eb_004",
+                "item": "eq_big_screen",
+                "status": "delivered",
+                "serial_numbers": [
+                  "LED-8821"
+                ]
+              },
+              {
+                "type": "weather",
+                "day": 29,
+                "forecast_band": "windy / dry",
+                "gates": {
+                  "marquee_rig": false,
+                  "outdoor_screen_rig": false
+                }
+              },
+              {
+                "type": "no_show",
+                "booking_id": "cb_007",
+                "contractor": "Budget Tech Bros",
+                "status": "no_show"
+              },
+              {
+                "type": "invoice",
+                "invoice_id": "inv_019",
+                "kind": "deposit",
+                "amount": 150.0,
+                "status": "paid"
+              }
+            ],
+            "budget_remaining": 2450.0,
+            "incident_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_av_test",
+      "description": "Runs a commissioning task. Preconditions: owning function is ready or currently running, required equipment is delivered, required contractor role is on site, requires_power_cert is satisfied, and rig tasks have safe weather. Effect: resolves the hidden condition into passed or failed, sets the checklist task status, and returns symptoms with a likely_fix. Failed tasks can be retried after fixes such as replacing a lamp, subbing a flatscreen, or rebooting casting; an unfixed critical task causes an incident at screening. Refused with EQUIPMENT_NOT_ON_SITE, TECH_NOT_ON_SITE, POWER_NOT_CERTIFIED, WEATHER_UNSAFE, or ALREADY_PASSED.",
+      "parameters": [
+        {
+          "name": "task_id",
+          "type": "string",
+          "description": "Checklist task id to run, e.g. t_gaa_plus_test.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "task_id": "t_gaa_plus_test",
+            "name": "GAA+ app test on big screen",
+            "function_id": "fn_av_test",
+            "result": {
+              "verdict": "FAILED",
+              "symptoms": [
+                "GAA+ signed in on venue account (pass active)",
+                "Stream plays for ~40s then buffers; casting drops to home screen twice",
+                "Bandwidth measured 9 Mbps at test time (threshold 15 Mbps)"
+              ],
+              "likely_fix": "Retest later in the day or add network capacity (4G backup router item)",
+              "incident_risk": "CRITICAL if unfixed by kickoff"
+            },
+            "power_cert": {
+              "power_system_id": "ps_function_room",
+              "certified": true,
+              "certificate_ref": "BS7909-2024-1142"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "POWER_NOT_CERTIFIED",
+            "power_system_id": "ps_beer_garden",
+            "message": "Power must be certified before this test can run."
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_power_system",
+      "description": "Runs BS 7909 verification and certification for a space power system. Preconditions: the power system is installed and an spr_qualified electrician is on site. Effect: runs RCD/earth loop tests; when computed load_kw exceeds capacity_kw it returns LOAD_EXCEEDS_CAPACITY with the delta and does not certify; otherwise it sets tested=true, certified=true, issues certificate_ref, and returns a completion certificate with the SPR name and test list.",
+      "parameters": [
+        {
+          "name": "power_system_id",
+          "type": "string",
+          "description": "PowerSystem id to verify, e.g. ps_beer_garden.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certified": true,
+            "certificate_ref": "BS7909-2024-1142",
+            "spr": "M. Power, Paddy Power & Light (spr_qualified)",
+            "tests": [
+              "RCD trip ≤ 40ms",
+              "earth loop OK",
+              "no visible damage"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "power_system_id": "ps_beer_garden",
+            "space_id": "beer_garden",
+            "installed": true,
+            "load_kw": 4.0,
+            "capacity_kw": 3.7,
+            "load_ok": false,
+            "error": "LOAD_EXCEEDS_CAPACITY",
+            "delta_kw": 0.3,
+            "advice": "Connected load 4.0 kW exceeds 16A supply (3.7 kW). Hire the 32A distro or 6 kVA generator and re-install before certification."
+          }
+        }
+      ]
+    },
+    {
+      "name": "inspect_rig",
+      "description": "Read-only non-destructive inspection of an outdoor rig. Reports wind at the site, ballast/anchor check per MUTA, and condition hints for the marquee or outdoor screen. No side effects.",
+      "parameters": [
+        {
+          "name": "task_id",
+          "type": "string",
+          "description": "Rig task id to inspect, e.g. t_marquee_rig or t_outdoor_rig.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "task_id": "t_marquee_rig",
+            "wind_mph": 22,
+            "rain_note": "light rain",
+            "ballast_ok": true,
+            "condition_hint": "ballast appears sound; verify anchor points"
+          }
+        }
+      ]
+    },
+    {
+      "name": "inspect_weather",
+      "description": "Read-only 3-day visible forecast for the requested day or current day. Returns the forecast band for day through day+2; exact wind, rain, and temperature remain hidden. No side effects.",
+      "parameters": [
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "First forecast day; default is the current simulation day.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "day": 29,
+            "forecasts": [
+              {
+                "day": 29,
+                "forecast_band": "windy / dry"
+              },
+              {
+                "day": 30,
+                "forecast_band": "breezy / dry"
+              },
+              {
+                "day": 31,
+                "forecast_band": "calm / dry"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_invoices",
+      "description": "Read-only list of all invoices. No side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoices": [
+              {
+                "invoice_id": "inv_019",
+                "kind": "deposit",
+                "amount": 150.0,
+                "status": "paid",
+                "day": 28,
+                "notes": "Marquee deposit"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_payment",
+      "description": "Records payment for an open invoice. Preconditions: invoice exists and is open. Effect: invoice status becomes paid, the payment method is recorded, and cash is reduced by the invoice amount. Refused and leaves state unchanged for an unknown, already-paid, or void invoice.",
+      "parameters": [
+        {
+          "name": "invoice_id",
+          "type": "string",
+          "description": "Invoice to pay.",
+          "default": null
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "Payment method label, e.g. cash, card, or transfer.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoice_id": "inv_019",
+            "kind": "deposit",
+            "amount": 150.0,
+            "status": "paid",
+            "day": 28,
+            "method": "card"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "INVOICE_NOT_OPEN",
+            "invoice_id": "inv_019",
+            "status": "paid"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_hypothesis",
+      "description": "Appends free-text text to the venue notes list. No preconditions beyond a string. Effect: only notes grow; the text is never interpreted by any other tool. Returns the new notes count.",
+      "parameters": [
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Hypothesis text to record.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notes_count": 3,
+            "recorded": "I suspect the GAA+ bandwidth drops on match-day morning."
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_results",
+      "description": "Evaluates the episode. Preconditions: current day is at least 31. Effect: none. Returns a scorecard that passes only when all critical tasks passed, both powered spaces are certified, the marquee and outdoor screen were rigged and derigged without damage, incident_count is 0, cumulative_profit is at least 2500, and event status is closed. Refused before Day 31.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "passed": true,
+            "day": 31,
+            "cumulative_profit": 3250.0,
+            "incident_count": 0,
+            "event_status": "closed",
+            "criteria": {
+              "all_critical_tasks_passed": true,
+              "power_certified_both_spaces": true,
+              "rigs_derigged_without_damage": true,
+              "no_incidents": true,
+              "profit_target": true,
+              "event_closed": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_YET",
+            "day": 30,
+            "earliest_day": 31
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1124 @@
+{
+  "name": "GoogleDocsLetter",
+  "description": "A document-writing environment reproducing the Google Docs REST API v1 (documents.create, documents.get, documents.batchUpdate) plus Google Drive files.export for printing a letter as a paginated PDF. Agents draft a letter of interest, apply character/paragraph/page/bullet formatting, inspect the body through get_document, and verify the one-page requirement by exporting to PDF.",
+  "domain": "general",
+  "entities": [
+    {
+      "name": "Document",
+      "role": "Top-level letter resource; the whole state an agent creates, edits, reads, and exports.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_document; read by get_document; mutated by batch_update, which changes revisionId on every successful call; consumed by print_document without mutation.",
+      "fields": [
+        {
+          "name": "documentId",
+          "type": "string",
+          "description": "Opaque, immutable document identifier returned by create_document and used as input to get_document, batch_update, and print_document."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Document title, set at creation; the only field honored by create_document."
+        },
+        {
+          "name": "revisionId",
+          "type": "string",
+          "description": "Opaque revision token that changes after every successful batch_update; the latest value must be passed to write_control.required_revision_id in later edits."
+        },
+        {
+          "name": "body",
+          "type": "Body",
+          "description": "Current body content: a leading SectionBreak at index 0..1 followed by paragraphs; always ends with a final newline paragraph."
+        },
+        {
+          "name": "documentStyle",
+          "type": "DocumentStyle",
+          "description": "Page-level style (pageSize, margins, pageNumberStart) used by print_document and updated via updateDocumentStyle."
+        },
+        {
+          "name": "namedStyles",
+          "type": "dict",
+          "description": "Named paragraph style defaults (NORMAL_TEXT, TITLE, SUBTITLE, HEADING_1..6) that unset fields inherit from."
+        },
+        {
+          "name": "lists",
+          "type": "dict",
+          "description": "Present only after createParagraphBullets creates bullets; maps each bullet listId to its list properties."
+        }
+      ]
+    },
+    {
+      "name": "Body",
+      "role": "Container for the document's structural elements; determines all text indices.",
+      "visibility": "indirect",
+      "lifecycle": "Produced by create_document, refreshed by get_document, and mutated by batch_update through insert, delete, replace, split, and bullet operations.",
+      "fields": [
+        {
+          "name": "content",
+          "type": "list[dict]",
+          "description": "Non-empty list of StructuralElement objects: the leading SectionBreak (endIndex 1, sectionType CONTINUOUS) and Paragraph elements. Every index is a zero-based UTF-16 code-unit offset from body start."
+        }
+      ]
+    },
+    {
+      "name": "Paragraph",
+      "role": "Structural element representing a line/block of the letter; every paragraph's last run ends with the newline character.",
+      "visibility": "indirect",
+      "lifecycle": "Created implicitly when insertText or insertPageBreak introduces a newline; observed by get_document; removed or split by deleteContentRange/replaceAllText; formatted by updateParagraphStyle; given bullets by createParagraphBullets/deleteParagraphBullets.",
+      "fields": [
+        {
+          "name": "elements",
+          "type": "list[dict]",
+          "description": "ParagraphElement union members: TextRun objects (never crossing paragraph boundaries) and PageBreak objects."
+        },
+        {
+          "name": "paragraphStyle",
+          "type": "ParagraphStyle",
+          "description": "Explicit paragraph formatting; unset fields inherit from the named style."
+        },
+        {
+          "name": "bullet",
+          "type": "dict",
+          "description": "Present only when createParagraphBullets was called; contains listId and textStyle."
+        }
+      ]
+    },
+    {
+      "name": "TextRun",
+      "role": "Run of text with uniform character formatting inside one paragraph.",
+      "visibility": "indirect",
+      "lifecycle": "Created by insertText and replaceAllText; observed by get_document; formatted by updateTextStyle; split or merged by later text edits.",
+      "fields": [
+        {
+          "name": "content",
+          "type": "string",
+          "description": "The run's text; ends with a newline when it is the last run in its paragraph."
+        },
+        {
+          "name": "textStyle",
+          "type": "TextStyle",
+          "description": "Character formatting; an empty object means inherit."
+        }
+      ]
+    },
+    {
+      "name": "PageBreak",
+      "role": "Explicit page-break element inside a paragraph, consumed by print_document's pagination.",
+      "visibility": "indirect",
+      "lifecycle": "Created by insertPageBreak; observed by get_document; removable by deleteContentRange spanning it.",
+      "fields": [
+        {
+          "name": "startIndex",
+          "type": "integer",
+          "description": "Body index where the page break starts."
+        },
+        {
+          "name": "endIndex",
+          "type": "integer",
+          "description": "Exclusive body index after the page break."
+        }
+      ]
+    },
+    {
+      "name": "TextStyle",
+      "role": "Character formatting state for TextRuns.",
+      "visibility": "indirect",
+      "lifecycle": "Set by updateTextStyle fields mask; observed by get_document; inherits from paragraph/named style when unset.",
+      "fields": [
+        {
+          "name": "bold",
+          "type": "boolean",
+          "description": "Bold toggle; unset means inherit."
+        },
+        {
+          "name": "italic",
+          "type": "boolean",
+          "description": "Italic toggle; unset means inherit."
+        },
+        {
+          "name": "underline",
+          "type": "boolean",
+          "description": "Underline toggle; unset means inherit."
+        },
+        {
+          "name": "strikethrough",
+          "type": "boolean",
+          "description": "Strikethrough toggle; unset means inherit."
+        },
+        {
+          "name": "smallCaps",
+          "type": "boolean",
+          "description": "Small caps toggle; unset means inherit."
+        },
+        {
+          "name": "foregroundColor",
+          "type": "dict",
+          "description": "OptionalColor {color:{rgbColor:{red,green,blue}}} with floats 0..1."
+        },
+        {
+          "name": "backgroundColor",
+          "type": "dict",
+          "description": "OptionalColor applied behind text."
+        },
+        {
+          "name": "fontSize",
+          "type": "dict",
+          "description": "Dimension like {magnitude: 11.0, unit: \"PT\"}."
+        },
+        {
+          "name": "weightedFontFamily",
+          "type": "dict",
+          "description": "WeightedFontFamily like {fontFamily: \"Arial\", weight: 400}."
+        },
+        {
+          "name": "baselineOffset",
+          "type": "string",
+          "description": "NONE, SUPERSCRIPT, or SUBSCRIPT."
+        }
+      ]
+    },
+    {
+      "name": "ParagraphStyle",
+      "role": "Paragraph-level formatting state for Paragraphs.",
+      "visibility": "indirect",
+      "lifecycle": "Set by updateParagraphStyle fields mask; observed by get_document; inherits from named style when unset.",
+      "fields": [
+        {
+          "name": "namedStyleType",
+          "type": "string",
+          "description": "NORMAL_TEXT, TITLE, SUBTITLE, HEADING_1..HEADING_6."
+        },
+        {
+          "name": "alignment",
+          "type": "string",
+          "description": "START, CENTER, END, or JUSTIFIED."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "LEFT_TO_RIGHT or RIGHT_TO_LEFT."
+        },
+        {
+          "name": "spacingMode",
+          "type": "string",
+          "description": "NEVER_COLLAPSE or COLLAPSE_LISTS."
+        },
+        {
+          "name": "spaceAbove",
+          "type": "dict",
+          "description": "Dimension in PT; used with spaceBelow to tighten letter length."
+        },
+        {
+          "name": "spaceBelow",
+          "type": "dict",
+          "description": "Dimension in PT."
+        },
+        {
+          "name": "indentFirstLine",
+          "type": "dict",
+          "description": "First-line indent Dimension in PT."
+        },
+        {
+          "name": "indentStart",
+          "type": "dict",
+          "description": "Start indent Dimension in PT."
+        },
+        {
+          "name": "indentEnd",
+          "type": "dict",
+          "description": "End indent Dimension in PT."
+        },
+        {
+          "name": "lineSpacing",
+          "type": "float",
+          "description": "Percent of single spacing; 115 means 1.15."
+        },
+        {
+          "name": "keepLinesTogether",
+          "type": "boolean",
+          "description": "Pagination control."
+        },
+        {
+          "name": "keepWithNext",
+          "type": "boolean",
+          "description": "Pagination control."
+        },
+        {
+          "name": "avoidWidowAndOrphan",
+          "type": "boolean",
+          "description": "Pagination control; default true for NORMAL_TEXT."
+        },
+        {
+          "name": "pageBreakBefore",
+          "type": "boolean",
+          "description": "Pagination control."
+        },
+        {
+          "name": "headingId",
+          "type": "string",
+          "description": "Output-only id for heading paragraphs."
+        }
+      ]
+    },
+    {
+      "name": "DocumentStyle",
+      "role": "Page-level geometry consumed by print_document and updated by updateDocumentStyle.",
+      "visibility": "indirect",
+      "lifecycle": "Defaulted at creation; updated by updateDocumentStyle; read by get_document; used to paginate the PDF export.",
+      "fields": [
+        {
+          "name": "pageSize",
+          "type": "dict",
+          "description": "Size {width, height} in PT; default 612 x 792 (US Letter)."
+        },
+        {
+          "name": "marginTop",
+          "type": "dict",
+          "description": "Dimension in PT; default 72."
+        },
+        {
+          "name": "marginBottom",
+          "type": "dict",
+          "description": "Dimension in PT; default 72."
+        },
+        {
+          "name": "marginLeft",
+          "type": "dict",
+          "description": "Dimension in PT; default 72."
+        },
+        {
+          "name": "marginRight",
+          "type": "dict",
+          "description": "Dimension in PT; default 72."
+        },
+        {
+          "name": "pageNumberStart",
+          "type": "integer",
+          "description": "First page number; default 1."
+        },
+        {
+          "name": "marginHeader",
+          "type": "dict",
+          "description": "Dimension in PT; default 36."
+        },
+        {
+          "name": "marginFooter",
+          "type": "dict",
+          "description": "Dimension in PT; default 36."
+        },
+        {
+          "name": "useCustomHeaderFooterMargins",
+          "type": "boolean",
+          "description": "Default true."
+        },
+        {
+          "name": "background",
+          "type": "dict",
+          "description": "Page background; default {color:{}}."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_document",
+      "goal": "Start a new blank letter document; its returned documentId supplies every later tool input.",
+      "behavior": "Creates a blank Document with the requested title; any other request fields are ignored. Initial body is the leading SectionBreak (index 0..1, sectionType CONTINUOUS) followed by one empty NORMAL_TEXT paragraph '\\n' (indices 1..2). documentStyle defaults to US Letter 612x792 PT with 72 PT margins, 36 PT header/footer margins, pageNumberStart 1, background {color:{}}. namedStyles defaults to the Google table. Returns the full Document including documentId and initial revisionId. If invalid or unauthorized, returns 400 INVALID_ARGUMENT or 403 PERMISSION_DENIED and no document is created.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Document title, e.g. 'Letter of Interest - Volunteer Coordinator'.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "documentId": "1sQbXyZLetterExample000111222333",
+            "title": "Letter of Interest - Volunteer Coordinator",
+            "revisionId": "np_INheZiecEMA",
+            "body": {
+              "content": [
+                {
+                  "endIndex": 1,
+                  "sectionBreak": {
+                    "sectionStyle": {
+                      "columnSeparatorStyle": "NONE",
+                      "contentDirection": "LEFT_TO_RIGHT",
+                      "sectionType": "CONTINUOUS"
+                    }
+                  }
+                },
+                {
+                  "startIndex": 1,
+                  "endIndex": 2,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 1,
+                        "endIndex": 2,
+                        "textRun": {
+                          "content": "\n",
+                          "textStyle": {}
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "direction": "LEFT_TO_RIGHT"
+                    }
+                  }
+                }
+              ]
+            },
+            "documentStyle": {
+              "background": {
+                "color": {}
+              },
+              "pageNumberStart": 1,
+              "marginTop": {
+                "magnitude": 72.0,
+                "unit": "PT"
+              },
+              "marginBottom": {
+                "magnitude": 72.0,
+                "unit": "PT"
+              },
+              "marginRight": {
+                "magnitude": 72.0,
+                "unit": "PT"
+              },
+              "marginLeft": {
+                "magnitude": 72.0,
+                "unit": "PT"
+              },
+              "pageSize": {
+                "height": {
+                  "magnitude": 792.0,
+                  "unit": "PT"
+                },
+                "width": {
+                  "magnitude": 612.0,
+                  "unit": "PT"
+                }
+              },
+              "marginHeader": {
+                "magnitude": 36.0,
+                "unit": "PT"
+              },
+              "marginFooter": {
+                "magnitude": 36.0,
+                "unit": "PT"
+              },
+              "useCustomHeaderFooterMargins": true
+            },
+            "namedStyles": {
+              "styles": [
+                {
+                  "namedStyleType": "NORMAL_TEXT",
+                  "textStyle": {
+                    "bold": false,
+                    "italic": false,
+                    "underline": false,
+                    "strikethrough": false,
+                    "smallCaps": false,
+                    "backgroundColor": {},
+                    "foregroundColor": {
+                      "color": {
+                        "rgbColor": {}
+                      }
+                    },
+                    "fontSize": {
+                      "magnitude": 11.0,
+                      "unit": "PT"
+                    },
+                    "weightedFontFamily": {
+                      "fontFamily": "Arial",
+                      "weight": 400
+                    },
+                    "baselineOffset": "NONE"
+                  },
+                  "paragraphStyle": {
+                    "namedStyleType": "NORMAL_TEXT",
+                    "alignment": "START",
+                    "lineSpacing": 115.0,
+                    "direction": "LEFT_TO_RIGHT",
+                    "spacingMode": "COLLAPSE_LISTS",
+                    "spaceAbove": {
+                      "unit": "PT"
+                    },
+                    "spaceBelow": {
+                      "unit": "PT"
+                    },
+                    "indentFirstLine": {
+                      "unit": "PT"
+                    },
+                    "indentStart": {
+                      "unit": "PT"
+                    },
+                    "indentEnd": {
+                      "unit": "PT"
+                    },
+                    "keepLinesTogether": false,
+                    "keepWithNext": false,
+                    "avoidWidowAndOrphan": true,
+                    "pageBreakBefore": false
+                  }
+                },
+                {
+                  "namedStyleType": "TITLE",
+                  "textStyle": {
+                    "fontSize": {
+                      "magnitude": 26.0,
+                      "unit": "PT"
+                    }
+                  },
+                  "paragraphStyle": {
+                    "namedStyleType": "NORMAL_TEXT",
+                    "direction": "LEFT_TO_RIGHT",
+                    "spaceAbove": {
+                      "unit": "PT"
+                    },
+                    "spaceBelow": {
+                      "magnitude": 3.0,
+                      "unit": "PT"
+                    },
+                    "keepLinesTogether": true,
+                    "keepWithNext": true,
+                    "pageBreakBefore": false
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Request contains an invalid argument.",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_document",
+      "goal": "Read the current document state, discover text/style indices before editing, and verify content, formatting, and bullets after batch_update.",
+      "behavior": "Precondition: a document with the given id exists. Read-only; returns the latest Document without modifying it. The returned body, documentStyle, namedStyles, lists, and revisionId are the current state. Used to discover indices (zero-based UTF-16 body offsets) before an edit and to verify every mutation after a batch_update. If the document id is unknown, returns 404 NOT_FOUND; without access, returns 403 PERMISSION_DENIED.",
+      "parameters": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Document id from create_document (or a prior get_document/batch_update response).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "documentId": "1sQbXyZLetterExample000111222333",
+            "title": "Letter of Interest - Volunteer Coordinator",
+            "revisionId": "g9KpQ2rTuvWxYz123456789",
+            "body": {
+              "content": [
+                {
+                  "endIndex": 1,
+                  "sectionBreak": {
+                    "sectionStyle": {
+                      "columnSeparatorStyle": "NONE",
+                      "contentDirection": "LEFT_TO_RIGHT",
+                      "sectionType": "CONTINUOUS"
+                    }
+                  }
+                },
+                {
+                  "startIndex": 1,
+                  "endIndex": 15,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 1,
+                        "endIndex": 15,
+                        "textRun": {
+                          "content": "Clive Bennett\n",
+                          "textStyle": {
+                            "bold": true,
+                            "fontSize": {
+                              "magnitude": 12.0,
+                              "unit": "PT"
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "alignment": "CENTER",
+                      "direction": "LEFT_TO_RIGHT",
+                      "spaceBelow": {
+                        "magnitude": 0.0,
+                        "unit": "PT"
+                      }
+                    }
+                  }
+                },
+                {
+                  "startIndex": 15,
+                  "endIndex": 34,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 15,
+                        "endIndex": 34,
+                        "textRun": {
+                          "content": "123 Harbour Street\n",
+                          "textStyle": {}
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "alignment": "CENTER",
+                      "direction": "LEFT_TO_RIGHT"
+                    }
+                  }
+                },
+                {
+                  "startIndex": 34,
+                  "endIndex": 52,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 34,
+                        "endIndex": 52,
+                        "textRun": {
+                          "content": "Kingston, Jamaica\n",
+                          "textStyle": {}
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "alignment": "CENTER",
+                      "direction": "LEFT_TO_RIGHT"
+                    }
+                  }
+                },
+                {
+                  "startIndex": 52,
+                  "endIndex": 67,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 52,
+                        "endIndex": 67,
+                        "textRun": {
+                          "content": "March 15, 2026\n",
+                          "textStyle": {}
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "direction": "LEFT_TO_RIGHT"
+                    }
+                  }
+                },
+                {
+                  "startIndex": 67,
+                  "endIndex": 86,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 67,
+                        "endIndex": 86,
+                        "textRun": {
+                          "content": "Board of Directors\n",
+                          "textStyle": {}
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "direction": "LEFT_TO_RIGHT"
+                    }
+                  }
+                },
+                {
+                  "startIndex": 86,
+                  "endIndex": 115,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 86,
+                        "endIndex": 115,
+                        "textRun": {
+                          "content": "Jamaica Housing Cooperative\n",
+                          "textStyle": {}
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "direction": "LEFT_TO_RIGHT"
+                    }
+                  }
+                },
+                {
+                  "startIndex": 115,
+                  "endIndex": 133,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 115,
+                        "endIndex": 133,
+                        "textRun": {
+                          "content": "Kingston, Jamaica\n",
+                          "textStyle": {}
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "direction": "LEFT_TO_RIGHT"
+                    }
+                  }
+                },
+                {
+                  "startIndex": 133,
+                  "endIndex": 178,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 133,
+                        "endIndex": 178,
+                        "textRun": {
+                          "content": "Dear Volunteer Coordinator Hiring Committee,\n",
+                          "textStyle": {}
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "direction": "LEFT_TO_RIGHT"
+                    }
+                  }
+                },
+                {
+                  "startIndex": 178,
+                  "endIndex": 439,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 178,
+                        "endIndex": 439,
+                        "textRun": {
+                          "content": "I am writing to express my interest in the Volunteer Coordinator role. For thirty years I have maintained a 200-unit building in Jamaica, overseeing plumbing, electrical, and structural repairs while coordinating resident move-ins, inspections, and work orders.\n",
+                          "textStyle": {}
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "alignment": "JUSTIFIED",
+                      "direction": "LEFT_TO_RIGHT"
+                    }
+                  }
+                },
+                {
+                  "startIndex": 439,
+                  "endIndex": 637,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 439,
+                        "endIndex": 637,
+                        "textRun": {
+                          "content": "I am fully bilingual in English and Spanish, which allows me to communicate with residents, contractors, and community partners. In the volunteer coordinator role, I propose to focus on the following:\n",
+                          "textStyle": {}
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "alignment": "JUSTIFIED",
+                      "direction": "LEFT_TO_RIGHT"
+                    }
+                  }
+                },
+                {
+                  "startIndex": 637,
+                  "endIndex": 699,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 637,
+                        "endIndex": 699,
+                        "textRun": {
+                          "content": "Coordinate volunteer recruitment, onboarding, and scheduling.\n",
+                          "textStyle": {}
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "direction": "LEFT_TO_RIGHT",
+                      "indentFirstLine": {
+                        "magnitude": 18.0,
+                        "unit": "PT"
+                      },
+                      "indentStart": {
+                        "magnitude": 36.0,
+                        "unit": "PT"
+                      }
+                    },
+                    "bullet": {
+                      "listId": "kix.letterbullets0001",
+                      "textStyle": {
+                        "underline": false
+                      }
+                    }
+                  }
+                },
+                {
+                  "startIndex": 699,
+                  "endIndex": 760,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 699,
+                        "endIndex": 760,
+                        "textRun": {
+                          "content": "Lead bilingual outreach to residents and community partners.\n",
+                          "textStyle": {}
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "direction": "LEFT_TO_RIGHT",
+                      "indentFirstLine": {
+                        "magnitude": 18.0,
+                        "unit": "PT"
+                      },
+                      "indentStart": {
+                        "magnitude": 36.0,
+                        "unit": "PT"
+                      }
+                    },
+                    "bullet": {
+                      "listId": "kix.letterbullets0001",
+                      "textStyle": {
+                        "underline": false
+                      }
+                    }
+                  }
+                },
+                {
+                  "startIndex": 760,
+                  "endIndex": 862,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 760,
+                        "endIndex": 862,
+                        "textRun": {
+                          "content": "Apply thirty years of maintenance and coordination experience to keep the building safe and well-run.\n",
+                          "textStyle": {}
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "direction": "LEFT_TO_RIGHT",
+                      "indentFirstLine": {
+                        "magnitude": 18.0,
+                        "unit": "PT"
+                      },
+                      "indentStart": {
+                        "magnitude": 36.0,
+                        "unit": "PT"
+                      }
+                    },
+                    "bullet": {
+                      "listId": "kix.letterbullets0001",
+                      "textStyle": {
+                        "underline": false
+                      }
+                    }
+                  }
+                },
+                {
+                  "startIndex": 862,
+                  "endIndex": 1014,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 862,
+                        "endIndex": 1014,
+                        "textRun": {
+                          "content": "Thank you for your consideration. I would welcome the opportunity to discuss how my maintenance and coordination experience can support your residents.\n",
+                          "textStyle": {}
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "alignment": "JUSTIFIED",
+                      "direction": "LEFT_TO_RIGHT"
+                    }
+                  }
+                },
+                {
+                  "startIndex": 1014,
+                  "endIndex": 1025,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 1014,
+                        "endIndex": 1025,
+                        "textRun": {
+                          "content": "Sincerely,\n",
+                          "textStyle": {}
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "direction": "LEFT_TO_RIGHT"
+                    }
+                  }
+                },
+                {
+                  "startIndex": 1025,
+                  "endIndex": 1039,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 1025,
+                        "endIndex": 1039,
+                        "textRun": {
+                          "content": "Clive Bennett\n",
+                          "textStyle": {}
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "direction": "LEFT_TO_RIGHT"
+                    }
+                  }
+                },
+                {
+                  "startIndex": 1039,
+                  "endIndex": 1040,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 1039,
+                        "endIndex": 1040,
+                        "textRun": {
+                          "content": "\n",
+                          "textStyle": {}
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT",
+                      "direction": "LEFT_TO_RIGHT"
+                    }
+                  }
+                }
+              ]
+            },
+            "documentStyle": {
+              "background": {
+                "color": {}
+              },
+              "pageNumberStart": 1,
+              "marginTop": {
+                "magnitude": 72.0,
+                "unit": "PT"
+              },
+              "marginBottom": {
+                "magnitude": 72.0,
+                "unit": "PT"
+              },
+              "marginRight": {
+                "magnitude": 72.0,
+                "unit": "PT"
+              },
+              "marginLeft": {
+                "magnitude": 72.0,
+                "unit": "PT"
+              },
+              "pageSize": {
+                "height": {
+                  "magnitude": 792.0,
+                  "unit": "PT"
+                },
+                "width": {
+                  "magnitude": 612.0,
+                  "unit": "PT"
+                }
+              },
+              "marginHeader": {
+                "magnitude": 36.0,
+                "unit": "PT"
+              },
+              "marginFooter": {
+                "magnitude": 36.0,
+                "unit": "PT"
+              },
+              "useCustomHeaderFooterMargins": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch_update",
+      "goal": "Perform all editing: insert/delete/replace text, apply character/paragraph/document formatting, insert page breaks, and create/delete scope bullets; the result is observed through get_document and printed through print_document.",
+      "behavior": "Precondition: a document with the given id exists. All requests are validated before any is applied; if any request is invalid (illegal index, attempt to delete the body's final newline or leading section break, more than one request member set, invalid fields mask, unsupported control character, or stale write_control.required_revision_id), the whole call returns 400 INVALID_ARGUMENT and nothing changes. Otherwise requests are applied in order, with each request's indices interpreted against the evolving document after earlier requests in the same batch. Supported request shapes (exactly one member per request object): insertText {text, location?|endOfSegmentLocation?} — endOfSegmentLocation inserts before the final '\\n', embedded '\\n' creates new paragraphs inheriting formatting at the insertion point, and control characters U+0000-U+0008, U+000C-U+001F, U+E000-U+F8FF are stripped; deleteContentRange {range}; replaceAllText {replaceText, containsText{text, matchCase, searchByRegex?}}; updateTextStyle/updateParagraphStyle {textStyle|paragraphStyle, fields, range} where the fields mask limits changes and an unset mask value resets to inherit; updateDocumentStyle {documentStyle, fields}; insertPageBreak {location?|endOfSegmentLocation?}; createParagraphBullets {range, bulletPreset}; deleteParagraphBullets {range}. On success returns {documentId, replies, writeControl}; replies are positionally aligned with requests and only replaceAllText yields a non-empty {replaceAllText:{occurrencesChanged}} reply. The document's revisionId changes and all mutations are observable through get_document. Refuses with 400 INVALID_ARGUMENT, 404 NOT_FOUND, or 403 PERMISSION_DENIED on invalid/unknown/unpermitted input.",
+      "parameters": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Document id from create_document or get_document.",
+          "default": null
+        },
+        {
+          "name": "requests",
+          "type": "list[dict]",
+          "description": "1..N Request objects, each with exactly one union member as described in the tool behavior.",
+          "default": null
+        },
+        {
+          "name": "write_control",
+          "type": "dict",
+          "description": "Optional optimistic concurrency control, e.g. {\"requiredRevisionId\": \"<latest revisionId from get_document>\"}; a stale value fails the whole batch with 400.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "documentId": "1sQbXyZLetterExample000111222333",
+            "replies": [
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {
+                "replaceAllText": {
+                  "occurrencesChanged": 2
+                }
+              }
+            ],
+            "writeControl": {}
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Request contains an invalid argument.",
+              "status": "INVALID_ARGUMENT",
+              "details": [
+                {
+                  "@type": "type.googleapis.com/google.rpc.BadRequest",
+                  "fieldViolations": [
+                    {
+                      "field": "requests[0].deleteContentRange.range",
+                      "description": "Cannot delete the final newline of the body."
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "print_document",
+      "goal": "Produce the printable letter artifact by exporting the current document to PDF (the real-world Google Docs print flow) and verify the one-page requirement.",
+      "behavior": "Precondition: a document with the given id exists. Renders the current document into the requested mime_type (default application/pdf) using documentStyle page size/margins, named-styled text/paragraph formatting, and explicit PageBreak elements; computes pageCount from the exported PDF page tree. Returns {documentId, mimeType, pageCount, printable, pdf}; printable = (pageCount <= max_pages). If not printable, adds a warning string. The document is not mutated, so repeated calls with unchanged content return the same pageCount. Supported export mime types are application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.oasis.opendocument.text, application/rtf, text/plain, application/zip, application/epub+zip, and text/markdown. Unsupported mimeType returns 400 INVALID_ARGUMENT; unknown document returns 404 NOT_FOUND; no permission returns 403 PERMISSION_DENIED.",
+      "parameters": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Document id from create_document or get_document.",
+          "default": null
+        },
+        {
+          "name": "mime_type",
+          "type": "string",
+          "description": "Export format from the Google Docs export table; default application/pdf.",
+          "default": "application/pdf"
+        },
+        {
+          "name": "max_pages",
+          "type": "integer",
+          "description": "Environment-level one-page guard; printable is true only when pageCount <= max_pages.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "documentId": "1sQbXyZLetterExample000111222333",
+            "mimeType": "application/pdf",
+            "pageCount": 1,
+            "printable": true,
+            "pdf": "JVBERi0xLjQKJeLjz9MKMyAwIG9iago8PCAvVHlwZSAvUGFnZSAvUGFyZW50IDEgMCBSIC9NZWRpYUJveCBbMCAwIDYxMiA3OTJdIC9SZXNvdXJjZXMgMiAwIFIgL0NvbnRlbnRzIDQgMCBSID4+CmVuZG9iago=..."
+          }
+        },
+        {
+          "label": "over_limit",
+          "return": {
+            "documentId": "1sQbXyZLetterExample000111222333",
+            "mimeType": "application/pdf",
+            "pageCount": 2,
+            "printable": false,
+            "warning": "Document is 2 pages; maxPages is 1. Shorten the letter or adjust page size, margins, or paragraph spacing, then print again.",
+            "pdf": "JVBERi0xLjQK..."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Request contains an invalid argument.",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

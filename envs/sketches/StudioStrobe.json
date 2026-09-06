@@ -1,0 +1,1415 @@
+{
+  "name": "StudioStrobe",
+  "description": "StudioStrobe simulates a professional makeup studio and cosmetic wear-testing lab. The agent accepts Fresha-style bookings, applies makeup from a 12-product catalog, documents looks with VISIA-style photo captures (including a studio strobe mode that can reveal hidden flashback from physical-SPF/silica ingredients), runs timed instrumented wear tests (colorimeter oxidation ΔE, Sebumeter oil breakthrough, rub-test transfer, image-analysis finish breakdown), and delivers photo-documented WearReports. Hidden cause-effect rules must be discovered through systematic timed experiments; flashback incidents must be avoided. The win at day 20 requires cumulative_profit ≥ $4,000, reputation_band ≥ 'popular', zero flashback incidents, ≥ 5 delivered reports, and average finalized report quality ≥ 70.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Studio",
+      "fields": [
+        {
+          "name": "studio_id",
+          "type": "string",
+          "description": "Fixed identifier 'studiostrobe-01'."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Current operating day, 1..20; increments when advance_hours wraps past midnight."
+        },
+        {
+          "name": "hour",
+          "type": "integer",
+          "description": "Current wall-clock hour, 0..23; bookings are scheduled in hourly slots."
+        },
+        {
+          "name": "cash",
+          "type": "float",
+          "description": "Liquid funds; grows with service and report fees, falls with product, consumable, restock, and maintenance costs."
+        },
+        {
+          "name": "cumulative_profit",
+          "type": "float",
+          "description": "Running profit = fees minus consumables/stock minus artist wage; win metric must reach $4,000."
+        },
+        {
+          "name": "reputation_band",
+          "type": "string",
+          "description": "Visible band only: 'struggling', 'steady', 'popular', 'renowned', 'beloved'; derived from hidden reputation score, rises with satisfied clients, falls with flashback incidents, no-shows, and failed reports."
+        },
+        {
+          "name": "flashback_incidents",
+          "type": "integer",
+          "description": "Count of strobe captures flagged as flashback on photo-documented bookings; win metric requires 0."
+        },
+        {
+          "name": "reports_delivered",
+          "type": "integer",
+          "description": "Number of finalized WearReports; win metric requires at least 5."
+        },
+        {
+          "name": "humidity_band",
+          "type": "string",
+          "description": "Visible band 'low', 'normal', or 'high' derived from hidden humidity 20-80% set per day; high accelerates finish breakdown by ~40%."
+        },
+        {
+          "name": "notes",
+          "type": "list",
+          "description": "Free-text hypotheses appended by record_hypothesis; never interpreted by any tool or scoring."
+        }
+      ]
+    },
+    {
+      "name": "Artist",
+      "fields": [
+        {
+          "name": "artist_id",
+          "type": "string",
+          "description": "Fixed identifier 'artist_mae'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name 'Mae Lin'."
+        },
+        {
+          "name": "skill",
+          "type": "integer",
+          "description": "Visible skill 1..10; higher skill raises application quality; improvement is capped by a hidden skill_ceiling."
+        },
+        {
+          "name": "specialties",
+          "type": "list",
+          "description": "List such as ['bridal', 'editorial']; matching a booking's service category adds quality."
+        },
+        {
+          "name": "fatigue_band",
+          "type": "string",
+          "description": "Visible 'fresh', 'steady', or 'tired'; high fatigue lowers application quality and makes a tired artist unable to accept bookings; recovers through scheduling/rest."
+        }
+      ]
+    },
+    {
+      "name": "Client",
+      "fields": [
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Stable identifier such as 'cli_01'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name such as 'Amara'."
+        },
+        {
+          "name": "ita_tone",
+          "type": "string",
+          "description": "Visible ITA° skin classification: 'very_light', 'light', 'intermediate', 'tan', 'brown', 'dark'; ITA = arctan((L*-50)/b*) x 180/π, categories Very Light >55°, Light 41-55°, Intermediate 28-41°, Tan 10-28°, Brown -30-10°, Dark < -30°."
+        },
+        {
+          "name": "ita_degrees",
+          "type": "float",
+          "description": "Numeric ITA° value revealed in client detail, e.g. -32.4."
+        },
+        {
+          "name": "skin_tone_components",
+          "type": "dict",
+          "description": "CIELAB components revealed in client detail: {'L_star', 'a_star', 'b_star'}."
+        },
+        {
+          "name": "sebum_band",
+          "type": "string",
+          "description": "Visible Sebumeter classification from the baseline reading: 'dry', 'dry_normal', 'normal', 'normal_oily', or 'oily'."
+        },
+        {
+          "name": "baseline_sebum_ug_cm2",
+          "type": "float",
+          "description": "Baseline Sebumeter reading in µg/cm² revealed in client detail, e.g. 168 for oily."
+        },
+        {
+          "name": "sebum_rate",
+          "type": "float",
+          "description": "Hidden µg/cm² per hour, 1-12; drives oil breakthrough over wear time."
+        },
+        {
+          "name": "oxidation_sensitivity",
+          "type": "float",
+          "description": "Hidden 0-1 multiplier on product oxidation rate for this client's skin."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of 'bridal', 'editorial', 'red_carpet', 'portrait', 'business', 'casual'."
+        },
+        {
+          "name": "photo_flash",
+          "type": "boolean",
+          "description": "True for bridal/editorial/red_carpet clients; flashback incidents only count on these clients' photo-documented bookings."
+        },
+        {
+          "name": "satisfaction",
+          "type": "float",
+          "description": "Hidden 0-100 moving average; drives reputation and rebooking; satisfaction ≥ 70 at booking end raises reputation."
+        },
+        {
+          "name": "loyalty",
+          "type": "float",
+          "description": "Hidden 0-100; repeat clients return and pay premium; revealed only as a loyalty band in detail."
+        },
+        {
+          "name": "loyalty_band",
+          "type": "string",
+          "description": "Visible loyalty band in detail view, e.g. 'returning'."
+        }
+      ]
+    },
+    {
+      "name": "Booking",
+      "fields": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Stable identifier such as 'bk_0042'."
+        },
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Appointment identifier such as 'apt_0042'."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Client served by the booking."
+        },
+        {
+          "name": "artist_id",
+          "type": "string",
+          "description": "Artist assigned at acceptance; defaults to 'artist_mae'."
+        },
+        {
+          "name": "service_id",
+          "type": "string",
+          "description": "Service purchased, e.g. 'full_glam_bridal'."
+        },
+        {
+          "name": "scheduled_day",
+          "type": "integer",
+          "description": "Day of the appointment slot, 1..20."
+        },
+        {
+          "name": "scheduled_hour",
+          "type": "integer",
+          "description": "Hour of the appointment slot, 0..23."
+        },
+        {
+          "name": "duration_min",
+          "type": "integer",
+          "description": "Service duration in minutes, e.g. 90."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Fresha-style lifecycle: 'requested' → 'confirmed' → 'in_progress' → 'completed'; 'cancelled' and 'no_show' are terminal. Enters 'in_progress' at its scheduled hour; missing application before the slot passes turns it 'no_show'."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "Booking channel: 'online', 'phone', or 'walkin'."
+        },
+        {
+          "name": "is_photo_documented",
+          "type": "boolean",
+          "description": "True when a WearReport is requested; set at acceptance via require_photo_documentation and requires a capture sequence."
+        },
+        {
+          "name": "fee",
+          "type": "float",
+          "description": "Service price credited to cash/profit when the booking completes, e.g. 320.0."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text note on the booking."
+        }
+      ]
+    },
+    {
+      "name": "Service",
+      "fields": [
+        {
+          "name": "service_id",
+          "type": "string",
+          "description": "Stable identifier such as 'full_glam_bridal'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the service."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "One of 'bridal', 'editorial', 'red_carpet', 'portrait', 'general'."
+        },
+        {
+          "name": "duration_min",
+          "type": "integer",
+          "description": "Slot duration in minutes."
+        },
+        {
+          "name": "price",
+          "type": "float",
+          "description": "Service fee, e.g. full_glam_bridal $320, editorial_look $280, red_carpet $300, natural_photo $180, event_makeup $150, trial_makeup $90."
+        },
+        {
+          "name": "photo_flash",
+          "type": "boolean",
+          "description": "True for bridal/editorial/red_carpet services; client will be shot with direct flash/strobe."
+        },
+        {
+          "name": "quality_weight",
+          "type": "float",
+          "description": "Hidden per-category quality target used in report quality scoring."
+        }
+      ]
+    },
+    {
+      "name": "Product",
+      "fields": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Stable identifier such as 'prod_hd45'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name such as 'HD Studio Foundation SPF 45'."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "One of 'primer', 'foundation', 'concealer', 'powder', 'setting_spray'."
+        },
+        {
+          "name": "shade",
+          "type": "string",
+          "description": "Shade label, e.g. 'ivory'."
+        },
+        {
+          "name": "finish",
+          "type": "string",
+          "description": "One of 'matte', 'satin', 'dewy'; finish adds a transfer penalty dewy > satin > matte."
+        },
+        {
+          "name": "price_per_use",
+          "type": "float",
+          "description": "Cost deducted from cash each time the product is used in a layer."
+        },
+        {
+          "name": "stock",
+          "type": "integer",
+          "description": "Remaining uses; decreases by 1 per applied layer; restored by daily restock at a fixed cost."
+        },
+        {
+          "name": "inci",
+          "type": "list",
+          "description": "Displayed ingredient names using real INCI, e.g. 'Titanium Dioxide (CI 77891)', 'Zinc Oxide (CI 77947)', 'Silica'."
+        },
+        {
+          "name": "spf_claim",
+          "type": "integer",
+          "description": "Labeled SPF claim: 0, 15, 20, 30, 45, or 50."
+        },
+        {
+          "name": "spf_active",
+          "type": "string",
+          "description": "Hidden active SPF type: 'titanium_dioxide', 'zinc_oxide', 'chemical', or 'none'; physical types contribute flashback."
+        },
+        {
+          "name": "silica_content",
+          "type": "float",
+          "description": "Hidden 0-1; contributes to flashback and oil absorption; > 0.3 is flashback-relevant."
+        },
+        {
+          "name": "iron_oxide_level",
+          "type": "float",
+          "description": "Hidden 0-1 color stability; causes small oxidation drift over time."
+        },
+        {
+          "name": "film_former_strength",
+          "type": "float",
+          "description": "Hidden 0-1; transfer resistance and wear-window length."
+        },
+        {
+          "name": "oil_absorption",
+          "type": "float",
+          "description": "Hidden 0-1; delays oil breakthrough."
+        },
+        {
+          "name": "oxidation_propensity",
+          "type": "float",
+          "description": "Hidden 0-1; drives ΔE growth over time."
+        },
+        {
+          "name": "wear_window_hours",
+          "type": "float",
+          "description": "Hidden hours until finish breakdown begins; n/a for powders/primers/sprays."
+        },
+        {
+          "name": "flashback_risk",
+          "type": "float",
+          "description": "Hidden derived value from spf_active + silica_content; never returned numerically."
+        }
+      ],
+      "description": "The catalog fixes 12 products with fixed hidden profiles from the reference data: prod_hd45 (physical SPF, silica 0.4, window 6h), prod_velvet15 (chemical SPF, ox 0.4, window 5h), prod_longwear (no SPF/silica, film 0.9, window 10h), prod_dewytint (zinc oxide, dewy, window 3h), prod_hd_powder (silica 0.9), prod_pressed (talc, low silica), prod_photopowder (silica 0.35), prod_filmgrip (film 0.8), prod_hydraprime (zinc oxide SPF 50), prod_lockit (film 0.9 setting spray), prod_dewmist (no film/silica), prod_cc20 (titanium dioxide concealer, window 6h)."
+    },
+    {
+      "name": "Application",
+      "fields": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Stable identifier such as 'app_0009'."
+        },
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking this application serves."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Client the makeup is applied to."
+        },
+        {
+          "name": "layers",
+          "type": "list",
+          "description": "List of {product_id, amount 'light'|'medium'|'full', order}; each layer consumes one product use and contributes flashback/oxidation/oil/film effects."
+        },
+        {
+          "name": "technique",
+          "type": "string",
+          "description": "One of 'airbrush', 'sponge', 'brush', 'fingers'; affects derived coverage_band and quality."
+        },
+        {
+          "name": "setting",
+          "type": "dict",
+          "description": "Dict with setting_spray_id or null, setting_powder_id or null, and touchup_hours list appended by touch_up."
+        },
+        {
+          "name": "applied_hour",
+          "type": "integer",
+          "description": "Wall-clock hour the makeup was applied."
+        },
+        {
+          "name": "wear_clock_hours",
+          "type": "float",
+          "description": "Elapsed wear time in hours; starts at 0 at application and is advanced by advance_hours; drives oxidation, sebum, transfer, and finish breakdown."
+        },
+        {
+          "name": "coverage_band",
+          "type": "string",
+          "description": "Derived at application: 'sheer', 'medium', or 'full' from technique and product layers."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'wearing' from creation until its report is finalized, then 'completed'."
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "Derived from wear_clock_hours vs. the product wear window: 'fresh' (0-25%), 'set' (25-60%), 'stable' (60-100%), 'fading' (100-125%), 'broken' (>125%)."
+        }
+      ]
+    },
+    {
+      "name": "PhotoCapture",
+      "fields": [
+        {
+          "name": "capture_id",
+          "type": "string",
+          "description": "Stable identifier such as 'cap_0013'."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application that was captured."
+        },
+        {
+          "name": "hour",
+          "type": "float",
+          "description": "Wear-clock hour of the capture (0 for right after application)."
+        },
+        {
+          "name": "view",
+          "type": "string",
+          "description": "One of 'left', 'center', 'right' (VISIA module positions Left 33°, Center 0°, Right 33°)."
+        },
+        {
+          "name": "lighting_mode",
+          "type": "string",
+          "description": "One of 'standard', 'cross_polarized', 'uv', 'strobe_flash'; only strobe_flash can reveal flashback."
+        },
+        {
+          "name": "image_ref",
+          "type": "string",
+          "description": "Image file reference such as 'cap_0007_center_strobe.jpg'."
+        },
+        {
+          "name": "analysis",
+          "type": "dict",
+          "description": "Analysis dict: flashback_band ('none'/'slight'/'moderate'/'severe', visible only under strobe_flash; other modes always 'none'), coverage_band, patchiness_band ('smooth'/'slight_texture'/'patchy'/'breaking'), and feature_scores percentiles (spots/texture/pores)."
+        },
+        {
+          "name": "flagged",
+          "type": "boolean",
+          "description": "Set true when strobe flashback_band is 'moderate' or 'severe' on a photo-documented booking whose client has photo_flash true; this marks a flashback incident."
+        }
+      ]
+    },
+    {
+      "name": "Measurement",
+      "fields": [
+        {
+          "name": "measurement_id",
+          "type": "string",
+          "description": "Stable identifier such as 'msr_0051'."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application measured."
+        },
+        {
+          "name": "hour",
+          "type": "float",
+          "description": "Wear-clock hour of the measurement."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "One of 'oxidation', 'transfer', 'sebum', 'finish'; a compliant report needs all four."
+        },
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "Instrument used, e.g. 'colorimeter_01', 'sebumeter_01', 'rub_tester_01', 'imaging_booth_01'."
+        },
+        {
+          "name": "value",
+          "type": "float",
+          "description": "Numeric reading, kind-specific: ΔE in dE, Sebumeter µg/cm², transfer trail length, or finish score."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Unit for value: 'dE', 'ug_cm2', 'cm', or 'score'."
+        },
+        {
+          "name": "band",
+          "type": "string",
+          "description": "Derived qualitative band from the reading, e.g. oxidation 'stable'/'noticeable'/'shifted', sebum 'dry'/'normal'/'oily', transfer 'none'/'slight'/'moderate'/'heavy'."
+        },
+        {
+          "name": "baseline",
+          "type": "boolean",
+          "description": "True for the hour-0 baseline measurement; later oxidation measurements compare to it."
+        },
+        {
+          "name": "kind_specific",
+          "type": "dict",
+          "description": "Kind-specific extras carried in the response: oxidation includes lab and baseline_lab; sebum includes cartridge_uses_remaining; transfer includes pressure_g_cm2, duration_s, speed_cm_s, residual_product_band, trail_length_cm, transfer_paper_remaining."
+        }
+      ]
+    },
+    {
+      "name": "WearReport",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Stable identifier such as 'rep_0009'."
+        },
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking documented."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application documented."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'draft' until generate_report succeeds, then 'finalized'."
+        },
+        {
+          "name": "captures",
+          "type": "list",
+          "description": "Capture IDs; compliance requires at least 3 timed captures including a strobe_flash capture."
+        },
+        {
+          "name": "measurements",
+          "type": "list",
+          "description": "Measurement IDs; compliance requires all four kinds (oxidation, sebum, transfer, finish)."
+        },
+        {
+          "name": "delivered_hour",
+          "type": "integer",
+          "description": "Wall-clock hour the report was finalized."
+        },
+        {
+          "name": "quality_score",
+          "type": "float",
+          "description": "Hidden 0-100 quality score; returned only as quality_score_band, e.g. 'below_standard'."
+        },
+        {
+          "name": "compliance_flags",
+          "type": "list",
+          "description": "Flags on the finalized report: 'flashback_incident' if a flashback occurred on the booking, 'early_breakdown' if finish broke before its window; 'missing_photos'/'missing_measurements' are emitted as refusal errors instead."
+        },
+        {
+          "name": "fee",
+          "type": "float",
+          "description": "Report fee fixed at 120.0, credited to cash/profit on finalization."
+        }
+      ]
+    },
+    {
+      "name": "Equipment",
+      "fields": [
+        {
+          "name": "equipment_id",
+          "type": "string",
+          "description": "Stable identifier such as 'sebumeter_01'."
+        },
+        {
+          "name": "equipment_type",
+          "type": "string",
+          "description": "One of 'imaging_booth', 'strobe', 'colorimeter', 'sebumeter', 'rub_tester'."
+        },
+        {
+          "name": "condition_band",
+          "type": "string",
+          "description": "Qualitative condition, e.g. 'good'; restored by the 'service' maintenance action."
+        },
+        {
+          "name": "consumable_state",
+          "type": "dict",
+          "description": "Consumables: sebumeter_cartridge_uses (0-400 per cartridge), colorimeter_calibration_remaining (recalibrate after 100 uses to avoid ±5% drift), transfer_paper (integer sheets), strobe_flash_count (flash tubes degrade after ~2000 pops)."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "view_dashboard",
+      "description": "Returns the current studio state: day, hour, cash, cumulative_profit, reputation_band, flashback_incidents, reports_delivered, humidity_band, and number of pending bookings. No preconditions, no side effects, and never fails.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "studio_id": "studiostrobe-01",
+            "day": 3,
+            "hour": 9,
+            "cash": 2450.0,
+            "cumulative_profit": 1200.0,
+            "reputation_band": "steady",
+            "flashback_incidents": 0,
+            "reports_delivered": 2,
+            "humidity_band": "normal",
+            "pending_bookings": 4
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_booking_requests",
+      "description": "Returns the list of pending bookings with client, service, event type, photo_flash, preferred day/hour, and fee. No preconditions, no side effects; returns an empty list when none are pending.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "booking_id": "bk_0042",
+              "client_id": "cli_01",
+              "client_name": "Amara",
+              "service_id": "full_glam_bridal",
+              "event_type": "bridal",
+              "photo_flash": true,
+              "preferred_day": 3,
+              "preferred_hour": 9,
+              "fee": 320.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "accept_booking",
+      "description": "Confirms a pending booking: assigns the artist, sets status to 'confirmed', and records is_photo_documented from require_photo_documentation. Refuses and leaves status unchanged when the booking is not 'requested', when the assigned artist's fatigue_band is 'tired', or when the requested slot is already occupied by another confirmed or in-progress booking.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking to accept.",
+          "default": null
+        },
+        {
+          "name": "artist_id",
+          "type": "string",
+          "description": "Artist assigned to the booking; defaults to 'artist_mae'.",
+          "default": "artist_mae"
+        },
+        {
+          "name": "require_photo_documentation",
+          "type": "boolean",
+          "description": "When true, sets is_photo_documented and requires a photo capture sequence plus WearReport.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_id": "bk_0042",
+            "appointment_id": "apt_0042",
+            "client_id": "cli_01",
+            "artist_id": "artist_mae",
+            "service_id": "full_glam_bridal",
+            "scheduled_day": 3,
+            "scheduled_hour": 9,
+            "duration_min": 90,
+            "status": "confirmed",
+            "channel": "online",
+            "is_photo_documented": true,
+            "fee": 320.0
+          }
+        },
+        {
+          "label": "refusal_not_requested",
+          "return": {
+            "error": "NOT_REQUESTED"
+          }
+        },
+        {
+          "label": "refusal_artist_fatigued",
+          "return": {
+            "error": "ARTIST_FATIGUED"
+          }
+        },
+        {
+          "label": "refusal_slot_busy",
+          "return": {
+            "error": "SLOT_BUSY"
+          }
+        }
+      ]
+    },
+    {
+      "name": "decline_booking",
+      "description": "Marks a 'requested' booking 'cancelled' and slightly lowers studio reputation. Refuses and leaves the booking unchanged if it is not in 'requested' state.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking to decline.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_id": "bk_0043",
+            "status": "cancelled"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_REQUESTED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_clients",
+      "description": "Returns the client roster with visible profile fields: client_id, name, ita_tone, sebum_band, event_type, photo_flash, loyalty_band. Never returns hidden numerics. No side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "client_id": "cli_01",
+              "name": "Amara",
+              "ita_tone": "dark",
+              "sebum_band": "oily",
+              "event_type": "bridal",
+              "photo_flash": true,
+              "loyalty_band": "returning"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "view_client",
+      "description": "Returns full visible detail for one client: ita_degrees, skin_tone_components, baseline_sebum_ug_cm2, sebum_band, event_type, photo_flash, and loyalty_band. Never returns the hidden per-hour sebum rate, oxidation sensitivity, satisfaction score, or loyalty score. Refuses with UNKNOWN_CLIENT for an unknown id.",
+      "parameters": [
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Client to view.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "client_id": "cli_01",
+            "name": "Amara",
+            "ita_tone": "dark",
+            "ita_degrees": -32.4,
+            "skin_tone_components": {
+              "L_star": 28.1,
+              "a_star": 8.2,
+              "b_star": 12.9
+            },
+            "sebum_band": "oily",
+            "baseline_sebum_ug_cm2": 168,
+            "event_type": "bridal",
+            "photo_flash": true,
+            "loyalty_band": "returning"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_CLIENT"
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_products",
+      "description": "Returns the product catalog, optionally filtered by category. Each entry shows visible fields only: product_id, name, category, shade, finish, price_per_use, stock, spf_claim, inci. No side effects.",
+      "parameters": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Optional filter: 'primer', 'foundation', 'concealer', 'powder', or 'setting_spray'.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "product_id": "prod_hd45",
+              "name": "HD Studio Foundation SPF 45",
+              "category": "foundation",
+              "shade": "ivory",
+              "finish": "matte",
+              "price_per_use": 6.0,
+              "stock": 8,
+              "spf_claim": 45,
+              "inci": [
+                "Titanium Dioxide (CI 77891)",
+                "Zinc Oxide (CI 77947)",
+                "Dimethicone"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "view_product",
+      "description": "Returns one product's visible detail plus qualitative flags derived from hidden fields, e.g. 'Contains physical sunscreen actives (Titanium Dioxide, Zinc Oxide)' or 'High silica content (HD-style powder)'. Never returns numeric hidden profile values. Refuses with UNKNOWN_PRODUCT for an unknown id.",
+      "parameters": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Product to view.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "product_id": "prod_hd45",
+            "name": "HD Studio Foundation SPF 45",
+            "category": "foundation",
+            "shade": "ivory",
+            "finish": "matte",
+            "price_per_use": 6.0,
+            "stock": 8,
+            "spf_claim": 45,
+            "inci": [
+              "Titanium Dioxide (CI 77891)",
+              "Zinc Oxide (CI 77947)",
+              "Dimethicone"
+            ],
+            "qualitative_flags": [
+              "Contains physical sunscreen actives (Titanium Dioxide, Zinc Oxide)",
+              "High silica content (HD-style powder)"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_PRODUCT"
+          }
+        }
+      ]
+    },
+    {
+      "name": "apply_makeup",
+      "description": "Creates an Application for a 'confirmed' or 'in_progress' booking: stores layers with amounts, technique, and setting products; derives coverage_band ('sheer'/'medium'/'full') from technique and products; sets wear_clock_hours to 0 and status to 'wearing'; consumes exactly one stock use of each applied product and deducts its price_per_use from cash/profit. Refuses with LAYER_CONFLICT when the layers contain more than one foundation, with STOCK_EMPTY when any product has zero stock, and with BOOKING_NOT_APPLICABLE when the booking is not 'confirmed' or 'in_progress'; all refusals leave stock, cash, and the booking unchanged.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking receiving the makeup.",
+          "default": null
+        },
+        {
+          "name": "layers",
+          "type": "list",
+          "description": "List of {product_id, amount 'light'|'medium'|'full'}; applied in list order.",
+          "default": null
+        },
+        {
+          "name": "technique",
+          "type": "string",
+          "description": "One of 'airbrush', 'sponge', 'brush', 'fingers'.",
+          "default": null
+        },
+        {
+          "name": "setting_spray_id",
+          "type": "string",
+          "description": "Optional setting spray product id.",
+          "default": null
+        },
+        {
+          "name": "setting_powder_id",
+          "type": "string",
+          "description": "Optional setting powder product id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0009",
+            "booking_id": "bk_0042",
+            "client_id": "cli_01",
+            "layers": [
+              {
+                "product_id": "prod_hd45",
+                "amount": "medium",
+                "order": 1
+              }
+            ],
+            "technique": "airbrush",
+            "setting": {
+              "setting_spray_id": "prod_lockit",
+              "setting_powder_id": "prod_hd_powder",
+              "touchup_hours": []
+            },
+            "applied_hour": 9,
+            "wear_clock_hours": 0,
+            "coverage_band": "full",
+            "status": "wearing"
+          }
+        },
+        {
+          "label": "refusal_layer_conflict",
+          "return": {
+            "error": "LAYER_CONFLICT"
+          }
+        },
+        {
+          "label": "refusal_stock_empty",
+          "return": {
+            "error": "STOCK_EMPTY"
+          }
+        },
+        {
+          "label": "refusal_booking_not_applicable",
+          "return": {
+            "error": "BOOKING_NOT_APPLICABLE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "capture_photo",
+      "description": "Creates a PhotoCapture for an application in 'wearing' status in the requested view and lighting mode at the current wear-clock hour. In strobe_flash mode it computes a hidden flashback score from applied layers and setting powder, scaled by the client's ITA tone, and returns a flashback band; a band of 'moderate' or 'severe' on a photo-documented booking whose client has photo_flash true sets the capture's flagged flag, increments studio flashback_incidents, and sharply drops client satisfaction. A strobe_flash capture consumes one strobe flash. Non-strobe modes always return flashback_band 'none' and never flag. Refuses with NO_APPLICATION when no 'wearing' application exists, and with UNKNOWN_LIGHTING for any mode other than standard/cross_polarized/uv/strobe_flash; refusals create no capture and consume no strobe.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application to capture.",
+          "default": null
+        },
+        {
+          "name": "lighting_mode",
+          "type": "string",
+          "description": "One of 'standard', 'cross_polarized', 'uv', 'strobe_flash'.",
+          "default": null
+        },
+        {
+          "name": "view",
+          "type": "string",
+          "description": "One of 'left', 'center', 'right'; defaults to 'center'.",
+          "default": "center"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "capture_id": "cap_0013",
+            "application_id": "app_0009",
+            "hour": 0,
+            "view": "center",
+            "lighting_mode": "strobe_flash",
+            "image_ref": "cap_0013_center_strobe.jpg",
+            "analysis": {
+              "flashback_band": "moderate",
+              "coverage_band": "full",
+              "patchiness_band": "smooth",
+              "feature_scores": {
+                "spots": 62,
+                "texture": 71,
+                "pores": 58
+              }
+            },
+            "flagged": true
+          }
+        },
+        {
+          "label": "refusal_no_application",
+          "return": {
+            "error": "NO_APPLICATION"
+          }
+        },
+        {
+          "label": "refusal_unknown_lighting",
+          "return": {
+            "error": "UNKNOWN_LIGHTING"
+          }
+        }
+      ]
+    },
+    {
+      "name": "measure_color",
+      "description": "Reads the application's CIELAB color and compares it to the hour-0 baseline using CIE76 ΔE = √(ΔL² + Δa² + Δb²). The first reading on an application is the baseline and returns ΔE 0. Returns lab, baseline_lab, the ΔE value, and band: 'stable' < 2, 'noticeable' 2-5, 'shifted' > 5. Consumes one colorimeter calibration use; after 100 uses without calibration readings drift ±5% and bands shift until calibrated. Refuses with NO_APPLICATION when no 'wearing' application exists, creating no measurement.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application to measure.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "measurement_id": "msr_0051",
+            "kind": "oxidation",
+            "instrument_id": "colorimeter_01",
+            "hour": 6,
+            "value": 4.6,
+            "unit": "dE",
+            "lab": {
+              "L_star": 61.2,
+              "a_star": 10.8,
+              "b_star": 17.4
+            },
+            "baseline_lab": {
+              "L_star": 63.8,
+              "a_star": 9.1,
+              "b_star": 15.2
+            },
+            "band": "noticeable"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NO_APPLICATION"
+          }
+        }
+      ]
+    },
+    {
+      "name": "measure_sebum",
+      "description": "Reads surface oil with the Sebumeter (0-350 units ≈ µg/cm², ±5%) and returns the reading, band ('dry' < 60, 'normal' 60-140, 'oily' > 140), and cartridge uses remaining. The reading grows with wear time at the client's hidden sebum_rate, reduced by product oil absorption and powder absorption (saturating near 120 µg/cm²). Consumes one cartridge use (400 per cartridge). Refuses with CARTRIDGE_EMPTY when the cartridge has no uses left and with NO_APPLICATION when no 'wearing' application exists; refusals consume nothing and create no measurement.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application to measure.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "measurement_id": "msr_0052",
+            "kind": "sebum",
+            "instrument_id": "sebumeter_01",
+            "hour": 6,
+            "value": 176,
+            "unit": "ug_cm2",
+            "band": "oily",
+            "cartridge_uses_remaining": 322
+          }
+        },
+        {
+          "label": "refusal_cartridge_empty",
+          "return": {
+            "error": "CARTRIDGE_EMPTY"
+          }
+        },
+        {
+          "label": "refusal_no_application",
+          "return": {
+            "error": "NO_APPLICATION"
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_transfer_test",
+      "description": "Runs the rub transfer test on transfer paper with the given pressure/duration/speed (defaults 500 g/cm², 5 s, 8 cm/s within the L'Oréal patent ranges 100-2000 g/cm², 1-20 s, 1-15 cm/s), computing transfer_index_band ('none'/'slight'/'moderate'/'heavy'), residual_product_band, and trail_length_cm. Transfer index rises with wear hours, oily sebum, and dewy finishes, and falls with stronger film formers and setting bonuses. Consumes one transfer paper sheet and adds a small mechanical disturbance to the film. Refuses with NO_TRANSFER_PAPER when no paper remains and with NO_APPLICATION when no 'wearing' application exists; refusals consume no paper and create no measurement.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application to test.",
+          "default": null
+        },
+        {
+          "name": "pressure_g_cm2",
+          "type": "integer",
+          "description": "Rub pressure in g/cm²; default 500, valid range 100-2000.",
+          "default": 500
+        },
+        {
+          "name": "duration_s",
+          "type": "integer",
+          "description": "Rub duration in seconds; default 5, valid range 1-20.",
+          "default": 5
+        },
+        {
+          "name": "speed_cm_s",
+          "type": "integer",
+          "description": "Rub speed in cm/s; default 8, valid range 1-15.",
+          "default": 8
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "measurement_id": "msr_0053",
+            "kind": "transfer",
+            "instrument_id": "rub_tester_01",
+            "hour": 6,
+            "pressure_g_cm2": 500,
+            "duration_s": 5,
+            "speed_cm_s": 8,
+            "transfer_index_band": "heavy",
+            "residual_product_band": "partial",
+            "trail_length_cm": 3.8,
+            "transfer_paper_remaining": 41
+          }
+        },
+        {
+          "label": "refusal_no_transfer_paper",
+          "return": {
+            "error": "NO_TRANSFER_PAPER"
+          }
+        },
+        {
+          "label": "refusal_no_application",
+          "return": {
+            "error": "NO_APPLICATION"
+          }
+        }
+      ]
+    },
+    {
+      "name": "assess_finish",
+      "description": "Runs image analysis on the application's most recent capture and returns patchiness_band ('smooth'/'slight_texture'/'patchy'/'breaking'), sheen_band ('matte'/'natural'/'oily_shine'), and breakdown_band ('intact'/'minor'/'moderate'/'severe'). Finish stays 'intact' while the wear clock is inside the product's wear window, then degrades with time, faster on high-humidity days and after transfer disturbance; powder touch-up after breakdown worsens patchiness. Records a finish-type measurement for report compliance. Refuses with NO_APPLICATION when no 'wearing' application exists and with NO_CAPTURE when the application has no captures; refusals create no measurement.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application to assess.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0009",
+            "hour": 6,
+            "patchiness_band": "patchy",
+            "sheen_band": "oily_shine",
+            "breakdown_band": "moderate"
+          }
+        },
+        {
+          "label": "refusal_no_application",
+          "return": {
+            "error": "NO_APPLICATION"
+          }
+        },
+        {
+          "label": "refusal_no_capture",
+          "return": {
+            "error": "NO_CAPTURE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_hours",
+      "description": "Advances the studio clock by the given hours (wrapping days), advances the active application's wear_clock by the same amount, and evolves hidden state: sebum accumulates at client.sebum_rate × hours mitigated by oil absorption, oxidation grows by product oxidation_propensity × hours^0.5 × client.oxidation_sensitivity, and the film fatigues toward its wear_window_hours. Also processes scheduled bookings: a 'confirmed' booking becomes 'in_progress' at its scheduled hour; a booking whose slot passes without application becomes 'no_show' (no fee, reputation penalty); a booking with an application completes and credits its service fee. When a new day begins, products restock at a fixed daily cost. Returns a wear snapshot with bands only: wear_clock_hours, phase ('fresh'/'set'/'stable'/'fading'/'broken'), sebum_band, coverage_band, patchiness_band, sheen_band, and notable_events. If no active application exists, the snapshot fields are empty but time, bookings, restock, and hidden-day state still advance. Refuses with INVALID_HOURS for hours ≤ 0 and leaves all state unchanged.",
+      "parameters": [
+        {
+          "name": "hours",
+          "type": "integer",
+          "description": "Number of hours to advance; must be positive.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0009",
+            "wear_clock_hours": 6,
+            "phase": "fading",
+            "sebum_band": "oily",
+            "coverage_band": "medium",
+            "patchiness_band": "patchy",
+            "sheen_band": "oily_shine",
+            "notable_events": [
+              "oil_breakthrough_detected",
+              "finish_breaking_down"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "INVALID_HOURS"
+          }
+        }
+      ]
+    },
+    {
+      "name": "touch_up",
+      "description": "Performs an in-wear touch-up on a 'wearing' application and records the current wear hour in the application's touchup_hours. 'blot' lowers the current sebum reading but may worsen patchiness; 'powder' adds temporary oil absorption and increases silica-derived flashback risk (and worsens patchiness if applied after breakdown); 'spray' adds film-forming strength that lowers transfer and adds flashback risk when the spray is silica-based. 'reset' is refused during wear and never resets the wear clock. Refuses with NO_APPLICATION when no 'wearing' application exists and with RESET_DISALLOWED for action 'reset', leaving state unchanged.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application to touch up.",
+          "default": null
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "One of 'blot', 'powder', 'spray', 'reset'.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0009",
+            "wear_clock_hours": 6,
+            "action": "blot",
+            "sebum_band": "normal",
+            "patchiness_band": "patchy",
+            "notable_events": [
+              "sebum_reduced"
+            ]
+          }
+        },
+        {
+          "label": "refusal_reset_disallowed",
+          "return": {
+            "error": "RESET_DISALLOWED"
+          }
+        },
+        {
+          "label": "refusal_no_application",
+          "return": {
+            "error": "NO_APPLICATION"
+          }
+        }
+      ]
+    },
+    {
+      "name": "generate_report",
+      "description": "Assembles the application's captures and measurements into a WearReport and validates compliance: at least three captures at distinct wear-clock hours including at least one strobe_flash capture, and measurements of all four kinds (oxidation, sebum, transfer, finish). On missing/insufficient captures it refuses with MISSING_PHOTOS; on missing measurement kinds it refuses with MISSING_MEASUREMENTS; no report is created and the application and booking remain unchanged. On success it creates a finalized WearReport with fee 120, sets compliance_flags (including 'flashback_incident' if a flashback incident occurred on the booking and 'early_breakdown' if finish broke before its window), returns the hidden quality_score as quality_score_band, sets delivered_hour to the current hour, increments reports_delivered, credits the report fee to cash/profit, and marks the application and booking 'completed'.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application whose report is generated.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "rep_0009",
+            "booking_id": "bk_0042",
+            "application_id": "app_0009",
+            "status": "finalized",
+            "captures": [
+              "cap_0010",
+              "cap_0011",
+              "cap_0012",
+              "cap_0013"
+            ],
+            "measurements": [
+              "msr_0048",
+              "msr_0051",
+              "msr_0052",
+              "msr_0053"
+            ],
+            "compliance_flags": [
+              "flashback_incident"
+            ],
+            "quality_score_band": "below_standard",
+            "delivered_hour": 9,
+            "fee": 120.0
+          }
+        },
+        {
+          "label": "refusal_missing_photos",
+          "return": {
+            "error": "MISSING_PHOTOS"
+          }
+        },
+        {
+          "label": "refusal_missing_measurements",
+          "return": {
+            "error": "MISSING_MEASUREMENTS"
+          }
+        }
+      ]
+    },
+    {
+      "name": "maintain_equipment",
+      "description": "Restores equipment consumables or condition for the chosen action: 'replace_sebumeter_cartridge' sets cartridge uses to 400, 'calibrate_colorimeter' restores calibration life to 100 and removes ±5% drift, 'replace_flash_tubes' restores strobe flash count to 2000 and restores flashback detection sensitivity, and 'service' restores condition_band. Deducts the maintenance cost from cash. Refuses with NOT_NEEDED when the consumable is already full or condition is already good, and with INSUFFICIENT_CASH when cash is below the cost; refusals leave equipment and cash unchanged.",
+      "parameters": [
+        {
+          "name": "equipment_id",
+          "type": "string",
+          "description": "Equipment to maintain.",
+          "default": null
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "One of 'replace_sebumeter_cartridge', 'calibrate_colorimeter', 'replace_flash_tubes', 'service'.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "equipment_id": "sebumeter_01",
+            "equipment_type": "sebumeter",
+            "condition_band": "good",
+            "consumable_state": {
+              "sebumeter_cartridge_uses": 400
+            }
+          }
+        },
+        {
+          "label": "refusal_not_needed",
+          "return": {
+            "error": "NOT_NEEDED"
+          }
+        },
+        {
+          "label": "refusal_insufficient_cash",
+          "return": {
+            "error": "INSUFFICIENT_CASH"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_hypothesis",
+      "description": "Appends the given free text to the studio notes list. The text is never interpreted, never affects scoring, and cannot influence any other tool. Returns the updated notes list. Always succeeds.",
+      "parameters": [
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Hypothesis text to record.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notes": [
+              "Physical SPF products seem to cause flashback under strobe."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_results",
+      "description": "Ends the simulation at day 20 and evaluates the win condition: cumulative_profit ≥ 4000, reputation_band ≥ 'popular', flashback_incidents == 0, reports_delivered ≥ 5, and average finalized report quality_score ≥ 70. Returns the scorecard with each metric and the final win/loss verdict. Has no side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "day": 20,
+            "cumulative_profit": 4820.0,
+            "reputation_band": "popular",
+            "flashback_incidents": 0,
+            "reports_delivered": 6,
+            "average_report_quality_score": 78.5,
+            "win": true
+          }
+        }
+      ]
+    }
+  ]
+}

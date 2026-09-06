@@ -1,0 +1,1852 @@
+{
+  "name": "CookoutCoordinator",
+  "description": "Deadline-driven cookout coordination for the Saturday 2026-08-22 cookout of the Trailblazers & Smoke Ring Crew. Three faithful surfaces mirror how the organizer actually coordinates: a WhatsApp Cloud API group thread for replies/polls/reactions, a Google Calendar v3 event whose attendees are the RSVP source of truth (with a headcount-lock stored in private extended properties), and a Google Sheets v4 menu/sign-up sheet whose Menu quantities are computed by live SUMIF formulas. The workflow is check replies, chase stragglers, lock the headcount, finalize menu quantities, and verify the grocery list before Friday 2026-08-21 18:00 CT.",
+  "domain": "general",
+  "entities": [
+    {
+      "name": "Thread",
+      "role": "Pre-existing WhatsApp group container for the Trailblazers & Smoke Ring Crew; holds the roster and the append-only message log that the organizer reads to check who is coming.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at environment start; observed by get_thread and consumed by get_cookout_status; last_activity updates whenever send_message, send_poll, or a scheduled inbound thread message (fired by advance_time) appends a message; participants are fixed and the thread is never destroyed.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Environment thread id, prefix g_."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Group title: Trailblazers & Smoke Ring Crew."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Group purpose text."
+        },
+        {
+          "name": "owner",
+          "type": "dict",
+          "description": "Organizer contact, {name, phone}; Jordan Alvarez."
+        },
+        {
+          "name": "participants",
+          "type": "list[dict]",
+          "description": "13 crew members as {name, phone, affiliation, role} where role is admin or member; phone is the wa_id."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC3339 group creation time."
+        },
+        {
+          "name": "last_activity",
+          "type": "string",
+          "description": "RFC3339 time of the newest message; advances as messages are appended."
+        }
+      ]
+    },
+    {
+      "name": "Message",
+      "role": "Faithful WhatsApp Cloud API message object inside the thread; the record of who replied, which poll options were offered, and what reactions were added.",
+      "visibility": "direct",
+      "lifecycle": "Created by send_message and send_poll, and by scheduled inbound thread messages fired by advance_time; reactions are added or replaced by add_reaction; observed by list_messages and embedded in get_cookout_status; append-only, never edited or deleted.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "WhatsApp message id in wamid.<base64url> format."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "description": "Monotonic thread position; appended per message."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Resolved display name; the string 'you' for organizer sends."
+        },
+        {
+          "name": "from",
+          "type": "string",
+          "description": "Sender wa_id in E.164 format."
+        },
+        {
+          "name": "timestamp",
+          "type": "string",
+          "description": "RFC3339 message time."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "One of text, poll, reaction."
+        },
+        {
+          "name": "text",
+          "type": "dict",
+          "description": "For type=text: {body}; body at most 4096 chars."
+        },
+        {
+          "name": "poll",
+          "type": "dict",
+          "description": "For type=poll: {question:{text}, options:[{id, description}]} with 2-12 options."
+        },
+        {
+          "name": "reaction",
+          "type": "dict",
+          "description": "For type=reaction: {message_id, emoji}."
+        },
+        {
+          "name": "context",
+          "type": "dict",
+          "description": "Reply-to context {message_id}; must reference an existing thread message."
+        },
+        {
+          "name": "reactions",
+          "type": "list[dict]",
+          "description": "Derived aggregation [{emoji, author, added_at}], one entry per author; updated by add_reaction."
+        }
+      ]
+    },
+    {
+      "name": "PollVote",
+      "role": "Simulated inbound poll vote record: WhatsApp exposes no GET for poll tallies, so votes arrive asynchronously and are aggregated into get_poll_votes.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at environment start and generated by scheduled poll-vote events fired by advance_time; never mutated directly by the organizer; observed only through the get_poll_votes summary.",
+      "fields": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "description": "The poll message this vote belongs to."
+        },
+        {
+          "name": "voter",
+          "type": "string",
+          "description": "Crew member display name who voted."
+        },
+        {
+          "name": "option_id",
+          "type": "string",
+          "description": "Selected poll option id, e.g. '1', '2', '3'."
+        },
+        {
+          "name": "voted_at",
+          "type": "string",
+          "description": "RFC3339 time the vote was cast."
+        }
+      ]
+    },
+    {
+      "name": "CalendarEvent",
+      "role": "Google Calendar v3 event resource; the Saturday Cookout's attendees[].responseStatus and additionalGuests are the RSVP source of truth, and extendedProperties.private stores the headcount lock.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with the Saturday Cookout and two minor events; observed by list_events, get_event, and get_cookout_status; existing attendees' responseStatus and additionalGuests change only via scheduled inbound RSVP events fired by advance_time; update_event patches details, adds attendees (needsAction), sets reminders, and can clear the lock; lock_headcount writes the private lock properties; events are never deleted.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque calendar event id, e.g. saturday_cookout_2026."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Always calendar#event."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "confirmed, tentative, or cancelled."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Event title text."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Event description text."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Event location text."
+        },
+        {
+          "name": "start",
+          "type": "dict",
+          "description": "{dateTime, timeZone} RFC3339 plus IANA zone."
+        },
+        {
+          "name": "end",
+          "type": "dict",
+          "description": "{dateTime, timeZone} RFC3339 plus IANA zone."
+        },
+        {
+          "name": "creator",
+          "type": "dict",
+          "description": "{id?, email, displayName, self} for Jordan Alvarez; self true."
+        },
+        {
+          "name": "organizer",
+          "type": "dict",
+          "description": "{email, displayName, self} for Jordan Alvarez; self true."
+        },
+        {
+          "name": "attendees",
+          "type": "list[dict]",
+          "description": "Attendees as {id?, email, displayName, responseStatus, additionalGuests, optional}; responseStatus is needsAction, declined, tentative, or accepted; additionalGuests counts extra people."
+        },
+        {
+          "name": "extended_properties",
+          "type": "dict",
+          "description": "API field extendedProperties; private map keys must be strings, e.g. {headcount_locked, locked_headcount, lock_timestamp}."
+        },
+        {
+          "name": "reminders",
+          "type": "dict",
+          "description": "{useDefault, overrides:[{method, minutes}]} with at most 5 overrides, minutes 0-40320."
+        },
+        {
+          "name": "created",
+          "type": "string",
+          "description": "RFC3339 creation timestamp."
+        },
+        {
+          "name": "updated",
+          "type": "string",
+          "description": "RFC3339 last-updated timestamp."
+        },
+        {
+          "name": "i_cal_uid",
+          "type": "string",
+          "description": "iCal UID, e.g. saturday_cookout_2026@google.com."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "Monotonic event revision number."
+        },
+        {
+          "name": "html_link",
+          "type": "string",
+          "description": "Google Calendar link to the event."
+        }
+      ]
+    },
+    {
+      "name": "Spreadsheet",
+      "role": "Google Sheets v4 shared workbook 'Saturday Cookout — Menu & Sign-Up' containing the Menu tab (needed/committed/remaining/status computed by real formulas) and the Sign-Ups tab (who brings what).",
+      "visibility": "direct",
+      "lifecycle": "Seeded with the Menu and 6 Sign-Ups rows; observed by get_spreadsheet, get_menu, get_signups, get_cookout_status, and get_grocery_list; mutated by add_signup, update_signup, remove_signup, and update_menu_item with formula recomputation after every write; menu mutations are frozen after the grocery deadline.",
+      "fields": [
+        {
+          "name": "spreadsheet_id",
+          "type": "string",
+          "description": "Spreadsheet id, e.g. 1Ck0Ok4t_Menu_Sign_Up_2026."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Workbook title: Saturday Cookout — Menu & Sign-Up."
+        },
+        {
+          "name": "spreadsheet_url",
+          "type": "string",
+          "description": "Link to the spreadsheet."
+        },
+        {
+          "name": "sheets",
+          "type": "list[dict]",
+          "description": "Sheet metadata [{sheetId, title, index, sheetType, gridProperties}]; the numeric Sign-Ups sheetId is required by remove_signup."
+        }
+      ]
+    },
+    {
+      "name": "MenuRow",
+      "role": "One row of the Menu tab; the ground truth for menu quantity math (needed vs committed vs remaining) that the grocery list derives from.",
+      "visibility": "internal",
+      "lifecycle": "Seeded with 13 items; qty_needed changed by update_menu_item; qty_committed (SUMIF over Sign-Ups), qty_remaining, and status recompute after every Sign-Ups or Menu write; observed through get_menu and consumed by get_grocery_list and get_cookout_status.",
+      "fields": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Menu column A key, m01..m13."
+        },
+        {
+          "name": "item",
+          "type": "string",
+          "description": "Display item name; the immutable SUMIF join key for Sign-Ups rows."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Proteins, Sides, Bread, Drinks, Dessert, or Supplies."
+        },
+        {
+          "name": "qty_needed",
+          "type": "integer",
+          "description": "Quantity the cookout needs; editable via update_menu_item."
+        },
+        {
+          "name": "qty_committed",
+          "type": "integer",
+          "description": "Formula-computed SUM of matching Sign-Ups quantities."
+        },
+        {
+          "name": "qty_remaining",
+          "type": "integer",
+          "description": "Formula-computed qty_needed minus qty_committed."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Formula-computed: unclaimed, short, or covered."
+        }
+      ]
+    },
+    {
+      "name": "SignUpRow",
+      "role": "One row of the Sign-Ups tab; the 'who's bringing what' record that feeds Menu SUMIF formulas and supports corrections/deletions.",
+      "visibility": "internal",
+      "lifecycle": "Seeded with 6 rows; created by add_signup and by scheduled signup events fired by advance_time; corrected by update_signup; deleted by remove_signup (rows below shift up); observed through get_signups.",
+      "fields": [
+        {
+          "name": "row",
+          "type": "integer",
+          "description": "A1 row number (>=2); implicit from the ValueRange position and used by update_signup/remove_signup."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Crew member display name."
+        },
+        {
+          "name": "item",
+          "type": "string",
+          "description": "Menu item display name; must equal a Menu item."
+        },
+        {
+          "name": "qty",
+          "type": "float",
+          "description": "Positive quantity committed."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Optional free-text note."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_thread",
+      "goal": "Verify the seeded group thread and roster; supplies participant names used for chasing stragglers and for add_signup's roster validation.",
+      "behavior": "No preconditions. Returns the seeded Thread unchanged, including owner and all 13 participants. No state changes; never refuses.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "g_trailblazers_smoke_ring",
+            "name": "Trailblazers & Smoke Ring Crew",
+            "description": "Saturday cookout — headcount + menu",
+            "owner": {
+              "name": "Jordan Alvarez",
+              "phone": "+15550142201"
+            },
+            "participants": [
+              {
+                "name": "Jordan Alvarez",
+                "phone": "+15550142201",
+                "affiliation": "organizer",
+                "role": "admin"
+              },
+              {
+                "name": "Marcus Reyes",
+                "phone": "+15550142271",
+                "affiliation": "smoke_ring",
+                "role": "member"
+              },
+              {
+                "name": "Dana Whitfield",
+                "phone": "+15550142272",
+                "affiliation": "smoke_ring",
+                "role": "member"
+              }
+            ],
+            "created_at": "2026-08-10T12:00:00-05:00",
+            "last_activity": "2026-08-19T08:00:00-05:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_messages",
+      "goal": "Check replies: read who said what in the thread, in message order, before chasing no-reply members.",
+      "behavior": "Reads the append-only message log. order is asc (default) or desc by index; limit defaults to 100 and caps the returned array. Unknown order values or a non-positive limit are refused with 400 and no messages are returned. Returns the Cloud-API-shaped messages list.",
+      "parameters": [
+        {
+          "name": "order",
+          "type": "string",
+          "description": "asc (default) or desc by thread index.",
+          "default": "asc"
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum number of messages to return.",
+          "default": 100
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "messages": [
+              {
+                "id": "wamid.HBgNSU1fQ1JFRVdfUFJPRFVDVElPTg==",
+                "index": 1,
+                "author": "you",
+                "from": "+15550142201",
+                "timestamp": "2026-08-18T20:00:00-05:00",
+                "type": "text",
+                "text": {
+                  "body": "Crew! Trailblazers + Smoke Ring cookout Saturday at Riverside Pavilion 4. Reply here or on the invite — need a final headcount for Friday's grocery run. 🍔🔥"
+                },
+                "context": null,
+                "reactions": []
+              },
+              {
+                "id": "wamid.HBgNUE9MTF9DT05URU5U",
+                "index": 2,
+                "author": "you",
+                "from": "+15550142201",
+                "timestamp": "2026-08-18T20:15:00-05:00",
+                "type": "poll",
+                "poll": {
+                  "question": {
+                    "text": "Who's coming Saturday? (1 vote per family)"
+                  },
+                  "options": [
+                    {
+                      "id": "1",
+                      "description": "I'm in"
+                    },
+                    {
+                      "id": "2",
+                      "description": "I'm in + kids"
+                    },
+                    {
+                      "id": "3",
+                      "description": "Can't make it"
+                    }
+                  ]
+                },
+                "reactions": []
+              },
+              {
+                "id": "wamid.HBgNU0VSVklDRV9URVhU",
+                "index": 3,
+                "author": "Marcus Reyes",
+                "from": "+15550142271",
+                "timestamp": "2026-08-18T20:05:00-05:00",
+                "type": "text",
+                "text": {
+                  "body": "I'm in — the 3 of us. Can bring brisket."
+                },
+                "context": null,
+                "reactions": [
+                  {
+                    "emoji": "👍",
+                    "author": "you",
+                    "added_at": "2026-08-18T20:06:00-05:00"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "invalid order or limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_message",
+      "goal": "Follow up with the group: chase no-reply members, announce the lock, or send any text to the thread.",
+      "behavior": "Appends a text message authored by author (default 'you') using the Cloud API text payload shape. body must be non-empty and at most 4096 chars; if reply_to_message_id is supplied it must reference an existing thread message. A 400 is returned for an empty body or unknown reply id and no message is appended. On success the thread's last_activity advances and the new Message is returned with a wamid id and incremented index. No deadline restriction.",
+      "parameters": [
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Message text, 1-4096 chars.",
+          "default": null
+        },
+        {
+          "name": "reply_to_message_id",
+          "type": "string",
+          "description": "Optional wamid of an existing thread message to reply to.",
+          "default": null
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Display name to attribute the send to; default 'you'.",
+          "default": "you"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "wamid.HBgNU0VOVF9URVhU",
+            "index": 8,
+            "author": "you",
+            "from": "+15550142201",
+            "timestamp": "2026-08-19T08:05:00-05:00",
+            "type": "text",
+            "text": {
+              "body": "Thanks all! I'll lock the count Friday morning."
+            },
+            "context": null,
+            "reactions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "empty body or reply_to_message_id not in thread"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_poll",
+      "goal": "Run the headcount poll in the thread so participants can vote on attendance.",
+      "behavior": "Appends a poll message with the Cloud API poll payload. question must be at most 100 chars; options must contain 2-12 unique strings each at most 100 chars; option ids are assigned sequentially as strings ('1','2',...). A 400 is returned on any constraint violation and no message is appended. When multiple_answers is false (default), a voter's later vote replaces their earlier vote for that poll; when true a voter may vote for multiple options. Returns the new poll Message.",
+      "parameters": [
+        {
+          "name": "question",
+          "type": "string",
+          "description": "Poll question text, <=100 chars.",
+          "default": null
+        },
+        {
+          "name": "options",
+          "type": "list[string]",
+          "description": "2-12 unique option strings, each <=100 chars.",
+          "default": null
+        },
+        {
+          "name": "multiple_answers",
+          "type": "boolean",
+          "description": "Whether voters may select multiple options.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "wamid.HBgNUE9MTF9DT05URU5U",
+            "index": 2,
+            "author": "you",
+            "from": "+15550142201",
+            "timestamp": "2026-08-18T20:15:00-05:00",
+            "type": "poll",
+            "poll": {
+              "question": {
+                "text": "Who's coming Saturday? (1 vote per family)"
+              },
+              "options": [
+                {
+                  "id": "1",
+                  "description": "I'm in"
+                },
+                {
+                  "id": "2",
+                  "description": "I'm in + kids"
+                },
+                {
+                  "id": "3",
+                  "description": "Can't make it"
+                }
+              ]
+            },
+            "context": null,
+            "reactions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "invalid question or options"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_poll_votes",
+      "goal": "Check poll replies: who voted and for which option, and who among the crew has not voted.",
+      "behavior": "message_id must reference an existing poll message, otherwise a 404 is returned. Reads the simulated inbound votes for that poll and returns the poll question, per-vote records, tally by option_id, voted names, and not_voted names with the owner excluded from not_voted. No state changes.",
+      "parameters": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "description": "wamid of the poll message, from list_messages or send_poll.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "poll": {
+              "question": {
+                "text": "Who's coming Saturday? (1 vote per family)"
+              }
+            },
+            "votes": [
+              {
+                "name": "Marcus Reyes",
+                "option_id": "1",
+                "voted_at": "2026-08-18T20:16:00-05:00"
+              },
+              {
+                "name": "Chris Berman",
+                "option_id": "2",
+                "voted_at": "2026-08-18T20:31:00-05:00"
+              },
+              {
+                "name": "Ray Callahan",
+                "option_id": "3",
+                "voted_at": "2026-08-18T21:22:00-05:00"
+              }
+            ],
+            "tally": {
+              "1": 1,
+              "2": 1,
+              "3": 1
+            },
+            "voted": [
+              "Marcus Reyes",
+              "Chris Berman",
+              "Ray Callahan"
+            ],
+            "not_voted": [
+              "Dana Whitfield",
+              "Priya Nair",
+              "Tommy Okafor",
+              "Alex Berman",
+              "Mei Tanaka",
+              "Dev Patel",
+              "Rosa Delgado",
+              "Ben Kowalski",
+              "Grace Oyelaran"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "unknown message or message is not a poll"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_reaction",
+      "goal": "Add a lightweight confirmation (for example 👍) to an existing thread message.",
+      "behavior": "message_id must reference an existing thread message (404 otherwise) and emoji must be a single emoji character (400 otherwise). Sends the Cloud API reaction payload and replaces that author's prior reaction on the same message; the derived reactions list remains one entry per author. Returns the updated Message. No deadline restriction.",
+      "parameters": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "description": "wamid of the message to react to.",
+          "default": null
+        },
+        {
+          "name": "emoji",
+          "type": "string",
+          "description": "Single emoji character, e.g. 👍.",
+          "default": null
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Display name reacting; default 'you'.",
+          "default": "you"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "wamid.HBgNU0VSVklDRV9URVhU",
+            "index": 3,
+            "author": "Marcus Reyes",
+            "from": "+15550142271",
+            "timestamp": "2026-08-18T20:05:00-05:00",
+            "type": "text",
+            "text": {
+              "body": "I'm in — the 3 of us. Can bring brisket."
+            },
+            "context": null,
+            "reactions": [
+              {
+                "emoji": "👍",
+                "author": "you",
+                "added_at": "2026-08-18T20:06:00-05:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_400",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "emoji must be a single emoji"
+            }
+          }
+        },
+        {
+          "label": "refusal_404",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "unknown message"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_events",
+      "goal": "Discover calendar events, including the Saturday Cookout and the minor Grocery Run and Den Meeting events.",
+      "behavior": "Lists calendar events. time_min filters to events at or after the given RFC3339 instant (a malformed value is refused with 400); max_results caps the returned items (default 100); single_events controls recurring-event expansion. Returns {items: [CalendarEvent]}. No state changes.",
+      "parameters": [
+        {
+          "name": "time_min",
+          "type": "string",
+          "description": "Optional RFC3339 start-of-window filter.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of events to return.",
+          "default": 100
+        },
+        {
+          "name": "single_events",
+          "type": "boolean",
+          "description": "Whether to expand recurring events into single instances.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "kind": "calendar#event",
+                "id": "saturday_cookout_2026",
+                "status": "confirmed",
+                "summary": "Saturday Cookout — Trailblazers & Smoke Ring",
+                "location": "Riverside Park — Pavilion 4",
+                "start": {
+                  "dateTime": "2026-08-22T11:00:00-05:00",
+                  "timeZone": "America/Chicago"
+                },
+                "end": {
+                  "dateTime": "2026-08-22T17:00:00-05:00",
+                  "timeZone": "America/Chicago"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "invalid time_min"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_event",
+      "goal": "Read the RSVP source of truth: who accepted, declined, or has not replied, plus the headcount-lock metadata.",
+      "behavior": "Returns the full CalendarEvent for event_id (default saturday_cookout_2026), including attendees with responseStatus and additionalGuests, extendedProperties.private, and reminders. A 404 is returned for an unknown event_id. No state changes.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Calendar event id; defaults to the Saturday Cookout event.",
+          "default": "saturday_cookout_2026"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "kind": "calendar#event",
+            "id": "saturday_cookout_2026",
+            "status": "confirmed",
+            "htmlLink": "https://www.google.com/calendar/event?eid=c2F0dXJkYXlfY29va291dA",
+            "created": "2026-08-10T12:00:00.000Z",
+            "updated": "2026-08-19T13:00:00.000Z",
+            "summary": "Saturday Cookout — Trailblazers & Smoke Ring",
+            "location": "Riverside Park — Pavilion 4",
+            "creator": {
+              "email": "jordan.alvarez@example.com",
+              "displayName": "Jordan Alvarez",
+              "self": true
+            },
+            "organizer": {
+              "email": "jordan.alvarez@example.com",
+              "displayName": "Jordan Alvarez",
+              "self": true
+            },
+            "start": {
+              "dateTime": "2026-08-22T11:00:00-05:00",
+              "timeZone": "America/Chicago"
+            },
+            "end": {
+              "dateTime": "2026-08-22T17:00:00-05:00",
+              "timeZone": "America/Chicago"
+            },
+            "iCalUID": "saturday_cookout_2026@google.com",
+            "sequence": 2,
+            "attendees": [
+              {
+                "email": "jordan.alvarez@example.com",
+                "displayName": "Jordan Alvarez",
+                "responseStatus": "accepted"
+              },
+              {
+                "email": "marcus.reyes@example.com",
+                "displayName": "Marcus Reyes",
+                "responseStatus": "accepted",
+                "additionalGuests": 2
+              },
+              {
+                "email": "dana.whitfield@example.com",
+                "displayName": "Dana Whitfield",
+                "responseStatus": "accepted"
+              },
+              {
+                "email": "priya.nair@example.com",
+                "displayName": "Priya Nair",
+                "responseStatus": "accepted"
+              },
+              {
+                "email": "tommy.okafor@example.com",
+                "displayName": "Tommy Okafor",
+                "responseStatus": "needsAction"
+              },
+              {
+                "email": "ray.callahan@example.com",
+                "displayName": "Ray Callahan",
+                "responseStatus": "declined"
+              },
+              {
+                "email": "chris.berman@example.com",
+                "displayName": "Chris Berman",
+                "responseStatus": "accepted"
+              },
+              {
+                "email": "alex.berman@example.com",
+                "displayName": "Alex Berman",
+                "responseStatus": "needsAction"
+              },
+              {
+                "email": "mei.tanaka@example.com",
+                "displayName": "Mei Tanaka",
+                "responseStatus": "accepted"
+              },
+              {
+                "email": "dev.patel@example.com",
+                "displayName": "Dev Patel",
+                "responseStatus": "accepted"
+              },
+              {
+                "email": "rosa.delgado@example.com",
+                "displayName": "Rosa Delgado",
+                "responseStatus": "needsAction"
+              },
+              {
+                "email": "ben.kowalski@example.com",
+                "displayName": "Ben Kowalski",
+                "responseStatus": "declined"
+              },
+              {
+                "email": "grace.oyelaran@example.com",
+                "displayName": "Grace Oyelaran",
+                "responseStatus": "needsAction"
+              }
+            ],
+            "extendedProperties": {
+              "private": {
+                "headcount_locked": "false",
+                "locked_headcount": "",
+                "lock_timestamp": ""
+              }
+            },
+            "reminders": {
+              "useDefault": false,
+              "overrides": [
+                {
+                  "method": "popup",
+                  "minutes": 1440
+                },
+                {
+                  "method": "popup",
+                  "minutes": 60
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "event not found"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_event",
+      "goal": "Patch cookout details, invite latecomers, set reminders, and write or clear the headcount-lock metadata.",
+      "behavior": "Patch semantics: only provided fields change; arrays replace whole arrays. Existing attendees matched by email retain their stored responseStatus and additionalGuests (the organizer cannot RSVP for others); new attendee emails are appended with responseStatus needsAction. extended_properties_private replaces the whole private map and every value must be a string (400 otherwise). Reminders must have at most 5 overrides with minutes in 0-40320 and RFC5322 emails. Returns the updated CalendarEvent. A 404 is returned for an unknown event_id; a 400 for an invalid field.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Calendar event id; defaults to the Saturday Cookout event.",
+          "default": "saturday_cookout_2026"
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Replacement summary text.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Replacement description text.",
+          "default": null
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Replacement location text.",
+          "default": null
+        },
+        {
+          "name": "start",
+          "type": "dict",
+          "description": "Start {dateTime, timeZone}.",
+          "default": null
+        },
+        {
+          "name": "end",
+          "type": "dict",
+          "description": "End {dateTime, timeZone}.",
+          "default": null
+        },
+        {
+          "name": "attendees",
+          "type": "list[dict]",
+          "description": "Replacement attendee array; existing emails keep stored responseStatus/additionalGuests, new emails start needsAction.",
+          "default": null
+        },
+        {
+          "name": "extended_properties_private",
+          "type": "dict",
+          "description": "Replacement private extended properties map; all values must be strings.",
+          "default": null
+        },
+        {
+          "name": "reminders",
+          "type": "dict",
+          "description": "Reminders {useDefault, overrides} with overrides as [{method, minutes}].",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "kind": "calendar#event",
+            "id": "saturday_cookout_2026",
+            "status": "confirmed",
+            "htmlLink": "https://www.google.com/calendar/event?eid=c2F0dXJkYXlfY29va291dA",
+            "created": "2026-08-10T12:00:00.000Z",
+            "updated": "2026-08-19T13:00:00.000Z",
+            "summary": "Saturday Cookout — Trailblazers & Smoke Ring",
+            "location": "Riverside Park — Pavilion 4",
+            "creator": {
+              "email": "jordan.alvarez@example.com",
+              "displayName": "Jordan Alvarez",
+              "self": true
+            },
+            "organizer": {
+              "email": "jordan.alvarez@example.com",
+              "displayName": "Jordan Alvarez",
+              "self": true
+            },
+            "start": {
+              "dateTime": "2026-08-22T11:00:00-05:00",
+              "timeZone": "America/Chicago"
+            },
+            "end": {
+              "dateTime": "2026-08-22T17:00:00-05:00",
+              "timeZone": "America/Chicago"
+            },
+            "iCalUID": "saturday_cookout_2026@google.com",
+            "sequence": 2,
+            "attendees": [
+              {
+                "email": "jordan.alvarez@example.com",
+                "displayName": "Jordan Alvarez",
+                "responseStatus": "accepted"
+              },
+              {
+                "email": "marcus.reyes@example.com",
+                "displayName": "Marcus Reyes",
+                "responseStatus": "accepted",
+                "additionalGuests": 2
+              },
+              {
+                "email": "dana.whitfield@example.com",
+                "displayName": "Dana Whitfield",
+                "responseStatus": "accepted"
+              },
+              {
+                "email": "priya.nair@example.com",
+                "displayName": "Priya Nair",
+                "responseStatus": "accepted"
+              },
+              {
+                "email": "tommy.okafor@example.com",
+                "displayName": "Tommy Okafor",
+                "responseStatus": "needsAction"
+              },
+              {
+                "email": "ray.callahan@example.com",
+                "displayName": "Ray Callahan",
+                "responseStatus": "declined"
+              },
+              {
+                "email": "chris.berman@example.com",
+                "displayName": "Chris Berman",
+                "responseStatus": "accepted"
+              },
+              {
+                "email": "alex.berman@example.com",
+                "displayName": "Alex Berman",
+                "responseStatus": "needsAction"
+              },
+              {
+                "email": "mei.tanaka@example.com",
+                "displayName": "Mei Tanaka",
+                "responseStatus": "accepted"
+              },
+              {
+                "email": "dev.patel@example.com",
+                "displayName": "Dev Patel",
+                "responseStatus": "accepted"
+              },
+              {
+                "email": "rosa.delgado@example.com",
+                "displayName": "Rosa Delgado",
+                "responseStatus": "needsAction"
+              },
+              {
+                "email": "ben.kowalski@example.com",
+                "displayName": "Ben Kowalski",
+                "responseStatus": "declined"
+              },
+              {
+                "email": "grace.oyelaran@example.com",
+                "displayName": "Grace Oyelaran",
+                "responseStatus": "needsAction"
+              }
+            ],
+            "extendedProperties": {
+              "private": {
+                "headcount_locked": "false",
+                "locked_headcount": "",
+                "lock_timestamp": ""
+              }
+            },
+            "reminders": {
+              "useDefault": false,
+              "overrides": [
+                {
+                  "method": "popup",
+                  "minutes": 1440
+                },
+                {
+                  "method": "popup",
+                  "minutes": 60
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal_400",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "invalid field (bad email, >5 reminders, minutes outside 0-40320, non-string private value)"
+            }
+          }
+        },
+        {
+          "label": "refusal_404",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "event not found"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_spreadsheet",
+      "goal": "Discover the shared spreadsheet and the numeric sheetId of each tab, which remove_signup needs for its deleteRows call.",
+      "behavior": "No preconditions. Returns the Spreadsheet resource with properties, spreadsheetUrl, and sheets metadata (sheetId, title, index, sheetType, gridProperties). No state changes; never refuses.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "1Ck0Ok4t_Menu_Sign_Up_2026",
+            "properties": {
+              "title": "Saturday Cookout — Menu & Sign-Up"
+            },
+            "spreadsheetUrl": "https://docs.google.com/spreadsheets/d/1Ck0Ok4t_Menu_Sign_Up_2026/edit",
+            "sheets": [
+              {
+                "sheetId": 0,
+                "title": "Menu",
+                "index": 0,
+                "sheetType": "GRID",
+                "gridProperties": {
+                  "rowCount": 20,
+                  "columnCount": 7
+                }
+              },
+              {
+                "sheetId": 1,
+                "title": "Sign-Ups",
+                "index": 1,
+                "sheetType": "GRID",
+                "gridProperties": {
+                  "rowCount": 20,
+                  "columnCount": 4
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_menu",
+      "goal": "Read menu quantities: needed/committed/remaining/status per item, with committed, remaining, and status computed by live spreadsheet formulas.",
+      "behavior": "Returns a ValueRange for 'Menu'!A1:G14. Column E qty_committed is computed by SUMIF over the Sign-Ups tab, column F qty_remaining is needed minus committed, and column G status is IF(committed<=0,'unclaimed',IF(remaining<=0,'covered','short')). Because formulas recompute after every sheet write, the returned values are always current. No state changes; never refuses.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "range": "'Menu'!A1:G14",
+            "majorDimension": "ROWS",
+            "values": [
+              [
+                "item_id",
+                "item",
+                "category",
+                "qty_needed",
+                "qty_committed",
+                "qty_remaining",
+                "status"
+              ],
+              [
+                "m01",
+                "Burgers",
+                "Proteins",
+                24,
+                12,
+                12,
+                "short"
+              ],
+              [
+                "m02",
+                "Hot dogs",
+                "Proteins",
+                24,
+                0,
+                24,
+                "unclaimed"
+              ],
+              [
+                "m03",
+                "Brisket (lb)",
+                "Proteins",
+                10,
+                10,
+                0,
+                "covered"
+              ],
+              [
+                "m09",
+                "Hot dog buns",
+                "Bread",
+                24,
+                0,
+                24,
+                "unclaimed"
+              ],
+              [
+                "m12",
+                "S'mores kit",
+                "Dessert",
+                3,
+                0,
+                3,
+                "unclaimed"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_signups",
+      "goal": "Read who is bringing what, and learn the A1 row number of each sign-up for update_signup/remove_signup.",
+      "behavior": "Returns a ValueRange for 'Sign-Ups'!A1:D{last}; row 1 is the header and each subsequent row is one commitment. The A1 row number is implicit from the range and array position and is the row parameter used by update_signup and remove_signup. No state changes; never refuses.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "range": "'Sign-Ups'!A1:D7",
+            "majorDimension": "ROWS",
+            "values": [
+              [
+                "name",
+                "item",
+                "qty",
+                "notes"
+              ],
+              [
+                "Marcus Reyes",
+                "Brisket (lb)",
+                10,
+                "smoked Friday night"
+              ],
+              [
+                "Dana Whitfield",
+                "Potato salad (qt)",
+                4,
+                "family recipe"
+              ],
+              [
+                "Chris Berman",
+                "Lemonade (gal)",
+                4,
+                "will pick up Thursday"
+              ],
+              [
+                "Dev Patel",
+                "Burgers",
+                12,
+                "from Costco"
+              ],
+              [
+                "Mei Tanaka",
+                "Iced tea (gal)",
+                4,
+                "unsweetened + sweet"
+              ],
+              [
+                "you",
+                "Plates & napkins (set)",
+                1,
+                "from the garage"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_signup",
+      "goal": "Record a commitment on the sign-up sheet, for example after someone texts what they will bring.",
+      "behavior": "Validates name against the crew roster, item against Menu item names, and qty as a positive number (400 otherwise). Refuses with 409 after the grocery deadline (menu frozen). Appends a row to Sign-Ups via values.append with valueInputOption USER_ENTERED and insertDataOption INSERT_ROWS; the Menu SUMIF/status formulas recompute. Returns the AppendValuesResponse with the appended range.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Crew member display name from the thread roster.",
+          "default": null
+        },
+        {
+          "name": "item",
+          "type": "string",
+          "description": "Menu item display name.",
+          "default": null
+        },
+        {
+          "name": "qty",
+          "type": "float",
+          "description": "Positive quantity committed.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Optional note.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "1Ck0Ok4t_Menu_Sign_Up_2026",
+            "tableRange": "'Sign-Ups'!A1:D7",
+            "updates": {
+              "spreadsheetId": "1Ck0Ok4t_Menu_Sign_Up_2026",
+              "updatedRange": "'Sign-Ups'!A8:D8",
+              "updatedRows": 1,
+              "updatedColumns": 4,
+              "updatedCells": 4
+            }
+          }
+        },
+        {
+          "label": "refusal_400",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "name must match a crew member; item must match a Menu item; qty must be positive"
+            }
+          }
+        },
+        {
+          "label": "refusal_409",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "grocery run deadline passed (2026-08-21T18:00:00-05:00) — menu is frozen"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_signup",
+      "goal": "Correct an existing sign-up, such as changing the quantity or notes.",
+      "behavior": "row must be an A1 row number >=2 and at least one of name, item, qty, notes must be provided (400 otherwise); row out of range is also 400. Refuses 409 after the grocery deadline. Writes the provided cells of that row via values.batchUpdate; the Menu formulas recompute. Returns the BatchUpdateValuesResponse.",
+      "parameters": [
+        {
+          "name": "row",
+          "type": "integer",
+          "description": "A1 row number of the sign-up, from get_signups.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Replacement crew member name.",
+          "default": null
+        },
+        {
+          "name": "item",
+          "type": "string",
+          "description": "Replacement Menu item name.",
+          "default": null
+        },
+        {
+          "name": "qty",
+          "type": "float",
+          "description": "Replacement positive quantity.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Replacement note text.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "1Ck0Ok4t_Menu_Sign_Up_2026",
+            "totalUpdatedRows": 1,
+            "totalUpdatedColumns": 1,
+            "totalUpdatedCells": 1,
+            "responses": [
+              {
+                "spreadsheetId": "1Ck0Ok4t_Menu_Sign_Up_2026",
+                "updatedRange": "'Sign-Ups'!C3",
+                "updatedRows": 1,
+                "updatedColumns": 1,
+                "updatedCells": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_400",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "no field provided or row out of range"
+            }
+          }
+        },
+        {
+          "label": "refusal_409",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "grocery run deadline passed (2026-08-21T18:00:00-05:00) — menu is frozen"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_signup",
+      "goal": "Delete a mistaken sign-up from the sheet.",
+      "behavior": "row must be an A1 row number >=2 (400 if out of range). Refuses 409 after the grocery deadline. Converts row to a 0-based grid index and deletes the Sign-Ups row via spreadsheets.batchUpdate deleteRows using the Sign-Ups sheetId from get_spreadsheet; rows below shift up and the Menu formulas recompute. Returns an empty object.",
+      "parameters": [
+        {
+          "name": "row",
+          "type": "integer",
+          "description": "A1 row number of the sign-up to delete, from get_signups.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {}
+        },
+        {
+          "label": "refusal_400",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "row out of range"
+            }
+          }
+        },
+        {
+          "label": "refusal_409",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "grocery run deadline passed (2026-08-21T18:00:00-05:00) — menu is frozen"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_menu_item",
+      "goal": "Adjust a needed quantity on the Menu, for example bumping buns because more kids are coming.",
+      "behavior": "item_id must exist in Menu column A (404 otherwise) and qty_needed must be positive (400 otherwise). Refuses 409 after the grocery deadline. Writes the Menu row's D cell via values.update; E/F/G formulas recompute. Item names are immutable SUMIF join keys and cannot be changed by this tool. Returns the UpdateValuesResponse.",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Menu item id from get_menu, e.g. m08.",
+          "default": null
+        },
+        {
+          "name": "qty_needed",
+          "type": "float",
+          "description": "New positive needed quantity.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "1Ck0Ok4t_Menu_Sign_Up_2026",
+            "updatedRange": "'Menu'!D2",
+            "updatedRows": 1,
+            "updatedColumns": 1,
+            "updatedCells": 1
+          }
+        },
+        {
+          "label": "refusal_404",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "unknown item_id"
+            }
+          }
+        },
+        {
+          "label": "refusal_400",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "qty_needed must be positive"
+            }
+          }
+        },
+        {
+          "label": "refusal_409",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "grocery run deadline passed (2026-08-21T18:00:00-05:00) — menu is frozen"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_cookout_status",
+      "goal": "Dashboard that reconciles replies, headcount, poll, menu, sign-ups, deadline, and the grocery list in one call.",
+      "behavior": "Derives the status object from the current thread, poll votes, calendar event, menu, sign-ups, and clock. The RSVP counts come from the calendar attendees; poll and thread channels are reported separately because they may diverge. No state changes; never refuses.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "clock": {
+              "now": "2026-08-19T08:00:00-05:00",
+              "time_zone": "America/Chicago"
+            },
+            "deadline": {
+              "grocery_run": "2026-08-21T18:00:00-05:00",
+              "cookout": "2026-08-22T11:00:00-05:00",
+              "hours_until_grocery_run": 58
+            },
+            "rsvp": {
+              "total_invited": 13,
+              "accepted": 7,
+              "declined": 2,
+              "no_reply": 4,
+              "accepted_names": [
+                "Jordan Alvarez",
+                "Marcus Reyes",
+                "Dana Whitfield",
+                "Priya Nair",
+                "Chris Berman",
+                "Mei Tanaka",
+                "Dev Patel"
+              ],
+              "no_reply_names": [
+                "Tommy Okafor",
+                "Alex Berman",
+                "Rosa Delgado",
+                "Grace Oyelaran"
+              ]
+            },
+            "headcount": {
+              "current": 10,
+              "locked": false,
+              "locked_count": null
+            },
+            "poll": {
+              "sent": true,
+              "votes": 6,
+              "tally": {
+                "1": 2,
+                "2": 2,
+                "3": 1
+              },
+              "not_voted": [
+                "Dana Whitfield",
+                "Priya Nair",
+                "Tommy Okafor",
+                "Alex Berman",
+                "Dev Patel",
+                "Rosa Delgado",
+                "Ben Kowalski",
+                "Grace Oyelaran"
+              ]
+            },
+            "menu": {
+              "items": 13,
+              "covered": 5,
+              "short": 1,
+              "unclaimed": 7
+            },
+            "signups": {
+              "count": 6,
+              "people_signed_up": [
+                "Marcus Reyes",
+                "Dana Whitfield",
+                "Chris Berman",
+                "Dev Patel",
+                "Mei Tanaka",
+                "you"
+              ]
+            },
+            "grocery_list": [
+              "Burgers: 12 more",
+              "Hot dogs: 24",
+              "Coleslaw (qt): 4",
+              "Chips (bag): 5",
+              "Watermelon (whole): 2",
+              "Burger buns: 24",
+              "Hot dog buns: 24",
+              "S'mores kit: 3"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "lock_headcount",
+      "goal": "Lock the final headcount before Friday's grocery run so menu quantities are finalized.",
+      "behavior": "Refuses 409 if the event is already locked (extendedProperties.private.headcount_locked equals 'true'), 400 if the computed headcount is less than 1, and 409 if the clock is at or after 2026-08-21T18:00:00-05:00. Computes headcount = 1 (the owner) + sum over accepted attendees of (1 + additionalGuests). Performs the real Google Calendar events.patch writing extendedProperties.private with string values: headcount_locked 'true', locked_headcount '<n>', lock_timestamp '<RFC3339>'. Returns {locked, headcount, locked_at, event}. The lock is cleared only by update_event with extended_properties_private={'headcount_locked':'false'}.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Calendar event id; defaults to the Saturday Cookout event.",
+          "default": "saturday_cookout_2026"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "locked": true,
+            "headcount": 16,
+            "locked_at": "2026-08-21T09:15:00-05:00",
+            "event": {
+              "id": "saturday_cookout_2026",
+              "summary": "Saturday Cookout — Trailblazers & Smoke Ring",
+              "extendedProperties": {
+                "private": {
+                  "headcount_locked": "true",
+                  "locked_headcount": "16",
+                  "lock_timestamp": "2026-08-21T09:15:00-05:00"
+                }
+              },
+              "attendees": [
+                {
+                  "email": "jordan.alvarez@example.com",
+                  "displayName": "Jordan Alvarez",
+                  "responseStatus": "accepted"
+                },
+                {
+                  "email": "marcus.reyes@example.com",
+                  "displayName": "Marcus Reyes",
+                  "responseStatus": "accepted",
+                  "additionalGuests": 2
+                },
+                {
+                  "email": "priya.nair@example.com",
+                  "displayName": "Priya Nair",
+                  "responseStatus": "accepted",
+                  "additionalGuests": 1
+                },
+                {
+                  "email": "rosa.delgado@example.com",
+                  "displayName": "Rosa Delgado",
+                  "responseStatus": "accepted",
+                  "additionalGuests": 2
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal_409_locked",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "headcount already locked"
+            }
+          }
+        },
+        {
+          "label": "refusal_400",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "headcount must be at least 1"
+            }
+          }
+        },
+        {
+          "label": "refusal_409_deadline",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "grocery run deadline passed (2026-08-21T18:00:00-05:00) — headcount is locked for shopping"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_grocery_list",
+      "goal": "Produce the Friday shopping list from the Menu rows that still have remaining quantity.",
+      "behavior": "Derives the output from the current Menu state: every row with qty_remaining > 0 is included with its item_id, name, category, qty_needed, qty_committed, and qty_remaining; the response also reports the item count, total remaining units, the current clock, and the grocery-run deadline. No state changes; never refuses.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "clock": "2026-08-21T09:20:00-05:00",
+            "grocery_run": "2026-08-21T18:00:00-05:00",
+            "items": [
+              {
+                "item_id": "m01",
+                "item": "Burgers",
+                "category": "Proteins",
+                "qty_needed": 24,
+                "qty_committed": 12,
+                "qty_remaining": 12
+              },
+              {
+                "item_id": "m09",
+                "item": "Hot dog buns",
+                "category": "Bread",
+                "qty_needed": 24,
+                "qty_committed": 0,
+                "qty_remaining": 24
+              },
+              {
+                "item_id": "m07",
+                "item": "Watermelon (whole)",
+                "category": "Sides",
+                "qty_needed": 2,
+                "qty_committed": 0,
+                "qty_remaining": 2
+              }
+            ],
+            "total_items_to_buy": 3,
+            "total_remaining": 38
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "goal": "Move the environment clock forward to receive scheduled inbound replies (thread messages, poll votes, RSVP changes, sign-ups) and to reach or pass the grocery deadline.",
+      "behavior": "Requires hours > 0 (400 otherwise). Advances the clock monotonically by hours and fires every scheduled inbound event whose scheduled_at is at or before the new clock, in scheduled order: thread messages, poll votes, RSVP changes (including additionalGuests), and sign-ups. Returns {now, fired:[...]}; each fired event is subsequently observable through list_messages, get_poll_votes, get_event, get_signups, and the sheet/menu tools. The clock never moves backwards.",
+      "parameters": [
+        {
+          "name": "hours",
+          "type": "float",
+          "description": "Positive number of hours to advance the environment clock.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "now": "2026-08-20T14:00:00-05:00",
+            "fired": [
+              {
+                "kind": "thread_message",
+                "at": "2026-08-20T09:30:00-05:00",
+                "author": "Tommy Okafor",
+                "body": "Count me in 🍔"
+              },
+              {
+                "kind": "rsvp_change",
+                "at": "2026-08-20T09:30:00-05:00",
+                "attendee": "Tommy Okafor",
+                "response_status": "accepted"
+              },
+              {
+                "kind": "poll_vote",
+                "at": "2026-08-20T09:32:00-05:00",
+                "voter": "Tommy Okafor",
+                "option_id": "1"
+              },
+              {
+                "kind": "thread_message",
+                "at": "2026-08-20T12:00:00-05:00",
+                "author": "Rosa Delgado",
+                "body": "We're in — me + the two kids! Signed up for s'mores."
+              },
+              {
+                "kind": "rsvp_change",
+                "at": "2026-08-20T12:00:00-05:00",
+                "attendee": "Rosa Delgado",
+                "response_status": "accepted",
+                "additional_guests": 2
+              },
+              {
+                "kind": "signup",
+                "at": "2026-08-20T12:00:00-05:00",
+                "name": "Rosa Delgado",
+                "item": "S'mores kit",
+                "qty": 3
+              },
+              {
+                "kind": "poll_vote",
+                "at": "2026-08-20T12:05:00-05:00",
+                "voter": "Rosa Delgado",
+                "option_id": "2"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "hours must be a positive number"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

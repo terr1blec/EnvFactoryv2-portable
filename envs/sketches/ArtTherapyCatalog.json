@@ -1,0 +1,862 @@
+{
+  "name": "ArtTherapyCatalog",
+  "description": "Catalog and comparison environment for 12 non-clinical art-therapy and expressive-arts certificate programs, with provider and credential reference data, cost estimation, evening-fit scoring, and a single-session wishlist.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "Provider",
+      "role": "Reference data for the institution offering at least one program; supplies trust context such as accreditation, location, and delivery mode, and powers provider-level discovery.",
+      "visibility": "direct",
+      "lifecycle": "Static seed data; read by list_providers, get_provider, and nested in get_program; no mutations.",
+      "fields": [
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Slug primary key, e.g. meca, husson, aata."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Legal or display name of the institution."
+        },
+        {
+          "name": "provider_type",
+          "type": "string",
+          "description": "One of university, professional_association, ce_provider, institute."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Campus city/region plus delivery note when relevant, e.g. Portland, ME (fully online)."
+        },
+        {
+          "name": "accreditation",
+          "type": "list[string]",
+          "description": "Accreditations sourced from the program page; empty list when none are published."
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Official provider or program URL."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "One to two sentence institution description."
+        }
+      ]
+    },
+    {
+      "name": "Program",
+      "role": "The core catalog item compared by cost, length, schedule, and credential path; supports discover, compare, estimate, evening-fit, and wishlist workflows.",
+      "visibility": "direct",
+      "lifecycle": "Static seed data; read by search_programs, get_program, compare_programs, estimate_total_cost, and check_evening_fit; referenced by save_program, list_saved_programs, and remove_saved_program. No caller mutations.",
+      "fields": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Slug primary key, e.g. meca-expressive-arts."
+        },
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Slug of the owning provider; links to get_provider and list_providers."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Certificate/course display name."
+        },
+        {
+          "name": "program_type",
+          "type": "string",
+          "description": "One of undergraduate_certificate, graduate_certificate, post_masters_certificate, continuing_education, professional_training."
+        },
+        {
+          "name": "modality",
+          "type": "string",
+          "description": "One of online_asynchronous, online_live, hybrid_low_residency, in_person, hybrid_online_inperson."
+        },
+        {
+          "name": "meeting_pattern",
+          "type": "string",
+          "description": "One of self_paced, live_weekday_evening, live_weekend, weekend_immersion, intensive_residency, in_person_courses."
+        },
+        {
+          "name": "evening_compatible",
+          "type": "string",
+          "description": "One of yes, partial, no; yes means fully self-paced/asynchronous, partial means some live or immersion commitments, no means fixed daytime commitments."
+        },
+        {
+          "name": "evening_note",
+          "type": "string",
+          "description": "Verbatim or short schedule explanation; empty when no note is published."
+        },
+        {
+          "name": "credits",
+          "type": "integer",
+          "description": "Credit hours required; null when the program is not credit-based."
+        },
+        {
+          "name": "credit_cost_usd",
+          "type": "float",
+          "description": "Per-credit tuition; null when not published."
+        },
+        {
+          "name": "total_cost_usd",
+          "type": "float",
+          "description": "Published total cost or derived total; null when no single published total and no credits-by-rate basis exists, or when only a range is published."
+        },
+        {
+          "name": "fees",
+          "type": "list[dict]",
+          "description": "Required fees, each with name, amount_usd, and optional frequency, e.g. technology fee per e-term."
+        },
+        {
+          "name": "duration_min_months",
+          "type": "float",
+          "description": "Fastest published completion length in months."
+        },
+        {
+          "name": "duration_max_months",
+          "type": "float",
+          "description": "Slowest published completion length in months; null when only a single length is known."
+        },
+        {
+          "name": "total_hours",
+          "type": "integer",
+          "description": "Contact or training hours for CE-style programs; null for credit-based programs."
+        },
+        {
+          "name": "ce_credits",
+          "type": "integer",
+          "description": "CE hours awarded; 0 for non-CE programs."
+        },
+        {
+          "name": "weekly_commitment_hours",
+          "type": "integer",
+          "description": "Estimated typical hours per week; flagged as estimated in notes when not published."
+        },
+        {
+          "name": "clinical_track",
+          "type": "boolean",
+          "description": "True only if the program can satisfy ATCB/state-licensure requirements; false for all catalog non-clinical certificates."
+        },
+        {
+          "name": "credential_path",
+          "type": "string",
+          "description": "One of none, reat, atr, ce_only; the credential a graduate may pursue after this certificate."
+        },
+        {
+          "name": "start_dates",
+          "type": "list[dict]",
+          "description": "Admission terms with term and deadline_note entries."
+        },
+        {
+          "name": "admission_requirements",
+          "type": "list[string]",
+          "description": "Published admission requirements; empty when none are listed."
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Program page URL."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Caveats and data-source flags, including non-clinical licensure notes and verification status."
+        }
+      ]
+    },
+    {
+      "name": "Credential",
+      "role": "Reference glossary explaining which post-certificate credentials are possible and which require a clinical master's, so users can interpret a program's credential_path.",
+      "visibility": "direct",
+      "lifecycle": "Static seed data; read by list_credentials and get_credential; no mutations.",
+      "fields": [
+        {
+          "name": "credential_id",
+          "type": "string",
+          "description": "One of atr_p, atr, atr_bc, atcs, reat, ce."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the professional designation."
+        },
+        {
+          "name": "issuer",
+          "type": "string",
+          "description": "Issuing body, e.g. ATCB, IEATA, NBCC/NYS."
+        },
+        {
+          "name": "requires_clinical_masters",
+          "type": "boolean",
+          "description": "Whether a master's-level clinical degree is required."
+        },
+        {
+          "name": "certificates_can_lead_to",
+          "type": "boolean",
+          "description": "Whether catalog certificates can satisfy this credential."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Requirements summary verbatim-sourced from the issuing body."
+        },
+        {
+          "name": "source_url",
+          "type": "string",
+          "description": "Authority page URL."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "search_programs",
+      "goal": "Discover and filter the catalog by cost, length, schedule, clinical status, and credential path; results feed get_program, compare_programs, estimate_total_cost, check_evening_fit, and save_program.",
+      "behavior": "Filters the static 12-program catalog. query matches program name, provider name, and notes. provider_id must come from list_providers. program_type, modality, and credential_path match when any listed value equals the program field. evening_compatible=yes returns only yes; partial returns yes and partial; any returns all. Programs with null total_cost_usd are excluded when max_total_cost_usd is set. Duration filtering uses duration_min_months. clinical_track defaults to false, so prescott-eat is hidden by default. sort_by=total_cost_usd, duration_min_months, or weekly_commitment_hours sorts ascending; relevance uses default catalog order. max_results caps results. Returns count, filters_applied, and results. Unknown provider_id or enum value returns INVALID_FILTER and leaves no partial result set.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text search across program name, provider name, and notes.",
+          "default": null
+        },
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Restrict to one provider slug from list_providers.",
+          "default": null
+        },
+        {
+          "name": "program_type",
+          "type": "list[string]",
+          "description": "Include programs whose program_type is in the list.",
+          "default": null
+        },
+        {
+          "name": "modality",
+          "type": "list[string]",
+          "description": "Include programs whose modality is in the list.",
+          "default": null
+        },
+        {
+          "name": "max_total_cost_usd",
+          "type": "float",
+          "description": "Return only programs with total_cost_usd at or below this amount.",
+          "default": null
+        },
+        {
+          "name": "max_duration_months",
+          "type": "float",
+          "description": "Return only programs with duration_min_months at or below this value.",
+          "default": null
+        },
+        {
+          "name": "min_ce_credits",
+          "type": "integer",
+          "description": "Return only programs with ce_credits at or above this value.",
+          "default": null
+        },
+        {
+          "name": "evening_compatible",
+          "type": "string",
+          "description": "Filter by evening compatibility; yes, partial, or any.",
+          "default": "any"
+        },
+        {
+          "name": "clinical_track",
+          "type": "boolean",
+          "description": "When false, hides clinical-track programs; set true to include them.",
+          "default": false
+        },
+        {
+          "name": "credential_path",
+          "type": "list[string]",
+          "description": "Include programs whose credential_path is in the list.",
+          "default": null
+        },
+        {
+          "name": "sort_by",
+          "type": "string",
+          "description": "total_cost_usd, duration_min_months, weekly_commitment_hours, or relevance.",
+          "default": "relevance"
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of results to return.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 2,
+            "filters_applied": {
+              "evening_compatible": "yes",
+              "max_total_cost_usd": 9000,
+              "clinical_track": false,
+              "sort_by": "total_cost_usd:asc"
+            },
+            "results": [
+              {
+                "program_id": "husson-expressive-arts",
+                "name": "Undergraduate Certificate in Expressive Arts Therapy",
+                "provider": "Husson University",
+                "program_type": "undergraduate_certificate",
+                "modality": "online_asynchronous",
+                "total_cost_usd": 4032,
+                "credits": 9,
+                "duration_min_months": 6,
+                "duration_max_months": 12,
+                "weekly_commitment_hours": 8,
+                "evening_compatible": "yes",
+                "credential_path": "none",
+                "ce_credits": 0
+              },
+              {
+                "program_id": "meca-expressive-arts",
+                "name": "Graduate Certificate in Expressive Arts Therapy",
+                "provider": "Maine College of Art & Design",
+                "program_type": "graduate_certificate",
+                "modality": "online_asynchronous",
+                "total_cost_usd": 8640,
+                "credits": 12,
+                "duration_min_months": 5,
+                "duration_max_months": 10,
+                "weekly_commitment_hours": 10,
+                "evening_compatible": "yes",
+                "credential_path": "none",
+                "ce_credits": 0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "INVALID_FILTER",
+            "message": "Unknown provider_id or unsupported enum value."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_program",
+      "goal": "Return the full catalog record for one program, including provider context, fees, start dates, and the clinical/credential implications used by downstream comparison and fit tools.",
+      "behavior": "program_id must come from search_programs, list_saved_programs, or a get_provider program list. Returns every program field with the owning provider nested instead of provider_id; total_cost_usd and fees constitute the derived cost breakdown, and clinical_track/credential_path expose credential implications. Unknown program_id returns UNKNOWN_PROGRAM.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Slug of the program to fetch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "program_id": "meca-expressive-arts",
+            "name": "Graduate Certificate in Expressive Arts Therapy",
+            "provider": {
+              "provider_id": "meca",
+              "name": "Maine College of Art & Design",
+              "provider_type": "university",
+              "location": "Portland, ME (fully online)",
+              "accreditation": [
+                "NECHE"
+              ],
+              "website": "https://online.meca.edu/graduatecertificate/art-therapy"
+            },
+            "program_type": "graduate_certificate",
+            "modality": "online_asynchronous",
+            "meeting_pattern": "self_paced",
+            "evening_compatible": "yes",
+            "evening_note": "Courses are delivered asynchronously in accelerated eight-week e-terms, with five e-terms offered each year; 'the asynchronous online format allows you to complete coursework when it fits your schedule.'",
+            "credits": 12,
+            "credit_cost_usd": 720.0,
+            "total_cost_usd": 8640.0,
+            "fees": [
+              {
+                "name": "Application fee",
+                "amount_usd": 70.0
+              },
+              {
+                "name": "Technology fee",
+                "amount_usd": 100.0,
+                "frequency": "per e-term"
+              }
+            ],
+            "duration_min_months": 5,
+            "duration_max_months": 10,
+            "total_hours": null,
+            "ce_credits": 0,
+            "weekly_commitment_hours": 10,
+            "clinical_track": false,
+            "credential_path": "none",
+            "start_dates": [
+              {
+                "term": "Fall 2026",
+                "deadline_note": "Priority July 1, 2026; FINAL August 1, 2026"
+              },
+              {
+                "term": "Spring 2027",
+                "deadline_note": "Priority December 1, 2026"
+              }
+            ],
+            "admission_requirements": [
+              "Online application ($70)",
+              "Personal statement (max 750 words)",
+              "Two professional references",
+              "Résumé or CV",
+              "Transcripts; cumulative GPA 3.0 or higher",
+              "No GRE required"
+            ],
+            "website": "https://online.meca.edu/graduatecertificate/art-therapy",
+            "notes": "Four courses (one core + three electives). Does not lead to professional art therapy licensure (ATCB). Credits may transfer into the online MA in Education. Verified from provider page, 2026 cycle."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_PROGRAM",
+            "program_id": "unknown-program-id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_providers",
+      "goal": "Discover valid provider slugs and get program counts before provider filtering or provider detail lookup.",
+      "behavior": "Returns all providers from the static catalog with a derived program_count equal to the number of programs owned by that provider.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 12,
+            "providers": [
+              {
+                "provider_id": "meca",
+                "name": "Maine College of Art & Design",
+                "provider_type": "university",
+                "location": "Portland, ME (fully online)",
+                "program_count": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_provider",
+      "goal": "Return a provider's full record and all programs it offers, useful for provider-centric comparison after choosing a provider_id from list_providers.",
+      "behavior": "provider_id must come from list_providers or a nested provider object. Returns the full provider object including description, plus each owned program as a search-style summary. Unknown provider_id returns UNKNOWN_PROVIDER.",
+      "parameters": [
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Slug of the provider to fetch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "provider": {
+              "provider_id": "meca",
+              "name": "Maine College of Art & Design",
+              "provider_type": "university",
+              "location": "Portland, ME (fully online)",
+              "accreditation": [
+                "NECHE"
+              ],
+              "website": "https://online.meca.edu/graduatecertificate/art-therapy",
+              "description": "Maine College of Art & Design offers the online Graduate Certificate in Expressive Arts Therapy."
+            },
+            "programs": [
+              {
+                "program_id": "meca-expressive-arts",
+                "name": "Graduate Certificate in Expressive Arts Therapy",
+                "provider": "Maine College of Art & Design",
+                "program_type": "graduate_certificate",
+                "modality": "online_asynchronous",
+                "total_cost_usd": 8640,
+                "credits": 12,
+                "duration_min_months": 5,
+                "duration_max_months": 10,
+                "weekly_commitment_hours": 10,
+                "evening_compatible": "yes",
+                "credential_path": "none",
+                "ce_credits": 0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_PROVIDER",
+            "provider_id": "unknown-provider-id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_credentials",
+      "goal": "Discover the full credential glossary so users can interpret the credential_path values on programs.",
+      "behavior": "Returns all six credential glossary entries with their full fields, matching the credentials referenced by program credential_path values.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 6,
+            "credentials": [
+              {
+                "credential_id": "atr_p",
+                "name": "Provisional Registered Art Therapist (ATR-P)",
+                "issuer": "Art Therapy Credentials Board (ATCB)",
+                "requires_clinical_masters": true,
+                "certificates_can_lead_to": false,
+                "description": "Supports individuals completing post-graduate supervision.",
+                "source_url": "https://atcb.org/"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_credential",
+      "goal": "Return one credential's full requirements, letting users decide which certificate credential_path values matter to them.",
+      "behavior": "credential_id must be one of atr_p, atr, atr_bc, atcs, reat, ce. Returns the full credential object. Unknown credential_id returns UNKNOWN_CREDENTIAL.",
+      "parameters": [
+        {
+          "name": "credential_id",
+          "type": "string",
+          "description": "Slug of the credential to fetch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "credential_id": "atr",
+            "name": "Registered Art Therapist (ATR)",
+            "issuer": "Art Therapy Credentials Board (ATCB)",
+            "requires_clinical_masters": true,
+            "certificates_can_lead_to": false,
+            "description": "Requires a master's degree from an AATA-approved/CAAHEP-accredited art therapy program, graduate coursework (creative process, psychological development, group therapy, art therapy assessment, psychodiagnostics, research methods, multicultural competency), minimum 100 hours supervised practicum and 600 hours supervised clinical internship, plus post-graduate supervised experience per ATCB. Catalog certificates are non-clinical and do not satisfy ATR requirements.",
+            "source_url": "https://atcb.org/"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_CREDENTIAL",
+            "credential_id": "unknown-credential-id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "compare_programs",
+      "goal": "Put 1 to 5 programs side by side and produce a narrative summary of cheapest, shortest, and most evening-compatible options.",
+      "behavior": "program_ids must come from search_programs, get_provider, or list_saved_programs. Builds a table with rows for Provider, Type, Modality, Credits, Total cost (USD), Length, CE hours, Evening compatible, and Credential path, plus a summary naming the cheapest, shortest, most evening-compatible, and clinical-track outlier. Refuses with TOO_MANY_PROGRAMS when more than 5 ids are supplied and with UNKNOWN_PROGRAM for any unknown id.",
+      "parameters": [
+        {
+          "name": "program_ids",
+          "type": "list[string]",
+          "description": "1 to 5 program slugs to compare.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "programs": [
+              "husson-expressive-arts",
+              "meridian-expressive-arts",
+              "summit-ti-cat"
+            ],
+            "table": {
+              "Provider": [
+                "Husson University",
+                "Meridian University",
+                "Expressive Therapies Summit"
+              ],
+              "Type": [
+                "undergraduate_certificate",
+                "graduate_certificate",
+                "continuing_education"
+              ],
+              "Modality": [
+                "online_asynchronous",
+                "online_live",
+                "online_live / in-person"
+              ],
+              "Credits": [
+                9,
+                16,
+                null
+              ],
+              "Total cost (USD)": [
+                4032,
+                7616,
+                1197
+              ],
+              "Length": [
+                "6–12 months",
+                "6–12 months",
+                "Sept 19–Dec 12, 2026 (6 Saturdays)"
+              ],
+              "CE hours": [
+                0,
+                0,
+                30
+              ],
+              "Evening compatible": [
+                "yes",
+                "partial",
+                "no"
+              ],
+              "Credential path": [
+                "none",
+                "none",
+                "ce_only"
+              ]
+            },
+            "summary": "Cheapest: summit-ti-cat ($1,197). Shortest calendar span: summit-ti-cat (12 weeks). Most evening-friendly: husson-expressive-arts (fully self-paced). Note: summit-ti-cat requires Saturday daytime sessions and is CE-only."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "TOO_MANY_PROGRAMS",
+            "message": "Compare at most 5 programs."
+          }
+        }
+      ]
+    },
+    {
+      "name": "estimate_total_cost",
+      "goal": "Project total, fees, duration, and effective monthly cost for a selected program at a chosen pace before comparing it to a budget.",
+      "behavior": "program_id must come from search_programs, get_program, or list_saved_programs. tuition_usd is the published total or credits × credit_cost_usd; fees_usd is the sum of applicable published fees; estimated_total_usd = tuition_usd + fees_usd. duration_months is duration_min_months for fastest, duration_max_months when available for standard, and the longer published duration for extended. effective_monthly_usd = estimated_total_usd / duration_months rounded to two decimals. pace_note may carry the provider's published pace explanation. If no stated total and no credits-by-rate basis exists (canonically appstate-eat), returns PROGRAM_COST_NOT_PUBLISHED with the provider's cost-page note and no estimated total. Unknown program_id returns UNKNOWN_PROGRAM.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Slug of the program to estimate.",
+          "default": null
+        },
+        {
+          "name": "pace",
+          "type": "string",
+          "description": "fastest, standard, or extended; selects the duration used for monthly cost.",
+          "default": "standard"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "program_id": "meridian-expressive-arts",
+            "pace": "standard",
+            "tuition_usd": 7616.0,
+            "fees_usd": 50.0,
+            "estimated_total_usd": 7666.0,
+            "duration_months": 12,
+            "effective_monthly_usd": 638.83,
+            "pace_note": "6 months at 8 credits/quarter (fastest) or 12 months at 4 credits/quarter (standard). Source: meridianuniversity.edu"
+          }
+        },
+        {
+          "label": "refusal_cost_not_published",
+          "return": {
+            "error": "PROGRAM_COST_NOT_PUBLISHED",
+            "message": "Tuition is set by the UNC system per-credit rate; see https://www.appstate.edu/costs/."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_PROGRAM",
+            "program_id": "unknown-program-id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_evening_fit",
+      "goal": "Evaluate one program against an evening-only adult's weekly availability, duration, and budget constraints, and suggest up to three alternative programs that fit better.",
+      "behavior": "program_id must come from search_programs or get_program. With evenings_only=true, schedule hard-fails live_weekend, weekend_immersion, intensive_residency, and in_person_courses; self_paced/online_asynchronous and live_weekday_evening pass. With evenings_only=false, weekend/immersion/residency patterns become partial caveats instead of hard failures. Weekly load fails iff weekly_commitment_hours > weekly_hours_available. Duration fails iff max_duration_months is provided and duration_min_months > max_duration_months. Budget fails iff budget_usd is provided, total_cost_usd is not null, and total_cost_usd > budget_usd. fit is high when all gates pass, medium when only schedule partiality remains, low on any hard failure. Returns verbatim reasons and up to 3 alternatives from programs that pass the failed gates. Invalid program_id or non-positive weekly_hours_available returns INVALID_PARAMETER.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Slug of the program to evaluate.",
+          "default": null
+        },
+        {
+          "name": "weekly_hours_available",
+          "type": "integer",
+          "description": "Hours per week the user can commit; must be greater than 0.",
+          "default": null
+        },
+        {
+          "name": "evenings_only",
+          "type": "boolean",
+          "description": "Whether the user can only study in the evening; hard-fails daytime or weekend-daytime patterns when true.",
+          "default": true
+        },
+        {
+          "name": "max_duration_months",
+          "type": "float",
+          "description": "Maximum acceptable completion length in months; optional.",
+          "default": null
+        },
+        {
+          "name": "budget_usd",
+          "type": "float",
+          "description": "Maximum acceptable total cost; optional.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "program_id": "summit-ti-cat",
+            "fit": "low",
+            "reasons": [
+              "Schedule conflict: required live sessions are Saturdays (daytime), not evenings.",
+              "Duration OK: 12-week span within 6-month limit.",
+              "Budget OK: $1,197 within $2,000 budget."
+            ],
+            "alternatives": [
+              {
+                "program_id": "aata-online-academy",
+                "fit": "high",
+                "reason": "Self-paced CE courses (~$20/CEU) fit evenings and budget."
+              },
+              {
+                "program_id": "meca-expressive-arts",
+                "fit": "high",
+                "reason": "Asynchronous 8-week e-terms; $8,640 total."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "INVALID_PARAMETER",
+            "message": "Invalid program_id or non-positive weekly_hours_available."
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_program",
+      "goal": "Add a program to the implicit single-session wishlist so it can be compared later or kept as a shortlist item.",
+      "behavior": "program_id must come from search_programs or get_program. Adds the id to the wishlist if not present. Duplicate adds are idempotent and leave the wishlist unchanged. Unknown program_id returns UNKNOWN_PROGRAM and leaves the wishlist unchanged.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Slug of the program to save.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_added",
+          "return": {
+            "saved": [
+              "meca-expressive-arts"
+            ],
+            "note": "Added to wishlist."
+          }
+        },
+        {
+          "label": "success_duplicate",
+          "return": {
+            "saved": [
+              "meca-expressive-arts"
+            ],
+            "note": "Already in wishlist (no change)."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_PROGRAM",
+            "program_id": "unknown-program-id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_saved_programs",
+      "goal": "Verify the current wishlist state and get live program details for every saved program.",
+      "behavior": "Returns the current wishlist entries as program summaries with live fields from the static catalog. Returns an empty saved list when the wishlist is empty.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "saved": [
+              {
+                "program_id": "meca-expressive-arts",
+                "name": "Graduate Certificate in Expressive Arts Therapy",
+                "provider": "Maine College of Art & Design",
+                "total_cost_usd": 8640,
+                "evening_compatible": "yes",
+                "clinical_track": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_saved_program",
+      "goal": "Recover from a wishlist decision by removing a saved program and returning the resulting wishlist.",
+      "behavior": "program_id must be in the current wishlist. If present, removes the id and returns the remaining saved list and a removal note. If absent, returns PROGRAM_NOT_IN_WISHLIST and leaves the wishlist unchanged.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Slug of the program to remove from the wishlist.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "saved": [],
+            "note": "Removed from wishlist."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PROGRAM_NOT_IN_WISHLIST",
+            "program_id": "meca-expressive-arts"
+          }
+        }
+      ]
+    }
+  ]
+}

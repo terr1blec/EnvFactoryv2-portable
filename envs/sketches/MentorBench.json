@@ -1,0 +1,987 @@
+{
+  "name": "MentorBench",
+  "description": "A breadboard electronics workbench (Wokwi-compatible diagram.json format) where a STEM mentor builds an NTC-thermistor voltage-divider LED circuit, reads component markings, measures with a multimeter, applies a warm fingertip, and verifies that warming the thermistor makes the LED brighten.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "Workbench",
+      "fields": [
+        {
+          "name": "workbench_id",
+          "type": "string",
+          "description": "Session identifier, e.g. 'wb-01'."
+        },
+        {
+          "name": "demo_title",
+          "type": "string",
+          "description": "The classroom demo being prepared; fixed to 'Thermistor Temperature Indicator'."
+        },
+        {
+          "name": "ambient_temperature_c",
+          "type": "float",
+          "description": "Room temperature the thermistor settles to when untouched; fixed at 24.0 °C (Wokwi NTC default)."
+        },
+        {
+          "name": "fingertip_temperature_c",
+          "type": "float",
+          "description": "Temperature a warm fingertip applies to the thermistor bead; fixed at 33.0 °C."
+        },
+        {
+          "name": "supply_voltage_v",
+          "type": "float",
+          "description": "Bench supply voltage on the breadboard positive rail; fixed at 5.0 V."
+        },
+        {
+          "name": "stage",
+          "type": "string",
+          "description": "Progress derived from actions: inventory (initial), build (first lint-clean upload), measure (first powered sim_start), verify (first verify call), complete (verify success)."
+        },
+        {
+          "name": "calls_remaining",
+          "type": "int",
+          "description": "Tool-call budget, starts at 80 and is consumed by calls; the episode ends when it reaches 0."
+        },
+        {
+          "name": "power_applied",
+          "type": "bool",
+          "description": "True while the simulation is running (rails energized); false when stopped, paused, or nothing uploaded."
+        },
+        {
+          "name": "measurement_log",
+          "type": "list[dict]",
+          "description": "Every successful measure() reading: {mode, reading, unit, range, probes, temperature_c, call_index}; verify requires evidence here and rejects unmeasured values."
+        },
+        {
+          "name": "success",
+          "type": "bool",
+          "description": "Set to true or false by the first verify call; null before any verify attempt."
+        }
+      ]
+    },
+    {
+      "name": "Breadboard",
+      "fields": [
+        {
+          "name": "part_id",
+          "type": "string",
+          "description": "'bb1', the part id used in diagram.json."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "'wokwi-breadboard-half'."
+        },
+        {
+          "name": "size",
+          "type": "string",
+          "description": "'half': half-size board with 30 rows and 400 points plus power rails."
+        },
+        {
+          "name": "rows",
+          "type": "int",
+          "description": "Terminal strip rows 1–30."
+        },
+        {
+          "name": "sections",
+          "type": "list[string]",
+          "description": "['t','b']: top (columns a–e) and bottom (columns f–j) strips per row."
+        },
+        {
+          "name": "columns",
+          "type": "list[string]",
+          "description": "['a','b','c','d','e','f','g','h','i','j'] terminal columns."
+        },
+        {
+          "name": "tie_point_ids",
+          "type": "list[string]",
+          "description": "Generated '{row}{t|b}.{col}', e.g. '12t.c', '12b.f'; the valid connection endpoints on the terminal strips."
+        },
+        {
+          "name": "rail_pins",
+          "type": "list[string]",
+          "description": "'bp.1'…'bp.30' positive rail pins and 'bn.1'…'bn.30' negative rail pins; the valid rail endpoints."
+        },
+        {
+          "name": "continuity",
+          "type": "dict",
+          "description": "Derived electrical connectivity: each 5-hole terminal strip '{row}{t|b}' is one electrical node, all bp pins form one node, and all bn pins form one node."
+        }
+      ]
+    },
+    {
+      "name": "Part",
+      "fields": [
+        {
+          "name": "part_id",
+          "type": "string",
+          "description": "Unique id, e.g. 'th1', 'r1', 'r2', 'led1'."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Bare component types: 'wokwi-thermistor', 'wokwi-resistor', 'wokwi-led'."
+        },
+        {
+          "name": "attrs",
+          "type": "dict",
+          "description": "Per type: resistor {'value':'<ohms>'}; LED {'color':'red'|'green', optional gamma}; thermistor {'resistance':'1000','beta':'3950','temperature':'24'}."
+        },
+        {
+          "name": "pins",
+          "type": "list[string]",
+          "description": "Wokwi pin names: resistor and thermistor ['1','2']; LED ['A','C'] (anode, cathode)."
+        },
+        {
+          "name": "on_board",
+          "type": "bool",
+          "description": "False while the part is in the parts bin; true once placed by a lint-clean upload_diagram."
+        },
+        {
+          "name": "pin_bindings",
+          "type": "dict",
+          "description": "{pin: breadboard tie-point or rail pin} assigned when the diagram is loaded, e.g. {'1':'bb1:12t.c'}."
+        },
+        {
+          "name": "printed",
+          "type": "string",
+          "description": "Body markings visible to the mentor: thermistor JIS code '102' (=1 kΩ R25); LED 'red 5mm'/'green 5mm'; resistor '' (unmarked, only color bands)."
+        },
+        {
+          "name": "color_bands",
+          "type": "list[string]",
+          "description": "Resistor only: 4-band code, e.g. ['brown','black','orange','gold'] = 10 kΩ ±5%."
+        }
+      ]
+    },
+    {
+      "name": "Connection",
+      "fields": [
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Wire endpoint 'partId:pin' or breadboard point, e.g. 'th1:1', 'bb1:12t.c', 'bb1:bp.1'."
+        },
+        {
+          "name": "target",
+          "type": "string",
+          "description": "Wire endpoint in the same form as source, e.g. 'bb1:12t.d', 'led1:A'."
+        },
+        {
+          "name": "color",
+          "type": "string",
+          "description": "Wire color (any CSS color) or '' for hidden."
+        },
+        {
+          "name": "path",
+          "type": "list[string]",
+          "description": "Optional routing instructions, e.g. ['$bb'] for auto-routing; unused by the analog solver."
+        }
+      ]
+    },
+    {
+      "name": "Diagram",
+      "fields": [
+        {
+          "name": "version",
+          "type": "int",
+          "description": "Wokwi diagram.json version; must be 1."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Optional author field, 'mentor' by convention."
+        },
+        {
+          "name": "editor",
+          "type": "string",
+          "description": "Optional editor field, 'wokwi' by convention."
+        },
+        {
+          "name": "parts",
+          "type": "list[dict]",
+          "description": "Uploaded part objects {id, type, attrs}."
+        },
+        {
+          "name": "connections",
+          "type": "list[list]",
+          "description": "Uploaded connection tuples [source, target, color, path?]."
+        },
+        {
+          "name": "serialMonitor",
+          "type": "dict",
+          "description": "Optional Wokwi serial config {display, newline, convertEol}; accepted but unused by the analog solver."
+        },
+        {
+          "name": "lint",
+          "type": "dict",
+          "description": "Computed LintResult from wokwi-cli-style validation."
+        },
+        {
+          "name": "loaded",
+          "type": "bool",
+          "description": "True after a lint-clean upload; false before any upload or after a rejected upload."
+        }
+      ]
+    },
+    {
+      "name": "LintResult",
+      "fields": [
+        {
+          "name": "valid",
+          "type": "bool",
+          "description": "True when there are no error-severity issues; warnings/info do not make it false."
+        },
+        {
+          "name": "issues",
+          "type": "list[dict]",
+          "description": "Each issue: {rule (string id like 'unknown-part-type', 'invalid-pin', 'duplicate-id', 'unconnected-pin'), severity ('error'|'warning'|'info'), message, partId?, connectionIndex?, context?}."
+        },
+        {
+          "name": "stats",
+          "type": "dict",
+          "description": "{errors, warnings, infos, total} counts of issues."
+        }
+      ]
+    },
+    {
+      "name": "Multimeter",
+      "fields": [
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "Selected mode: 'voltage', 'resistance', or 'current'."
+        },
+        {
+          "name": "probes",
+          "type": "list[string]",
+          "description": "Two pin references for voltage/resistance, e.g. ['bb1:12t.c','bb1:bn.3']; for current, the target part id."
+        },
+        {
+          "name": "reading",
+          "type": "float",
+          "description": "Scalar reading; null with unit 'OL' on an open circuit."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Auto-range display unit: V, Ω, kΩ, MΩ, mA."
+        },
+        {
+          "name": "range",
+          "type": "string",
+          "description": "Auto-range display, e.g. '20 kΩ', '2 kΩ', '20 V'."
+        },
+        {
+          "name": "error",
+          "type": "string",
+          "description": "Error code/message when a measurement is refused, e.g. 'Cannot measure resistance while power is applied'."
+        }
+      ]
+    },
+    {
+      "name": "Simulation",
+      "fields": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'stopped' | 'running' | 'paused', mirroring Wokwi simStatus."
+        },
+        {
+          "name": "sim_time_nanos",
+          "type": "int",
+          "description": "Simulated time in nanoseconds; under the static DC model it stays 0 except when sim_resume(pause_after_nanos) advances it."
+        },
+        {
+          "name": "node_voltages",
+          "type": "dict",
+          "description": "Solved pin/point → volts for every part pin and used tie-point; floating nodes are null."
+        },
+        {
+          "name": "part_currents",
+          "type": "dict",
+          "description": "part_id → amperes through each part (series ammeter convention)."
+        },
+        {
+          "name": "led_states",
+          "type": "dict",
+          "description": "LED part_id → {lit, brightness, current_ma, level, anode_voltage}."
+        },
+        {
+          "name": "thermistor_temperatures",
+          "type": "dict",
+          "description": "Thermistor part_id → current temperature in °C."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "upload_diagram",
+      "description": "Validates the submitted diagram.json with wokwi-cli-style lint: version must be 1, parts and connections arrays required, part ids unique, part types known, connection endpoints must reference existing part pins or breadboard tie-points/rail pins, and no duplicate ordered connections. Precondition: callable in any stage; the first lint-clean upload transitions inventory → build. Effect: on a lint-clean document it loads every part onto the breadboard (each part's legs bind to the tie-points named in connections, setting pin_bindings), creates the wires, builds electrical nodes from wire + strip continuity, marks the diagram loaded, and returns {diagram_id, parts count, connections count, lint, message}; lint.valid is true when there are no error-severity issues and warnings/info do not block loading. On any lint error it loads nothing, leaves any previously loaded diagram on the board, and returns diagram_id null with the LintResult and a rejection message. Malformed JSON or a non-object diagram is refused with INVALID_DIAGRAM.",
+      "parameters": [
+        {
+          "name": "diagram",
+          "type": "dict",
+          "description": "A Wokwi diagram.json document: version (int 1), optional author/editor, parts (list of {id, type, attrs}), connections (list of [source, target, color, path?]), optional serialMonitor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "diagram_id": "d1",
+            "parts": 5,
+            "connections": 7,
+            "lint": {
+              "valid": true,
+              "issues": [],
+              "stats": {
+                "errors": 0,
+                "warnings": 0,
+                "infos": 0,
+                "total": 0
+              }
+            },
+            "message": "Diagram loaded onto breadboard. 7 wires, 5 parts placed."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "diagram_id": null,
+            "lint": {
+              "valid": false,
+              "issues": [
+                {
+                  "rule": "invalid-pin",
+                  "severity": "error",
+                  "message": "Pin 'led1:B' does not exist (wokwi-led has pins: A, C)",
+                  "partId": "led1",
+                  "connectionIndex": 6,
+                  "context": {
+                    "pin": "B"
+                  }
+                }
+              ],
+              "stats": {
+                "errors": 1,
+                "warnings": 0,
+                "infos": 0,
+                "total": 1
+              }
+            },
+            "message": "Diagram rejected: 1 error. Fix the issues and re-upload."
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_diagram",
+      "description": "Returns the current uploaded diagram.json document {version, author, editor, parts, connections, serialMonitor?, lint}. Precondition: none. Effect: none (read-only). Never fails; with no diagram uploaded it returns the empty document with lint reporting the missing parts/connections.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version": 1,
+            "author": "mentor",
+            "editor": "wokwi",
+            "parts": [
+              {
+                "id": "bb1",
+                "type": "wokwi-breadboard-half"
+              },
+              {
+                "id": "th1",
+                "type": "wokwi-thermistor",
+                "attrs": {
+                  "resistance": "1000",
+                  "beta": "3950",
+                  "temperature": "24"
+                }
+              }
+            ],
+            "connections": [
+              [
+                "th1:1",
+                "bb1:bp.5",
+                "red"
+              ]
+            ],
+            "lint": {
+              "valid": true,
+              "issues": [],
+              "stats": {
+                "errors": 0,
+                "warnings": 0,
+                "infos": 0,
+                "total": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "lint_diagram",
+      "description": "Re-runs wokwi-cli-style lint on the current diagram and returns the full LintResult {valid, issues, stats}; the same lint also runs automatically inside upload_diagram. Precondition: none. Effect: updates the diagram's stored lint result. Never fails; with no diagram uploaded it returns issues describing the missing document.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "valid": true,
+            "issues": [],
+            "stats": {
+              "errors": 0,
+              "warnings": 0,
+              "infos": 0,
+              "total": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "inspect_part",
+      "description": "Reports the mentor-visible markings and current pin bindings of a part, whether it is still in the parts bin or already on the board. Precondition: part_id must exist in the bin or on the board, else UNKNOWN_PART. Effect: none (read-only). Resistor: returns 4-band color_bands plus decoded nominal_ohms/tolerance. Thermistor: returns only printed JIS code, pins, and current temperature — resistance, R25, and beta are never revealed (they must be measured). LED: returns color, pins, and typical forward voltage.",
+      "parameters": [
+        {
+          "name": "part_id",
+          "type": "string",
+          "description": "Part id in the bin or on the board, e.g. 'th1', 'r1', 'led1'.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_thermistor",
+          "return": {
+            "part_id": "th1",
+            "type": "wokwi-thermistor",
+            "printed": "102",
+            "pins": [
+              "1",
+              "2"
+            ],
+            "temperature_c": 24.0,
+            "note": "Body is marked '102' (JIS code = 1 kΩ at 25 °C). Beta is datasheet-only; measure resistance at two temperatures to infer it.",
+            "pin_bindings": {
+              "1": "bb1:bp.5",
+              "2": "bb1:12t.c"
+            }
+          }
+        },
+        {
+          "label": "success_resistor",
+          "return": {
+            "part_id": "r1",
+            "type": "wokwi-resistor",
+            "printed": "",
+            "color_bands": [
+              "brown",
+              "black",
+              "red",
+              "gold"
+            ],
+            "nominal_ohms": 1000,
+            "tolerance": 0.05,
+            "pins": [
+              "1",
+              "2"
+            ],
+            "pin_bindings": {
+              "1": "bb1:12t.d",
+              "2": "bb1:bn.5"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_PART",
+            "part_id": "r99",
+            "message": "Part 'r99' is not on the breadboard."
+          }
+        }
+      ]
+    },
+    {
+      "name": "measure",
+      "description": "Takes a multimeter reading and appends it to the workbench measurement_log. Voltage mode requires power applied and returns the DC voltage between the two probe points (V). Resistance mode requires power OFF (real DMM rule) and returns the equivalent resistance of the network between the two probes with auto-range unit (Ω/kΩ/MΩ); this is how the thermistor R(T) is measured, and in the inventory stage it can measure a bin part before anything is placed. Current mode requires power on and returns the current through the named part in mA (series ammeter). Every successful reading appends {mode, reading, unit, range, probes, temperature_c, call_index} to measurement_log and returns the same object. Refusals (all leave state unchanged): POWER_REQUIRED (voltage/current with power off), POWER_MUST_BE_OFF (resistance with power on), NO_PATH (open circuit → reading null, unit 'OL'), UNKNOWN_PIN, INVALID_MODE.",
+      "parameters": [
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "'voltage' | 'resistance' | 'current'.",
+          "default": null
+        },
+        {
+          "name": "probes",
+          "type": "list[string]",
+          "description": "For voltage/resistance: two pin references (e.g. ['bb1:12t.c','bb1:bn.5']); for current: the single target part_id (e.g. ['th1']).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mode": "resistance",
+            "reading": 1045.6,
+            "unit": "Ω",
+            "range": "2 kΩ",
+            "probes": [
+              "bb1:12t.c",
+              "bb1:12t.d"
+            ],
+            "temperature_c": 24.0,
+            "call_index": 12
+          }
+        },
+        {
+          "label": "refusal_power_must_be_off",
+          "return": {
+            "mode": "resistance",
+            "reading": null,
+            "unit": null,
+            "range": null,
+            "probes": [
+              "bb1:12t.c",
+              "bb1:12t.d"
+            ],
+            "temperature_c": 24.0,
+            "error": "POWER_MUST_BE_OFF",
+            "message": "Cannot measure resistance while power is applied"
+          }
+        },
+        {
+          "label": "refusal_power_required",
+          "return": {
+            "mode": "voltage",
+            "reading": null,
+            "unit": null,
+            "range": null,
+            "probes": [
+              "bb1:12t.c",
+              "bb1:bn.5"
+            ],
+            "error": "POWER_REQUIRED",
+            "message": "Power must be applied for voltage measurement"
+          }
+        },
+        {
+          "label": "refusal_no_path",
+          "return": {
+            "mode": "resistance",
+            "reading": null,
+            "unit": "OL",
+            "range": null,
+            "probes": [
+              "bb1:12t.a",
+              "bb1:12b.a"
+            ],
+            "error": "NO_PATH",
+            "message": "Open circuit (OL)"
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_temperature",
+      "description": "Sets a thermistor's temperature, modeling a warm fingertip on the bead (33.0 °C) or the ambient 24.0 °C. Precondition: part_id must be a thermistor on the board and temperature_c within 0–100 °C. Effect: updates the thermistor's temperature; if power is applied it re-solves the DC operating point so subsequent sim_status, observe_led, and measure calls reflect the new state; returns {part_id, temperature_c, note, recomputed}. Refusals (state unchanged): UNKNOWN_PART, NOT_A_THERMISTOR, TEMPERATURE_OUT_OF_RANGE.",
+      "parameters": [
+        {
+          "name": "part_id",
+          "type": "string",
+          "description": "Thermistor part id, e.g. 'th1'.",
+          "default": null
+        },
+        {
+          "name": "temperature_c",
+          "type": "float",
+          "description": "New thermistor temperature in °C, valid range 0–100; 33.0 = warm fingertip, 24.0 = ambient.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "part_id": "th1",
+            "temperature_c": 33.0,
+            "note": "Warm fingertip applied to the thermistor bead.",
+            "recomputed": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_A_THERMISTOR",
+            "part_id": "r1",
+            "message": "Part 'r1' is not a thermistor."
+          }
+        }
+      ]
+    },
+    {
+      "name": "sim_start",
+      "description": "Applies 5.0 V to the bp rail and 0 V to the bn rail and solves the DC operating point, mirroring Wokwi simStart. Precondition: a lint-clean diagram must be uploaded, else NO_DIAGRAM refusal. Effect: energizes the rails, computes node voltages/part currents/led states, sets workbench power_applied true, sets status 'running', and on the first powered start transitions the stage from build to measure. If the uploaded diagram has no electrical path between bp and bn, the simulation still starts but returns a NO_POWER_PATH warning and no node conducts (voltages null, LED off).",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "running",
+            "supply_voltage_v": 5.0,
+            "node_count": 4,
+            "message": "Power applied to bp (5.0 V) / bn (0 V). DC operating point solved."
+          }
+        },
+        {
+          "label": "refusal_no_diagram",
+          "return": {
+            "error": "NO_DIAGRAM",
+            "message": "No diagram uploaded. Upload a diagram first."
+          }
+        },
+        {
+          "label": "warning_no_power_path",
+          "return": {
+            "status": "running",
+            "supply_voltage_v": 5.0,
+            "node_count": 0,
+            "message": "NO_POWER_PATH: no connection between bp and bn rails; nothing conducts."
+          }
+        }
+      ]
+    },
+    {
+      "name": "sim_pause",
+      "description": "Pauses the running simulation (status 'paused'), mirroring Wokwi simPause. Precondition: a simulation must have been started. Effect: sets simulation status to 'paused'. Returns {status}.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "paused"
+          }
+        }
+      ]
+    },
+    {
+      "name": "sim_resume",
+      "description": "Resumes the paused simulation and optionally advances simulated time, mirroring Wokwi simResume. Precondition: a simulation must be paused. Effect: sets status to 'running'; this is the only operation that advances sim_time_nanos (when pause_after_nanos is given). Returns {status, sim_time_nanos}.",
+      "parameters": [
+        {
+          "name": "pause_after_nanos",
+          "type": "integer",
+          "description": "Number of nanoseconds to advance simulated time before pausing again, or null to resume indefinitely.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "running",
+            "sim_time_nanos": 1000
+          }
+        }
+      ]
+    },
+    {
+      "name": "sim_restart",
+      "description": "Restarts the simulation from the current diagram, mirroring Wokwi simRestart. Precondition: a lint-clean diagram must be uploaded. Effect: re-applies power, re-solves the DC operating point, resets sim_time_nanos to 0, and sets status 'running'. Returns {status}.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "running"
+          }
+        }
+      ]
+    },
+    {
+      "name": "sim_status",
+      "description": "Returns the full simulation state: status, sim_time_nanos, power_applied, node_voltages, part_currents, led_states, thermistor_temperatures. Precondition: none. Effect: none (read-only). Never fails.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "running",
+            "sim_time_nanos": 0,
+            "power_applied": true,
+            "node_voltages": {
+              "bb1:12t.c": 2.444,
+              "led1:A": 1.905
+            },
+            "part_currents": {
+              "th1": 0.000245,
+              "r1": 0.000245,
+              "r2": 0.00105,
+              "led1": 0.00105
+            },
+            "thermistor_temperatures": {
+              "th1": 24.0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "observe_led",
+      "description": "Reports the solved optical state of an LED part: lit, brightness, qualitative level, current, and anode voltage. Brightness = clamp(current_ma/5.0, 0, 1); levels: off=0, very dim <0.15, dim <0.35, moderate <0.6, bright <0.85, very bright ≥0.85. Precondition: part_id must be an LED on the board. Effect: none (read-only). Refusals (state unchanged): UNKNOWN_PART, NOT_AN_LED.",
+      "parameters": [
+        {
+          "name": "part_id",
+          "type": "string",
+          "description": "LED part id, e.g. 'led1'.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_ambient",
+          "return": {
+            "part_id": "led1",
+            "lit": true,
+            "brightness": 0.21,
+            "level": "dim",
+            "current_ma": 1.05,
+            "anode_voltage_v": 1.905,
+            "temperature_c": 24.0
+          }
+        },
+        {
+          "label": "success_warm",
+          "return": {
+            "part_id": "led1",
+            "lit": true,
+            "brightness": 0.44,
+            "level": "moderate",
+            "current_ma": 2.19,
+            "anode_voltage_v": 2.019,
+            "temperature_c": 33.0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_AN_LED",
+            "part_id": "r1",
+            "message": "Part 'r1' is not an LED."
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify",
+      "description": "Cross-checks a mentor report against the solver's truth and the measurement_log: every reported value must correspond to an actually recorded measurement (no guessing), and the five criteria (ntc_resistance, divider_response, led_brightens, component_values, beta_inferred) are evaluated with the documented tolerances. Precondition: measurement_log must contain the required resistance, voltage, and LED readings, else NO_MEASUREMENTS refusal. Effect: sets workbench success to the result, transitions the stage to verify (and to complete when success), and ends the episode on success. Returns {success, criteria:[{name, passed, expected, reported}], message}.",
+      "parameters": [
+        {
+          "name": "report",
+          "type": "dict",
+          "description": "Mentor report: {resistor_id, resistor_nominal_ohms, thermistor_id, r_ambient_ohms, r_warm_ohms, v_ambient_v, v_warm_v, led_level_ambient, led_level_warm, inferred_beta}.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "criteria": [
+              {
+                "name": "ntc_resistance",
+                "passed": true,
+                "expected": "1045.6 → 707.6 Ω",
+                "reported": "1045.6 → 707.6 Ω"
+              },
+              {
+                "name": "divider_response",
+                "passed": true,
+                "expected": "2.444 → 2.928 V",
+                "reported": "2.444 → 2.928 V"
+              },
+              {
+                "name": "led_brightens",
+                "passed": true,
+                "expected": "dim → moderate",
+                "reported": "dim → moderate"
+              },
+              {
+                "name": "component_values",
+                "passed": true,
+                "expected": "1000 Ω ±5%",
+                "reported": "1000 Ω"
+              },
+              {
+                "name": "beta_inferred",
+                "passed": true,
+                "expected": "3950 ±5%",
+                "reported": "3950"
+              }
+            ],
+            "message": "Verified: the LED brightens when the thermistor is warmed by a fingertip. Demo ready for the classroom."
+          }
+        },
+        {
+          "label": "refusal_no_measurements",
+          "return": {
+            "success": false,
+            "error": "NO_MEASUREMENTS",
+            "message": "Measurement log lacks the required readings."
+          }
+        }
+      ]
+    },
+    {
+      "name": "status",
+      "description": "Read-only full snapshot: workbench fields, stage, parts bin contents, parts on board with bindings, diagram summary, lint summary, multimeter last reading, simulation state, measurement_log tail, calls_remaining. Precondition: none. Effect: none. Never fails.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workbench_id": "wb-01",
+            "demo_title": "Thermistor Temperature Indicator",
+            "stage": "measure",
+            "calls_remaining": 41,
+            "power_applied": true,
+            "ambient_temperature_c": 24.0,
+            "fingertip_temperature_c": 33.0,
+            "supply_voltage_v": 5.0,
+            "parts_bin": {
+              "th1": {
+                "qty": 1,
+                "type": "wokwi-thermistor",
+                "printed": "102"
+              },
+              "r1": {
+                "qty": 2,
+                "type": "wokwi-resistor",
+                "color_bands": [
+                  "red",
+                  "red",
+                  "brown",
+                  "gold"
+                ]
+              },
+              "r2": {
+                "qty": 2,
+                "type": "wokwi-resistor",
+                "color_bands": [
+                  "brown",
+                  "black",
+                  "red",
+                  "gold"
+                ]
+              },
+              "r3": {
+                "qty": 2,
+                "type": "wokwi-resistor",
+                "color_bands": [
+                  "brown",
+                  "black",
+                  "orange",
+                  "gold"
+                ]
+              },
+              "r4": {
+                "qty": 2,
+                "type": "wokwi-resistor",
+                "color_bands": [
+                  "brown",
+                  "black",
+                  "yellow",
+                  "gold"
+                ]
+              },
+              "led1": {
+                "qty": 2,
+                "type": "wokwi-led",
+                "color": "red"
+              },
+              "led2": {
+                "qty": 1,
+                "type": "wokwi-led",
+                "color": "green"
+              }
+            },
+            "parts_on_board": {
+              "th1": {
+                "type": "wokwi-thermistor",
+                "pin_bindings": {
+                  "1": "bb1:bp.5",
+                  "2": "bb1:12t.c"
+                }
+              },
+              "r1": {
+                "type": "wokwi-resistor",
+                "pin_bindings": {
+                  "1": "bb1:12t.d",
+                  "2": "bb1:bn.5"
+                }
+              },
+              "r2": {
+                "type": "wokwi-resistor",
+                "pin_bindings": {
+                  "1": "bb1:12t.e",
+                  "2": "led1:A"
+                }
+              },
+              "led1": {
+                "type": "wokwi-led",
+                "pin_bindings": {
+                  "A": "r2:2",
+                  "C": "bb1:bn.6"
+                }
+              }
+            },
+            "diagram": {
+              "version": 1,
+              "parts": 4,
+              "connections": 6
+            },
+            "lint": {
+              "valid": true,
+              "errors": 0,
+              "warnings": 0,
+              "infos": 0
+            },
+            "multimeter_last": {
+              "mode": "voltage",
+              "reading": 2.444,
+              "unit": "V",
+              "range": "20 V"
+            },
+            "simulation": {
+              "status": "running",
+              "power_applied": true,
+              "sim_time_nanos": 0
+            },
+            "measurement_log_tail": [
+              {
+                "mode": "resistance",
+                "reading": 1045.6,
+                "unit": "Ω",
+                "range": "2 kΩ",
+                "probes": [
+                  "bb1:bp.5",
+                  "bb1:12t.c"
+                ],
+                "temperature_c": 24.0,
+                "call_index": 8
+              }
+            ],
+            "success": null
+          }
+        }
+      ]
+    }
+  ]
+}

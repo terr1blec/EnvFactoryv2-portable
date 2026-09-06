@@ -23,7 +23,10 @@ LOG_FILE_EXTENSION = ".json"
 # such as ``experiments/**/trace.json``, which would otherwise all collapse onto
 # the colliding ids "trace"/"result".
 _RUN_FILENAME_RE = re.compile(r'\d{8}_\d{6}')
-_LOG_ROOT = os.path.join(_BASE_DIR, "log")
+_LOG_ROOTS = (
+    os.path.join(_BASE_DIR, "log"),
+    os.path.join(_BASE_DIR, "log_v3"),
+)
 
 _scan_cache = {}              # cache_key -> {'files': [paths], 'ts': float}
 _SCAN_CACHE_TTL_SECONDS = 10
@@ -34,19 +37,22 @@ _MAX_LOG_CACHE_SIZE = 500
 
 # ---------- Log directory discovery ----------
 def get_available_log_directories():
-    """Return names of immediate sub-directories under ``log/``, sorted.
+    """Return names of immediate sub-directories under all log roots, sorted.
 
-    Logs are grouped per generator (``log/QueryGen_*``, ``log/EnvGen``, ...), so the
-    filter offers those groups rather than the single ``log/`` root.
+    Logs are grouped per generator (``log*/QueryGen_*``, ``log*/EnvGen``, ...), so
+    the filter offers those groups rather than the log roots. Same-named groups
+    across roots are exposed as one filter option.
     """
-    try:
-        return sorted(
-            name for name in os.listdir(_LOG_ROOT)
-            if os.path.isdir(os.path.join(_LOG_ROOT, name))
-        )
-    except OSError as e:
-        print(f"Error scanning for log directories: {e}")
-        return []
+    names = set()
+    for log_root in _LOG_ROOTS:
+        try:
+            names.update(
+                name for name in os.listdir(log_root)
+                if os.path.isdir(os.path.join(log_root, name))
+            )
+        except OSError as e:
+            print(f"Error scanning log root {log_root}: {e}")
+    return sorted(names)
 
 
 def resolve_selected_dirs(selected_log_dirs):
@@ -65,7 +71,11 @@ def resolve_selected_dirs(selected_log_dirs):
 def _selected_log_folders(selected_dirs):
     """Resolve selected dir names to existing absolute paths (None -> all dirs)."""
     names = get_available_log_directories() if selected_dirs is None else selected_dirs
-    folders = [os.path.join(_LOG_ROOT, name) for name in names]
+    folders = [
+        os.path.join(log_root, name)
+        for log_root in _LOG_ROOTS
+        for name in names
+    ]
     return [os.path.abspath(f) for f in folders if os.path.isdir(f)]
 
 
@@ -230,7 +240,7 @@ def _matches_subq(sub_id, subq):
 
     Sub_ids follow ``{Agent}:{turn}:{evolve_step}[:{attempt}]``; ``subq`` like
     ':0:1' matches sub_ids whose segments right after the agent name are
-    ('0', '1') — e.g. SolveAgent:0:1:3 and SelectAgent:0:1, but NOT
+    ('0', '1') — e.g. SolveAgent:0:1:3 and JudgeAgent:0:1, but NOT
     SolveAgent:0:10:3 (plain substring) or SolveAgent:0:0:1 (unanchored).
     """
     if not subq:

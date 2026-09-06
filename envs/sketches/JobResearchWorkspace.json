@@ -1,0 +1,1626 @@
+{
+  "name": "JobResearchWorkspace",
+  "description": "A personal job-research workspace for Kevin that browses real creative-tech listings through the Ashby and Greenhouse public job-board APIs, tracks companies, roles, outreach, and versioned resume drafts in a Notion workspace, and scaffolds a GitHub Pages portfolio.",
+  "domain": "general",
+  "entities": [
+    {
+      "name": "JobPosting",
+      "role": "Read-only listing returned by the Ashby job-board API; the source for discovering creative-tech roles and flagging them as remote/entry-level.",
+      "visibility": "indirect",
+      "lifecycle": "Created fresh by ashby_get_job_board; never persisted in the workspace; consumed when creating Role records and annotating Company creative-tech angles.",
+      "fields": [
+        {
+          "name": "api_version",
+          "type": "string",
+          "description": "API version that generated the response, always \"1\"."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Job title."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Primary location string, e.g. \"Houston, TX\"; nullable."
+        },
+        {
+          "name": "secondary_locations",
+          "type": "list",
+          "description": "Secondary locations with structured address objects."
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Department, e.g. \"Product\"."
+        },
+        {
+          "name": "team",
+          "type": "string",
+          "description": "Immediate team, e.g. \"Growth\"."
+        },
+        {
+          "name": "is_listed",
+          "type": "boolean",
+          "description": "False means the job is reachable only by direct link and is excluded from board responses."
+        },
+        {
+          "name": "is_remote",
+          "type": "boolean",
+          "description": "Whether the role is remote."
+        },
+        {
+          "name": "workplace_type",
+          "type": "string",
+          "description": "OnSite, Remote, or Hybrid."
+        },
+        {
+          "name": "description_html",
+          "type": "string",
+          "description": "HTML job description; optional."
+        },
+        {
+          "name": "description_plain",
+          "type": "string",
+          "description": "Plain-text job description; optional."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "ISO 8601 last-published timestamp."
+        },
+        {
+          "name": "employment_type",
+          "type": "string",
+          "description": "FullTime, PartTime, Intern, Contract, or Temporary."
+        },
+        {
+          "name": "address",
+          "type": "dict",
+          "description": "Structured primary address with postalAddress fields."
+        },
+        {
+          "name": "job_url",
+          "type": "string",
+          "description": "Ashby-hosted job page URL."
+        },
+        {
+          "name": "apply_url",
+          "type": "string",
+          "description": "Ashby apply page URL."
+        }
+      ]
+    },
+    {
+      "name": "GreenhouseJob",
+      "role": "Read-only listing returned by the Greenhouse board API; primary source of full HTML job descriptions for creative-tech annotation.",
+      "visibility": "indirect",
+      "lifecycle": "Created by greenhouse_list_jobs in summary form and expanded by greenhouse_get_job; consumed when creating Role records and annotating Company creative-tech angles.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Greenhouse job ID, required input to greenhouse_get_job."
+        },
+        {
+          "name": "internal_job_id",
+          "type": "integer",
+          "description": "Internal Greenhouse job ID."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Job title."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last update timestamp."
+        },
+        {
+          "name": "requisition_id",
+          "type": "string",
+          "description": "Requisition number; nullable."
+        },
+        {
+          "name": "location",
+          "type": "dict",
+          "description": "Location object with id and name, e.g. \"San Francisco\"."
+        },
+        {
+          "name": "absolute_url",
+          "type": "string",
+          "description": "Public job posting URL."
+        },
+        {
+          "name": "metadata",
+          "type": "list",
+          "description": "Custom metadata fields; nullable."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Full HTML job description, filled on detail responses."
+        },
+        {
+          "name": "departments",
+          "type": "list",
+          "description": "Department objects with id and name."
+        },
+        {
+          "name": "offices",
+          "type": "list",
+          "description": "Office objects with id and name."
+        },
+        {
+          "name": "education",
+          "type": "string",
+          "description": "Education requirement text; nullable."
+        },
+        {
+          "name": "employment_type",
+          "type": "string",
+          "description": "Employment type text, e.g. \"Full Time\"."
+        }
+      ]
+    },
+    {
+      "name": "Company",
+      "role": "Central shortlist record in the Companies database; owns board metadata, creative-tech annotation, Chicago connection, and pipeline status.",
+      "visibility": "direct",
+      "lifecycle": "Created by notion_create_page into the Companies database; updated by notion_update_page; consumed by Role and OutreachMessage relations and by listing-tool board_identifier lookups.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Company name (title property)."
+        },
+        {
+          "name": "board_source",
+          "type": "string",
+          "description": "Ashby, Greenhouse, Workday, Custom, or Manual."
+        },
+        {
+          "name": "board_identifier",
+          "type": "string",
+          "description": "Ashby org slug or Greenhouse board token, e.g. runway-ml or figma."
+        },
+        {
+          "name": "career_page_url",
+          "type": "string",
+          "description": "Public careers page URL."
+        },
+        {
+          "name": "creative_tech_angle",
+          "type": "string",
+          "description": "Kevin's annotation of the company's creative-tech positioning."
+        },
+        {
+          "name": "chicago_connection",
+          "type": "string",
+          "description": "Chicago HQ, Chicago Office, Remote-friendly, or None."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Researching, Applied, Interviewing, Offer, Rejected, or Closed; Applied requires a linked Role with status Applied; Closed is terminal."
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Company website URL."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-form notes."
+        },
+        {
+          "name": "created_time",
+          "type": "string",
+          "description": "When the Notion page was created."
+        }
+      ]
+    },
+    {
+      "name": "Role",
+      "role": "Tracked listing record linked to a Company; carries Chicago/remote/entry-level flags and the application status for that specific role.",
+      "visibility": "direct",
+      "lifecycle": "Created by notion_create_page into the Roles database; updated by notion_update_page; queried by notion_query_database; its Applied status guards Company status transitions.",
+      "fields": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Role title."
+        },
+        {
+          "name": "company",
+          "type": "string",
+          "description": "ID of the linked Company page; must exist before creation."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Ashby, Greenhouse, or Manual."
+        },
+        {
+          "name": "external_url",
+          "type": "string",
+          "description": "Original listing URL: Ashby job_url, Greenhouse absolute_url, or a careers page."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Location string copied from the listing."
+        },
+        {
+          "name": "workplace",
+          "type": "string",
+          "description": "OnSite, Remote, or Hybrid."
+        },
+        {
+          "name": "employment_type",
+          "type": "string",
+          "description": "FullTime, PartTime, Intern, Contract, or Temporary."
+        },
+        {
+          "name": "level",
+          "type": "string",
+          "description": "Entry, Mid, Senior, or Intern."
+        },
+        {
+          "name": "function",
+          "type": "string",
+          "description": "Data, Product, Engineering, Design, Research, Marketing, or Other."
+        },
+        {
+          "name": "flags",
+          "type": "list",
+          "description": "Multi-select tags: Chicago-friendly, Remote, Entry-level, Priority."
+        },
+        {
+          "name": "posted_date",
+          "type": "string",
+          "description": "Published date from the listing; optional."
+        },
+        {
+          "name": "compensation",
+          "type": "string",
+          "description": "Salary or compensation summary copied from listings; optional."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Saved, Applied, Interviewing, Offer, or Rejected."
+        }
+      ]
+    },
+    {
+      "name": "OutreachMessage",
+      "role": "Draft and track personalized outreach per company, including sent date and reply lifecycle.",
+      "visibility": "direct",
+      "lifecycle": "Created by notion_create_page into the Outreach database with body blocks appended by notion_append_block_children; updated by notion_update_page; sent_date is written on transition to Sent.",
+      "fields": [
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Message subject line."
+        },
+        {
+          "name": "company",
+          "type": "string",
+          "description": "ID of the target Company page; must exist before creation."
+        },
+        {
+          "name": "contact_name",
+          "type": "string",
+          "description": "Recipient name; optional."
+        },
+        {
+          "name": "contact_channel",
+          "type": "string",
+          "description": "Email or LinkedIn."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Draft, Ready to Send, Sent, Awaiting Reply, Replied, Meeting Booked, or Closed; Replied requires notes."
+        },
+        {
+          "name": "sent_date",
+          "type": "string",
+          "description": "Set automatically when status transitions to Sent."
+        },
+        {
+          "name": "body",
+          "type": "list",
+          "description": "Message body as Notion paragraph blocks."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Follow-up notes; required before status can be Replied."
+        }
+      ]
+    },
+    {
+      "name": "ResumeDraft",
+      "role": "Versioned, immutable resume snapshot derived from a template and tailored to a target company.",
+      "visibility": "direct",
+      "lifecycle": "Created by copying template content_blocks into a new page via notion_get_block_children, notion_create_page, and notion_append_block_children; each new version duplicates the current draft and increments version; prior versions are never mutated.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Draft name, e.g. Kevin-Resume-v1."
+        },
+        {
+          "name": "target_company",
+          "type": "string",
+          "description": "ID of the Company page this draft is tailored to; optional but must exist when set."
+        },
+        {
+          "name": "template",
+          "type": "string",
+          "description": "Data Analyst, Product, or Creative Technologist."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Draft version, integer >= 1."
+        },
+        {
+          "name": "tailoring_notes",
+          "type": "string",
+          "description": "What changed for the target company."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Draft, In Review, or Final."
+        },
+        {
+          "name": "content_blocks",
+          "type": "list",
+          "description": "Resume sections as Notion blocks: headings, paragraphs, bulleted list items."
+        },
+        {
+          "name": "created_time",
+          "type": "string",
+          "description": "Creation timestamp."
+        },
+        {
+          "name": "last_edited_time",
+          "type": "string",
+          "description": "Last update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "PortfolioSite",
+      "role": "External GitHub Pages portfolio scaffold: repo, project-page template file, and published site URL.",
+      "visibility": "direct",
+      "lifecycle": "Scaffolded by github_create_repo, files written by github_create_or_update_file, published by github_enable_pages, and verified by github_get_pages.",
+      "fields": [
+        {
+          "name": "repo_name",
+          "type": "string",
+          "description": "Lowercase GitHub repo name, default kevin-portfolio."
+        },
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "GitHub username of the authenticated user."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Repository description."
+        },
+        {
+          "name": "private",
+          "type": "boolean",
+          "description": "Repository visibility."
+        },
+        {
+          "name": "default_branch",
+          "type": "string",
+          "description": "Default branch, main."
+        },
+        {
+          "name": "html_url",
+          "type": "string",
+          "description": "Repository URL from GitHub."
+        },
+        {
+          "name": "pages_url",
+          "type": "string",
+          "description": "Published site URL, https://{owner}.github.io/{repo}/."
+        },
+        {
+          "name": "pages_status",
+          "type": "string",
+          "description": "built, building, or errored."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "ashby_get_job_board",
+      "goal": "Browse currently published Ashby postings for a creative-tech org such as runway-ml; discover jobs to feed Role creation and creative-tech annotation.",
+      "behavior": "GET https://api.ashbyhq.com/posting-api/job-board/{org}?includeCompensation={bool}. Returns all currently published postings; jobs with isListed=false are excluded. Compensation data is present only when include_compensation=true. No auth or workspace state change. Invalid org returns a 404 refusal; invalid org/query parameter returns a 400 refusal.",
+      "parameters": [
+        {
+          "name": "org",
+          "type": "string",
+          "description": "Ashby job-board name, e.g. runway-ml; resolved from Company.board_identifier or the reference table.",
+          "default": null
+        },
+        {
+          "name": "include_compensation",
+          "type": "boolean",
+          "description": "When true, the response includes compensation tier summaries, salary summaries, tiers, and summary components.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "apiVersion": "1",
+            "jobs": [
+              {
+                "title": "Product Manager",
+                "location": "Houston, TX",
+                "secondaryLocations": [
+                  {
+                    "location": "San Francisco",
+                    "address": {
+                      "addressLocality": "San Francisco",
+                      "addressRegion": "California",
+                      "addressCountry": "USA"
+                    }
+                  }
+                ],
+                "department": "Product",
+                "team": "Growth",
+                "isListed": true,
+                "isRemote": true,
+                "workplaceType": "Remote",
+                "descriptionHtml": "<p>Join our team</p>",
+                "descriptionPlain": "Join our team",
+                "publishedAt": "2021-04-30T16:21:55.393+00:00",
+                "employmentType": "FullTime",
+                "address": {
+                  "postalAddress": {
+                    "addressLocality": "Houston",
+                    "addressRegion": "Texas",
+                    "addressCountry": "USA"
+                  }
+                },
+                "jobUrl": "https://jobs.ashbyhq.com/example_job",
+                "applyUrl": "https://jobs.ashbyhq.com/example/apply"
+              }
+            ],
+            "compensation": {
+              "compensationTierSummary": "$81K – $87K • 0.5% – 1.75% • Offers Bonus",
+              "scrapeableCompensationSalarySummary": "$81K - $87K",
+              "compensationTiers": [
+                {
+                  "id": "cedc8928-e850-47e8-a510-e412f61d068a",
+                  "tierSummary": "Estimated based on experience $81K – $87K • 0.5% – 1.75% • Offers Bonus",
+                  "title": "Zone A",
+                  "additionalInformation": null,
+                  "components": [
+                    {
+                      "id": "5c8de1b0-52d6-41d7-8ae3-671ee74c745a",
+                      "summary": "Estimated based on experience $81K – $87K",
+                      "compensationType": "Salary",
+                      "interval": "1 YEAR",
+                      "currencyCode": "USD",
+                      "minValue": 81000,
+                      "maxValue": 87000
+                    }
+                  ]
+                }
+              ],
+              "summaryComponents": [
+                {
+                  "compensationType": "Salary",
+                  "interval": "1 YEAR",
+                  "currencyCode": "USD",
+                  "minValue": 81000,
+                  "maxValue": 87000
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Not Found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "greenhouse_list_jobs",
+      "goal": "Browse currently published Greenhouse jobs for a board such as figma; discover job IDs, titles, locations, departments, and offices to feed Role creation and greenhouse_get_job.",
+      "behavior": "GET https://boards-api.greenhouse.io/v1/boards/{board_token}/jobs?page={page}&per_page={per_page}. No auth. Returns published jobs plus meta.total. Invalid board token returns 404; invalid page/per_page returns 400. No workspace state changes.",
+      "parameters": [
+        {
+          "name": "board_token",
+          "type": "string",
+          "description": "Greenhouse board token, e.g. figma; resolved from Company.board_identifier.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, >= 1.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page, 1-100.",
+          "default": 100
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "jobs": [
+              {
+                "id": 5790585004,
+                "internal_job_id": 5790585004,
+                "title": "Manager, Product Design",
+                "updated_at": "2024-05-01T14:00:00-04:00",
+                "requisition_id": null,
+                "location": {
+                  "id": 1785956004,
+                  "name": "San Francisco"
+                },
+                "absolute_url": "https://job-boards.greenhouse.io/figma/jobs/5790585004",
+                "metadata": null,
+                "content": "<h2>About the role</h2><p>We are looking for…</p>",
+                "departments": [
+                  {
+                    "id": 4405190004,
+                    "name": "Design"
+                  }
+                ],
+                "offices": [
+                  {
+                    "id": 456,
+                    "name": "San Francisco"
+                  }
+                ],
+                "education": "Bachelor's degree",
+                "employment_type": "Full Time"
+              }
+            ],
+            "meta": {
+              "total": 12
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Board not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "greenhouse_get_job",
+      "goal": "Read one listing's full HTML content from a Greenhouse board; the content feeds creative-tech angle annotation and Role flagging.",
+      "behavior": "GET https://boards-api.greenhouse.io/v1/boards/{board_token}/jobs/{job_id}. Returns the full GreenhouseJob including content. job_id comes from greenhouse_list_jobs. Invalid job or board returns 404 refusal; no workspace state changes.",
+      "parameters": [
+        {
+          "name": "board_token",
+          "type": "string",
+          "description": "Greenhouse board token, e.g. figma.",
+          "default": null
+        },
+        {
+          "name": "job_id",
+          "type": "integer",
+          "description": "Greenhouse job ID from greenhouse_list_jobs.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 5790585004,
+            "internal_job_id": 5790585004,
+            "title": "Manager, Product Design",
+            "updated_at": "2024-05-01T14:00:00-04:00",
+            "requisition_id": null,
+            "location": {
+              "id": 1785956004,
+              "name": "San Francisco"
+            },
+            "absolute_url": "https://job-boards.greenhouse.io/figma/jobs/5790585004",
+            "metadata": null,
+            "content": "<h2>About the role</h2><p>We are looking for…</p>",
+            "departments": [
+              {
+                "id": 4405190004,
+                "name": "Design"
+              }
+            ],
+            "offices": [
+              {
+                "id": 456,
+                "name": "San Francisco"
+              }
+            ],
+            "education": "Bachelor's degree",
+            "employment_type": "Full Time"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Job not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "notion_search",
+      "goal": "Discover valid Notion page and database IDs for every workspace tool and orient in the workspace before creating, querying, or updating records.",
+      "behavior": "POST /v1/search with query and object filter. Returns pages or databases matching the query with pagination fields. Invalid filter returns 400; auth errors return 401/403. No state changes.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Search text, e.g. Companies, Figma, kevin-portfolio.",
+          "default": null
+        },
+        {
+          "name": "filter_object",
+          "type": "string",
+          "description": "page, database, or empty string to disable the object filter.",
+          "default": "page"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "results": [
+              {
+                "object": "page",
+                "id": "c8f1a2b3-4d5e-4f6a-8b7c-9d0e1f2a3b4c",
+                "created_time": "2025-01-10T15:30:00.000Z",
+                "last_edited_time": "2025-01-12T09:00:00.000Z",
+                "parent": {
+                  "type": "database_id",
+                  "database_id": "db-company"
+                },
+                "archived": false,
+                "properties": {
+                  "Name": {
+                    "id": "title",
+                    "type": "title",
+                    "title": [
+                      {
+                        "type": "text",
+                        "text": {
+                          "content": "Runway"
+                        },
+                        "plain_text": "Runway"
+                      }
+                    ]
+                  },
+                  "Creative-Tech Angle": {
+                    "id": "abc1",
+                    "type": "rich_text",
+                    "rich_text": [
+                      {
+                        "type": "text",
+                        "text": {
+                          "content": "Generative video models (Gen-3/Gen-4) + creative tools"
+                        },
+                        "plain_text": "Generative video models (Gen-3/Gen-4) + creative tools"
+                      }
+                    ]
+                  },
+                  "Chicago Connection": {
+                    "id": "abc2",
+                    "type": "select",
+                    "select": {
+                      "name": "Remote-friendly",
+                      "color": "green"
+                    }
+                  },
+                  "Status": {
+                    "id": "abc3",
+                    "type": "select",
+                    "select": {
+                      "name": "Researching",
+                      "color": "blue"
+                    }
+                  }
+                },
+                "url": "https://www.notion.so/Runway-c8f1a2b34d5e4f6a8b7c9d0e1f2a3b4c"
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "status": 400,
+            "code": "validation_error",
+            "message": "Invalid filter"
+          }
+        }
+      ]
+    },
+    {
+      "name": "notion_create_database",
+      "goal": "Scaffold the workspace schema: Companies, Roles, Outreach, and Resume Drafts databases with exact property definitions.",
+      "behavior": "POST /v1/databases with parent_page_id, title, and property definitions. Returns the NotionDatabase with generated id and url. Invalid property types return 400; missing parent page returns 404. No workspace records are created until pages are added.",
+      "parameters": [
+        {
+          "name": "parent_page_id",
+          "type": "string",
+          "description": "ID of the workspace home page, from notion_search.",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Database title, e.g. Companies.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Property-name to type config, e.g. {\"Name\":{\"title\":{}},\"Status\":{\"select\":{\"options\":[...]}}}.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "database",
+            "id": "db-company",
+            "parent": {
+              "type": "page_id",
+              "page_id": "workspace-home-id"
+            },
+            "title": [
+              {
+                "type": "text",
+                "text": {
+                  "content": "Companies"
+                },
+                "plain_text": "Companies"
+              }
+            ],
+            "properties": {
+              "Name": {
+                "id": "title",
+                "type": "title",
+                "title": {}
+              },
+              "Board Source": {
+                "id": "p1",
+                "type": "select",
+                "select": {
+                  "options": [
+                    {
+                      "name": "Ashby",
+                      "color": "default"
+                    },
+                    {
+                      "name": "Greenhouse",
+                      "color": "default"
+                    },
+                    {
+                      "name": "Workday",
+                      "color": "default"
+                    },
+                    {
+                      "name": "Custom",
+                      "color": "default"
+                    },
+                    {
+                      "name": "Manual",
+                      "color": "default"
+                    }
+                  ]
+                }
+              },
+              "Status": {
+                "id": "p2",
+                "type": "select",
+                "select": {
+                  "options": [
+                    {
+                      "name": "Researching",
+                      "color": "blue"
+                    },
+                    {
+                      "name": "Applied",
+                      "color": "green"
+                    },
+                    {
+                      "name": "Interviewing",
+                      "color": "orange"
+                    },
+                    {
+                      "name": "Offer",
+                      "color": "purple"
+                    },
+                    {
+                      "name": "Rejected",
+                      "color": "red"
+                    },
+                    {
+                      "name": "Closed",
+                      "color": "gray"
+                    }
+                  ]
+                }
+              }
+            },
+            "url": "https://www.notion.so/db-company",
+            "created_time": "2025-01-10T00:00:00.000Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "status": 404,
+            "code": "object_not_found",
+            "message": "Parent page not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "notion_query_database",
+      "goal": "Browse the Companies, Roles, Outreach, or Resume Drafts databases; filter roles by flags, level, function, or status; get page IDs for updates.",
+      "behavior": "POST /v1/databases/{database_id}/query. Archived pages are excluded. Returns result pages with has_more and next_cursor. Invalid database returns 404; invalid filter/sort returns 400. No state changes.",
+      "parameters": [
+        {
+          "name": "database_id",
+          "type": "string",
+          "description": "Database ID from notion_create_database or notion_search.",
+          "default": null
+        },
+        {
+          "name": "filter",
+          "type": "dict",
+          "description": "Notion filter object, e.g. {\"property\":\"function\",\"select\":{\"equals\":\"Data\"}}.",
+          "default": null
+        },
+        {
+          "name": "sorts",
+          "type": "list",
+          "description": "Notion sort list; optional.",
+          "default": null
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Maximum results per page, <= 100.",
+          "default": 100
+        },
+        {
+          "name": "start_cursor",
+          "type": "string",
+          "description": "Pagination cursor from a previous response.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "results": [
+              {
+                "object": "page",
+                "id": "c8f1a2b3-4d5e-4f6a-8b7c-9d0e1f2a3b4c",
+                "created_time": "2025-01-10T15:30:00.000Z",
+                "last_edited_time": "2025-01-12T09:00:00.000Z",
+                "parent": {
+                  "type": "database_id",
+                  "database_id": "db-company"
+                },
+                "archived": false,
+                "properties": {
+                  "Name": {
+                    "id": "title",
+                    "type": "title",
+                    "title": [
+                      {
+                        "type": "text",
+                        "text": {
+                          "content": "Runway"
+                        },
+                        "plain_text": "Runway"
+                      }
+                    ]
+                  },
+                  "Creative-Tech Angle": {
+                    "id": "abc1",
+                    "type": "rich_text",
+                    "rich_text": [
+                      {
+                        "type": "text",
+                        "text": {
+                          "content": "Generative video models (Gen-3/Gen-4) + creative tools"
+                        },
+                        "plain_text": "Generative video models (Gen-3/Gen-4) + creative tools"
+                      }
+                    ]
+                  },
+                  "Chicago Connection": {
+                    "id": "abc2",
+                    "type": "select",
+                    "select": {
+                      "name": "Remote-friendly",
+                      "color": "green"
+                    }
+                  },
+                  "Status": {
+                    "id": "abc3",
+                    "type": "select",
+                    "select": {
+                      "name": "Researching",
+                      "color": "blue"
+                    }
+                  }
+                },
+                "url": "https://www.notion.so/Runway-c8f1a2b34d5e4f6a8b7c9d0e1f2a3b4c"
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "status": 404,
+            "code": "object_not_found",
+            "message": "Database not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "notion_create_page",
+      "goal": "Add Company, Role, OutreachMessage, or ResumeDraft records, or create a portfolio project page / resume template page.",
+      "behavior": "POST /v1/pages with parent_type database_id or page_id. Validates property values against the target database schema and validates relation targets exist. Initial children are limited to 100 blocks. Invalid properties or missing relation targets return 400; missing parent returns 404. Returns the created NotionPage with id and url.",
+      "parameters": [
+        {
+          "name": "parent_type",
+          "type": "string",
+          "description": "database_id or page_id.",
+          "default": null
+        },
+        {
+          "name": "parent_id",
+          "type": "string",
+          "description": "Database ID or parent page ID from notion_search/create.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Property values shaped for the database schema, e.g. {\"Name\":{\"title\":[{\"text\":{\"content\":\"Figma\"}}]}}.",
+          "default": null
+        },
+        {
+          "name": "children",
+          "type": "list",
+          "description": "Initial block children, max 100 per call.",
+          "default": []
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "page",
+            "id": "f9e0d1c2-b3a4-4c5d-8e6f-7a8b9c0d1e2f",
+            "created_time": "2025-01-15T11:00:00.000Z",
+            "last_edited_time": "2025-01-15T11:00:00.000Z",
+            "parent": {
+              "type": "database_id",
+              "database_id": "db-company"
+            },
+            "archived": false,
+            "properties": {
+              "Name": {
+                "id": "title",
+                "type": "title",
+                "title": [
+                  {
+                    "type": "text",
+                    "text": {
+                      "content": "Figma"
+                    },
+                    "plain_text": "Figma"
+                  }
+                ]
+              },
+              "Board Source": {
+                "id": "b1",
+                "type": "select",
+                "select": {
+                  "name": "Greenhouse",
+                  "color": "purple"
+                }
+              },
+              "Board Identifier": {
+                "id": "b2",
+                "type": "rich_text",
+                "rich_text": [
+                  {
+                    "type": "text",
+                    "text": {
+                      "content": "figma"
+                    },
+                    "plain_text": "figma"
+                  }
+                ]
+              },
+              "Status": {
+                "id": "b3",
+                "type": "select",
+                "select": {
+                  "name": "Researching",
+                  "color": "blue"
+                }
+              }
+            },
+            "url": "https://www.notion.so/Figma-f9e0d1c2b3a44c5d8e6f7a8b9c0d1e2f"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "status": 400,
+            "code": "validation_error",
+            "message": "Invalid properties or missing relation target"
+          }
+        }
+      ]
+    },
+    {
+      "name": "notion_update_page",
+      "goal": "Update Company/Role/OutreachMessage/ResumeDraft annotations, flags, statuses, and notes; archive a page as the workspace deletion/recovery path.",
+      "behavior": "PATCH /v1/pages/{page_id}. Setting archived=true hides the page from future notion_search and notion_query_database results; setting archived=false restores it. Invalid property values return 400; missing page returns 404. Returns the updated NotionPage.",
+      "parameters": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "description": "Page ID from notion_create_page, notion_query_database, notion_get_page, or notion_search.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Property values to update; optional.",
+          "default": null
+        },
+        {
+          "name": "archived",
+          "type": "boolean",
+          "description": "When true, archives/deletes the page; when false, restores it.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "page",
+            "id": "f9e0d1c2-b3a4-4c5d-8e6f-7a8b9c0d1e2f",
+            "created_time": "2025-01-15T11:00:00.000Z",
+            "last_edited_time": "2025-01-16T09:00:00.000Z",
+            "parent": {
+              "type": "database_id",
+              "database_id": "db-company"
+            },
+            "archived": false,
+            "properties": {
+              "Name": {
+                "id": "title",
+                "type": "title",
+                "title": [
+                  {
+                    "type": "text",
+                    "text": {
+                      "content": "Figma"
+                    },
+                    "plain_text": "Figma"
+                  }
+                ]
+              },
+              "Board Source": {
+                "id": "b1",
+                "type": "select",
+                "select": {
+                  "name": "Greenhouse",
+                  "color": "purple"
+                }
+              },
+              "Board Identifier": {
+                "id": "b2",
+                "type": "rich_text",
+                "rich_text": [
+                  {
+                    "type": "text",
+                    "text": {
+                      "content": "figma"
+                    },
+                    "plain_text": "figma"
+                  }
+                ]
+              },
+              "Status": {
+                "id": "b3",
+                "type": "select",
+                "select": {
+                  "name": "Applied",
+                  "color": "green"
+                }
+              }
+            },
+            "url": "https://www.notion.so/Figma-f9e0d1c2b3a44c5d8e6f7a8b9c0d1e2f"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "status": 404,
+            "code": "object_not_found",
+            "message": "Page not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "notion_get_page",
+      "goal": "Verify a create/update effect and read a record's current properties before further edits.",
+      "behavior": "GET /v1/pages/{page_id}. Returns the NotionPage with current properties. Missing page returns 404. No state changes.",
+      "parameters": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "description": "Page ID from known workspace state or a prior result.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "page",
+            "id": "f9e0d1c2-b3a4-4c5d-8e6f-7a8b9c0d1e2f",
+            "created_time": "2025-01-15T11:00:00.000Z",
+            "last_edited_time": "2025-01-16T09:00:00.000Z",
+            "parent": {
+              "type": "database_id",
+              "database_id": "db-company"
+            },
+            "archived": false,
+            "properties": {
+              "Name": {
+                "id": "title",
+                "type": "title",
+                "title": [
+                  {
+                    "type": "text",
+                    "text": {
+                      "content": "Figma"
+                    },
+                    "plain_text": "Figma"
+                  }
+                ]
+              },
+              "Board Source": {
+                "id": "b1",
+                "type": "select",
+                "select": {
+                  "name": "Greenhouse",
+                  "color": "purple"
+                }
+              },
+              "Board Identifier": {
+                "id": "b2",
+                "type": "rich_text",
+                "rich_text": [
+                  {
+                    "type": "text",
+                    "text": {
+                      "content": "figma"
+                    },
+                    "plain_text": "figma"
+                  }
+                ]
+              },
+              "Status": {
+                "id": "b3",
+                "type": "select",
+                "select": {
+                  "name": "Applied",
+                  "color": "green"
+                }
+              }
+            },
+            "url": "https://www.notion.so/Figma-f9e0d1c2b3a44c5d8e6f7a8b9c0d1e2f"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "status": 404,
+            "code": "object_not_found",
+            "message": "Page not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "notion_get_block_children",
+      "goal": "Read resume/outreach/project content so a template can be copied into a new ResumeDraft or portfolio project page.",
+      "behavior": "GET /v1/blocks/{block_id}/children. Returns the block list with pagination. Missing block returns 404; invalid cursor returns 400. No state changes.",
+      "parameters": [
+        {
+          "name": "block_id",
+          "type": "string",
+          "description": "Page ID or block ID whose children to read.",
+          "default": null
+        },
+        {
+          "name": "start_cursor",
+          "type": "string",
+          "description": "Pagination cursor from a previous response.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "results": [
+              {
+                "object": "block",
+                "id": "block-1",
+                "type": "heading_2",
+                "heading_2": {
+                  "rich_text": [
+                    {
+                      "type": "text",
+                      "text": {
+                        "content": "Summary"
+                      },
+                      "plain_text": "Summary"
+                    }
+                  ]
+                },
+                "has_children": false
+              },
+              {
+                "object": "block",
+                "id": "block-2",
+                "type": "bulleted_list_item",
+                "bulleted_list_item": {
+                  "rich_text": [
+                    {
+                      "type": "text",
+                      "text": {
+                        "content": "SQL, Python, Tableau"
+                      },
+                      "plain_text": "SQL, Python, Tableau"
+                    }
+                  ]
+                },
+                "has_children": false
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "status": 404,
+            "code": "object_not_found",
+            "message": "Block not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "notion_append_block_children",
+      "goal": "Write resume sections, outreach message bodies, and portfolio project-page content by appending blocks to a page or block.",
+      "behavior": "PATCH /v1/blocks/{block_id}/children. Appends children to the end of the target's children. Children are capped at 100 blocks per call. Invalid payloads or too many children return 400; missing parent returns 404. Returns the created blocks.",
+      "parameters": [
+        {
+          "name": "block_id",
+          "type": "string",
+          "description": "Page ID or block ID that receives the new children.",
+          "default": null
+        },
+        {
+          "name": "children",
+          "type": "list",
+          "description": "Notion block objects to append, max 100.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "results": [
+              {
+                "object": "block",
+                "id": "new-block-1",
+                "type": "paragraph",
+                "paragraph": {
+                  "rich_text": [
+                    {
+                      "type": "text",
+                      "text": {
+                        "content": "Tailored outreach body"
+                      },
+                      "plain_text": "Tailored outreach body"
+                    }
+                  ]
+                },
+                "has_children": false
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "status": 400,
+            "code": "validation_error",
+            "message": "Invalid block payload or too many children"
+          }
+        }
+      ]
+    },
+    {
+      "name": "github_create_repo",
+      "goal": "Scaffold the portfolio site repository with a default branch so file writes and Pages enabling can follow.",
+      "behavior": "POST /user/repos for the authenticated user. auto_init=true creates an initial commit and default branch. Returns the GitHubRepository with owner login, default branch, and html_url. Invalid/conflicting name returns 422; auth errors return 401/403.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Lowercase repository name, e.g. kevin-portfolio.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Repository description.",
+          "default": ""
+        },
+        {
+          "name": "private",
+          "type": "boolean",
+          "description": "Repository visibility.",
+          "default": false
+        },
+        {
+          "name": "auto_init",
+          "type": "boolean",
+          "description": "Create the repository with an initial commit so a default branch exists.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "name": "kevin-portfolio",
+            "full_name": "kevinl/kevin-portfolio",
+            "owner": {
+              "login": "kevinl"
+            },
+            "private": false,
+            "description": "Personal portfolio scaffolded from GitHub API",
+            "default_branch": "main",
+            "html_url": "https://github.com/kevinl/kevin-portfolio",
+            "clone_url": "https://github.com/kevinl/kevin-portfolio.git"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Validation Failed",
+            "errors": [
+              {
+                "resource": "Repository",
+                "field": "name",
+                "code": "already_exists"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "github_create_or_update_file",
+      "goal": "Write and update the site files index.html and project-template.html in the portfolio repository.",
+      "behavior": "PUT /repos/{owner}/{repo}/contents/{path}. Content is plain text and the API base64-encodes it. Creates a new file when sha is null; updating an existing file requires the current sha from a prior GitHubFile response. Creates a new commit for each write. Missing repo/path returns 404; sha mismatch returns 409; invalid content returns 422.",
+      "parameters": [
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository in owner/name form, e.g. kevinl/kevin-portfolio.",
+          "default": null
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "description": "File path in the repo, e.g. project-template.html.",
+          "default": null
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Plain-text file content; API base64-encodes it.",
+          "default": null
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Commit message.",
+          "default": null
+        },
+        {
+          "name": "sha",
+          "type": "string",
+          "description": "Current file SHA, required when updating an existing file.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "path": "project-template.html",
+            "sha": "abc123def456",
+            "size": 3821,
+            "html_url": "https://github.com/kevinl/kevin-portfolio/blob/main/project-template.html",
+            "download_url": "https://raw.githubusercontent.com/kevinl/kevin-portfolio/main/project-template.html",
+            "content": "<base64 encoded file content>"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Sha does not match current file content"
+          }
+        }
+      ]
+    },
+    {
+      "name": "github_enable_pages",
+      "goal": "Publish the portfolio piece by enabling GitHub Pages on the scaffolded repository.",
+      "behavior": "POST /repos/{owner}/{repo}/pages with source_branch and source_path. Requires the branch to exist, guaranteed by github_create_repo auto_init=true. Missing repo returns 404; missing branch returns 422; if Pages is already enabled returns 409. Successful call returns GitHubPagesConfig; the build may be asynchronous, so status can be building at first.",
+      "parameters": [
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository in owner/name form.",
+          "default": null
+        },
+        {
+          "name": "source_branch",
+          "type": "string",
+          "description": "Branch used as Pages source.",
+          "default": "main"
+        },
+        {
+          "name": "source_path",
+          "type": "string",
+          "description": "Path in the branch used as Pages source.",
+          "default": "/"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "html_url": "https://kevinl.github.io/kevin-portfolio/",
+            "status": "building",
+            "cname": null,
+            "source": {
+              "branch": "main",
+              "path": "/"
+            },
+            "custom_404": false,
+            "build_type": "legacy"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Pages already enabled"
+          }
+        }
+      ]
+    },
+    {
+      "name": "github_get_pages",
+      "goal": "Verify the published site URL and the asynchronous Pages build status.",
+      "behavior": "GET /repos/{owner}/{repo}/pages. Returns GitHubPagesConfig with html_url and status built, building, or errored. If Pages is not enabled, returns 404. No state changes.",
+      "parameters": [
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository in owner/name form.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "html_url": "https://kevinl.github.io/kevin-portfolio/",
+            "status": "built",
+            "cname": null,
+            "protected_domain_state": null,
+            "pending_domain_unverified_at": null,
+            "source": {
+              "branch": "main",
+              "path": "/"
+            },
+            "custom_404": false,
+            "html_url_pending": null,
+            "build_type": "legacy"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Not Found",
+            "documentation_url": "https://docs.github.com/rest"
+          }
+        }
+      ]
+    }
+  ]
+}

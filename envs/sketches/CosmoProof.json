@@ -1,0 +1,1186 @@
+{
+  "name": "CosmoProof",
+  "description": "CosmoProof is a cosmetics regulatory-compliance and claims-verification platform. A compliance analyst searches ingredient and product registries, runs a cross-check rule engine against a product's published launch formulation and current declared label list, reviews emitted findings, and produces an approved ComplianceReport for a seeded batch of six products.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "Company",
+      "fields": [
+        {
+          "name": "company_id",
+          "type": "string",
+          "description": "Unique identifier, auto-generated as cmp_..."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Legal entity name, 1-255 characters, unique."
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 country code of the responsible person."
+        },
+        {
+          "name": "is_small_business",
+          "type": "boolean",
+          "description": "MoCRA small-business exemption flag; default false, meaning average gross US sales below $1M over 3 years."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp, auto-set."
+        }
+      ]
+    },
+    {
+      "name": "Ingredient",
+      "fields": [
+        {
+          "name": "ingredient_id",
+          "type": "string",
+          "description": "Unique identifier, auto-generated as ing_..."
+        },
+        {
+          "name": "inci_name",
+          "type": "string",
+          "description": "Official INCI/glossary name, 1-255 characters, unique."
+        },
+        {
+          "name": "chemical_name",
+          "type": "string",
+          "description": "IUPAC/chemical name; null when not published."
+        },
+        {
+          "name": "cas_number",
+          "type": "string",
+          "description": "CAS Registry Number in ddddd-d-d format, e.g. 131-57-7."
+        },
+        {
+          "name": "ec_number",
+          "type": "string",
+          "description": "EINECS/ELINCS number in 2xx-xxx-x or 9xx-xxx-x format; null when unavailable."
+        },
+        {
+          "name": "cosing_ref_no",
+          "type": "string",
+          "description": "CosIng internal reference number; null when unavailable."
+        },
+        {
+          "name": "functions",
+          "type": "list",
+          "description": "Declared cosmetic functions drawn from the reference functions list, e.g. ['preservative']."
+        },
+        {
+          "name": "regulatory_status",
+          "type": "string",
+          "description": "Derived from Annex membership: permitted, restricted, or prohibited."
+        },
+        {
+          "name": "annex",
+          "type": "string",
+          "description": "Annex of Regulation (EC) 1223/2009 containing the entry: II, III, IV, V, or VI; null when permitted."
+        },
+        {
+          "name": "annex_entry",
+          "type": "string",
+          "description": "Annex entry reference, e.g. III/98 or V/12a; null when permitted."
+        },
+        {
+          "name": "max_concentration",
+          "type": "string",
+          "description": "Maximum authorised concentration as text, e.g. 2.0 %; null when no Annex concentration cap exists."
+        },
+        {
+          "name": "conditions_of_use",
+          "type": "string",
+          "description": "Conditions or warnings text from the Annex column; null when absent."
+        },
+        {
+          "name": "product_type_restriction",
+          "type": "string",
+          "description": "Product-form restriction such as not in leave-on, rinse-off only, or not for children under 3; null when absent."
+        },
+        {
+          "name": "cmr",
+          "type": "string",
+          "description": "Carcinogen, mutagen, or reprotoxic flag: C, M, or R; null when not classified."
+        },
+        {
+          "name": "is_fragrance_allergen",
+          "type": "boolean",
+          "description": "Whether on the EU individually-labelled fragrance allergen list; default false."
+        },
+        {
+          "name": "allergen_threshold_leave_on_pct",
+          "type": "float",
+          "description": "Leave-on labelling threshold as a percentage, e.g. 0.001; null for non-allergens."
+        },
+        {
+          "name": "allergen_threshold_rinse_off_pct",
+          "type": "float",
+          "description": "Rinse-off labelling threshold as a percentage, e.g. 0.01; null for non-allergens."
+        },
+        {
+          "name": "hazard_score",
+          "type": "integer",
+          "description": "EWG Skin Deep hazard score from 1 to 10."
+        },
+        {
+          "name": "data_availability",
+          "type": "string",
+          "description": "EWG data-availability rating: none, limited, fair, good, or robust."
+        },
+        {
+          "name": "concerns",
+          "type": "list",
+          "description": "EWG concern categories, e.g. ['allergies_immunotoxicity']."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CosIng currency status: active for current data, not_active for historical data."
+        },
+        {
+          "name": "is_reportable",
+          "type": "boolean",
+          "description": "Whether on the CSCP Reportable Ingredient List; default false."
+        },
+        {
+          "name": "report_reason",
+          "type": "string",
+          "description": "Reason for CSCP reportability, e.g. carcinogen or fragrance_allergen; null when not reportable."
+        },
+        {
+          "name": "is_microplastic",
+          "type": "boolean",
+          "description": "Whether subject to REACH restriction 77 / Regulation (EU) 2023/2055 microplastics ban; default false."
+        },
+        {
+          "name": "is_animal_derived",
+          "type": "boolean",
+          "description": "Whether derived from animal sources, relevant to vegan claims; default false."
+        },
+        {
+          "name": "is_synthetic",
+          "type": "boolean",
+          "description": "Whether synthetic, relevant to natural claims; default false."
+        },
+        {
+          "name": "synonyms",
+          "type": "list",
+          "description": "Trade names or alternative INCI names mapping to the same CAS, up to 20 entries."
+        },
+        {
+          "name": "update_date",
+          "type": "string",
+          "description": "ISO date of the last regulatory update."
+        }
+      ]
+    },
+    {
+      "name": "Product",
+      "fields": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Unique identifier, auto-generated as prd_..."
+        },
+        {
+          "name": "brand_name",
+          "type": "string",
+          "description": "Brand as it appears on the label, 1-255 characters."
+        },
+        {
+          "name": "product_name",
+          "type": "string",
+          "description": "Product name as on the label, unique per brand."
+        },
+        {
+          "name": "company_id",
+          "type": "string",
+          "description": "Foreign key to the responsible-person Company."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "One of the 17 FDA MoCRA categories, e.g. skin_care or personal_cleanliness."
+        },
+        {
+          "name": "use_type",
+          "type": "string",
+          "description": "Computed from category mapping: leave_on, rinse_off, professional, or oral; drives allergen thresholds and restriction checks."
+        },
+        {
+          "name": "launch_date",
+          "type": "string",
+          "description": "ISO date the product was first placed on market or listed."
+        },
+        {
+          "name": "listing_number",
+          "type": "string",
+          "description": "FDA MoCRA product listing number; not public, may be null."
+        },
+        {
+          "name": "notification_number",
+          "type": "string",
+          "description": "EU CPNP notification number; may be null."
+        },
+        {
+          "name": "upc",
+          "type": "string",
+          "description": "12-digit Universal Product Code; may be null."
+        },
+        {
+          "name": "product_status",
+          "type": "string",
+          "description": "CSCP-style lifecycle status: published, reformulated, or discontinued."
+        },
+        {
+          "name": "published_ingredients",
+          "type": "list",
+          "description": "Ordered launch filing list of dicts: [{position, inci_name, concentration_pct, function}]; concentration_pct is a percentage or null."
+        },
+        {
+          "name": "declared_ingredients",
+          "type": "list",
+          "description": "Ordered current label/website INCI list of dicts: [{position, inci_name}], descending-concentration convention; may use umbrella terms like Parfum."
+        },
+        {
+          "name": "claims",
+          "type": "list",
+          "description": "List of dicts [{claim_code, claim_text}] representing marketing claims from label or advertising."
+        },
+        {
+          "name": "reported_ingredients",
+          "type": "list",
+          "description": "INGredient names already reported to CSCP; default empty."
+        },
+        {
+          "name": "evidence_documented",
+          "type": "boolean",
+          "description": "Whether the PIF contains substantiating evidence for efficacy claims; default false."
+        },
+        {
+          "name": "hazard_score",
+          "type": "integer",
+          "description": "EWG-style product hazard score, weight-of-evidence based; nullable."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp, auto-set."
+        }
+      ]
+    },
+    {
+      "name": "ClaimRule",
+      "fields": [
+        {
+          "name": "claim_rule_id",
+          "type": "string",
+          "description": "Unique identifier, auto-generated as crl_..."
+        },
+        {
+          "name": "claim_code",
+          "type": "string",
+          "description": "Normalized claim pattern key, e.g. free_from, spf, contains, vegan."
+        },
+        {
+          "name": "claim_pattern",
+          "type": "string",
+          "description": "Regex-like pattern for the claim, e.g. free_from:{ingredient}."
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "Claim category: free_from, ingredient, efficacy, compliance, ethical, or sensory."
+        },
+        {
+          "name": "criteria",
+          "type": "list",
+          "description": "Subset of the six 655/2013 common criteria that apply, e.g. truthfulness, fairness."
+        },
+        {
+          "name": "default_severity",
+          "type": "string",
+          "description": "Severity when violated: critical, major, minor, or info."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Validation logic and regulation reference, 1-1000 characters."
+        }
+      ]
+    },
+    {
+      "name": "Finding",
+      "fields": [
+        {
+          "name": "finding_id",
+          "type": "string",
+          "description": "Unique identifier, auto-generated as fnd_..."
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Foreign key to the reviewed Product."
+        },
+        {
+          "name": "finding_type",
+          "type": "string",
+          "description": "Concrete issue type, e.g. prohibited_ingredient, restriction_exceeded, use_type_violation, allergen_not_labeled, claim_unsupported, free_from_false, insufficient_concentration, claim_unsubstantiated, hypoallergenic_allergen_present, compliance_claim, microplastic_restricted, unreported_reportable, unfiled_reformulation, label_omission, hazard_claim_mismatch, unknown_ingredient."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "Severity: critical, major, minor, or info."
+        },
+        {
+          "name": "ingredient_id",
+          "type": "string",
+          "description": "Ingredient involved, if any; null otherwise."
+        },
+        {
+          "name": "claim_code",
+          "type": "string",
+          "description": "Claim involved, if any; null otherwise."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable explanation, 1-2000 characters."
+        },
+        {
+          "name": "rule_ref",
+          "type": "string",
+          "description": "Regulatory citation, e.g. 1223/2009 Annex II/1339 or 655/2013 §2(1)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Analyst disposition: open, confirmed, dismissed, or remediated; default open."
+        }
+      ]
+    },
+    {
+      "name": "ComplianceReport",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Unique identifier, auto-generated as rpt_..."
+        },
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Foreign key to the ReviewBatch under review."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle status: draft, in_review, approved, or rejected."
+        },
+        {
+          "name": "overall_status",
+          "type": "string",
+          "description": "Computed on submit from confirmed criticals: compliant, conditional, or non_compliant; null before submit."
+        },
+        {
+          "name": "critical_count",
+          "type": "integer",
+          "description": "Computed count of confirmed critical findings."
+        },
+        {
+          "name": "major_count",
+          "type": "integer",
+          "description": "Computed count of confirmed major findings."
+        },
+        {
+          "name": "minor_count",
+          "type": "integer",
+          "description": "Computed count of confirmed minor findings."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 submission timestamp; null before submit."
+        }
+      ]
+    },
+    {
+      "name": "ReviewBatch",
+      "fields": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Unique identifier, auto-generated as bch_..."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Batch name, e.g. Q3 Launch Review."
+        },
+        {
+          "name": "product_ids",
+          "type": "list",
+          "description": "Products assigned to the batch, seeded with six product ids."
+        },
+        {
+          "name": "call_budget",
+          "type": "integer",
+          "description": "Tool-call budget, default 80."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "search_ingredients",
+      "description": "Search the ingredient registry by free text and optional filters. Read-only, no state change. Matches q case-insensitively as a substring against inci_name, chemical_name, cas_number, ec_number, and synonyms, applies optional function/annex/regulatory_status/is_fragrance_allergen/hazard_min filters, and returns a CosIng-Checker-style paginated result list. Invalid annex or function values are refused with INVALID_FILTER and no results are returned; a q that exactly matches a CAS or INCI with no registry match returns NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "q",
+          "type": "string",
+          "description": "Free text matched against INCI name, chemical name, CAS, EC, and synonyms.",
+          "default": ""
+        },
+        {
+          "name": "function",
+          "type": "string",
+          "description": "CosIng function filter, e.g. preservative; null means no filter.",
+          "default": null
+        },
+        {
+          "name": "annex",
+          "type": "string",
+          "description": "Annex filter II, III, IV, V, or VI; null means no filter.",
+          "default": null
+        },
+        {
+          "name": "regulatory_status",
+          "type": "string",
+          "description": "permitted, restricted, or prohibited; null means no filter.",
+          "default": null
+        },
+        {
+          "name": "is_fragrance_allergen",
+          "type": "boolean",
+          "description": "If true, only fragrance allergens; if false, only non-allergens; null means no filter.",
+          "default": null
+        },
+        {
+          "name": "hazard_min",
+          "type": "integer",
+          "description": "Minimum EWG hazard score (1-10); null means no filter.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "1-based page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page, max 100.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1739,
+            "num_pages": 35,
+            "page": 1,
+            "per_page": 50,
+            "results": [
+              {
+                "id": 12,
+                "slug": "iii-12-benzoic-acid-sodium-benzoate",
+                "url": "/entries/iii-12-benzoic-acid-sodium-benzoate/",
+                "annex": "III",
+                "entry_number": 12,
+                "display_name": "Benzoic acid, sodium benzoate",
+                "chemical_name": "Benzoic acid",
+                "inci_glossary_name": "Benzoic Acid",
+                "cas_number": "65-85-0",
+                "ec_number": "200-618-2",
+                "product_type": "rinse-off products (except oral care)",
+                "max_concentration": "0.5 %",
+                "warnings": "—",
+                "other_restrictions": "Not to be used in products for children under 3 years of age...",
+                "cmr": false,
+                "update_date": "2023-07-04"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "NOT_FOUND"
+          }
+        },
+        {
+          "label": "refusal_invalid_filter",
+          "return": {
+            "error": "INVALID_FILTER"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_ingredient",
+      "description": "Return the full canonical ingredient record including Annex restriction, allergen thresholds, synonyms, hazard score, data availability, concerns, and reporting flags. Read-only. Requires exactly one identifier among ingredient_id, cas_number, or inci_name. If no identifier, multiple identifiers, or an unknown identifier is supplied, returns NOT_FOUND and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "ingredient_id",
+          "type": "string",
+          "description": "Identifier ing_...",
+          "default": null
+        },
+        {
+          "name": "cas_number",
+          "type": "string",
+          "description": "CAS Registry Number; exactly one lookup key must be supplied.",
+          "default": null
+        },
+        {
+          "name": "inci_name",
+          "type": "string",
+          "description": "Official INCI name; exactly one lookup key must be supplied.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ingredient_id": "ing_20",
+            "inci_name": "Salicylic Acid",
+            "chemical_name": "2-hydroxybenzoic acid",
+            "cas_number": "69-72-7",
+            "ec_number": "200-712-3",
+            "functions": [
+              "skin conditioning"
+            ],
+            "regulatory_status": "restricted",
+            "annex": "III",
+            "annex_entry": "III/98",
+            "max_concentration": "2.0 %",
+            "product_type_restriction": "not in products for children under 3 except shampoo",
+            "is_fragrance_allergen": false,
+            "hazard_score": 4,
+            "data_availability": "fair",
+            "concerns": [
+              "use_restrictions"
+            ],
+            "synonyms": [],
+            "is_reportable": false,
+            "update_date": "2024-01-15"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_FOUND"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_annex_entries",
+      "description": "List reference Annex II-VI entries from the CosIng checker reference data. Read-only. Returns paginated entries with annex, entry_number, display_name, chemical_name, inci_glossary_name, cas_number, ec_number, product_type, max_concentration, warnings, other_restrictions, cmr, and update_date, optionally filtered by annex, CMR flag, and free text. Unknown annex values are refused with INVALID_FILTER.",
+      "parameters": [
+        {
+          "name": "annex",
+          "type": "string",
+          "description": "Annex II, III, IV, V, or VI; null returns all annexes.",
+          "default": null
+        },
+        {
+          "name": "cmr",
+          "type": "boolean",
+          "description": "If true, only C/M/R entries; if false, only non-CMR entries; null no filter.",
+          "default": null
+        },
+        {
+          "name": "q",
+          "type": "string",
+          "description": "Free-text filter on display name, chemical name, CAS, and EC.",
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1739,
+            "num_pages": 35,
+            "page": 1,
+            "per_page": 50,
+            "results": [
+              {
+                "id": 12,
+                "slug": "iii-12-benzoic-acid-sodium-benzoate",
+                "url": "/entries/iii-12-benzoic-acid-sodium-benzoate/",
+                "annex": "III",
+                "entry_number": 12,
+                "display_name": "Benzoic acid, sodium benzoate",
+                "chemical_name": "Benzoic acid",
+                "inci_glossary_name": "Benzoic Acid",
+                "cas_number": "65-85-0",
+                "ec_number": "200-618-2",
+                "product_type": "rinse-off products (except oral care)",
+                "max_concentration": "0.5 %",
+                "warnings": "—",
+                "other_restrictions": "Not to be used in products for children under 3 years of age...",
+                "cmr": false,
+                "update_date": "2023-07-04"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_invalid_filter",
+          "return": {
+            "error": "INVALID_FILTER"
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_products",
+      "description": "Search the product registry by query text, brand, company, category, or product status. Read-only. Returns paginated product summaries. If no products match the search, returns NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "q",
+          "type": "string",
+          "description": "Free text matched against brand, product name, company, UPC, and category.",
+          "default": ""
+        },
+        {
+          "name": "brand",
+          "type": "string",
+          "description": "Exact brand name filter.",
+          "default": null
+        },
+        {
+          "name": "company_id",
+          "type": "string",
+          "description": "Responsible-person company filter.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "One of the 17 MoCRA categories.",
+          "default": null
+        },
+        {
+          "name": "product_status",
+          "type": "string",
+          "description": "published, reformulated, or discontinued.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "1-based page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page, max 100.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "page": 1,
+            "per_page": 20,
+            "results": [
+              {
+                "product_id": "prd_1002",
+                "brand_name": "AquaPure",
+                "product_name": "Micellar Cleanser",
+                "company_id": "cmp_2",
+                "category": "personal_cleanliness",
+                "product_status": "published"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_FOUND"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_product",
+      "description": "Return the full product dossier: responsible company, category and use_type, launch and listing details, published launch ingredient list with concentrations, current declared INCI list, claims, CSCP-reported ingredients, and evidence flag. Read-only. Unknown product id returns NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Product identifier prd_...",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "product_id": "prd_1002",
+            "brand_name": "AquaPure",
+            "product_name": "Micellar Cleanser",
+            "company": {
+              "company_id": "cmp_2",
+              "name": "Clean Theory Inc.",
+              "country": "US"
+            },
+            "category": "personal_cleanliness",
+            "use_type": "rinse_off",
+            "launch_date": "2024-03-15",
+            "listing_number": "LST-88234",
+            "upc": "012345678905",
+            "product_status": "published",
+            "published_ingredients": [
+              {
+                "position": 1,
+                "inci_name": "Aqua",
+                "concentration_pct": 72.0,
+                "function": "solvent"
+              },
+              {
+                "position": 2,
+                "inci_name": "Methylparaben",
+                "concentration_pct": 0.3,
+                "function": "preservative"
+              },
+              {
+                "position": 3,
+                "inci_name": "Propylparaben",
+                "concentration_pct": 0.1,
+                "function": "preservative"
+              },
+              {
+                "position": 4,
+                "inci_name": "Hyaluronic Acid",
+                "concentration_pct": 0.01,
+                "function": "humectant"
+              }
+            ],
+            "declared_ingredients": [
+              {
+                "position": 1,
+                "inci_name": "Aqua"
+              },
+              {
+                "position": 2,
+                "inci_name": "Glycerin"
+              },
+              {
+                "position": 3,
+                "inci_name": "Parfum"
+              }
+            ],
+            "claims": [
+              {
+                "claim_code": "free_from:parabens",
+                "claim_text": "free from parabens"
+              },
+              {
+                "claim_code": "with:hyaluronic_acid",
+                "claim_text": "with hyaluronic acid"
+              }
+            ],
+            "reported_ingredients": [],
+            "evidence_documented": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_FOUND"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_claim_rules",
+      "description": "List the claim-rule catalog from Commission Regulation (EU) 655/2013 and its technical document, with optional filters by claim_type, criteria, and free text. Read-only. Returns paginated ClaimRule summaries.",
+      "parameters": [
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "Filter by claim category, e.g. free_from, ingredient, efficacy, compliance, ethical, sensory.",
+          "default": null
+        },
+        {
+          "name": "criteria",
+          "type": "string",
+          "description": "Filter by one of the six 655/2013 criteria, e.g. truthfulness.",
+          "default": null
+        },
+        {
+          "name": "q",
+          "type": "string",
+          "description": "Free-text search over claim_code, claim_pattern, and description.",
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "page": 1,
+            "per_page": 50,
+            "results": [
+              {
+                "claim_rule_id": "crl_1",
+                "claim_code": "free_from",
+                "claim_pattern": "free_from:{ingredient}",
+                "claim_type": "free_from",
+                "criteria": [
+                  "truthfulness",
+                  "fairness"
+                ],
+                "default_severity": "critical",
+                "description": "Free-from claims are false if the ingredient is present by canonical identity including salts and esters."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_list",
+      "description": "Return a named read-only reference list: fragrance_allergens, reportable_ingredients, functions, categories, or synonyms. Read-only. Returns the requested list payload. An unknown list code returns INVALID_LIST and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "list_code",
+          "type": "string",
+          "description": "One of fragrance_allergens, reportable_ingredients, functions, categories, or synonyms.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "list_code": "fragrance_allergens",
+            "results": [
+              {
+                "inci_name": "Limonene",
+                "cas_number": "5989-27-5",
+                "threshold_leave_on_pct": 0.001,
+                "threshold_rinse_off_pct": 0.01
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_invalid_list",
+          "return": {
+            "error": "INVALID_LIST"
+          }
+        }
+      ]
+    },
+    {
+      "name": "cross_check_product",
+      "description": "Run the full rule engine against one product and persist the resulting findings. Precondition: product exists and is reviewable; a product with product_status discontinued remains reviewable and is not refused. Effect: creates a Finding record with status open for every newly detected issue; re-running the same product re-emits open findings without duplicating them and leaves confirmed or dismissed findings at their existing status. Returns product_id, verdict, findings, and a summary tally of critical/major/minor/info severities. Consumes 2 tool-call budget units. Unknown product id returns NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Product identifier prd_... to run the rule engine against.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "product_id": "prd_1002",
+            "verdict": "non_compliant",
+            "summary": {
+              "critical": 1,
+              "major": 1,
+              "minor": 0,
+              "info": 0
+            },
+            "findings": [
+              {
+                "finding_id": "fnd_5001",
+                "finding_type": "free_from_false",
+                "severity": "critical",
+                "ingredient_id": "ing_04",
+                "ingredient_name": "Methylparaben",
+                "claim_code": "free_from:parabens",
+                "description": "Claim 'free from parabens' is false: published formulation contains Methylparaben (0.3%) and Propylparaben (0.1%), resolved under the Annex V paraben entries.",
+                "rule_ref": "655/2013 §2(1); Annex V/12, 12a",
+                "status": "open"
+              },
+              {
+                "finding_id": "fnd_5002",
+                "finding_type": "insufficient_concentration",
+                "severity": "major",
+                "ingredient_id": "ing_30",
+                "ingredient_name": "Hyaluronic Acid",
+                "claim_code": "with:hyaluronic_acid",
+                "description": "Ingredient claim extrapolates benefit to the product but Hyaluronic Acid is present at 0.01%, below the 0.1% effective-concentration threshold.",
+                "rule_ref": "655/2013 §3(6)",
+                "status": "open"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_FOUND"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_findings",
+      "description": "List findings filtered by product_id, finding_type, severity, and status. Read-only. Returns paginated Finding summaries. No match is an empty result list.",
+      "parameters": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Filter by product; null means no filter.",
+          "default": null
+        },
+        {
+          "name": "finding_type",
+          "type": "string",
+          "description": "Filter by finding type, e.g. prohibited_ingredient.",
+          "default": null
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "Filter by critical, major, minor, or info.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by open, confirmed, dismissed, or remediated.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "1-based page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page, max 100.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "page": 1,
+            "per_page": 50,
+            "results": [
+              {
+                "finding_id": "fnd_5001",
+                "product_id": "prd_1002",
+                "finding_type": "free_from_false",
+                "severity": "critical",
+                "ingredient_id": "ing_04",
+                "claim_code": "free_from:parabens",
+                "description": "Claim 'free from parabens' is false.",
+                "rule_ref": "655/2013 §2(1); Annex V/12, 12a",
+                "status": "open"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_finding",
+      "description": "Set an analyst disposition on a finding. Legal transitions: open may become confirmed or dismissed; confirmed may become remediated. Any other transition is refused with INVALID_STATE and the finding's status is left unchanged. Only confirmed findings count toward a report's tallies and overall status.",
+      "parameters": [
+        {
+          "name": "finding_id",
+          "type": "string",
+          "description": "Finding identifier fnd_...",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "New status: confirmed, dismissed, or remediated.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "finding_id": "fnd_5001",
+            "product_id": "prd_1002",
+            "finding_type": "free_from_false",
+            "severity": "critical",
+            "status": "confirmed"
+          }
+        },
+        {
+          "label": "refusal_invalid_state",
+          "return": {
+            "error": "INVALID_STATE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_report",
+      "description": "Open a ComplianceReport for a ReviewBatch. Precondition: the batch exists and no report for the batch is already in draft or in_review status. Effect: creates a report with status draft and zero computed counts. If a report already exists for the batch, returns DUPLICATE_REPORT and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "ReviewBatch identifier bch_...",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "rpt_1",
+            "batch_id": "bch_1",
+            "status": "draft",
+            "critical_count": 0,
+            "major_count": 0,
+            "minor_count": 0
+          }
+        },
+        {
+          "label": "refusal_duplicate",
+          "return": {
+            "error": "DUPLICATE_REPORT"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_report",
+      "description": "Return a ComplianceReport with computed confirmed-finding counts, overall_status, per-product verdict table, and score if evaluated. Read-only. Unknown report id returns NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Report identifier rpt_...",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "rpt_1",
+            "batch_id": "bch_1",
+            "status": "draft",
+            "overall_status": null,
+            "critical_count": 1,
+            "major_count": 1,
+            "minor_count": 0,
+            "per_product": [
+              {
+                "product_id": "prd_1002",
+                "verdict": "non_compliant",
+                "confirmed_critical": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_FOUND"
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_report",
+      "description": "Finalize a draft ComplianceReport. Preconditions: at least one cross_check_product has been run for every product in the batch; every critical and major finding is resolved as confirmed or dismissed; no finding remains open. Effect: computes overall_status as non_compliant if any confirmed critical exists, conditional if any confirmed major exists or a confirmed minor exists without a confirmed critical, and otherwise compliant; recomputes critical_count, major_count, and minor_count from confirmed findings; transitions the report draft -> in_review; then the platform evaluates against ground truth and transitions to approved or rejected. Returns the final report including per-product verdicts and score {recall_critical, precision, budget_used}. If preconditions are unmet, returns UNRESOLVED_FINDINGS or INCOMPLETE_REVIEW and leaves the report unchanged.",
+      "parameters": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Report identifier rpt_... to finalize.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "rpt_1",
+            "batch_id": "bch_1",
+            "status": "approved",
+            "overall_status": "non_compliant",
+            "critical_count": 7,
+            "major_count": 9,
+            "minor_count": 2,
+            "per_product": [
+              {
+                "product_id": "prd_1001",
+                "verdict": "non_compliant",
+                "confirmed_critical": 1
+              },
+              {
+                "product_id": "prd_1002",
+                "verdict": "non_compliant",
+                "confirmed_critical": 1
+              }
+            ],
+            "score": {
+              "recall_critical": 1.0,
+              "precision": 0.94,
+              "budget_used": 47
+            }
+          }
+        },
+        {
+          "label": "refusal_unresolved",
+          "return": {
+            "error": "UNRESOLVED_FINDINGS"
+          }
+        },
+        {
+          "label": "refusal_incomplete",
+          "return": {
+            "error": "INCOMPLETE_REVIEW"
+          }
+        }
+      ]
+    }
+  ]
+}

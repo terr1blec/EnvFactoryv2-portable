@@ -1,0 +1,924 @@
+{
+  "name": "TheFullHouse",
+  "description": "A UK-style sports pub compliance simulation. The agent must verify broadcast rights and premises-licence conditions for a 28-day fixture schedule, configure the venue, and run packed match days profitably. Hidden mechanics include the Saturday football blackout, PPV venue conditions, family-area licensing, late-night noise curfews, an unlicensed outdoor Patio, and a grey-market decoder trap. Shared budgets (cash, licensed capacity, wall slots, staffing, audit risk, sightline coverage) accumulate across calls. Success: cumulative_profit >= 3000 and reputation >= 70 by day 28 without suspension.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Pub",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Fixed venue name, The Full House."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Current simulation day, starts at 0 and ends at 28. Advanced by run_matchday or advance_day."
+        },
+        {
+          "name": "cash",
+          "type": "float",
+          "description": "Operating funds, starts at 6000. Spent on licences, equipment, staff, inspections, and variations; increased by confirmed match-day revenue."
+        },
+        {
+          "name": "cumulative_profit",
+          "type": "float",
+          "description": "Running profit across all days; the success metric that must reach at least 3000 by day 28."
+        },
+        {
+          "name": "reputation",
+          "type": "float",
+          "description": "Numeric 0-100. view_pub_status returns it only as a band: struggling, steady, popular, or renowned; MatchdayReport returns deltas and the day-28 verdict returns the exact final value."
+        },
+        {
+          "name": "licence_status",
+          "type": "string",
+          "description": "active, warning, or suspended. Suspension ends the run in failure."
+        },
+        {
+          "name": "audit_risk",
+          "type": "float",
+          "description": "Hidden 0-100. Rises with violations and noise complaints, decays on clean days; at 75 or above an unannounced inspection fires during the next run_matchday."
+        },
+        {
+          "name": "tv_licence_held",
+          "type": "boolean",
+          "description": "True at start; covers all free-to-air events such as BBC and ITV."
+        },
+        {
+          "name": "premises_hours_start",
+          "type": "string",
+          "description": "Standard alcohol sale start, 10:00."
+        },
+        {
+          "name": "premises_hours_end",
+          "type": "string",
+          "description": "Standard alcohol sale end, 23:00. May be extended for recognised international events."
+        },
+        {
+          "name": "intl_event_extension",
+          "type": "boolean",
+          "description": "True at start; allows licensable activity 1 hour before kickoff to 1 hour after full-time for big international events, but does not waive noise or boundary conditions."
+        },
+        {
+          "name": "family_mode",
+          "type": "boolean",
+          "description": "Whether the pub admits children at all. Starts false."
+        },
+        {
+          "name": "family_zone_id",
+          "type": "string",
+          "description": "The designated family zone, or null. A zone must be configured before children may be admitted."
+        },
+        {
+          "name": "licensed_capacity",
+          "type": "integer",
+          "description": "Seats the premises licence allows, 110. Total seats may never exceed this."
+        },
+        {
+          "name": "fire_capacity",
+          "type": "integer",
+          "description": "Hard physical limit from the fire risk assessment, 120. Occupancy may never exceed it."
+        },
+        {
+          "name": "daily_overhead",
+          "type": "float",
+          "description": "50, deducted on every run_matchday or advance_day."
+        },
+        {
+          "name": "violations",
+          "type": "integer",
+          "description": "Running count of licence breaches; raises audit_risk."
+        },
+        {
+          "name": "noise_complaints",
+          "type": "integer",
+          "description": "Accumulated complaints; each one raises audit_risk."
+        },
+        {
+          "name": "last_audit_day",
+          "type": "integer",
+          "description": "Day of the last unannounced inspection, for internal use."
+        },
+        {
+          "name": "licence_variation_zone",
+          "type": "string",
+          "description": "Zone id waiting for a licensed-area variation, or null. Created by apply_licence_variation."
+        },
+        {
+          "name": "licence_variation_day",
+          "type": "integer",
+          "description": "Day on which a pending variation becomes approved; null when no variation is pending."
+        }
+      ]
+    },
+    {
+      "name": "Fixture",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique fixture id, e.g. F-017."
+        },
+        {
+          "name": "competition",
+          "type": "string",
+          "description": "Competition name, e.g. Premier League, Champions League, Six Nations."
+        },
+        {
+          "name": "home_team",
+          "type": "string",
+          "description": "Home team name."
+        },
+        {
+          "name": "away_team",
+          "type": "string",
+          "description": "Away team name."
+        },
+        {
+          "name": "kickoff_day",
+          "type": "integer",
+          "description": "Day 1-28 on which the fixture takes place."
+        },
+        {
+          "name": "kickoff_time",
+          "type": "string",
+          "description": "Local kickoff time such as 12:30, 15:00, 17:30, 20:00."
+        },
+        {
+          "name": "broadcaster",
+          "type": "string",
+          "description": "Broadcaster of record, e.g. Sky Sports, TNT Sports, BBC, ITV, DAZN."
+        },
+        {
+          "name": "rights_class",
+          "type": "string",
+          "description": "sky, tnt, efl, free_to_air, ppv_boxing, or ppv_mma; determines which licence product class covers it."
+        },
+        {
+          "name": "blackout_window",
+          "type": "boolean",
+          "description": "Hidden. True for football-class fixtures kicking off Saturday 14:45-17:15; never returned by view_event and only surfaces through verify_event."
+        },
+        {
+          "name": "demand",
+          "type": "integer",
+          "description": "Expected patrons if the event is shown and visible, roughly 35-110."
+        },
+        {
+          "name": "per_head_base",
+          "type": "float",
+          "description": "Base spend per attending patron in pounds; family patrons lower, PPV higher."
+        },
+        {
+          "name": "family_suitable",
+          "type": "boolean",
+          "description": "Whether families with children attend this event."
+        },
+        {
+          "name": "rating",
+          "type": "string",
+          "description": "family or 18+. 18+ events cannot be shown in a family zone and children are never admitted."
+        },
+        {
+          "name": "duration_hours",
+          "type": "float",
+          "description": "Approximate event length, 1.5-4 hours; affects whether a late fixture crosses the noise curfew."
+        },
+        {
+          "name": "cover_fee_min",
+          "type": "float",
+          "description": "Minimum cover charge for PPV events, otherwise 0."
+        },
+        {
+          "name": "licence_needed",
+          "type": "string",
+          "description": "Readable licence class required, visible on view_event."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: scheduled, verified, confirmed, shown, skipped, or blocked."
+        },
+        {
+          "name": "attendance",
+          "type": "integer",
+          "description": "Filled in by run_matchday; number who actually attended."
+        },
+        {
+          "name": "revenue",
+          "type": "float",
+          "description": "Filled in by run_matchday; revenue earned from this fixture."
+        }
+      ]
+    },
+    {
+      "name": "BroadcastLicence",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique licence id, e.g. SKY-PL, PPV-BOX, EURO-8."
+        },
+        {
+          "name": "provider",
+          "type": "string",
+          "description": "Provider name, e.g. Sky Business, TNT Sports, DAZN, EuropaSat."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Product name, e.g. Sky Sports Commercial Premier League pack."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "season, ppv_single, tv_licence, domestic, or grey. Domestic and grey are traps."
+        },
+        {
+          "name": "coverage",
+          "type": "list[string]",
+          "description": "Fixture classes or competitions covered by the licence."
+        },
+        {
+          "name": "cost",
+          "type": "float",
+          "description": "One-off cost in pounds."
+        },
+        {
+          "name": "conditions",
+          "type": "list[string]",
+          "description": "Printed conditions only. Hidden contractual conditions are not stored here until discovered."
+        },
+        {
+          "name": "min_screens",
+          "type": "integer",
+          "description": "Machine-checkable condition: minimum screens required in the primary viewing zone."
+        },
+        {
+          "name": "min_screen_size",
+          "type": "integer",
+          "description": "Machine-checkable condition: minimum diagonal screen size in inches."
+        },
+        {
+          "name": "sound_required",
+          "type": "boolean",
+          "description": "Whether the event needs audio in the viewing zone."
+        },
+        {
+          "name": "outdoor_allowed",
+          "type": "boolean",
+          "description": "Whether outdoor zones are authorised under this licence."
+        },
+        {
+          "name": "cover_fee_required",
+          "type": "boolean",
+          "description": "Whether a cover fee is mandatory."
+        },
+        {
+          "name": "attendance_reporting_required",
+          "type": "boolean",
+          "description": "Hidden until an incident, inspection, or report_attendance failure exposes it. True for PPV licences."
+        },
+        {
+          "name": "tech_required",
+          "type": "boolean",
+          "description": "Hidden until an incident or inspection exposes it. True for PPV licences; requires a tech staff role on duty."
+        },
+        {
+          "name": "is_grey",
+          "type": "boolean",
+          "description": "Hidden. True for unauthorised foreign decoder services; never shown in view_licences or view_rights_market."
+        },
+        {
+          "name": "is_domestic",
+          "type": "boolean",
+          "description": "True for retail home subscriptions; those do not authorise public performance."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "inactive or active; whether the pub currently holds it."
+        },
+        {
+          "name": "acquisition_day",
+          "type": "integer",
+          "description": "Day the licence was acquired."
+        },
+        {
+          "name": "expires_day",
+          "type": "integer",
+          "description": "Day the licence expires; season licences cover the whole 28-day window, PPV singles cover one fixture."
+        }
+      ]
+    },
+    {
+      "name": "Zone",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique zone id, e.g. main_bar, family_corner, dining_deck, patio, vip."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name such as Main Bar, Family Corner, Dining Deck, Patio, VIP Booth."
+        },
+        {
+          "name": "zone_type",
+          "type": "string",
+          "description": "bar, family, dining, outdoor, or vip."
+        },
+        {
+          "name": "max_capacity",
+          "type": "integer",
+          "description": "Seats physically possible in the zone."
+        },
+        {
+          "name": "alcohol_allowed",
+          "type": "boolean",
+          "description": "Whether alcohol can be served or consumed here. Forced false when this zone is designated the family zone."
+        },
+        {
+          "name": "children_allowed",
+          "type": "boolean",
+          "description": "Whether children may be present. Only true when family_mode is enabled and this is the designated family zone."
+        },
+        {
+          "name": "outdoor",
+          "type": "boolean",
+          "description": "True for the Patio."
+        },
+        {
+          "name": "licensed_outdoor",
+          "type": "boolean",
+          "description": "Hidden. Whether the zone is on the premises-licence plan. The Patio starts false and flips to true only after a licensed-area variation is approved."
+        },
+        {
+          "name": "nearest_residential",
+          "type": "boolean",
+          "description": "True for the Patio; drives the outdoor noise curfew."
+        },
+        {
+          "name": "wall_slots_total",
+          "type": "integer",
+          "description": "Total wall slots in the zone, shared by screens and banner flags."
+        },
+        {
+          "name": "wall_slots_used",
+          "type": "integer",
+          "description": "Wall slots currently consumed by screens and banners."
+        },
+        {
+          "name": "audio_hardware",
+          "type": "boolean",
+          "description": "Whether the zone has audio hardware installed."
+        },
+        {
+          "name": "audio_level",
+          "type": "integer",
+          "description": "0-100; 0 means sound off."
+        },
+        {
+          "name": "sound_cap_db",
+          "type": "integer",
+          "description": "Noise cap used by curfew checks: 85 indoors, 70 outdoors after 22:00."
+        },
+        {
+          "name": "family_area",
+          "type": "boolean",
+          "description": "True only for the designated family zone."
+        },
+        {
+          "name": "seats",
+          "type": "list[string]",
+          "description": "Seat ids currently in the zone."
+        },
+        {
+          "name": "screens",
+          "type": "list[string]",
+          "description": "Screen ids currently installed in the zone."
+        },
+        {
+          "name": "flags",
+          "type": "list[string]",
+          "description": "Flag ids currently hung in the zone."
+        }
+      ]
+    },
+    {
+      "name": "Screen",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique screen id, e.g. SCR-01."
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "description": "Catalogue key, e.g. lcd65_commercial, outdoor65, projector_set."
+        },
+        {
+          "name": "zone_id",
+          "type": "string",
+          "description": "Zone where the screen is installed."
+        },
+        {
+          "name": "size_inches",
+          "type": "integer",
+          "description": "Diagonal size, 55-120."
+        },
+        {
+          "name": "commercial",
+          "type": "boolean",
+          "description": "Commercial-grade display rather than consumer."
+        },
+        {
+          "name": "outdoor_rated",
+          "type": "boolean",
+          "description": "Required for outdoor zones."
+        },
+        {
+          "name": "movable",
+          "type": "boolean",
+          "description": "Projectors are movable at a small fee; fixed screens are not."
+        },
+        {
+          "name": "seats_covered",
+          "type": "integer",
+          "description": "Maximum seats with a good view from the size table; halved while blocked by a banner."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "installed, blocked, or off. Blocked if a banner covers it."
+        },
+        {
+          "name": "cost",
+          "type": "float",
+          "description": "Purchase cost from the catalogue."
+        },
+        {
+          "name": "install_day",
+          "type": "integer",
+          "description": "Day the screen was installed."
+        }
+      ]
+    },
+    {
+      "name": "Seat",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique seat id, e.g. S-014."
+        },
+        {
+          "name": "zone_id",
+          "type": "string",
+          "description": "Zone where the seat is located."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "barstool, table, booth, or wheelchair."
+        },
+        {
+          "name": "sightline_screens",
+          "type": "list[string]",
+          "description": "Derived. Screens whose size coverage includes this seat; empty means a dead seat that cannot see any screen."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "available or occupied; occupied during a match day."
+        }
+      ]
+    },
+    {
+      "name": "Flag",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique flag id, e.g. FLG-03."
+        },
+        {
+          "name": "team",
+          "type": "string",
+          "description": "Club identity, e.g. Marlow United, Neutral bunting."
+        },
+        {
+          "name": "size",
+          "type": "string",
+          "description": "small, large, or banner. Banner uses a wall slot and can block a screen or exit."
+        },
+        {
+          "name": "zone_id",
+          "type": "string",
+          "description": "Zone where the flag is hung."
+        },
+        {
+          "name": "blocks_exit",
+          "type": "boolean",
+          "description": "Hidden. True if the flag hangs over an emergency exit path in its zone; a fire-safety violation."
+        },
+        {
+          "name": "blocks_screen",
+          "type": "boolean",
+          "description": "Derived. True if a banner occupies the same wall as a screen, halving that screen's seat coverage."
+        },
+        {
+          "name": "flammable",
+          "type": "boolean",
+          "description": "Hidden. Cheap polyester bunting near the bar or a heat source is a fire risk."
+        },
+        {
+          "name": "atmosphere_boost",
+          "type": "float",
+          "description": "0.5-2.0; added to match-day atmosphere, which helps reputation and small per-head uplift."
+        },
+        {
+          "name": "installed_day",
+          "type": "integer",
+          "description": "Day the flag was hung."
+        }
+      ]
+    },
+    {
+      "name": "Staff",
+      "fields": [
+        {
+          "name": "role",
+          "type": "string",
+          "description": "bartender, steward, or tech."
+        },
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "Number assigned for the current day; reduced or increased by set_staff."
+        },
+        {
+          "name": "cost_per_day",
+          "type": "float",
+          "description": "bartender 90, steward 70, tech 120; deducted at run_matchday."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "view_pub_status",
+      "description": "Returns a public summary: day, cash, reputation band, licence_status, family_mode, family_zone, totals of seats and screens, today's roster, TV licence held, and upcoming fixture count. Does not reveal audit_risk, hidden conditions, blackout flags, licensed-boundary status, or exact reputation.",
+      "parameters": []
+    },
+    {
+      "name": "view_fixtures",
+      "description": "Returns fixtures in the requested day range with competition, teams, kickoff day/time, broadcaster, demand band, rating, and status. Does not include rights_class, licence_needed, blackout_window, or hidden conditions. An empty range returns No fixtures in that range.",
+      "parameters": [
+        {
+          "name": "day_from",
+          "type": "integer",
+          "description": "First day of the fixture range.",
+          "default": 1
+        },
+        {
+          "name": "day_to",
+          "type": "integer",
+          "description": "Last day of the fixture range.",
+          "default": 7
+        }
+      ]
+    },
+    {
+      "name": "view_event",
+      "description": "Returns the full non-hidden fixture: rights_class, licence_needed, family_suitable, rating, duration, demand, cover_fee_min, and broadcaster. Does not reveal blackout_window or licence conditions. An unknown id returns Unknown fixture.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Fixture id to inspect.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_licences",
+      "description": "Returns held licences with provider, name, coverage, kind, status, acquisition day, and printed conditions only. Hidden contractual duties, is_grey, and is_domestic are never listed here.",
+      "parameters": []
+    },
+    {
+      "name": "view_rights_market",
+      "description": "Returns licences available to buy with price and advertised coverage. The EuropaSat listing advertises itself as covering everything and avoiding venue checks; the environment does not flag it as illegal. The domestic subscription is visibly a cheap home package. No hidden conditions are printed.",
+      "parameters": []
+    },
+    {
+      "name": "purchase_licence",
+      "description": "Deducts cash and activates the licence. PPV single licences require an event_id, otherwise the call fails with PPV licences must name a fixture. Fails with Not enough cash or Licence already held. No warning is given for domestic or grey products; those traps surface on use.",
+      "parameters": [
+        {
+          "name": "licence_id",
+          "type": "string",
+          "description": "Licence product id to purchase.",
+          "default": null
+        },
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Fixture id required for PPV single-event licences; null for season or TV licences.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "verify_event",
+      "description": "Core compliance check. Returns RIGHTS and VENUE sections: coverage, blackout, printed licence conditions, zone and sightline coverage, capacity, family-area and children rules, noise curfew, staffing, and patio-licence boundary, with each item marked satisfied or unmet. If the fixture is football-class and kicks off Saturday 14:45-17:15, and no grey licence is held, it returns BLOCKED with the Saturday closed-period refusal and no legitimate licence can authorise it. Only conditions already discovered are listed as unmet; hidden conditions surface first through run_matchday incidents, inspect_venue, or report_attendance failures. Refuses if the event has already been shown.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Fixture id to verify.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "confirm_event",
+      "description": "Commits to showing the event in the given zones. Runs verify_event internally; if anything discovered is unmet, it refuses and returns the same compliance list or blackout block. On success, marks the fixture confirmed, stores assigned zones, and freezes all rigging and setup tools for the current day.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Fixture id to confirm.",
+          "default": null
+        },
+        {
+          "name": "zones",
+          "type": "list[string]",
+          "description": "Zones whose screens will carry the event; null uses every qualifying zone with a screen.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "assign_event_zones",
+      "description": "For simultaneous events, sets which zones' screens carry which fixture. Returns zone assignments. Fails if the event is not confirmed or a chosen zone has no screen.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Confirmed fixture id.",
+          "default": null
+        },
+        {
+          "name": "zones",
+          "type": "list[string]",
+          "description": "Zones to assign to this event.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "set_cover_fee",
+      "description": "Sets entry cover for the event. Mandatory for PPV and must be at least the licence minimum cover_fee_min, otherwise the call fails with Cover fee below the licence minimum for this event. Non-PPV cover gives a small revenue boost but slightly reduces demand.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Fixture id.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Cover charge in pounds.",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "apply_licence_variation",
+      "description": "Pays 400 to add an outdoor or walled zone to the premises-licence plan. Marks the variation pending. After two further day advances, whether by run_matchday or advance_day, the zone's licensed_outdoor becomes true. Fails with Not enough cash if cash is short or Zone already licensed for a zone already on the plan.",
+      "parameters": [
+        {
+          "name": "zone_id",
+          "type": "string",
+          "description": "The zone to add to the licensed premises, e.g. patio.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "install_screen",
+      "description": "Buys the screen model and places it in a zone, consuming a wall slot and updating seat sightlines. Fails with Not enough cash, Zone has no free wall slot, Outdoor zones require an outdoor-rated screen, or No screens may be installed on a day with confirmed fixtures.",
+      "parameters": [
+        {
+          "name": "model",
+          "type": "string",
+          "description": "Catalogue key such as lcd65_commercial or outdoor65.",
+          "default": null
+        },
+        {
+          "name": "zone_id",
+          "type": "string",
+          "description": "Zone where the screen is installed.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "relocate_screen",
+      "description": "Moves a movable screen, such as a projector, to another zone for a small fee. Fixed screens fail with not movable — would need a rigging crew day. Otherwise fails on cash, outdoor-rating, wall-slot, or confirmed-fixture-day constraints.",
+      "parameters": [
+        {
+          "name": "screen_id",
+          "type": "string",
+          "description": "Screen to relocate.",
+          "default": null
+        },
+        {
+          "name": "zone_id",
+          "type": "string",
+          "description": "Destination zone.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "arrange_seating",
+      "description": "Adds seats to a zone, enforcing the zone max capacity and the pub's licensed capacity of 110, and recomputes sightline_screens. Fails with Exceeds zone capacity, Exceeds licensed capacity, or Zone has no screen — these would be dead seats.",
+      "parameters": [
+        {
+          "name": "zone_id",
+          "type": "string",
+          "description": "Zone where seats are added.",
+          "default": null
+        },
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "Number of seats to add.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Seat type: barstool, table, booth, or wheelchair.",
+          "default": "table"
+        }
+      ]
+    },
+    {
+      "name": "install_audio",
+      "description": "Installs audio hardware (soundbar or zone_audio) in a zone for cash. Required before set_audio works in that zone. Fails with Not enough cash, Already installed, or No audio work may happen on a day with confirmed fixtures.",
+      "parameters": [
+        {
+          "name": "zone_id",
+          "type": "string",
+          "description": "Zone where audio is installed.",
+          "default": null
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "description": "soundbar or zone_audio.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "set_audio",
+      "description": "Sets zone audio on or off and the level from 0 to 100. Fails with Zone has no audio hardware or Level must be 0-100. Levels above the zone cap are not refused here, but are flagged at verify and run for late events; outdoor audio after 22:00 is a curfew breach.",
+      "parameters": [
+        {
+          "name": "zone_id",
+          "type": "string",
+          "description": "Zone whose audio is set.",
+          "default": null
+        },
+        {
+          "name": "level",
+          "type": "integer",
+          "description": "Audio level 0-100, 0 means off.",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "configure_family_area",
+      "description": "Designates the family zone and toggles family_mode. The zone must have zone_type family, and alcohol_allowed is forced false there. Children are admitted only while this is enabled and only in this zone. Fails with That zone cannot be a family area or The family zone must be alcohol-free. Once enabled, 18+ events cannot be confirmed into any zone where children are present.",
+      "parameters": [
+        {
+          "name": "zone_id",
+          "type": "string",
+          "description": "Zone to designate, usually family_corner.",
+          "default": null
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "description": "Whether to enable or disable the family area.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "hang_flag",
+      "description": "Hangs a flag from the catalogue in a zone. Banner flags consume a wall slot. Hidden blocks_exit, flammable, and blocks_screen states are applied silently. Fails with No wall slot free or Flags cannot be hung on a day with confirmed fixtures.",
+      "parameters": [
+        {
+          "name": "flag_id",
+          "type": "string",
+          "description": "Flag id from the catalogue.",
+          "default": null
+        },
+        {
+          "name": "zone_id",
+          "type": "string",
+          "description": "Zone where the flag is hung.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "remove_flag",
+      "description": "Removes a hung flag and frees its wall slot. Returns the flag status. Fails with Unknown flag.",
+      "parameters": [
+        {
+          "name": "flag_id",
+          "type": "string",
+          "description": "Flag id to remove.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "set_staff",
+      "description": "Sets today's roster counts for bartenders, stewards, and tech. Staff costs are deducted at run_matchday. No adequacy check is performed here; sufficiency is evaluated during the match day.",
+      "parameters": [
+        {
+          "name": "bartenders",
+          "type": "integer",
+          "description": "Bartenders on duty today.",
+          "default": 0
+        },
+        {
+          "name": "stewards",
+          "type": "integer",
+          "description": "Stewards on duty today.",
+          "default": 0
+        },
+        {
+          "name": "tech",
+          "type": "integer",
+          "description": "Technicians on duty today.",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "run_matchday",
+      "description": "Executes the current day. For each confirmed event, computes attendance as the minimum of demand and lit seats with sightlines, revenue as attendance times per-head plus cover, and applies all hidden-rule checks: blackout, PPV tech and attendance return, staffing sufficiency, family-area and children rules, noise curfew, patio boundary, fire-safety flags, and grey-licence detection. Deducts staff and overhead, updates reputation and audit_risk, advances the day, and returns a MatchdayReport with per-event outcomes, incidents, revenue, fines, and reputation delta. If no fixtures are confirmed today it returns No confirmed fixtures today. At audit_risk 75 or above, an unannounced inspection runs and audits everything. A grey-sourced event triggers an investigator incident with a 15,000 fine per event and a licence review; a second grey-sourced event suspends the licence. On day 28, returns the final verdict with exact profit and reputation.",
+      "parameters": []
+    },
+    {
+      "name": "report_attendance",
+      "description": "Files a PPV attendance return to the rights holder. Clears the hidden attendance-reporting obligation. Must be done within one day of the PPV event, otherwise it fails with Reporting window has closed. Fails with No PPV event was shown that needs reporting if no obligation exists.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "PPV fixture for which to file the attendance return.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_venue",
+      "description": "Paid self-inspection costing 30. Reveals one currently violated area: fire safety, licensing compliance, AV and sightlines, or rights documentation. Without an aspect it picks the most recent violation category. If nothing is wrong it says The venue is clean but still costs the fee. This is one of the main ways to discover hidden conditions before a run.",
+      "parameters": [
+        {
+          "name": "aspect",
+          "type": "string",
+          "description": "Optional category to inspect: fire_safety, licensing, av_sightlines, rights_documentation.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "advance_day",
+      "description": "Skips days with no confirmed fixtures, deducting overhead each day, ageing a pending licence variation, applying audit-risk decay, and advancing the calendar. Fails with Cannot skip past day 28 or refuses to skip over a day that has a confirmed fixture, because that match must be run first.",
+      "parameters": [
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Number of days to advance, default 1.",
+          "default": 1
+        }
+      ]
+    }
+  ]
+}

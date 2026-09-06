@@ -818,10 +818,7 @@
                                             <div class="sub-id-agents">
                                                 <span class="stat-badge">judge {{ task.n_correct }}/{{ task.n_attempts }}</span>
                                                 {% if task.has_rubric %}<span class="stat-badge">grade {{ "%.0f%%"|format(task.rubric_acc * 100) }}</span>{% endif %}
-                                                {% if task.has_rubric and task.has_grade_split %}
-                                                    <span class="stat-badge">cal {% if task.grade_calibration_consistency is not none %}{{ "%.0f%%"|format(task.grade_calibration_consistency * 100) }}{% else %}n/a{% endif %}</span>
-                                                    <span class="stat-badge">held {% if task.grade_heldout_consistency is not none %}{{ "%.0f%%"|format(task.grade_heldout_consistency * 100) }}{% else %}n/a{% endif %}</span>
-                                                {% elif task.has_rubric %}
+                                                {% if task.has_rubric %}
                                                     <span class="stat-badge">cons {{ "%.0f%%"|format(task.consistency * 100) }}</span>
                                                 {% endif %}
                                                 {% if run_counterpart %}
@@ -1016,8 +1013,6 @@
                 badges += '<span class="verdict verdict-pass"><i class="fas fa-code"></i> Checklist agrees</span>';
             else if (meta.grade_agreement === false)
                 badges += '<span class="verdict verdict-warn"><i class="fas fa-code"></i> Checklist disagrees</span>';
-            if (meta.judge_mutated_environment)
-                badges += '<span class="verdict verdict-fail"><i class="fas fa-pen"></i> Environment mutated</span>';
             if (meta.judge_error)
                 badges += '<span class="verdict verdict-fail"><i class="fas fa-triangle-exclamation"></i> Judge error</span>';
             return badges;
@@ -1031,12 +1026,9 @@
             const error = meta.judge_error
                 ? block('diff', 'fa-triangle-exclamation', 'Judge Error', asContent(meta.judge_error), false)
                 : '';
-            const mutation = meta.judge_state_diff && meta.judge_mutated_environment
-                ? block('diff', 'fa-code-compare', 'Judge State Diff', renderStateDiff(meta.judge_state_diff), true)
-                : '';
             return `
                 <div class="sft-status">${judgeSftBadges(sft)}</div>
-                ${error}${mutation}${messages}
+                ${error}${messages}
                 ${block('state', 'fa-screwdriver-wrench', `Tools (${(sft.tools || []).length})`, asJson(sft.tools || []), true)}
                 ${block('state', 'fa-tags', 'SFT Metadata', asJson(meta), true)}
             `;
@@ -1184,14 +1176,7 @@
             const rubricPct = (data.rubric_acc * 100).toFixed(1);
             const judgePct = (data.acc * 100).toFixed(1);
             const consPct = (data.consistency * 100).toFixed(1);
-            const calibrationPct = data.grade_calibration_consistency === null
-                ? 'n/a' : (data.grade_calibration_consistency * 100).toFixed(1) + '%';
-            const heldoutPct = data.grade_heldout_consistency === null
-                ? 'n/a' : (data.grade_heldout_consistency * 100).toFixed(1) + '%';
-            const agreementBadges = data.has_grade_split
-                ? `<span class="stat-badge">cal ${calibrationPct} (${data.grade_calibration_indices.length})</span>`
-                  + `<span class="stat-badge">held ${heldoutPct} (${data.grade_heldout_indices.length})</span>`
-                : `<span class="stat-badge">cons ${consPct}%</span>`;
+            const agreementBadges = `<span class="stat-badge">cons ${consPct}%</span>`;
             const spec =
                   block('query', 'fa-comment', 'Query', asContent(data.query), false)
                 + block('goals', 'fa-bullseye', 'Goals', asContent(data.goals), true)

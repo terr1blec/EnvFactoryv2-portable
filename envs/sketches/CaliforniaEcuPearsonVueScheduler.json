@@ -1,0 +1,1078 @@
+{
+  "name": "CaliforniaEcuPearsonVueScheduler",
+  "description": "Candidate-side reproduction of the Pearson VUE test-taker scheduling portal (client code CPSHR) for the California Electrician Certification Unit. A candidate creates a Pearson VUE profile, links the DLSE-released eligibility attached to the ATT email, browses General Electrician appointment seats at the Fresno Pearson Professional Center, and confirms a booking; confirmations appear in the dashboard and are mirrored by Pearson VUE email records.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "CandidateProfile",
+      "role": "Pearson VUE web account that is a prerequisite for scheduling; carries the exact identity that must match the DLSE/CPS HR record and is used as the scheduling session owner.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_candidate_profile and made usable after log_in; visible in view_dashboard; immutable once created.",
+      "fields": [
+        {
+          "name": "profile_id",
+          "type": "string",
+          "description": "Internal Pearson VUE profile UUID, generated on creation."
+        },
+        {
+          "name": "client_candidate_id",
+          "type": "string",
+          "description": "Client Candidate ID from the ATT email that links the candidate to the authorization released by DLSE/CPS HR; must be supplied at account creation."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Profile first name; must match the ID and the state/ATT record exactly and is immutable."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Profile last name; must match the ID and the state/ATT record exactly and is immutable."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address that receives Pearson VUE correspondence; must be the address to which the ATT email was sent."
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "ISO date used together with name to match the DLSE/CPS HR authorization record."
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "description": "Unique portal login username."
+        },
+        {
+          "name": "password_hash",
+          "type": "string",
+          "description": "Hashed password checked by log_in."
+        },
+        {
+          "name": "security_question_id",
+          "type": "integer",
+          "description": "Choice from Pearson security-question list, collected at account creation."
+        },
+        {
+          "name": "security_answer",
+          "type": "string",
+          "description": "Answer to the chosen security question, collected at account creation."
+        },
+        {
+          "name": "address_1",
+          "type": "string",
+          "description": "Profile street address captured at account creation."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Profile city captured at account creation."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Profile state captured at account creation."
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "Profile postal code captured at account creation."
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "Profile country; default United States."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO datetime of account creation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Account status; remains active for this phase."
+        }
+      ]
+    },
+    {
+      "name": "Authorization",
+      "role": "DLSE eligibility released by CPS HR and represented by the Pearson ATT record; gates which exam_code and which eligibility-window dates a candidate may schedule.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with released status; create_candidate_profile links a matching profile and changes status to active; becomes expired after expires_at and then blocks further scheduling.",
+      "fields": [
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "Internal authorization UUID."
+        },
+        {
+          "name": "client_candidate_id",
+          "type": "string",
+          "description": "Client Candidate ID key that links to the ATT email and candidate profile."
+        },
+        {
+          "name": "candidate_profile_id",
+          "type": "string",
+          "description": "Profile FK; null until account creation succeeds."
+        },
+        {
+          "name": "exam_code",
+          "type": "string",
+          "description": "Certification classification authorized for this record; GE for the General Electrician exam in the scenario."
+        },
+        {
+          "name": "eligibility_notice_date",
+          "type": "string",
+          "description": "ISO date on the DLSE eligibility notice; starts the one-year authorization clock."
+        },
+        {
+          "name": "att_released_at",
+          "type": "string",
+          "description": "ISO datetime when the ATT email was released, seeded 1-2 business days after the eligibility notice."
+        },
+        {
+          "name": "valid_from",
+          "type": "string",
+          "description": "ISO date when the eligibility window starts; equals eligibility_notice_date."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "ISO datetime one year after eligibility_notice_date; scheduling is blocked afterward."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "released before profile link, active after link, expired after expires_at."
+        },
+        {
+          "name": "languages",
+          "type": "list",
+          "description": "Languages in which the authorized exam is available; seeded as English and Spanish."
+        }
+      ]
+    },
+    {
+      "name": "TestCenter",
+      "role": "Physical Pearson center that owns the appointment calendar and enforces operating-day and operating-hour constraints on exam start times.",
+      "visibility": "direct",
+      "lifecycle": "Seeded as the sole Fresno center delivering GE; returned by find_test_centers and referenced by slot and appointment records.",
+      "fields": [
+        {
+          "name": "test_center_id",
+          "type": "string",
+          "description": "Stable center identifier, PPC-FRESNO-CA for the Fresno center."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, Pearson Professional Center - Fresno."
+        },
+        {
+          "name": "address_1",
+          "type": "string",
+          "description": "Street address, 7555 N. Palm Avenue, Suite 205."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Fresno."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "CA."
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "93711."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Center phone, (559) 449-0986."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "America/Los_Angeles; appointment times are expressed in this zone."
+        },
+        {
+          "name": "operating_days",
+          "type": "list",
+          "description": "Days the center can hold exams; seeded as Monday through Saturday."
+        },
+        {
+          "name": "operating_hours",
+          "type": "dict",
+          "description": "Dictionary with open and close local times, seeded 09:00-18:00; an exam slot must end by close."
+        }
+      ]
+    },
+    {
+      "name": "AppointmentSlot",
+      "role": "Open or occupied seat on the Fresno GE calendar; its status transitions enforce that a seat can be held and confirmed by only one candidate.",
+      "visibility": "direct",
+      "lifecycle": "Seeded open or unavailable; select_appointment changes open to held; confirm_appointment changes held to confirmed; hold expiry, cancel, or reschedule releases held or confirmed slots back to open.",
+      "fields": [
+        {
+          "name": "slot_id",
+          "type": "string",
+          "description": "Internal slot UUID returned by view_available_appointments and submitted to select_appointment."
+        },
+        {
+          "name": "test_center_id",
+          "type": "string",
+          "description": "FK to the test center that owns the slot."
+        },
+        {
+          "name": "exam_code",
+          "type": "string",
+          "description": "Exam classification served by this slot, GE for General Electrician."
+        },
+        {
+          "name": "appointment_date",
+          "type": "string",
+          "description": "ISO date of the seat; must fall inside an active authorization window to be bookable."
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "Local start time; start plus exam duration must fit the center operating hours."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Exam duration for the slot classification, 270 for GE."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, held, confirmed, or unavailable."
+        }
+      ]
+    },
+    {
+      "name": "Appointment",
+      "role": "The confirmed, rescheduled, cancelled, or completed booking that is the portal output of the scheduling workflow and drives Pearson VUE confirmation messages.",
+      "visibility": "direct",
+      "lifecycle": "Created confirmed by confirm_appointment; changed to cancelled by cancel_appointment or to rescheduled when superseded by reschedule_appointment; presented as completed once the scheduled start has passed.",
+      "fields": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Internal appointment UUID returned by confirm_appointment and view_appointments."
+        },
+        {
+          "name": "confirmation_number",
+          "type": "string",
+          "description": "Unique, numeric Pearson-style confirmation number shown in the portal and confirmation email."
+        },
+        {
+          "name": "candidate_profile_id",
+          "type": "string",
+          "description": "FK to the profile that owns the appointment."
+        },
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "FK to the ATT authorization used to book the appointment."
+        },
+        {
+          "name": "exam_code",
+          "type": "string",
+          "description": "Exam classification booked, GE for the General Electrician exam."
+        },
+        {
+          "name": "test_center_id",
+          "type": "string",
+          "description": "FK to the test center where the candidate will test."
+        },
+        {
+          "name": "appointment_date",
+          "type": "string",
+          "description": "ISO date of the booked exam."
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "Local start time of the booked exam."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Exam length, 270 minutes for General Electrician."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "confirmed, rescheduled, cancelled, or completed."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "string",
+          "description": "ISO datetime when the booking was confirmed."
+        },
+        {
+          "name": "confirmation_email_sent_at",
+          "type": "string",
+          "description": "ISO datetime when the confirmation email was sent; equals confirmed_at."
+        }
+      ]
+    },
+    {
+      "name": "EmailMessage",
+      "role": "Mailbox record for Pearson VUE vendor messages: the inbound ATT email and the outbound appointment confirmation or change messages generated when bookings are changed.",
+      "visibility": "indirect",
+      "lifecycle": "Seed inbound ATT exists before profile creation; confirm_appointment, reschedule_appointment, and cancel_appointment create outbound messages; message ids and summary metadata are returned on the creating tool response.",
+      "fields": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "description": "Unique internal mail record id."
+        },
+        {
+          "name": "mailbox_owner",
+          "type": "string",
+          "description": "Candidate mailbox that owns the record; normally the candidate email."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "inbound for the ATT; outbound for appointment confirmations and changes."
+        },
+        {
+          "name": "from_name",
+          "type": "string",
+          "description": "Display sender, Pearson VUE."
+        },
+        {
+          "name": "from_address",
+          "type": "string",
+          "description": "Sender address, PearsonVUEConfirmation@e.pearson.com."
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "description": "Recipient email address."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Message subject; the ATT subject references California Electrician Certification and the confirmation subject is Pearson VUE Appointment Confirmation."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Full composed email body containing appointment details, ID policy, and scheduling-policy language."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "ISO datetime of message creation; equals att_released_at for the seeded ATT and confirmed_at or change time for outbound messages."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_candidate_profile",
+      "goal": "Create the Pearson VUE profile so the released authorization can be linked and scheduling can begin; this is the first step after Mario receives the ATT email.",
+      "behavior": "Requires the supplied client_candidate_id to resolve to a released authorization. If first_name, last_name, date_of_birth, and email match that authorization exactly, creates the candidate profile, links candidate_profile_id, and changes authorization status to active. Returns the profile summary and linked authorization window. Mismatched email, mismatched name, unknown client_candidate_id, duplicate username, or weak password returns a refusal and leaves the authorization and profile state unchanged.",
+      "parameters": [
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "First name exactly as it appears on the candidate ID and DLSE record.",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Last name exactly as it appears on the candidate ID and DLSE record.",
+          "default": null
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "ISO date of birth used with name to match the DLSE record.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address that must match the address the ATT email was sent to.",
+          "default": null
+        },
+        {
+          "name": "client_candidate_id",
+          "type": "string",
+          "description": "Client Candidate ID read from the ATT email.",
+          "default": null
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "description": "Desired unique portal username.",
+          "default": null
+        },
+        {
+          "name": "password",
+          "type": "string",
+          "description": "Portal password, minimum 8 characters.",
+          "default": null
+        },
+        {
+          "name": "security_question_id",
+          "type": "integer",
+          "description": "Index into Pearson security questions.",
+          "default": null
+        },
+        {
+          "name": "security_answer",
+          "type": "string",
+          "description": "Answer to the selected security question.",
+          "default": null
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "Profile country.",
+          "default": "United States"
+        },
+        {
+          "name": "address_1",
+          "type": "string",
+          "description": "Profile street address.",
+          "default": null
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Profile city.",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Profile state.",
+          "default": null
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "Profile postal code.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "candidate_profile": {
+              "profile_id": "prof_01J2K...",
+              "client_candidate_id": "102948375",
+              "first_name": "Mario",
+              "last_name": "Ramirez",
+              "email": "mario.ramirez@example.com",
+              "username": "mario.ramirez.ge",
+              "created_at": "2026-10-21T18:04:00-07:00",
+              "status": "active"
+            },
+            "linked_authorization": {
+              "authorization_id": "auth_GE_9d41",
+              "exam_code": "GE",
+              "exam_name": "General Electrician",
+              "eligibility_notice_date": "2026-10-16",
+              "valid_from": "2026-10-16",
+              "expires_at": "2027-10-16T23:59:59-07:00",
+              "status": "active",
+              "languages": [
+                "English",
+                "Spanish"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "E_NAME_MISMATCH",
+              "message": "The first and last name you use to create your account must match EXACTLY the first and last name on the ID that is presented on test day."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "log_in",
+      "goal": "Sign the candidate into the portal session so that scheduling, dashboard, and appointment tools run against the correct profile.",
+      "behavior": "Validates username and password against an existing candidate profile. On success opens the active portal session and returns a session token plus the dashboard snapshot. Invalid credentials return E_BAD_CREDENTIALS and do not open a session.",
+      "parameters": [
+        {
+          "name": "username",
+          "type": "string",
+          "description": "Candidate profile username.",
+          "default": null
+        },
+        {
+          "name": "password",
+          "type": "string",
+          "description": "Candidate profile password.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session": {
+              "token": "sess_8f6a2b",
+              "expires_at": "2026-10-21T19:04:00-07:00"
+            },
+            "dashboard": {
+              "candidate": {
+                "profile_id": "prof_01J2K...",
+                "first_name": "Mario",
+                "last_name": "Ramirez",
+                "email": "mario.ramirez@example.com"
+              },
+              "authorizations": [
+                {
+                  "authorization_id": "auth_GE_9d41",
+                  "exam_code": "GE",
+                  "exam_name": "General Electrician",
+                  "expires_at": "2027-10-16T23:59:59-07:00",
+                  "status": "active"
+                }
+              ],
+              "upcoming_appointments": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "E_BAD_CREDENTIALS",
+              "message": "The username or password is incorrect."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_dashboard",
+      "goal": "Show the candidate home page after login: active authorization and any upcoming appointments with confirmation numbers; used after booking to verify the appointment is visible.",
+      "behavior": "Requires an authenticated session. Returns the candidate profile, active authorizations with expiry, and upcoming appointments with confirmation numbers, exam, date, start time, center, and status. If the session is missing or expired, returns E_NOT_AUTHENTICATED.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "candidate": {
+              "profile_id": "prof_01J2K...",
+              "first_name": "Mario",
+              "last_name": "Ramirez",
+              "email": "mario.ramirez@example.com"
+            },
+            "authorizations": [
+              {
+                "authorization_id": "auth_GE_9d41",
+                "exam_code": "GE",
+                "exam_name": "General Electrician",
+                "expires_at": "2027-10-16T23:59:59-07:00",
+                "status": "active"
+              }
+            ],
+            "upcoming_appointments": [
+              {
+                "appointment_id": "apt_7e1c",
+                "confirmation_number": "7700 2841 5562 9104",
+                "exam_name": "General Electrician",
+                "appointment_date": "2026-11-02",
+                "start_time": "09:00",
+                "test_center": "Pearson Professional Center - Fresno",
+                "status": "confirmed"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "E_NOT_AUTHENTICATED",
+              "message": "You are not signed in. Please log in to continue."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_authorization",
+      "goal": "Let the candidate confirm the ATT eligibility details and one-year window before picking an appointment date.",
+      "behavior": "Returns details for the active authorization, defaulting to the sole active GE authorization unless authorization_id is supplied. The response contains exam code and name, eligibility notice date, valid_from, expires_at, languages, and a statement that exams must be taken within one year from the eligibility notice date. No active authorization returns E_AUTHORIZATION_NOT_ACTIVE.",
+      "parameters": [
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "Optional authorization id; defaults to the active authorization.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "authorization": {
+              "authorization_id": "auth_GE_9d41",
+              "exam_code": "GE",
+              "exam_name": "General Electrician",
+              "eligibility_notice_date": "2026-10-16",
+              "valid_from": "2026-10-16",
+              "expires_at": "2027-10-16T23:59:59-07:00",
+              "status": "active",
+              "languages": [
+                "English",
+                "Spanish"
+              ],
+              "notice": "Exams must be taken within one year from the date of your eligibility notice."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "E_AUTHORIZATION_NOT_ACTIVE",
+              "message": "No active authorization is available for scheduling."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "find_test_centers",
+      "goal": "Find the Pearson test center that delivers the authorized GE exam before browsing appointment availability.",
+      "behavior": "Searches test centers by city, state, country, and exam_code and returns test center summaries. The seeded environment contains the Fresno Pearson Professional Center as the sole GE-delivering center. If no center delivers that exam in the area, returns E_NO_CENTERS.",
+      "parameters": [
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City searched.",
+          "default": "Fresno"
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "State searched.",
+          "default": "CA"
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "Country searched.",
+          "default": "United States"
+        },
+        {
+          "name": "exam_code",
+          "type": "string",
+          "description": "Exam classification served by returned centers.",
+          "default": "GE"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "test_centers": [
+              {
+                "test_center_id": "PPC-FRESNO-CA",
+                "name": "Pearson Professional Center - Fresno",
+                "address_1": "7555 N. Palm Avenue, Suite 205",
+                "city": "Fresno",
+                "state": "CA",
+                "postal_code": "93711",
+                "phone": "(559) 449-0986",
+                "timezone": "America/Los_Angeles"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "E_NO_CENTERS",
+              "message": "No test centers were found that deliver this exam in the selected area."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_available_appointments",
+      "goal": "Show the General Electrician seat calendar at the Fresno center so Mario can pick an open slot inside his one-year authorization window.",
+      "behavior": "Requires an active authorization for the requested exam_code. Builds the union of the requested date range and the authorization validity window; an entirely out-of-window request returns E_OUTSIDE_WINDOW. Slots are shown only for center operating days and only for start times whose start plus the GE duration fits center operating hours. Slots appear with status, and only status open can be selected; seeded occupied slots may appear as unavailable. Returns the center, exam, authorization window, and slot list. If no slots are available in the intersection, returns E_NO_SLOTS.",
+      "parameters": [
+        {
+          "name": "exam_code",
+          "type": "string",
+          "description": "Exam classification to show seats for.",
+          "default": "GE"
+        },
+        {
+          "name": "test_center_id",
+          "type": "string",
+          "description": "Center whose calendar is searched.",
+          "default": "PPC-FRESNO-CA"
+        },
+        {
+          "name": "from_date",
+          "type": "string",
+          "description": "ISO date range start; defaults to tomorrow and is clamped to the authorization window.",
+          "default": null
+        },
+        {
+          "name": "to_date",
+          "type": "string",
+          "description": "ISO date range end; defaults to tomorrow plus 30 days and is clamped to the authorization window.",
+          "default": null
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "Exam language preference used on the subsequent review screen; must be in the authorization language list.",
+          "default": "English"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exam_code": "GE",
+            "exam_name": "General Electrician",
+            "duration_minutes": 270,
+            "test_center": {
+              "test_center_id": "PPC-FRESNO-CA",
+              "name": "Pearson Professional Center - Fresno",
+              "address_1": "7555 N. Palm Avenue, Suite 205",
+              "city": "Fresno",
+              "state": "CA",
+              "postal_code": "93711",
+              "phone": "(559) 449-0986",
+              "timezone": "America/Los_Angeles"
+            },
+            "authorization_window": {
+              "valid_from": "2026-10-16",
+              "expires_at": "2027-10-16T23:59:59-07:00"
+            },
+            "slots": [
+              {
+                "slot_id": "slot_0a1",
+                "appointment_date": "2026-10-26",
+                "start_time": "09:00",
+                "duration_minutes": 270,
+                "status": "open"
+              },
+              {
+                "slot_id": "slot_0a2",
+                "appointment_date": "2026-10-26",
+                "start_time": "12:30",
+                "duration_minutes": 270,
+                "status": "open"
+              },
+              {
+                "slot_id": "slot_0a3",
+                "appointment_date": "2026-10-27",
+                "start_time": "09:00",
+                "duration_minutes": 270,
+                "status": "unavailable"
+              },
+              {
+                "slot_id": "slot_0a4",
+                "appointment_date": "2026-11-02",
+                "start_time": "09:00",
+                "duration_minutes": 270,
+                "status": "open"
+              },
+              {
+                "slot_id": "slot_0a5",
+                "appointment_date": "2026-11-02",
+                "start_time": "12:30",
+                "duration_minutes": 270,
+                "status": "open"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "E_OUTSIDE_WINDOW",
+              "message": "You may not schedule outside your eligibility window. Your authorization expires 2027-10-16."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "select_appointment",
+      "goal": "Place a temporary hold on the chosen open GE slot and show the review screen with test-day policy before final confirmation.",
+      "behavior": "Requires an active authorization for the slot exam_code, a slot whose status is open at a center delivering that exam, an appointment date inside the authorization window, and no already current confirmed appointment for that authorization. Transitions the slot from open to held and returns a review object with hold_id, exam, date, start time, duration, center, language, and required reminders. Race or occupied-slot refusal returns E_SLOT_TAKEN; out-of-window refusal returns E_OUTSIDE_WINDOW. Failed selection leaves the slot status unchanged.",
+      "parameters": [
+        {
+          "name": "slot_id",
+          "type": "string",
+          "description": "Slot id from view_available_appointments success.",
+          "default": null
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "Exam language to review and schedule; must be one of the authorization languages.",
+          "default": "English"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hold_id": "hold_5f77",
+            "review": {
+              "exam": "General Electrician",
+              "date": "2026-11-02",
+              "start_time": "09:00",
+              "duration": "4 hours 30 minutes",
+              "test_center": "Pearson Professional Center - Fresno, 7555 N. Palm Avenue, Suite 205, Fresno, CA 93711",
+              "language": "English",
+              "important_reminders": [
+                "You are required to present two forms of original, valid IDs: one primary government-issued ID with name, photo, and signature, and one secondary ID with name and signature or name and recent recognizable photo.",
+                "The first and last name used to register must match exactly the first and last name on the IDs presented on test day.",
+                "Please arrive early for your exam appointment. Pearson only allows a 30-minute grace period for late arrivals. Late arrivals may not be admitted and may forfeit exam fees.",
+                "No personal items may be taken into the testing room.",
+                "You must reschedule or cancel your appointment at least 48 hours prior to your scheduled exam time to avoid forfeiting your exam fees."
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "E_SLOT_TAKEN",
+              "message": "This appointment time is no longer available. Please choose another seat."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_appointment",
+      "goal": "Confirm the held appointment so the candidate receives a confirmed booking, a unique confirmation number, and a Pearson VUE confirmation email.",
+      "behavior": "Requires a valid unexpired hold_id returned by select_appointment. Creates an appointment in confirmed status, issues a unique numeric confirmation_number, changes the held slot to confirmed, and writes an outbound email_message from PearsonVUEConfirmation@e.pearson.com with subject Pearson VUE Appointment Confirmation and sent_at equal to confirmed_at. Returns the confirmed appointment and the email summary. An expired hold releases the slot to open and returns E_HOLD_EXPIRED; a hold that was already confirmed returns E_ALREADY_CONFIRMED. No appointment is created on refusal.",
+      "parameters": [
+        {
+          "name": "hold_id",
+          "type": "string",
+          "description": "Hold id returned by select_appointment.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment": {
+              "appointment_id": "apt_7e1c",
+              "confirmation_number": "7700 2841 5562 9104",
+              "exam_code": "GE",
+              "exam_name": "General Electrician",
+              "appointment_date": "2026-11-02",
+              "start_time": "09:00",
+              "duration_minutes": 270,
+              "test_center": {
+                "name": "Pearson Professional Center - Fresno",
+                "address_1": "7555 N. Palm Avenue, Suite 205",
+                "city": "Fresno",
+                "state": "CA",
+                "postal_code": "93711"
+              },
+              "status": "confirmed",
+              "confirmed_at": "2026-10-21T18:22:00-07:00"
+            },
+            "email": {
+              "message_id": "msg_conf_7e1c",
+              "direction": "outbound",
+              "from_name": "Pearson VUE",
+              "from_address": "PearsonVUEConfirmation@e.pearson.com",
+              "subject": "Pearson VUE Appointment Confirmation",
+              "sent_at": "2026-10-21T18:22:00-07:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "E_HOLD_EXPIRED",
+              "message": "The appointment hold has expired. Please select an available time and confirm again."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_appointments",
+      "goal": "Read confirmed or historical appointments back so the candidate can verify confirmation numbers and later obtain appointment_id for reschedule or cancel actions.",
+      "behavior": "Requires an authenticated session. Applies the supplied status filter; the default confirmed returns current upcoming appointments. Appointments whose scheduled start has already passed are presented with status completed. Returns appointment records containing appointment_id, confirmation_number, exam, date, start time, center, and status. Missing or expired session returns E_NOT_AUTHENTICATED.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by appointment status; defaults to confirmed.",
+          "default": "confirmed"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "appointment_id": "apt_7e1c",
+              "confirmation_number": "7700 2841 5562 9104",
+              "exam_code": "GE",
+              "exam_name": "General Electrician",
+              "appointment_date": "2026-11-02",
+              "start_time": "09:00",
+              "duration_minutes": 270,
+              "test_center": {
+                "name": "Pearson Professional Center - Fresno",
+                "address_1": "7555 N. Palm Avenue, Suite 205",
+                "city": "Fresno",
+                "state": "CA",
+                "postal_code": "93711"
+              },
+              "status": "confirmed"
+            }
+          ]
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "E_NOT_AUTHENTICATED",
+              "message": "You are not signed in. Please log in to continue."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reschedule_appointment",
+      "goal": "Move an existing confirmed appointment to another open slot while preserving the same authorization and emitting a change-confirmation email.",
+      "behavior": "Requires an existing confirmed appointment_id whose start is at least 48 hours from the current time and a new_slot_id that is open, delivered by an allowed center, and inside the authorization window. Success changes the old appointment to rescheduled, releases the old slot to open, confirms the new slot as a new appointment with a new confirmation_number, and writes a change-confirmation email. Returns the new appointment record. Refusal occurs with E_WINDOW_48H if inside 48 hours, E_SLOT_TAKEN if the new slot is occupied, E_OUTSIDE_WINDOW if outside the authorization, or E_NOT_FOUND if the appointment does not exist; refusal leaves old and new slots unchanged.",
+      "parameters": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Existing confirmed appointment to move, obtained from view_appointments or confirm_appointment.",
+          "default": null
+        },
+        {
+          "name": "new_slot_id",
+          "type": "string",
+          "description": "Open slot id to move to, obtained from view_available_appointments.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment": {
+              "appointment_id": "apt_9f02",
+              "confirmation_number": "7700 2841 5591 4402",
+              "exam_code": "GE",
+              "exam_name": "General Electrician",
+              "appointment_date": "2026-11-16",
+              "start_time": "09:00",
+              "duration_minutes": 270,
+              "test_center": {
+                "name": "Pearson Professional Center - Fresno",
+                "address_1": "7555 N. Palm Avenue, Suite 205",
+                "city": "Fresno",
+                "state": "CA",
+                "postal_code": "93711"
+              },
+              "status": "confirmed",
+              "confirmed_at": "2026-10-21T18:40:00-07:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "E_WINDOW_48H",
+              "message": "You must reschedule or cancel your appointment at least 48 hours prior to your scheduled exam time to avoid forfeiting your exam fees."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_appointment",
+      "goal": "Cancel an existing confirmed appointment, release its seat for other candidates, and send a cancellation email so the candidate can schedule again if the window permits.",
+      "behavior": "Requires an existing confirmed appointment_id whose start is at least 48 hours from the current time. Success sets the appointment status to cancelled, releases its slot to open, and writes an outbound cancellation email. Returns the cancelled appointment with its slot state reflected. Inside 48 hours, reschedule or cancel is refused with E_WINDOW_48H and the appointment remains confirmed and its slot occupied; an unknown appointment returns E_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Existing confirmed appointment to cancel, obtained from view_appointments or confirm_appointment.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment": {
+              "appointment_id": "apt_7e1c",
+              "confirmation_number": "7700 2841 5562 9104",
+              "exam_code": "GE",
+              "exam_name": "General Electrician",
+              "appointment_date": "2026-11-02",
+              "start_time": "09:00",
+              "duration_minutes": 270,
+              "test_center": {
+                "name": "Pearson Professional Center - Fresno",
+                "address_1": "7555 N. Palm Avenue, Suite 205",
+                "city": "Fresno",
+                "state": "CA",
+                "postal_code": "93711"
+              },
+              "status": "cancelled",
+              "confirmed_at": "2026-10-21T18:22:00-07:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "E_WINDOW_48H",
+              "message": "You must reschedule or cancel your appointment at least 48 hours prior to your scheduled exam time to avoid forfeiting your exam fees."
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

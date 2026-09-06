@@ -1,64 +1,67 @@
-## Installation
+# ToolAgent
 
-Setup has three parts: 1) [VeRL](https://github.com/RolandXMR/verl/tree/release/v0.7.1)
-for RL training; 2) [MS-Swift](https://github.com/modelscope/ms-swift) for SFT training;
-3) extra dependencies for environment and task generation. Set up only what you need.
+ToolAgent builds stateful tool-use environments and generates long-horizon,
+multi-turn training tasks with executable graders.
 
-### 1. Clone with submodules for VeRL
+## Pipeline
 
-If you need to reproduce RL training, clone with the VeRL submodule included:
-```
+1. **EnvGen** researches and implements tool environments.
+2. **ScenGen** plans a coherent lifecycle across one or more environments.
+3. **QueryGen** creates, solves, judges, and advances each lifecycle phase.
+4. **GradeGen** produces executable grading functions from successful trials.
+
+Pipeline settings live in [`configs/gen/`](configs/gen/). Generated environments
+are registered through `configs/environment_config_*.json`.
+
+## Setup
+
+Python 3.12 is recommended.
+
+```bash
 git clone --recurse-submodules https://github.com/RolandXMR/ToolAgent.git
 cd ToolAgent
-```
-* Sync the submodule with `git submodule update --init --recursive`.
 
-### 2. Environment Setup
-#### ToolAgent Environment
-```
 conda create -n toolagent python=3.12
 conda activate toolagent
 pip install -r requirements.txt
 ```
 
-#### VeRL Environment
-We use [VeRL v0.7.1](https://github.com/RolandXMR/verl/tree/release/v0.7.1). The most convenient way to
-install is from the [VeRL Docker image](https://verl.readthedocs.io/en/latest/start/install.html).
-If Docker is not an option:
-```
-cd verl
-bash scripts/install_vllm_sglang_mcore.sh
-```
+Configure model credentials in `.env`, then select models and output paths in
+`configs/gen/*.yaml`.
 
-#### MS-Swift Environment
-```
-conda create -n swift python=3.12
-conda activate swift
-bash scripts/sft/setup_swift.sh
-```
-Keep the [MS-Swift](https://github.com/modelscope/ms-swift) environment separate from
-VeRL as they do not tolerate.
+## Generate
 
-## VeRL
-
-We use [VeRL v0.8.0](https://github.com/RolandXMR/verl/tree/tag/v0.8.0) for GRPO and PPO training and we keep our changes minimal, isolated to the following files:
-
-```
-📁 verl/
-├── 📁 experimental/
-│   └── 📁 agent_loop/
-│       └── 📄 tool_agent_loop.py
-├── 📁 utils/
-│   └── 📁 dataset/
-│       └── 📄 rl_dataset.py
-└── 📁 workers/
-    └── 📁 config/
-        └── 📄 rollout.py
-```
-
-## MS-SWIFT
+Run the complete long-horizon pipeline:
 
 ```bash
-conda activate swift
+python scripts/gen/run_gen.py
+```
+
+Run individual generation stages:
+
+```bash
+python scripts/gen/run_envgen.py --num-envs 1 --concurrency 1
+python scripts/gen/run_scengen.py
+python scripts/gen/run_gradegen.py
+```
+
+`run_gradegen.py` is a checkpoint debugging utility; set its target constants
+before running it.
+
+## Prepare Data
+
+```bash
+bash scripts/process_data.sh
+```
+
+## Train
+
+RL training uses the `slime` submodule. SFT training uses MS-Swift. Review the
+model, dataset, and cluster paths in each script before launching.
+
+```bash
+bash scripts/slime/run_grpo.sh
+bash scripts/slime/run_ppo.sh
+bash scripts/sft/setup_swift.sh
 bash scripts/sft/run_swift.sh
 ```

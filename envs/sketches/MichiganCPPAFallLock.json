@@ -1,0 +1,1732 @@
+{
+  "name": "MichiganCPPAFallLock",
+  "description": "Deadline-driven career-development workspace for the NAPIA Certified Professional Public Adjuster (CPPA) designation on the Michigan track. Starting at 2026-07-20T09:00:00-04:00, the candidate must verify eligibility (active NAPIA membership plus Michigan license standing), enroll in the CPPA program, register and pay for a Fall 2026 The Institutes course exam, and schedule a concrete exam date before the 2026-07-31T23:59:59-04:00 lock deadline; license recovery (NIPR application, PSI exam, DIFS activation) and exam transfer to Spring 2027 keep the workflow coherent when prerequisites fail.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Candidate",
+      "role": "The professional pursuing the CPPA designation on the Michigan track; owner of all records and the source of the identifiers (napia_member_id, npn) used by verification tools.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at scenario start (2026-07-20T09:00:00-04:00); never created or updated by tools. Its identifiers feed verify_napia_membership and verify_michigan_license_standing; its profile is read by get_candidate_profile.",
+      "fields": [
+        {
+          "name": "candidate_id",
+          "type": "string",
+          "description": "Immutable internal identifier, owner key on all records (e.g. C-5001)."
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Candidate's full name."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Candidate's valid email address."
+        },
+        {
+          "name": "npn",
+          "type": "string",
+          "description": "NIPR National Producer Number used as the key for license verification lookups."
+        },
+        {
+          "name": "napia_member_id",
+          "type": "string",
+          "description": "NAPIA membership number used by verify_napia_membership."
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "ISO date of birth; candidate is at least 18."
+        }
+      ]
+    },
+    {
+      "name": "NapiaMembership",
+      "role": "The real eligibility gate for the CPPA designation: only an active, unexpired membership satisfies the napia_member checklist item and allows enrollment.",
+      "visibility": "direct",
+      "lifecycle": "Seeded active; read and validated by verify_napia_membership, which marks the napia_member checklist item; status does not change in the scenario.",
+      "fields": [
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "NAPIA membership number."
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Member name as shown in the NAPIA directory."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Membership standing: active | lapsed | expired; only active satisfies eligibility."
+        },
+        {
+          "name": "member_since",
+          "type": "string",
+          "description": "ISO date the membership began."
+        },
+        {
+          "name": "expires_on",
+          "type": "string",
+          "description": "ISO date the membership expires; must be after the verification time for active standing."
+        }
+      ]
+    },
+    {
+      "name": "MichiganLicense",
+      "role": "The Michigan DIFS 'Adjuster for the Insured' public-adjuster license; its standing (AC with future expiration) is the license gate for registration and for the fall lock.",
+      "visibility": "direct",
+      "lifecycle": "Seeded active (AC, expiration 2027-03-31). Observed through verify_michigan_license_standing and confirm_license_active. In the recovery path apply_for_michigan_license sets status IN and application_expires_at; confirm_license_active activates the license and clears the application clock.",
+      "fields": [
+        {
+          "name": "license_number",
+          "type": "string",
+          "description": "DIFS license number, e.g. MI-PA-11234; null before recovery activation."
+        },
+        {
+          "name": "license_type",
+          "type": "string",
+          "description": "Fixed value adjuster_for_the_insured."
+        },
+        {
+          "name": "line_of_authority",
+          "type": "string",
+          "description": "Fixed value Fire and Other Hazards."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DIFS status code: AC active; AR active-retaliatory; IN inactive; RV revoked; SC suspended-complaint; SE suspended-expired; TE terminated; VS void-superseded."
+        },
+        {
+          "name": "status_effective_date",
+          "type": "string",
+          "description": "ISO date the current status became effective."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "ISO date the license became effective."
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "ISO annual expiration date (Mar 31); license standing requires this date in the future."
+        },
+        {
+          "name": "renewal_window_open",
+          "type": "string",
+          "description": "Derived annual renewal window open date (Feb 1); reference only, not exercised."
+        },
+        {
+          "name": "renewal_window_close",
+          "type": "string",
+          "description": "Derived annual renewal window close date (Mar 31); reference only, not exercised."
+        },
+        {
+          "name": "application_expires_at",
+          "type": "string",
+          "description": "ISO timestamp set by apply_for_michigan_license exactly 180 days after the NIPR application date; null once a license is active."
+        }
+      ]
+    },
+    {
+      "name": "LicenseVerification",
+      "role": "NIPR Producer Database-style snapshot of the license lookup; it is the evidence consumed by the register and lock gates for license standing.",
+      "visibility": "direct",
+      "lifecycle": "Created by verify_michigan_license_standing (verified_status active/not_active/not_found) and by confirm_license_active (active). Consumed by register_fall_exam and lock_fall_exam_date; returned by verify and confirm tools.",
+      "fields": [
+        {
+          "name": "verification_id",
+          "type": "string",
+          "description": "Snapshot identifier, e.g. VER-207."
+        },
+        {
+          "name": "candidate_id",
+          "type": "string",
+          "description": "Owner candidate identifier."
+        },
+        {
+          "name": "npn",
+          "type": "string",
+          "description": "NIPR number used for the lookup."
+        },
+        {
+          "name": "verified_at",
+          "type": "string",
+          "description": "ISO timestamp of the lookup."
+        },
+        {
+          "name": "records",
+          "type": "list[dict]",
+          "description": "PDB records, each {state, license_type, line_of_authority, status, effective_date, expiration_date}."
+        },
+        {
+          "name": "verified_status",
+          "type": "string",
+          "description": "active if a qualifying AC record with future expiration exists; not_active if MI records exist but none qualifies; not_found otherwise."
+        }
+      ]
+    },
+    {
+      "name": "StateExam",
+      "role": "The Michigan PSI 'Adjuster for the Insured (Public Adjuster)' exam reservation used by the license recovery path; passing it is a precondition for activating a license.",
+      "visibility": "direct",
+      "lifecycle": "Created by schedule_state_exam with a future scheduled_at and PSI confirmation; updated once by record_state_exam_result (result/score/taken_at); a pass is consumed by confirm_license_active. No dedicated read tool; state is returned by the creating/recording tools.",
+      "fields": [
+        {
+          "name": "exam_id",
+          "type": "string",
+          "description": "PSI exam reservation identifier."
+        },
+        {
+          "name": "candidate_id",
+          "type": "string",
+          "description": "Owner candidate identifier."
+        },
+        {
+          "name": "exam_name",
+          "type": "string",
+          "description": "Fixed value: Adjuster for the Insured (Public Adjuster)."
+        },
+        {
+          "name": "total_questions",
+          "type": "integer",
+          "description": "Fixed 100."
+        },
+        {
+          "name": "time_limit_minutes",
+          "type": "integer",
+          "description": "Fixed 120."
+        },
+        {
+          "name": "passing_score_pct",
+          "type": "integer",
+          "description": "Fixed 71."
+        },
+        {
+          "name": "fee_usd",
+          "type": "integer",
+          "description": "Fixed $41."
+        },
+        {
+          "name": "test_center",
+          "type": "string",
+          "description": "Default Virtual/PSI site."
+        },
+        {
+          "name": "scheduled_at",
+          "type": "string",
+          "description": "ISO future appointment time."
+        },
+        {
+          "name": "confirmation_number",
+          "type": "string",
+          "description": "PSI-style confirmation number."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "null until recorded; then pass | fail | no_show."
+        },
+        {
+          "name": "score_pct",
+          "type": "float",
+          "description": "null until recorded; exam score percentage."
+        },
+        {
+          "name": "taken_at",
+          "type": "string",
+          "description": "null until recorded; ISO completion timestamp."
+        }
+      ]
+    },
+    {
+      "name": "ProgramEnrollment",
+      "role": "The candidate's NAPIA CPPA enrollment for the Fall 2026 administration; it carries the lock fields (fall_exam_locked, locked_exam_date) that the fall_lock certificate finalizes.",
+      "visibility": "direct",
+      "lifecycle": "Created by enroll_cppa_program (status enrolled, lock_deadline fixed). purchase_course_materials sets status active; record_exam_result sets status completed on designation completion; lock_fall_exam_date sets fall_exam_locked/locked_exam_date/locked_at. Observed by get_enrollment and get_fall_lock_status.",
+      "fields": [
+        {
+          "name": "enrollment_id",
+          "type": "string",
+          "description": "Identifier, e.g. ENR-FA26-01."
+        },
+        {
+          "name": "candidate_id",
+          "type": "string",
+          "description": "Owner candidate identifier."
+        },
+        {
+          "name": "target_designation",
+          "type": "string",
+          "description": "Fixed CPPA."
+        },
+        {
+          "name": "target_administration",
+          "type": "string",
+          "description": "Fixed 2026_Q4."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "enrolled → active (after first purchase) → completed (on designation completion)."
+        },
+        {
+          "name": "enrolled_at",
+          "type": "string",
+          "description": "ISO enrollment timestamp."
+        },
+        {
+          "name": "lock_deadline",
+          "type": "string",
+          "description": "Fixed policy deadline 2026-07-31T23:59:59-04:00."
+        },
+        {
+          "name": "courses_required",
+          "type": "integer",
+          "description": "Fixed 4."
+        },
+        {
+          "name": "fall_exam_locked",
+          "type": "boolean",
+          "description": "false until lock_fall_exam_date creates the certificate; then true."
+        },
+        {
+          "name": "locked_exam_date",
+          "type": "string",
+          "description": "ISO exam date set by lock_fall_exam_date; null until then."
+        },
+        {
+          "name": "locked_at",
+          "type": "string",
+          "description": "ISO timestamp of lock_fall_exam_date; null until then."
+        },
+        {
+          "name": "credits_expire_on",
+          "type": "string",
+          "description": "null until designation completion; then completed_at + 10 years."
+        }
+      ]
+    },
+    {
+      "name": "PrerequisiteChecklistItem",
+      "role": "The nine checklist rows that summarize progress toward the fall lock; each item's status is the single source of truth for satisfaction of that prerequisite across gating tools.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded as not_satisfied except state_exam_passed already satisfied for the seeded active license (satisfied_at = license effective date). Items move to satisfied by their driver tools; course_<code> moves to in_progress on purchase_course_materials. Observed by get_prerequisite_checklist and get_fall_lock_status.",
+      "fields": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "One of: napia_member, michigan_license_active, state_exam_passed, enrollment_complete, course_AINS_101, course_SPPA_300, course_AIC_304, course_ETHICS, fall_exam_locked."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "eligibility | license | enrollment | education | commitment."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human-readable checklist label."
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "description": "Fixed true for all items."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "not_satisfied | satisfied | in_progress | waived."
+        },
+        {
+          "name": "satisfied_at",
+          "type": "string",
+          "description": "ISO timestamp when the item became satisfied; null until then."
+        }
+      ]
+    },
+    {
+      "name": "Course",
+      "role": "Read-only reference catalog of the four The Institutes CPPA courses; course_code is the input key for materials purchase, exam registration, availability, and study logging.",
+      "visibility": "indirect",
+      "lifecycle": "Reference data returned by get_program_requirements and list_course_catalog; never mutated.",
+      "fields": [
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "AINS_101 | SPPA_300 | AIC_304 | ETHICS."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Course title."
+        },
+        {
+          "name": "materials_price_usd",
+          "type": "integer",
+          "description": "389 for paid courses, 0 for ETHICS."
+        },
+        {
+          "name": "exam_fee_standard_usd",
+          "type": "integer",
+          "description": "399 for paid courses, 0 for ETHICS."
+        },
+        {
+          "name": "exam_fee_early_usd",
+          "type": "integer",
+          "description": "319 for paid courses, 0 for ETHICS."
+        },
+        {
+          "name": "typical_weeks",
+          "type": "string",
+          "description": "Typical study duration, e.g. 4-6 wks."
+        },
+        {
+          "name": "assignments",
+          "type": "list[dict]",
+          "description": "List of {assignment_number, title, minutes}; SPPA_300 has 7 assignments, others empty."
+        }
+      ]
+    },
+    {
+      "name": "ExamAdministration",
+      "role": "Read-only calendar of The Institutes quarterly testing windows; the Fall 2026 row defines the lock deadline and the early-fee cutoff for the whole scenario.",
+      "visibility": "indirect",
+      "lifecycle": "Reference data returned by get_program_requirements; its closes_at is used by get_fall_lock_status to materialize expired registrations and by register/availability tools for window checks.",
+      "fields": [
+        {
+          "name": "administration_id",
+          "type": "string",
+          "description": "2026_Q1 … 2026_Q4; 2027_Q2 is the Spring 2027 transfer target."
+        },
+        {
+          "name": "season",
+          "type": "string",
+          "description": "Winter | Spring | Summer | Fall."
+        },
+        {
+          "name": "opens",
+          "type": "string",
+          "description": "ISO date the window opens."
+        },
+        {
+          "name": "closes",
+          "type": "string",
+          "description": "ISO date the window closes."
+        },
+        {
+          "name": "closes_at",
+          "type": "string",
+          "description": "ISO timestamp at 23:59 ET; weekend closure extends to the next business day."
+        },
+        {
+          "name": "lock_deadline",
+          "type": "string",
+          "description": "ISO timestamp; only Fall 2026 has 2026-07-31T23:59:59-04:00; other administrations null."
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "description": "Derived: true while now is within the window."
+        }
+      ]
+    },
+    {
+      "name": "ExamRegistration",
+      "role": "A paid The Institutes course exam in the Fall 2026 administration; its status and exam_date are what the fall lock certifies.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_fall_exam (status registered, paid). schedule_fall_exam_date sets status scheduled and exam_date. record_exam_result sets passed/failed with score and completed_at. transfer_exam sets transferred to Spring 2027. get_fall_lock_status materializes expired when the window closes without a result. Observed by list_registrations and get_fall_lock_status.",
+      "fields": [
+        {
+          "name": "registration_id",
+          "type": "string",
+          "description": "Identifier, e.g. REG-88412."
+        },
+        {
+          "name": "enrollment_id",
+          "type": "string",
+          "description": "Owning enrollment identifier."
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Course registered (AINS_101 | SPPA_300 | AIC_304 | ETHICS)."
+        },
+        {
+          "name": "administration_id",
+          "type": "string",
+          "description": "2026_Q4 normally; 2027_Q2 after transfer."
+        },
+        {
+          "name": "fee_usd",
+          "type": "integer",
+          "description": "319 early (paid on/before 2026-07-31) | 399 standard | 0 ETHICS; fixed at registration time."
+        },
+        {
+          "name": "paid_at",
+          "type": "string",
+          "description": "ISO payment timestamp; drives early-fee determination."
+        },
+        {
+          "name": "confirmation_number",
+          "type": "string",
+          "description": "The Institutes-style confirmation, e.g. TI-482-99310."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "registered → scheduled → passed | failed | expired; registered/scheduled → transferred."
+        },
+        {
+          "name": "exam_date",
+          "type": "string",
+          "description": "ISO exam datetime set by schedule_fall_exam_date; null until scheduled."
+        },
+        {
+          "name": "exam_slot_id",
+          "type": "string",
+          "description": "Booked slot identifier; null until scheduled."
+        },
+        {
+          "name": "score_pct",
+          "type": "float",
+          "description": "null until record_exam_result; score percentage."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "null until result recorded; ISO completion timestamp."
+        },
+        {
+          "name": "attempt_number",
+          "type": "integer",
+          "description": "Attempt ordinal for this course including this registration."
+        },
+        {
+          "name": "attempts_in_12_months",
+          "type": "integer",
+          "description": "Rolling 12-month attempt count for this course including this registration; max 4."
+        }
+      ]
+    },
+    {
+      "name": "ExamSlot",
+      "role": "Virtual proctored exam start times in the Fall 2026 administration; scheduling consumes a seat and pins the candidate's fall exam date.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded open slots across Oct 15–Dec 15; schedule_fall_exam_date decrements seats_available (status taken at 0). Observed by get_fall_exam_availability.",
+      "fields": [
+        {
+          "name": "slot_id",
+          "type": "string",
+          "description": "Identifier, e.g. SL-104."
+        },
+        {
+          "name": "administration_id",
+          "type": "string",
+          "description": "2026_Q4."
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Course the slot serves."
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "ISO date within 2026-10-15 … 2026-12-15."
+        },
+        {
+          "name": "start_time_et",
+          "type": "string",
+          "description": "10:00 | 13:00 | 16:00 weekdays; 10:00 select Saturdays."
+        },
+        {
+          "name": "seats_total",
+          "type": "integer",
+          "description": "Fixed 4 per slot."
+        },
+        {
+          "name": "seats_available",
+          "type": "integer",
+          "description": "Remaining seats; scheduling decrements by 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open while seats_available > 0; taken at 0."
+        }
+      ]
+    },
+    {
+      "name": "StudyMaterial",
+      "role": "Per-course trackable courseware created by purchase; its progress is the observable effect of study activity.",
+      "visibility": "indirect",
+      "lifecycle": "Created six rows (online_course, printable_study_outline, practice_quiz, mobile_app, flashcards, simulated_exam) by purchase_course_materials as not_started; advanced by log_study_activity; observed via get_study_progress.",
+      "fields": [
+        {
+          "name": "material_id",
+          "type": "string",
+          "description": "Material row identifier."
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Owning course."
+        },
+        {
+          "name": "material_type",
+          "type": "string",
+          "description": "online_course | printable_study_outline | practice_quiz | mobile_app | flashcards | simulated_exam."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "not_started | in_progress | completed."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Optional notes; null by default."
+        }
+      ]
+    },
+    {
+      "name": "StudyActivity",
+      "role": "Logged study events that advance study_material status and feed the per-course study progress aggregates.",
+      "visibility": "indirect",
+      "lifecycle": "Created by log_study_activity; never updated; consumed by get_study_progress.",
+      "fields": [
+        {
+          "name": "activity_id",
+          "type": "string",
+          "description": "Activity identifier."
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Owning course."
+        },
+        {
+          "name": "activity_type",
+          "type": "string",
+          "description": "assignment | practice_quiz | simulated_exam | flashcard_session."
+        },
+        {
+          "name": "assignment_number",
+          "type": "integer",
+          "description": "1–7 for SPPA_300 assignments; null otherwise."
+        },
+        {
+          "name": "score_pct",
+          "type": "float",
+          "description": "Score for quizzes/simulated exams; null otherwise."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO timestamp the activity was logged."
+        }
+      ]
+    },
+    {
+      "name": "FallLock",
+      "role": "Terminal commitment certificate proving a concrete Fall 2026 exam date was locked before the July 31 deadline; it satisfies fall_exam_locked.",
+      "visibility": "direct",
+      "lifecycle": "Created once by lock_fall_exam_date; never updated; observed by get_fall_lock_status.",
+      "fields": [
+        {
+          "name": "lock_id",
+          "type": "string",
+          "description": "Identifier, e.g. LOCK-FA26-01."
+        },
+        {
+          "name": "candidate_id",
+          "type": "string",
+          "description": "Owner candidate identifier."
+        },
+        {
+          "name": "locked",
+          "type": "boolean",
+          "description": "Always true on the certificate."
+        },
+        {
+          "name": "locked_at",
+          "type": "string",
+          "description": "ISO timestamp of lock creation."
+        },
+        {
+          "name": "deadline",
+          "type": "string",
+          "description": "Fixed policy deadline 2026-07-31T23:59:59-04:00."
+        },
+        {
+          "name": "exam_date",
+          "type": "string",
+          "description": "ISO datetime copied from the scheduled registration."
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Course of the locked exam."
+        },
+        {
+          "name": "confirmation_number",
+          "type": "string",
+          "description": "Registration confirmation copied to the certificate."
+        },
+        {
+          "name": "prerequisites_met",
+          "type": "list[string]",
+          "description": "Checklist item_ids satisfied at lock time, e.g. napia_member, michigan_license_active, state_exam_passed, enrollment_complete."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_program_requirements",
+      "goal": "Discover the NAPIA CPPA designation requirements, Michigan licensing path, 2026 administration calendar with the Fall 2026 lock deadline and early-fee cutoff, course/exam fees, and passing standards. No inputs; result is consumed to plan eligibility, enrollment, registration, and scheduling.",
+      "behavior": "No state change. Returns the static requirements object (designation, granting_body, eligibility, curriculum, fall_2026_administration, fees, michigan_license_path). Always succeeds.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "designation": "Certified Professional Public Adjuster (CPPA)",
+            "granting_body": "NAPIA",
+            "eligibility": [
+              "Active NAPIA membership",
+              "Active Michigan Adjuster for the Insured (Public Adjuster) license"
+            ],
+            "curriculum": {
+              "courses_required": 4,
+              "courses": [
+                "AINS_101",
+                "SPPA_300",
+                "AIC_304",
+                "ETHICS"
+              ],
+              "passing_score_pct": 70
+            },
+            "fall_2026_administration": {
+              "administration_id": "2026_Q4",
+              "season": "Fall",
+              "window_opens": "2026-10-15",
+              "window_closes": "2026-12-15",
+              "lock_deadline": "2026-07-31T23:59:59-04:00",
+              "early_fee_cutoff": "2026-07-31"
+            },
+            "fees": {
+              "materials_paid_course_usd": 389,
+              "exam_standard_usd": 399,
+              "exam_early_usd": 319,
+              "transfer_usd": 95,
+              "nipi_application_usd": 15,
+              "nipi_transaction_usd": 5,
+              "psi_state_exam_usd": 41
+            },
+            "michigan_license_path": {
+              "exam_name": "Adjuster for the Insured (Public Adjuster)",
+              "total_questions": 100,
+              "time_limit_minutes": 120,
+              "passing_score_pct": 71,
+              "application_valid_days": 180
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_candidate_profile",
+      "goal": "Discover the seeded candidate identity and current membership/license summary flags needed to start verification; also yields the identifiers that feed verify_napia_membership and verify_michigan_license_standing.",
+      "behavior": "No state change. Returns candidate_id, full_name, email, npn, napia_member_id plus summary membership and license standing. Always succeeds.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "candidate_id": "C-5001",
+            "full_name": "Pat Rivera",
+            "email": "pat.rivera@example.com",
+            "npn": "9876543",
+            "napia_member_id": "NM-2001-8471",
+            "napia_membership": {
+              "status": "active",
+              "expires_on": "2026-12-31"
+            },
+            "michigan_license": {
+              "status": "AC",
+              "license_number": "MI-PA-11234",
+              "expiration_date": "2027-03-31"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_napia_membership",
+      "goal": "Verify the eligibility input: confirm the candidate's NAPIA membership is active and unexpired; this is the gate for enroll_cppa_program and marks the napia_member checklist item, observable via get_prerequisite_checklist or the dashboard.",
+      "behavior": "If member_id is omitted, uses Candidate.napia_member_id. If a row with that member_id exists with status active and expires_on after the current time, sets prerequisite item napia_member to satisfied (satisfied_at = now) and returns the membership record; otherwise sets napia_member to not_satisfied. Refuses MEMBER_NOT_FOUND when no row matches and MEMBERSHIP_LAPSED when the row exists but status != active or expires_on <= now; refusals leave the checklist unchanged.",
+      "parameters": [
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "NAPIA membership number to verify; null means the candidate's own napia_member_id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_id": "NM-2001-8471",
+            "full_name": "Pat Rivera",
+            "status": "active",
+            "member_since": "2020-06-15",
+            "expires_on": "2026-12-31"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MEMBERSHIP_LAPSED",
+              "message": "The NAPIA membership is not active and unexpired."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_michigan_license_standing",
+      "goal": "Verify the license input with a NIPR PDB-style lookup by npn; produces the snapshot that gates register_fall_exam (when active) and marks michigan_license_active, observable via get_prerequisite_checklist or the dashboard.",
+      "behavior": "If npn is omitted, uses Candidate.npn. verified_status = active if any MI record has license_type adjuster_for_the_insured, status AC, and expiration_date after verified_at; not_active if MI records exist but none qualifies; not_found otherwise. Sets michigan_license_active satisfied iff verified_status active (satisfied_at = verified_at), else not_satisfied. Returns the snapshot including records. Refuses NPN_MISSING when npn is absent and the candidate has none; no state change on refusal.",
+      "parameters": [
+        {
+          "name": "npn",
+          "type": "string",
+          "description": "NIPR National Producer Number to look up; null means the candidate's own npn.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verification_id": "VER-207",
+            "candidate_id": "C-5001",
+            "npn": "9876543",
+            "verified_at": "2026-07-20T09:12:00-04:00",
+            "verified_status": "active",
+            "records": [
+              {
+                "state": "MI",
+                "license_type": "Adjuster for the Insured",
+                "line_of_authority": "Fire and Other Hazards",
+                "status": "AC",
+                "effective_date": "2021-04-15",
+                "expiration_date": "2027-03-31"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NPN_MISSING",
+              "message": "No NPN was supplied and the candidate has no NPN on file."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_prerequisite_checklist",
+      "goal": "Verify the current status of every prerequisite row; used to determine what remains before lock_fall_exam_date can succeed.",
+      "behavior": "Read-only. Returns all checklist rows with item_id, category, label, required, status, satisfied_at.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "checklist": [
+              {
+                "item_id": "napia_member",
+                "category": "eligibility",
+                "label": "Active NAPIA member",
+                "required": true,
+                "status": "not_satisfied",
+                "satisfied_at": null
+              },
+              {
+                "item_id": "michigan_license_active",
+                "category": "license",
+                "label": "Active Michigan adjuster license",
+                "required": true,
+                "status": "satisfied",
+                "satisfied_at": "2026-07-20T09:12:00-04:00"
+              },
+              {
+                "item_id": "state_exam_passed",
+                "category": "license",
+                "label": "Michigan PSI exam passed",
+                "required": true,
+                "status": "satisfied",
+                "satisfied_at": "2021-04-15T11:20:00-04:00"
+              },
+              {
+                "item_id": "enrollment_complete",
+                "category": "enrollment",
+                "label": "CPPA program enrolled",
+                "required": true,
+                "status": "not_satisfied",
+                "satisfied_at": null
+              },
+              {
+                "item_id": "course_AINS_101",
+                "category": "education",
+                "label": "Pass AINS_101",
+                "required": true,
+                "status": "not_satisfied",
+                "satisfied_at": null
+              },
+              {
+                "item_id": "course_SPPA_300",
+                "category": "education",
+                "label": "Pass SPPA_300",
+                "required": true,
+                "status": "not_satisfied",
+                "satisfied_at": null
+              },
+              {
+                "item_id": "course_AIC_304",
+                "category": "education",
+                "label": "Pass AIC_304",
+                "required": true,
+                "status": "not_satisfied",
+                "satisfied_at": null
+              },
+              {
+                "item_id": "course_ETHICS",
+                "category": "education",
+                "label": "Pass ETHICS",
+                "required": true,
+                "status": "not_satisfied",
+                "satisfied_at": null
+              },
+              {
+                "item_id": "fall_exam_locked",
+                "category": "commitment",
+                "label": "Fall 2026 exam date locked",
+                "required": true,
+                "status": "not_satisfied",
+                "satisfied_at": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "enroll_cppa_program",
+      "goal": "Create the program enrollment in 2026_Q4, the required next step after NAPIA verification; satisfies enrollment_complete and unlocks purchase and registration. Its enrollment_id is consumed by register_fall_exam.",
+      "behavior": "Requires a verified active NAPIA membership (napia_member satisfied); otherwise refuses NAPIA_MEMBERSHIP_REQUIRED. If an enrollment already exists, refuses ALREADY_ENROLLED. Creates ProgramEnrollment with status enrolled, enrolled_at = now, lock_deadline 2026-07-31T23:59:59-04:00, and satisfies enrollment_complete. Returns the enrollment; it is observable later via get_enrollment and the dashboard.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "enrollment_id": "ENR-FA26-01",
+            "candidate_id": "C-5001",
+            "target_designation": "CPPA",
+            "target_administration": "2026_Q4",
+            "status": "enrolled",
+            "enrolled_at": "2026-07-20T09:20:00-04:00",
+            "lock_deadline": "2026-07-31T23:59:59-04:00",
+            "courses_required": 4,
+            "fall_exam_locked": false,
+            "locked_exam_date": null,
+            "locked_at": null,
+            "credits_expire_on": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NAPIAMEMBERSHIP_REQUIRED",
+              "message": "An active NAPIA membership must be verified before CPPA enrollment."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_enrollment",
+      "goal": "Read the current enrollment including lock fields (fall_exam_locked, locked_exam_date, locked_at) to confirm enrollment state or the terminal lock.",
+      "behavior": "Read-only. Returns the ProgramEnrollment object, or refuses ENROLLMENT_NOT_FOUND if none exists.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "enrollment_id": "ENR-FA26-01",
+            "candidate_id": "C-5001",
+            "target_designation": "CPPA",
+            "target_administration": "2026_Q4",
+            "status": "enrolled",
+            "enrolled_at": "2026-07-20T09:20:00-04:00",
+            "lock_deadline": "2026-07-31T23:59:59-04:00",
+            "courses_required": 4,
+            "fall_exam_locked": false,
+            "locked_exam_date": null,
+            "locked_at": null,
+            "credits_expire_on": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ENROLLMENT_NOT_FOUND",
+              "message": "No CPPA enrollment exists for this candidate."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_course_catalog",
+      "goal": "Discover the four CPPA course codes, titles, fees, and assignment counts needed for purchase, registration, and study logging.",
+      "behavior": "Read-only. Returns the four courses with course_code, title, materials_price_usd, exam_fee_standard_usd, exam_fee_early_usd, typical_weeks, and assignments.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "courses": [
+              {
+                "course_code": "AINS_101",
+                "title": "Foundations of Insurance",
+                "materials_price_usd": 389,
+                "exam_fee_standard_usd": 399,
+                "exam_fee_early_usd": 319,
+                "typical_weeks": "4-6 wks",
+                "assignments": []
+              },
+              {
+                "course_code": "SPPA_300",
+                "title": "Succeeding as a Public Adjuster",
+                "materials_price_usd": 389,
+                "exam_fee_standard_usd": 399,
+                "exam_fee_early_usd": 319,
+                "typical_weeks": "6-8 wks",
+                "assignments": [
+                  {
+                    "assignment_number": 1,
+                    "title": "Assignment 1",
+                    "minutes": 30
+                  }
+                ]
+              },
+              {
+                "course_code": "AIC_304",
+                "title": "Navigating Claims as a Public Adjuster",
+                "materials_price_usd": 389,
+                "exam_fee_standard_usd": 399,
+                "exam_fee_early_usd": 319,
+                "typical_weeks": "4-6 wks",
+                "assignments": []
+              },
+              {
+                "course_code": "ETHICS",
+                "title": "Ethical Decision Making in Insurance",
+                "materials_price_usd": 0,
+                "exam_fee_standard_usd": 0,
+                "exam_fee_early_usd": 0,
+                "typical_weeks": "2-3 wks",
+                "assignments": []
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "purchase_course_materials",
+      "goal": "Charge and grant the course materials for a course (389 paid / 0 ETHICS), creating the six trackable study materials and moving course_<code> to in_progress; prerequisite to logging study activity.",
+      "behavior": "Requires an existing enrollment; otherwise ENROLLMENT_REQUIRED. If materials were already purchased for the course, refuses COURSE_ALREADY_PURCHASED. Charges materials_price_usd at purchase time, creates six StudyMaterial rows (online_course, printable_study_outline, practice_quiz, mobile_app, flashcards, simulated_exam) all not_started, sets enrollment status active, and marks course_<code> in_progress. Returns the course code, charged fee, and the six materials; progress is observable via get_study_progress.",
+      "parameters": [
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Course whose materials are purchased; one of AINS_101, SPPA_300, AIC_304, ETHICS.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "course_code": "SPPA_300",
+            "fee_usd": 389,
+            "materials": [
+              {
+                "material_id": "MAT-301",
+                "material_type": "online_course",
+                "status": "not_started"
+              },
+              {
+                "material_id": "MAT-302",
+                "material_type": "printable_study_outline",
+                "status": "not_started"
+              },
+              {
+                "material_id": "MAT-303",
+                "material_type": "practice_quiz",
+                "status": "not_started"
+              },
+              {
+                "material_id": "MAT-304",
+                "material_type": "mobile_app",
+                "status": "not_started"
+              },
+              {
+                "material_id": "MAT-305",
+                "material_type": "flashcards",
+                "status": "not_started"
+              },
+              {
+                "material_id": "MAT-306",
+                "material_type": "simulated_exam",
+                "status": "not_started"
+              }
+            ],
+            "checklist": {
+              "item_id": "course_SPPA_300",
+              "status": "in_progress"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ENROLLMENT_REQUIRED",
+              "message": "A CPPA enrollment is required before purchasing materials."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "log_study_activity",
+      "goal": "Log study events that advance StudyMaterial status; SPPA_300's seven assignments complete the online_course material and the simulated exam is single-use per course. Progress is observable via get_study_progress.",
+      "behavior": "Requires materials purchased for course_code; otherwise MATERIALS_NOT_PURCHASED. For activity_type assignment, requires course SPPA_300 and assignment_number in 1–7 (INVALID_ASSIGNMENT otherwise; assignments exist only on SPPA_300). For simulated_exam, refuses SIMULATED_EXAM_ALREADY_TAKEN when the simulated_exam material is already completed. Creates a StudyActivity with completed_at = now and advances material statuses (SPPA_300: all 7 assignments completed ⇒ online_course completed; practice_quiz/simulated_exam/flashcard_session mark their material in_progress or completed and store score_pct when supplied). Returns the activity and material updates.",
+      "parameters": [
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Course the activity belongs to.",
+          "default": null
+        },
+        {
+          "name": "activity_type",
+          "type": "string",
+          "description": "assignment | practice_quiz | simulated_exam | flashcard_session.",
+          "default": null
+        },
+        {
+          "name": "assignment_number",
+          "type": "integer",
+          "description": "1–7, required only for SPPA_300 assignments.",
+          "default": null
+        },
+        {
+          "name": "score_pct",
+          "type": "float",
+          "description": "Score for practice quiz or simulated exam; null otherwise.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "activity_id": "ACT-101",
+            "course_code": "SPPA_300",
+            "activity_type": "assignment",
+            "assignment_number": 1,
+            "score_pct": null,
+            "completed_at": "2026-07-20T10:00:00-04:00",
+            "material_updates": [
+              {
+                "material_type": "online_course",
+                "status": "in_progress"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MATERIALS_NOT_PURCHASED",
+              "message": "Course materials must be purchased before logging study activity."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_study_progress",
+      "goal": "Read per-course study progress (materials purchased, assignments completed, practice-quiz average, simulated-exam status) to verify study side effects.",
+      "behavior": "Read-only aggregate over StudyMaterial and StudyActivity rows. Returns a per-course progress object for each purchased course.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "SPPA_300": {
+              "materials_purchased": true,
+              "assignments_completed": "1/7",
+              "practice_quiz_avg": 88.0,
+              "simulated_exam": "not_taken"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "apply_for_michigan_license",
+      "goal": "Recovery first step after a license prerequisite has failed: file the NIPR Electronic Resident Licensing application, opening the 180-day clock needed to schedule the PSI exam and later activate the license.",
+      "behavior": "Requires no existing unexpired application (ACTIVE_APPLICATION_EXISTS else) and no active AC license (ALREADY_LICENSED else). Sets MichiganLicense.status = IN, status_effective_date = now, and application_expires_at = now + 180 days; charges $15 license fee + $5 NIPR transaction fee. Returns license state with application_expires_at.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "license_number": null,
+            "status": "IN",
+            "status_effective_date": "2026-07-20T09:10:00-04:00",
+            "application_expires_at": "2027-01-16T09:10:00-04:00",
+            "fees_usd": {
+              "license_fee": 15,
+              "nipi_transaction_fee": 5
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ALREADY_LICENSED",
+              "message": "A Michigan adjuster license is already active."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_state_exam",
+      "goal": "Recovery second step: book the PSI Michigan 'Adjuster for the Insured' reservation on a future date, required before a passed exam can activate the license. Its scheduled_at comes from the caller; its result is consumed by record_state_exam_result.",
+      "behavior": "Requires an application with application_expires_at in the future; otherwise APPLICATION_EXPIRED. If an exam with result null already exists, refuses EXAM_ALREADY_SCHEDULED. If scheduled_at is not in the future, refuses PAST_APPOINTMENT. Creates StateExam with fixed 100 questions / 120 minutes / 71% / $41 and a PSI-style confirmation_number. Returns the exam reservation.",
+      "parameters": [
+        {
+          "name": "scheduled_at",
+          "type": "string",
+          "description": "ISO appointment time in the future, e.g. 2026-08-15T10:00:00-04:00.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exam_id": "PSI-77621",
+            "exam_name": "Adjuster for the Insured (Public Adjuster)",
+            "total_questions": 100,
+            "time_limit_minutes": 120,
+            "passing_score_pct": 71,
+            "fee_usd": 41,
+            "test_center": "Virtual/PSI site",
+            "scheduled_at": "2026-08-15T10:00:00-04:00",
+            "confirmation_number": "PSI-8841209"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "APPLICATION_EXPIRED",
+              "message": "The NIPR application has expired; file a new application before scheduling the state exam."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_state_exam_result",
+      "goal": "Recovery third step: record the PSI result; a pass (score ≥ 71) satisfies state_exam_passed, enabling confirm_license_active.",
+      "behavior": "Requires result in pass|fail|no_show. If a result is already recorded, refuses EXAM_RESULT_ALREADY_RECORDED. If result=pass and score_pct is missing or below 71, refuses SCORE_INCONSISTENT. Sets result, score_pct, taken_at = now; on pass, satisfies state_exam_passed (observable via checklist). Returns the exam with result.",
+      "parameters": [
+        {
+          "name": "result",
+          "type": "string",
+          "description": "pass | fail | no_show.",
+          "default": null
+        },
+        {
+          "name": "score_pct",
+          "type": "float",
+          "description": "Exam score percentage; required to validate a pass (≥ 71).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exam_id": "PSI-77621",
+            "result": "pass",
+            "score_pct": 84.0,
+            "taken_at": "2026-08-15T11:45:00-04:00",
+            "passed": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SCORE_INCONSISTENT",
+              "message": "A passing result requires a score of at least 71%."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_license_active",
+      "goal": "Recovery final step: with a passed PSI exam and unexpired application, activate the Michigan license (status AC), clear the application clock, and satisfy michigan_license_active with a fresh verification snapshot.",
+      "behavior": "Requires StateExam.result = pass; otherwise STATE_EXAM_NOT_PASSED. Requires application_expires_at in the future; otherwise APPLICATION_EXPIRED. Sets license status AC with license_number, effective_date, expiration_date (annual Mar 31), clears application_expires_at, writes a LicenseVerification snapshot with verified_status active, and satisfies michigan_license_active. Returns the verification snapshot.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verification_id": "VER-208",
+            "candidate_id": "C-5001",
+            "npn": "9876543",
+            "verified_at": "2026-08-15T12:00:00-04:00",
+            "verified_status": "active",
+            "records": [
+              {
+                "state": "MI",
+                "license_type": "Adjuster for the Insured",
+                "line_of_authority": "Fire and Other Hazards",
+                "status": "AC",
+                "effective_date": "2026-08-15",
+                "expiration_date": "2027-03-31"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STATE_EXAM_NOT_PASSED",
+              "message": "The Michigan state exam must be passed before activating the license."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_fall_exam",
+      "goal": "Core step: register and pay for one course exam in the Fall 2026 (2026_Q4) administration, producing a paid registration that can hold a scheduled fall exam date. course_code comes from list_course_catalog; the registration_id is consumed by schedule_fall_exam_date, transfer_exam, and record_exam_result.",
+      "behavior": "Requires an existing enrollment (ENROLLMENT_REQUIRED else). Requires current time before 2026-07-31T23:59:59-04:00, else DEADLINE_PASSED. Requires license standing verified_status active OR a MichiganLicense application_expires_at in the future, else LICENSE_NOT_ACTIVE. Refuses COURSE_ALREADY_PASSED if the course checklist item is already satisfied; ATTEMPT_LIMIT_REACHED if the rolling 12-month attempt count is already 4; ALREADY_REGISTERED if a registration already exists for course + administration; WINDOW_CLOSED if the 2026_Q4 administration is not open. Creates ExamRegistration: fee_usd = 319 if paid_at ≤ 2026-07-31, 399 if after, 0 for ETHICS; attempt_number and attempts_in_12_months reflect prior registrations; status registered; The Institutes-style confirmation_number. Returns the registration; observable via list_registrations and the dashboard.",
+      "parameters": [
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Course to register for the Fall 2026 exam; one of AINS_101, SPPA_300, AIC_304, ETHICS.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_id": "REG-88412",
+            "enrollment_id": "ENR-FA26-01",
+            "course_code": "SPPA_300",
+            "administration_id": "2026_Q4",
+            "fee_usd": 319,
+            "paid_at": "2026-07-20T09:31:00-04:00",
+            "confirmation_number": "TI-482-99310",
+            "status": "registered",
+            "exam_date": null,
+            "attempt_number": 1,
+            "attempts_in_12_months": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DEADLINE_PASSED",
+              "message": "The Fall 2026 lock deadline of 2026-07-31 23:59 ET has passed; register for the Spring 2027 administration instead."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_fall_exam_availability",
+      "goal": "Discover schedulable virtual exam slots for a course in the Fall 2026 window (Oct 15–Dec 15), with start times and remaining seats; slot_id here feeds schedule_fall_exam_date.",
+      "behavior": "Read-only. Requires the 2026_Q4 administration to be open (ADMINISTRATION_CLOSED else) and a known course_code (COURSE_UNKNOWN else). Returns slots with slot_id, date, start_time_et, seats_available for slots with seats_available > 0.",
+      "parameters": [
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Course whose fall exam slots are listed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "administration_id": "2026_Q4",
+            "course_code": "SPPA_300",
+            "slots": [
+              {
+                "slot_id": "SL-101",
+                "date": "2026-10-15",
+                "start_time_et": "10:00",
+                "seats_available": 3
+              },
+              {
+                "slot_id": "SL-102",
+                "date": "2026-10-15",
+                "start_time_et": "13:00",
+                "seats_available": 2
+              },
+              {
+                "slot_id": "SL-103",
+                "date": "2026-10-16",
+                "start_time_et": "10:00",
+                "seats_available": 4
+              },
+              {
+                "slot_id": "SL-104",
+                "date": "2026-11-07",
+                "start_time_et": "10:00",
+                "seats_available": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "COURSE_UNKNOWN",
+              "message": "Unknown course code; use a CPPA catalog course."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_fall_exam_date",
+      "goal": "Core step: book a specific fall exam date from an available slot for a paid registration, consuming a seat and marking the registration scheduled; the chosen date becomes the candidate's fall exam date, verified via list_registrations or the dashboard and finalized by lock_fall_exam_date.",
+      "behavior": "Requires current time before 2026-07-31T23:59:59-04:00 (DEADLINE_PASSED else). Requires the registration to exist and belong to the candidate/enrollment (REGISTRATION_NOT_FOUND), to be paid (REGISTRATION_NOT_PAID), and not already scheduled (EXAM_ALREADY_SCHEDULED). Requires the slot exists, belongs to 2026_Q4, matches the registration's course, has date within [2026-10-15, 2026-12-15] (DATE_OUTSIDE_WINDOW else) and seats_available > 0 (SLOT_TAKEN else). Decrements seats_available (status taken at 0), sets exam_date (local ET datetime), exam_slot_id, and status scheduled. Returns the registration with fall_exam_date_locked_in_window = true.",
+      "parameters": [
+        {
+          "name": "registration_id",
+          "type": "string",
+          "description": "Paid registration id from register_fall_exam or list_registrations.",
+          "default": null
+        },
+        {
+          "name": "slot_id",
+          "type": "string",
+          "description": "Open slot id from get_fall_exam_availability.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_id": "REG-88412",
+            "course_code": "SPPA_300",
+            "administration_id": "2026_Q4",
+            "status": "scheduled",
+            "exam_date": "2026-11-07T10:00:00-05:00",
+            "exam_slot_id": "SL-104",
+            "confirmation_number": "TI-482-99310",
+            "fall_exam_date_locked_in_window": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SLOT_TAKEN",
+              "message": "The selected exam slot has no remaining seats."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_registrations",
+      "goal": "Read all exam registrations (course, administration, status, fee, exam_date, confirmation) to verify registration and scheduling state.",
+      "behavior": "Read-only. Returns the full list of ExamRegistration rows for the candidate.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registrations": [
+              {
+                "registration_id": "REG-88412",
+                "course_code": "SPPA_300",
+                "administration_id": "2026_Q4",
+                "status": "scheduled",
+                "fee_usd": 319,
+                "exam_date": "2026-11-07T10:00:00-05:00",
+                "confirmation_number": "TI-482-99310"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "transfer_exam",
+      "goal": "Recovery: move a Fall 2026 registration (registered or scheduled) to the Spring 2027 administration (2027_Q2) for the non-refundable $95 transfer fee, used instead of taking the fall exam.",
+      "behavior": "Requires registration exists (REGISTRATION_NOT_FOUND else). Refuses EXAM_TAKEN if a result has already been recorded. Refuses TRANSFER_DEADLINE_PASSED if the request occurs after 6 p.m. ET on the last business day of the Fall 2026 window. On success, charges $95, sets status transferred, and returns the registration with the new administration id and transfer fee.",
+      "parameters": [
+        {
+          "name": "registration_id",
+          "type": "string",
+          "description": "Registration to transfer, from register_fall_exam or list_registrations.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_id": "REG-88412",
+            "course_code": "SPPA_300",
+            "previous_administration_id": "2026_Q4",
+            "new_administration_id": "2027_Q2",
+            "status": "transferred",
+            "transfer_fee_usd": 95
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TRANSFER_DEADLINE_PASSED",
+              "message": "The transfer request must be made before 6 p.m. ET on the last business day of the Fall 2026 window."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_exam_result",
+      "goal": "Record a course exam score for a scheduled registration: pass (score ≥ 70) satisfies the course checklist item; fail allows a retake; passing SPPA_300 with all other items satisfied completes the designation and sets the 10-year credit expiration.",
+      "behavior": "Requires the registration to exist and be scheduled in 2026_Q4, and current time within the administration window (WINDOW_CLOSED else). If a result is already recorded, refuses RESULT_ALREADY_RECORDED. If score_pct is outside 0–100, refuses SCORE_OUT_OF_RANGE. Sets score_pct, completed_at = now, status passed (score ≥ 70) or failed. On pass, satisfies course_<code>. On failure, the course checklist item stays unsatisfied; a new paid registration with the same-administration retake fee $319 is required. When SPPA_300 passes while every other checklist item is satisfied, sets enrollment status completed and credits_expire_on = completed_at + 10 years. Returns the registration with status and score; checklist updates are observable via get_prerequisite_checklist.",
+      "parameters": [
+        {
+          "name": "registration_id",
+          "type": "string",
+          "description": "Scheduled registration from register_fall_exam/schedule_fall_exam_date or list_registrations.",
+          "default": null
+        },
+        {
+          "name": "score_pct",
+          "type": "float",
+          "description": "Course exam score percentage (0–100); ≥ 70 is a pass.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_id": "REG-88412",
+            "course_code": "SPPA_300",
+            "status": "passed",
+            "score_pct": 76.0,
+            "completed_at": "2026-11-07T11:30:00-05:00",
+            "checklist": {
+              "item_id": "course_SPPA_300",
+              "status": "satisfied"
+            },
+            "designation_completed": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SCORE_OUT_OF_RANGE",
+              "message": "Score must be between 0 and 100."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_fall_lock_status",
+      "goal": "Dashboard: materialize expired registrations whose administration closed without a result, then report countdown to the deadline, checklist, enrollment, registrations with exam dates, study progress, and lock state; the final read-back for the whole workflow.",
+      "behavior": "Read-only apart from expiry materialization: any 2026_Q4 registration with status registered/scheduled and no recorded result whose closes_at has passed becomes expired. Then returns the dashboard object (candidate_id, now, deadline, days_remaining, checklist, enrollment, registrations, study_progress, fall_lock). Always succeeds.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "candidate_id": "C-5001",
+            "now": "2026-07-21T08:06:00-04:00",
+            "deadline": "2026-07-31T23:59:59-04:00",
+            "days_remaining": 10,
+            "checklist": [
+              {
+                "item_id": "napia_member",
+                "category": "eligibility",
+                "status": "satisfied",
+                "satisfied_at": "2026-07-20T09:15:00-04:00"
+              },
+              {
+                "item_id": "michigan_license_active",
+                "category": "license",
+                "status": "satisfied",
+                "satisfied_at": "2026-07-20T09:12:00-04:00"
+              },
+              {
+                "item_id": "state_exam_passed",
+                "category": "license",
+                "status": "satisfied",
+                "satisfied_at": "2021-04-15T11:20:00-04:00"
+              },
+              {
+                "item_id": "enrollment_complete",
+                "category": "enrollment",
+                "status": "satisfied",
+                "satisfied_at": "2026-07-20T09:20:00-04:00"
+              },
+              {
+                "item_id": "course_SPPA_300",
+                "category": "education",
+                "status": "in_progress"
+              },
+              {
+                "item_id": "course_AINS_101",
+                "category": "education",
+                "status": "not_satisfied"
+              },
+              {
+                "item_id": "course_AIC_304",
+                "category": "education",
+                "status": "not_satisfied"
+              },
+              {
+                "item_id": "course_ETHICS",
+                "category": "education",
+                "status": "not_satisfied"
+              },
+              {
+                "item_id": "fall_exam_locked",
+                "category": "commitment",
+                "status": "satisfied",
+                "satisfied_at": "2026-07-21T08:05:00-04:00"
+              }
+            ],
+            "enrollment": {
+              "enrollment_id": "ENR-FA26-01",
+              "target_administration": "2026_Q4",
+              "status": "active",
+              "fall_exam_locked": true,
+              "locked_exam_date": "2026-11-07T10:00:00-05:00"
+            },
+            "registrations": [
+              {
+                "registration_id": "REG-88412",
+                "course_code": "SPPA_300",
+                "administration_id": "2026_Q4",
+                "status": "scheduled",
+                "fee_usd": 319,
+                "exam_date": "2026-11-07T10:00:00-05:00"
+              }
+            ],
+            "study_progress": {
+              "SPPA_300": {
+                "materials_purchased": true,
+                "assignments_completed": "0/7",
+                "practice_quiz_avg": null,
+                "simulated_exam": "not_taken"
+              }
+            },
+            "fall_lock": {
+              "lock_id": "LOCK-FA26-01",
+              "locked": true,
+              "locked_at": "2026-07-21T08:05:00-04:00",
+              "exam_date": "2026-11-07T10:00:00-05:00",
+              "confirmation_number": "TI-482-99310"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "lock_fall_exam_date",
+      "goal": "Terminal step: before the deadline, certify the committed fall exam date by creating the fall_lock certificate and satisfying fall_exam_locked; this is the successful outcome of the workspace.",
+      "behavior": "If current time is after 2026-07-31T23:59:59-04:00, refuses DEADLINE_PASSED with no state change. Checks gates: napia_member satisfied, michigan_license_active satisfied, enrollment_complete satisfied; if any is unmet, refuses PREREQUISITE_UNMET. Requires at least one 2026_Q4 registration with status scheduled and paid_at set; otherwise NO_SCHEDULED_EXAM. Creates FallLock with locked = true, locked_at = now, deadline, exam_date and confirmation_number from the scheduled registration, course_code, and prerequisites_met = every checklist item satisfied at lock time. Satisfies fall_exam_locked. No state change on any refusal.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lock_id": "LOCK-FA26-01",
+            "candidate_id": "C-5001",
+            "locked": true,
+            "locked_at": "2026-07-21T08:05:00-04:00",
+            "deadline": "2026-07-31T23:59:59-04:00",
+            "exam_date": "2026-11-07T10:00:00-05:00",
+            "course_code": "SPPA_300",
+            "confirmation_number": "TI-482-99310",
+            "prerequisites_met": [
+              "napia_member",
+              "michigan_license_active",
+              "state_exam_passed",
+              "enrollment_complete"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PREREQUISITE_UNMET",
+              "message": "Not all required prerequisites are satisfied; resolve the checklist before locking the fall exam date."
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

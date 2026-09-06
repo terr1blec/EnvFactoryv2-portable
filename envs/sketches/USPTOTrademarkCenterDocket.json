@@ -1,0 +1,1783 @@
+{
+  "name": "USPTOTrademarkCenterDocket",
+  "description": "A federal trademark filing-and-prosecution workspace reproducing the USPTO Trademark Center base application, the TM Search clearance API, and TSDR status/document retrieval. An applicant can clear a mark, build and pay for a base application, receive an 8-digit serial number, track TSDR status and prosecution history, respond to office actions, and convert an intent-to-use application to use-based through an amendment to allege use or statement of use.",
+  "domain": "ip",
+  "entities": [
+    {
+      "name": "Owner",
+      "role": "The trademark owner whose identity, legal entity, domicile, and email satisfy base-application requirements and determine whether the insufficient-information fee applies.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_application; updated by update_application; observed by get_trademark_details, get_application_status, validate_application, and get_docket.",
+      "fields": [
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "Unique owner identifier, e.g. own_moriya."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full legal name of the individual or entity; required for filing."
+        },
+        {
+          "name": "legal_entity_type",
+          "type": "string",
+          "description": "One of individual, sole_proprietorship, partnership, limited_liability_company, corporation, joint_venture, trust, other_juristic; missing value triggers the $100/class insufficient-information fee."
+        },
+        {
+          "name": "citizenship",
+          "type": "string",
+          "description": "Citizenship of an individual applicant; required for filing."
+        },
+        {
+          "name": "state_of_organization",
+          "type": "string",
+          "description": "State or country of organization for juristic applicants; null for individuals."
+        },
+        {
+          "name": "domicile_address",
+          "type": "dict",
+          "description": "Street, city, state, and postal code; principal residence for individuals and headquarters for entities; missing value triggers the $100/class insufficient-information fee."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Required correspondence email."
+        },
+        {
+          "name": "attorney",
+          "type": "dict",
+          "description": "Nullable attorney name, postal address, email, and bar information; required when the owner is domiciled outside the U.S."
+        }
+      ]
+    },
+    {
+      "name": "Mark",
+      "role": "The subject trademark that is searched against the seeded register and ultimately registered.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_application; updated by update_application; observed by search_trademarks, get_trademark_details, get_application_status, and get_docket.",
+      "fields": [
+        {
+          "name": "mark_id",
+          "type": "string",
+          "description": "Unique mark identifier, e.g. mk_001."
+        },
+        {
+          "name": "mark_type",
+          "type": "string",
+          "description": "standard_character or design; design marks require a digitized image and description."
+        },
+        {
+          "name": "wordmark_text",
+          "type": "string",
+          "description": "Word mark in the USPTO standard character set; required for standard_character marks."
+        },
+        {
+          "name": "mark_image",
+          "type": "string",
+          "description": "Nullable digitized image URL; required for design marks."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Nullable description of the mark; required when the mark is not in standard characters."
+        },
+        {
+          "name": "color_claim",
+          "type": "dict",
+          "description": "Nullable color claim consisting of statement and colors, used when colors are a feature of the mark."
+        },
+        {
+          "name": "translation",
+          "type": "string",
+          "description": "Nullable English translation of non-English wording."
+        },
+        {
+          "name": "transliteration",
+          "type": "string",
+          "description": "Nullable transliteration of non-Latin characters."
+        }
+      ]
+    },
+    {
+      "name": "Application",
+      "role": "The docket record whose serial_number is the key into TM Search, TSDR status retrieval, document retrieval, and the prosecution engine.",
+      "visibility": "direct",
+      "lifecycle": "Created as draft by create_application; edited by update_application, add_goods_services, remove_goods_services, set_filing_basis, and add_specimen; filed by pay_and_file_application; advanced by respond_to_office_action, request_response_extension, file_amendment_to_allege_use, file_statement_of_use, and request_sou_extension; observed by validate_application, get_application_status, list_prosecution_history, list_case_documents, get_trademark_details, and get_docket.",
+      "fields": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Unique draft identifier, e.g. app_0001."
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "Nullable 8-digit numeric serial number assigned at filing; the key for TM Search and TSDR retrieval."
+        },
+        {
+          "name": "registration_number",
+          "type": "string",
+          "description": "Nullable 7-digit registration number assigned when status reaches 700."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle status: draft before filing, then filed, and finally registered or abandoned."
+        },
+        {
+          "name": "status_code",
+          "type": "integer",
+          "description": "Nullable current TRAM status code, e.g. 630 at filing, 641 for non-final action, 700 for registered."
+        },
+        {
+          "name": "status_description",
+          "type": "string",
+          "description": "TSDR status text, e.g. New application will be assigned to an examining attorney approximately 3 months after filing date."
+        },
+        {
+          "name": "status_date",
+          "type": "string",
+          "description": "Date the current status was last updated."
+        },
+        {
+          "name": "filing_date",
+          "type": "string",
+          "description": "Date the application was filed."
+        },
+        {
+          "name": "mark_id",
+          "type": "string",
+          "description": "Foreign key to the Mark."
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "Foreign key to the Owner."
+        },
+        {
+          "name": "filing_basis",
+          "type": "string",
+          "description": "section_1a for use in commerce or section_1b for intent to use."
+        },
+        {
+          "name": "first_use_anywhere_date",
+          "type": "string",
+          "description": "Nullable first-use-anywhere date; required for Section 1(a)."
+        },
+        {
+          "name": "first_use_in_commerce_date",
+          "type": "string",
+          "description": "Nullable first-use-in-commerce date; required for Section 1(a)."
+        },
+        {
+          "name": "published_for_opposition_date",
+          "type": "string",
+          "description": "Nullable TMOG publication date."
+        },
+        {
+          "name": "notice_of_allowance_date",
+          "type": "string",
+          "description": "Nullable Notice of Allowance issue date for Section 1(b) applications."
+        },
+        {
+          "name": "law_office",
+          "type": "string",
+          "description": "Nullable assigned law office, e.g. LAW OFFICE 113."
+        },
+        {
+          "name": "examining_attorney",
+          "type": "string",
+          "description": "Nullable examining attorney employee name."
+        },
+        {
+          "name": "correspondence_address",
+          "type": "dict",
+          "description": "Nullable attorney or owner correspondence address shown on the TSDR status page."
+        },
+        {
+          "name": "docket",
+          "type": "dict",
+          "description": "Computed deadlines, including next response_due_date, sou_due_date, and abandonment_warning_date; produced by get_docket and get_application_status."
+        }
+      ]
+    },
+    {
+      "name": "GoodsServicesEntry",
+      "role": "One Nice class plus its identification; this is the unit on which per-class fees and Section 2(d) confusion analysis are based.",
+      "visibility": "direct",
+      "lifecycle": "Created by add_goods_services; removed by remove_goods_services before filing or through an office-action response with deleted_classes after filing; observed by validate_application, pay_and_file_application, get_application_status, get_trademark_details, and get_docket.",
+      "fields": [
+        {
+          "name": "gs_id",
+          "type": "string",
+          "description": "Unique goods/services entry identifier."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Foreign key to the Application."
+        },
+        {
+          "name": "class_number",
+          "type": "integer",
+          "description": "Nice class 1-45; classes 1-34 are goods and 35-45 are services."
+        },
+        {
+          "name": "identification",
+          "type": "string",
+          "description": "Final identification text; must be specific, definite, clear, accurate, and concise."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "id_manual when selected from the ID Manual, free_form otherwise; free_form triggers the $200/class fee."
+        },
+        {
+          "name": "character_count",
+          "type": "integer",
+          "description": "Computed character count including punctuation and spaces; more than 1,000 characters triggers the excess-character fee."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or deleted; classes may be deleted in response to an office action."
+        }
+      ]
+    },
+    {
+      "name": "Specimen",
+      "role": "Proof of use for Section 1(a) and for amendments to allege use or statements of use; specimen adequacy is a common office-action issue.",
+      "visibility": "direct",
+      "lifecycle": "Created by add_specimen with status submitted; accepted or refused by the seeded examination engine; observed by validate_application, pay_and_file_application, get_application_status, and get_trademark_details.",
+      "fields": [
+        {
+          "name": "specimen_id",
+          "type": "string",
+          "description": "Unique specimen identifier."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Foreign key to the Application."
+        },
+        {
+          "name": "class_number",
+          "type": "integer",
+          "description": "Nice class the specimen supports."
+        },
+        {
+          "name": "specimen_type",
+          "type": "string",
+          "description": "e.g. webpage_screenshot, product_photo, label, or packaging; must show the mark as encountered by consumers."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Uploaded file name."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "How the specimen shows the mark in connection with the goods or services."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "submitted, accepted, or refused; refusal reasons are seeded, such as digitally superimposed or mockup specimen."
+        }
+      ]
+    },
+    {
+      "name": "OfficeAction",
+      "role": "An examining attorney letter requiring a response within 3 months, extendable once by 3 months; driving most post-filing prosecution.",
+      "visibility": "direct",
+      "lifecycle": "Created by the seeded examination engine; updated by respond_to_office_action and request_response_extension; observed by list_case_documents, get_document, list_prosecution_history, get_application_status, and get_docket.",
+      "fields": [
+        {
+          "name": "office_action_id",
+          "type": "string",
+          "description": "Unique office action identifier."
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "Foreign key to the Application serial number."
+        },
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "TSDR document identifier used by get_document."
+        },
+        {
+          "name": "action_type",
+          "type": "string",
+          "description": "non_final, final, examiner_amendment, or suspension."
+        },
+        {
+          "name": "mailed_date",
+          "type": "string",
+          "description": "Issue date; starts the 3-month response clock."
+        },
+        {
+          "name": "response_due_date",
+          "type": "string",
+          "description": "mailed_date plus 3 months, or plus 6 months after a paid extension is granted."
+        },
+        {
+          "name": "refusals",
+          "type": "list",
+          "description": "Seeded refusals and requirements, e.g. Section 2(d) Likelihood of Confusion or Specimen does not show the mark."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "awaiting_response, responded, extension_granted, or superseded."
+        },
+        {
+          "name": "response_text",
+          "type": "string",
+          "description": "Nullable applicant response text stored in the file wrapper."
+        }
+      ]
+    },
+    {
+      "name": "ProsecutionEvent",
+      "role": "One entry in the TSDR Prosecution History timeline, with a TRAM status code, date, and description.",
+      "visibility": "direct",
+      "lifecycle": "Appended by pay_and_file_application, the seeded examination engine, respond_to_office_action, request_response_extension, file_amendment_to_allege_use, file_statement_of_use, and request_sou_extension; observed by list_prosecution_history, get_application_status, get_trademark_details, and get_docket.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Unique event identifier."
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "Foreign key to the Application serial number."
+        },
+        {
+          "name": "code",
+          "type": "integer",
+          "description": "TRAM status code of the event, e.g. 630, 638, 641, 661, 680, 700."
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Date of the event."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Event description, e.g. NON-FINAL ACTION - MAILED."
+        },
+        {
+          "name": "proceeding_number",
+          "type": "string",
+          "description": "Nullable TTAB proceeding number when applicable."
+        }
+      ]
+    },
+    {
+      "name": "FeePayment",
+      "role": "Fee accounting according to the official USPTO fee schedule; the filing creates the payment and no refunds are made after filing.",
+      "visibility": "direct",
+      "lifecycle": "Created by pay_and_file_application at filing; extended with fee lines by extension, AAU, and SOU tools; observed through pay_and_file_application and get_fee_schedule.",
+      "fields": [
+        {
+          "name": "payment_id",
+          "type": "string",
+          "description": "Unique payment identifier."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Foreign key to the Application."
+        },
+        {
+          "name": "total_amount",
+          "type": "float",
+          "description": "Sum of the fee lines."
+        },
+        {
+          "name": "lines",
+          "type": "list",
+          "description": "Fee lines with fee_type, per_class_amount, optional class_number, quantity, and amount."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "credit_card, debit_card, or deposit_account."
+        },
+        {
+          "name": "paid_at",
+          "type": "string",
+          "description": "Payment timestamp."
+        },
+        {
+          "name": "confirmation_number",
+          "type": "string",
+          "description": "USPTO filing confirmation number returned at filing."
+        }
+      ]
+    },
+    {
+      "name": "RegisterRecord",
+      "role": "A seeded registered or pending mark in the trademark register used by clearance search and the get_docket conflict verdict.",
+      "visibility": "direct",
+      "lifecycle": "Static seed data; observed by search_trademarks, get_trademark_details, and get_docket; never updated.",
+      "fields": [
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "8-digit serial number of the register record."
+        },
+        {
+          "name": "registration_id",
+          "type": "string",
+          "description": "Nullable 7-digit registration number."
+        },
+        {
+          "name": "wordmark",
+          "type": "string",
+          "description": "Word mark text searched for clearance."
+        },
+        {
+          "name": "mark_type",
+          "type": "string",
+          "description": "Mark type, e.g. TRADEMARK."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Pending or registered status."
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "Filing date of the record."
+        },
+        {
+          "name": "owner_name",
+          "type": "string",
+          "description": "Record owner display name."
+        },
+        {
+          "name": "international_class",
+          "type": "list",
+          "description": "Nice classes, e.g. [\"IC 021\"]."
+        },
+        {
+          "name": "goods_and_services",
+          "type": "list",
+          "description": "Goods and services identification text."
+        }
+      ]
+    },
+    {
+      "name": "ProsecutionScript",
+      "role": "Deterministic seeded examination path per application; makes statuses, office actions, specimen rulings, and registration outcomes reproducible.",
+      "visibility": "internal",
+      "lifecycle": "Created by pay_and_file_application; read by get_application_status, list_prosecution_history, respond_to_office_action, file_amendment_to_allege_use, file_statement_of_use, and get_docket; never mutated.",
+      "fields": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application this script governs."
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "description": "Seeded decision path, e.g. first_oa_then_approve, first_final_then_approve, or clean_approval."
+        },
+        {
+          "name": "event_schedule",
+          "type": "list",
+          "description": "Ordered TRAM events with simulated offsets."
+        },
+        {
+          "name": "specimen_rulings",
+          "type": "list",
+          "description": "Seeded accepted or refused verdicts for submitted specimens."
+        }
+      ]
+    },
+    {
+      "name": "SimulationClock",
+      "role": "Simulated current time used for deadlines, status computation, and date-sensitive rule enforcement.",
+      "visibility": "internal",
+      "lifecycle": "Advanced by every mutating call; read by get_application_status, get_docket, and deadline-enforcing tools.",
+      "fields": [
+        {
+          "name": "now",
+          "type": "string",
+          "description": "Current simulated date; advances by a fixed step on each mutating call."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "search_trademarks",
+      "goal": "Clearance search against the seeded register before preparing an application; serial numbers and wordmarks discovered here are reused by get_trademark_details and get_docket conflicts.",
+      "behavior": "Searches the seeded register. Numeric serial-number queries match exactly; text queries match wordmark text with phrase boosting. Returns paginated results with total count. An empty query is refused with InvalidQueryError.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Wordmark text or numeric serial number to search.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results to return.",
+          "default": 10
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Pagination offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "limit": 10,
+            "query": "moriya",
+            "total": 1,
+            "offset": 0,
+            "trademarks": [
+              {
+                "id": "97452113",
+                "serial_number": "97452113",
+                "registration_id": null,
+                "wordmark": "MORIYA",
+                "mark_type": [
+                  "TRADEMARK"
+                ],
+                "status": "Pending",
+                "filed_date": "2022-05-11T00:00:00",
+                "owner_name": [
+                  "Moriya Ceramics, LLC (LIMITED LIABILITY COMPANY; USA)"
+                ],
+                "international_class": [
+                  "IC 021"
+                ],
+                "goods_and_services": [
+                  "IC 021: [ Drinkware; mugs ]"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidQueryError",
+            "message": "query must not be empty"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_trademark_details",
+      "goal": "Full case lookup by serial number to inspect a pending or registered mark before filing and throughout prosecution.",
+      "behavior": "Returns owner array, classes array with first-use dates, attorney, correspondent, status, status_date, TM5 status, and prosecution history for a known serial number. An unknown serial number is refused with NotFoundError.",
+      "parameters": [
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "8-digit serial number of the trademark.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "serial_number": "98001345",
+            "registration_id": null,
+            "status": "New application will be assigned to an examining attorney approximately 3 months after filing date.",
+            "status_date": "2026-07-20",
+            "mark_type": [
+              "TRADEMARK"
+            ],
+            "tm5_status": "LIVE",
+            "owners": [
+              {
+                "name": "Moriya Ceramics, LLC",
+                "legal_entity_type": "Limited Liability Company",
+                "citizenship": "USA"
+              }
+            ],
+            "classes": [
+              {
+                "class_number": 21,
+                "identification": "Drinkware; mugs",
+                "first_use_anywhere_date": "2025-11-01",
+                "first_use_in_commerce_date": "2026-01-15"
+              }
+            ],
+            "attorney": null,
+            "correspondent": "Moriya Ceramics, LLC, 123 N Mariposa St, Burbank, CA 91502",
+            "prosecution_history": [
+              {
+                "date": "2026-07-20",
+                "code": 630,
+                "description": "NEW APPLICATION - RECORD INITIALIZED NOT ASSIGNED TO EXAMINER"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_id_manual",
+      "goal": "Find acceptable ID Manual identifications inside Trademark Center so the applicant can avoid the free-form identification fee.",
+      "behavior": "Matches keyword and optional class against seeded ID Manual entries. Entries with curly-bracket fill-ins require the applicant to supply the bracketed information; square-bracket wording is informational and may be omitted. Returns results or NoResults when nothing matches.",
+      "parameters": [
+        {
+          "name": "keyword",
+          "type": "string",
+          "description": "Search keyword for the identification.",
+          "default": null
+        },
+        {
+          "name": "class_number",
+          "type": "integer",
+          "description": "Optional Nice class filter from 1 to 45.",
+          "default": null
+        },
+        {
+          "name": "entry_status",
+          "type": "string",
+          "description": "Optional A, M, or X filter; omitted means all active ID Manual entries.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "id": "idm-41-3",
+                "class_number": 41,
+                "entry": "Education services, namely, providing live and on-line classes in the field of {specify, e.g., art, music, pottery, computer programming}",
+                "status": "A",
+                "tm5": true,
+                "note": "Fill-in required"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NoResults"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_fee_schedule",
+      "goal": "Official fee reference used to explain validate_application and pay_and_file_application fee lines.",
+      "behavior": "Returns the current per-class fee table exactly as seeded from the USPTO fee information and additional-fees pages.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "base_application_fee_per_class": 350,
+            "additional_fees": {
+              "insufficient_information_per_class": 100,
+              "free_form_text_per_class": 200,
+              "excess_characters_per_additional_1000": 200,
+              "payment_refused_processing_fee": 50
+            },
+            "itu_fees": {
+              "amendment_to_allege_use_per_class": 150,
+              "statement_of_use_per_class": 150,
+              "extension_to_file_statement_of_use_per_class": 125
+            },
+            "petition_to_revive": 250
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_application",
+      "goal": "Starts a Trademark Center base-application draft, creating the Owner, Mark, and Application so later tools can add goods/services, specimens, and filing details.",
+      "behavior": "Creates Owner, Mark, and Application in draft status. Requires complete owner base information, a valid mark, a valid filing basis, and for Section 1(a) both first-use dates. Missing data is refused with MissingOwnerInfoError, MissingMarkError, InvalidBasisError, or FirstUseDatesRequiredError and no draft is created.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "dict",
+          "description": "Owner details: name, legal_entity_type, citizenship, state_of_organization, domicile_address, email, optional attorney.",
+          "default": null
+        },
+        {
+          "name": "mark",
+          "type": "dict",
+          "description": "Mark details: mark_type, wordmark_text, mark_image, description, color_claim, translation, transliteration.",
+          "default": null
+        },
+        {
+          "name": "filing_basis",
+          "type": "string",
+          "description": "section_1a or section_1b.",
+          "default": null
+        },
+        {
+          "name": "first_use_anywhere_date",
+          "type": "string",
+          "description": "Required for section_1a.",
+          "default": null
+        },
+        {
+          "name": "first_use_in_commerce_date",
+          "type": "string",
+          "description": "Required for section_1a.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0001",
+            "status": "draft",
+            "mark": {
+              "mark_id": "mk_001",
+              "mark_type": "standard_character",
+              "wordmark_text": "MORIYA"
+            },
+            "owner": {
+              "owner_id": "own_moriya",
+              "name": "Moriya Ceramics, LLC",
+              "legal_entity_type": "limited_liability_company",
+              "citizenship": "USA"
+            },
+            "filing_basis": "section_1a"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "MissingOwnerInfoError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "MissingMarkError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidBasisError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "FirstUseDatesRequiredError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_application",
+      "goal": "Corrects a draft application's owner, mark, or basis fields before filing.",
+      "behavior": "Updates only the supplied fields. Works only while the application is draft; after filing it is refused with AlreadyFiledError. Unknown applications are refused with NotFoundError.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Draft application to update.",
+          "default": null
+        },
+        {
+          "name": "owner",
+          "type": "dict",
+          "description": "Optional partial owner fields to replace.",
+          "default": null
+        },
+        {
+          "name": "mark",
+          "type": "dict",
+          "description": "Optional partial mark fields to replace.",
+          "default": null
+        },
+        {
+          "name": "filing_basis",
+          "type": "string",
+          "description": "Optional section_1a or section_1b.",
+          "default": null
+        },
+        {
+          "name": "first_use_anywhere_date",
+          "type": "string",
+          "description": "Optional first-use-anywhere date.",
+          "default": null
+        },
+        {
+          "name": "first_use_in_commerce_date",
+          "type": "string",
+          "description": "Optional first-use-in-commerce date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0001",
+            "status": "draft",
+            "updated_fields": [
+              "owner.email"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "AlreadyFiledError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_goods_services",
+      "goal": "Adds one Nice class with its identification to a draft or pending application; each entry drives per-class fees and the Section 2(d) analysis.",
+      "behavior": "Creates an active GoodsServicesEntry and computes character_count. Fill-in values complete curly-bracket ID Manual entries; empty fill-ins are treated as ID misuse and incur the free-form fee. Invalid classes, indefinite identifications, duplicate active classes, and edits after filing are refused with InvalidClassError, IndefiniteIdentificationError, DuplicateClassError, or AlreadyFiledError.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application to add the class to.",
+          "default": null
+        },
+        {
+          "name": "class_number",
+          "type": "integer",
+          "description": "Nice class 1-45; classes 1-34 goods, 35-45 services.",
+          "default": null
+        },
+        {
+          "name": "identification",
+          "type": "string",
+          "description": "Final identification text.",
+          "default": null
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "id_manual or free_form.",
+          "default": "id_manual"
+        },
+        {
+          "name": "fill_in_values",
+          "type": "dict",
+          "description": "Optional values used to complete curly-bracket fill-ins.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0001",
+            "gs_id": "gs_001",
+            "class_number": 21,
+            "identification": "Drinkware; mugs",
+            "source": "id_manual",
+            "character_count": 15,
+            "status": "active"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "DuplicateClassError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "AlreadyFiledError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_goods_services",
+      "goal": "Deletes a class entry from a draft application before filing.",
+      "behavior": "Removes the GoodsServicesEntry from the draft. After filing, class deletion is handled only through an office-action response, so remove_goods_services is refused with AlreadyFiledError. Unknown entries are refused with NotFoundError.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application containing the entry.",
+          "default": null
+        },
+        {
+          "name": "gs_id",
+          "type": "string",
+          "description": "Goods/services entry to delete.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0001",
+            "gs_id": "gs_001",
+            "deleted": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "AlreadyFiledError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_filing_basis",
+      "goal": "Sets or updates the filing basis and first-use dates on a draft application after creation.",
+      "behavior": "Section 1(a) requires both first-use dates and at least one specimen per active class; Section 1(b) requires neither. Violations are refused with FirstUseDatesRequiredError or SpecimenRequiredError. After filing this tool is refused with AlreadyFiledError.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application to update.",
+          "default": null
+        },
+        {
+          "name": "filing_basis",
+          "type": "string",
+          "description": "section_1a or section_1b.",
+          "default": null
+        },
+        {
+          "name": "first_use_anywhere_date",
+          "type": "string",
+          "description": "Optional first-use-anywhere date.",
+          "default": null
+        },
+        {
+          "name": "first_use_in_commerce_date",
+          "type": "string",
+          "description": "Optional first-use-in-commerce date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0001",
+            "filing_basis": "section_1a",
+            "first_use_anywhere_date": "2025-11-01",
+            "first_use_in_commerce_date": "2026-01-15"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "FirstUseDatesRequiredError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "SpecimenRequiredError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "AlreadyFiledError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_specimen",
+      "goal": "Uploads proof of use for a class on a Section 1(a) draft so the application can become ready to file.",
+      "behavior": "Creates a Specimen with status submitted for the given active class. Refused with ClassNotFoundError if the class is not on the application, BasisNotUseError on a pure Section 1(b) draft, or AlreadyFiledError after filing because later specimens use the AAU/SOU tools.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application to attach the specimen to.",
+          "default": null
+        },
+        {
+          "name": "class_number",
+          "type": "integer",
+          "description": "Active Nice class the specimen supports.",
+          "default": null
+        },
+        {
+          "name": "specimen_type",
+          "type": "string",
+          "description": "webpage_screenshot, product_photo, label, packaging, or similar.",
+          "default": null
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Uploaded file name.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "How the specimen shows the mark on or in connection with the goods/services.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "specimen_id": "sp_001",
+            "application_id": "app_0001",
+            "class_number": 21,
+            "specimen_type": "product_photo",
+            "file_name": "moriya_mug.jpg",
+            "description": "Photo of the MORIYA mug label",
+            "status": "submitted"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "BasisNotUseError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "AlreadyFiledError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "validate_application",
+      "goal": "Pre-filing completeness check and fee computation so the applicant can see missing requirements and estimated fees before paying.",
+      "behavior": "Checks all base-application requirements, including owner name/domicile/legal entity/email, at least one class with an accepted identification, verified-statement readiness, first-use dates and specimens for Section 1(a), and computes estimated fees per active class. Returns ready_to_file, missing requirements, fee lines, total, and fee notes.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Draft application to validate.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0001",
+            "ready_to_file": false,
+            "missing_requirements": [
+              "Applicant domicile address missing",
+              "Specimen required for Section 1(a) class 21"
+            ],
+            "estimated_fees": {
+              "lines": [
+                {
+                  "fee_type": "base_application_fee",
+                  "class_number": 21,
+                  "per_class_amount": 350,
+                  "amount": 350
+                },
+                {
+                  "fee_type": "insufficient_information_fee",
+                  "class_number": 21,
+                  "per_class_amount": 100,
+                  "amount": 100
+                }
+              ],
+              "total": 450
+            },
+            "fee_notes": "A $100 per-class additional fee is assessed when required base-application information is omitted."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "pay_and_file_application",
+      "goal": "Files the base application with payment, assigning the serial number and creating the FeePayment; this is the transition from draft to filed.",
+      "behavior": "Requires validate_application to report ready_to_file true; otherwise refuses with IncompleteApplicationError and the missing list. Charges the computed fee, assigns an 8-digit serial number, sets status filed with status_code 630 and the corresponding TSDR status text, records filing_date and status_date, creates a FeePayment with confirmation number, and seeds the deterministic prosecution script. Payment declines are refused with PaymentDeclinedError including the $50 processing fee rule. Filing an already-filed application is refused with AlreadyFiledError.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Draft application to file.",
+          "default": null
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "credit_card, debit_card, or deposit_account.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0001",
+            "serial_number": "98001345",
+            "confirmation_number": "1779403345",
+            "filing_date": "2026-07-20",
+            "status_code": 630,
+            "status_description": "New application will be assigned to an examining attorney approximately 3 months after filing date.",
+            "fees": {
+              "total_amount": 350,
+              "method": "credit_card",
+              "lines": [
+                {
+                  "fee_type": "base_application_fee",
+                  "class_number": 21,
+                  "amount": 350
+                }
+              ]
+            },
+            "next_steps": "Check status in TSDR every 3-4 months; respond to any office action by its response due date."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "IncompleteApplicationError",
+            "missing_requirements": [
+              "Applicant domicile address missing"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PaymentDeclinedError",
+            "note": "A $50 processing fee applies to refused payment"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "AlreadyFiledError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_application_status",
+      "goal": "TSDR status retrieval by serial number, the primary way to observe the current status after filing.",
+      "behavior": "Computes the current status from the seeded prosecution script and elapsed simulated time, then returns the TSDR status-page fields. Unknown serial numbers are refused with NotFoundError.",
+      "parameters": [
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "8-digit serial number of the application.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "serial_number": "98001345",
+            "registration_number": null,
+            "word_mark": "MORIYA",
+            "status": "New application will be assigned to an examining attorney approximately 3 months after filing date.",
+            "status_code": 630,
+            "status_date": "2026-07-20",
+            "filing_date": "2026-07-20",
+            "mark_drawing": "4 - STANDARD CHARACTER MARK",
+            "published_for_opposition_date": null,
+            "attorney_of_record": null,
+            "law_office_assigned": "LAW OFFICE 113",
+            "employee_name": null,
+            "correspondence_address": "Moriya Ceramics, LLC, 123 N Mariposa St, Burbank, CA 91502",
+            "goods_and_services": [
+              {
+                "class_number": 21,
+                "identification": "Drinkware; mugs",
+                "first_use_anywhere_date": "2025-11-01",
+                "first_use_in_commerce_date": "2026-01-15"
+              }
+            ],
+            "filing_basis": "Section 1(a) - Use in commerce",
+            "owner": {
+              "name": "Moriya Ceramics, LLC",
+              "address": "123 N Mariposa St, Burbank, CA 91502",
+              "legal_entity_type": "Limited Liability Company",
+              "citizenship": "USA"
+            },
+            "tm5_status": "LIVE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_prosecution_history",
+      "goal": "TSDR Prosecution History tab; shows the timestamped TRAM events that explain the current status.",
+      "behavior": "Returns all ProsecutionEvents for the serial number ordered by date. Unknown serial numbers are refused with NotFoundError.",
+      "parameters": [
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "8-digit serial number.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "serial_number": "98001345",
+            "events": [
+              {
+                "date": "2026-07-20",
+                "code": 630,
+                "description": "NEW APPLICATION - RECORD INITIALIZED NOT ASSIGNED TO EXAMINER"
+              },
+              {
+                "date": "2026-10-20",
+                "code": 638,
+                "description": "NEW APPLICATION - ASSIGNED TO AN EXAMINER"
+              },
+              {
+                "date": "2026-11-05",
+                "code": 641,
+                "description": "NON-FINAL ACTION - MAILED"
+              },
+              {
+                "date": "2026-12-01",
+                "code": 661,
+                "description": "RESPONSE AFTER NON-FINAL ACTION - ENTERED"
+              },
+              {
+                "date": "2027-02-01",
+                "code": 680,
+                "description": "APPROVED FOR PUBLICATION"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_case_documents",
+      "goal": "TSDR Documents tab; enumerates file-wrapper documents available for download by get_document.",
+      "behavior": "Returns documents for the serial number, optionally filtered by document_type. Document types include Office Action (Non-Final), Office Action (Final), Notice of Allowance, Notice of Abandonment, Amendment to Allege Use, Statement of Use, Response to Office Action, and Registration Certificate. Unknown serial numbers are refused with NotFoundError.",
+      "parameters": [
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "8-digit serial number.",
+          "default": null
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "Optional document type filter.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "serial_number": "98001345",
+            "documents": [
+              {
+                "document_id": "doc-oa-1",
+                "type": "Office Action (Non-Final)",
+                "title": "OFFICE ACTION (NON-FINAL)",
+                "description": "Refusal - Likelihood of Confusion",
+                "pages": 4,
+                "date": "2026-11-05"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_document",
+      "goal": "Downloads one file-wrapper document identified by list_case_documents, including the verbatim office action or notice text.",
+      "behavior": "Returns the verbatim seeded document text for the serial number and document_id. Unknown serial/documents and unavailable documents are refused with NotFoundError or DocumentNotAvailableError.",
+      "parameters": [
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "8-digit serial number.",
+          "default": null
+        },
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "TSDR document identifier.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": "UNITED STATES PATENT AND TRADEMARK OFFICE\nSERIAL NUMBER: 98001345  MARK: MORIYA\nOFFICE ACTION (NON-FINAL) - MAILED 2026-11-05\n\nREFUSAL - LIKELIHOOD OF CONFUSION (Section 2(d), 15 U.S.C. 1052(d))\nRegistration No. 4366276 for the mark MORIYA for drinkware is owned by another party. Registration of applicant's mark is refused because of likelihood of confusion with this prior mark. Applicant must respond by 2027-02-05 (three months from the mailing date), extendable to 2027-05-05 with a paid three-month extension."
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "DocumentNotAvailableError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "respond_to_office_action",
+      "goal": "Files a Response to Office Action, the main way to keep a pending application alive after an examining attorney refusal.",
+      "behavior": "Requires the referenced office action to be awaiting_response and the response to be on or before response_due_date. Records the response text, applies any amended identification, deleted classes, or new specimen, sets the OA to responded, and appends ProsecutionEvent 661 after a non-final action or 663 after a final refusal. Empty responses are refused with EmptyResponseError. A response after the deadline is refused with PastDeadlineError and the application abandons with status_code 602 and a Notice of Abandonment document. Unknown office actions or serial numbers are refused with NotFoundError.",
+      "parameters": [
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "8-digit serial number.",
+          "default": null
+        },
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Office action document to respond to.",
+          "default": null
+        },
+        {
+          "name": "response_text",
+          "type": "string",
+          "description": "Applicant's response argument.",
+          "default": null
+        },
+        {
+          "name": "amended_identification",
+          "type": "string",
+          "description": "Optional amended identification text.",
+          "default": null
+        },
+        {
+          "name": "deleted_classes",
+          "type": "list",
+          "description": "Optional list of gs_id values to delete from active classes.",
+          "default": null
+        },
+        {
+          "name": "new_specimen",
+          "type": "dict",
+          "description": "Optional replacement specimen per class.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "serial_number": "98001345",
+            "document_id": "doc-oa-1",
+            "status": "responded",
+            "response_date": "2026-12-01",
+            "event_code": 661,
+            "prosecution_history": [
+              {
+                "date": "2026-12-01",
+                "code": 661,
+                "description": "RESPONSE AFTER NON-FINAL ACTION - ENTERED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotAwaitingResponseError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PastDeadlineError",
+            "note": "Application abandoned with code 602"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "EmptyResponseError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_response_extension",
+      "goal": "Buys one additional 3 months to respond to an office action, extending the response period from 3 months to 6 months total.",
+      "behavior": "Grants a single 3-month extension for an awaiting_response office action and updates response_due_date accordingly. A second extension on the same action is refused with ExtensionAlreadyUsedError. The office action status becomes extension_granted and a fee line is recorded. Unknown or non-awaiting actions are refused.",
+      "parameters": [
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "8-digit serial number.",
+          "default": null
+        },
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Office action document to extend.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "serial_number": "98001345",
+            "document_id": "doc-oa-1",
+            "status": "extension_granted",
+            "response_due_date": "2027-05-05",
+            "fee": {
+              "fee_type": "response_extension_fee"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ExtensionAlreadyUsedError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotAwaitingResponseError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_amendment_to_allege_use",
+      "goal": "Converts a Section 1(b) application to use-based examination before approval for publication.",
+      "behavior": "Requires the application to be Section 1(b) and not yet approved for publication. Accepts per-class specimens and first-use dates, charges $150 per class, and appends a 744-family event. Refusals include BasisNotSection1bError on non-1(b) applications, TooLateForAAUError after approval for publication, and SpecimenRequiredError when a class lacks a specimen.",
+      "parameters": [
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "8-digit serial number.",
+          "default": null
+        },
+        {
+          "name": "specimen",
+          "type": "dict",
+          "description": "Per-class specimen details, e.g. class_number, specimen_type, file_name, description.",
+          "default": null
+        },
+        {
+          "name": "first_use_anywhere_date",
+          "type": "string",
+          "description": "First-use-anywhere date.",
+          "default": null
+        },
+        {
+          "name": "first_use_in_commerce_date",
+          "type": "string",
+          "description": "First-use-in-commerce date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "serial_number": "98001345",
+            "status": "filed",
+            "event_code": 744,
+            "fee_per_class": 150
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "BasisNotSection1bError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "TooLateForAAUError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "SpecimenRequiredError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_statement_of_use",
+      "goal": "Converts a Section 1(b) application to use-based status after the Notice of Allowance, leading to registration when accepted.",
+      "behavior": "Requires Notice of Allowance status 688 and a filing on or before sou_due_date. Charges $150 per class, appends event code 744 Statement of Use - Filed, and when the seeded engine accepts the statement sets status_code 700 and assigns a 7-digit registration_number. Refused with NoNoticeOfAllowanceError without a NOA, PastSouDeadlineError after the deadline, or SpecimenRequiredError without per-class specimens.",
+      "parameters": [
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "8-digit serial number.",
+          "default": null
+        },
+        {
+          "name": "specimen",
+          "type": "dict",
+          "description": "Per-class specimen details.",
+          "default": null
+        },
+        {
+          "name": "first_use_anywhere_date",
+          "type": "string",
+          "description": "First-use-anywhere date.",
+          "default": null
+        },
+        {
+          "name": "first_use_in_commerce_date",
+          "type": "string",
+          "description": "First-use-in-commerce date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "serial_number": "98001345",
+            "status_code": 744,
+            "description": "STATEMENT OF USE - FILED",
+            "fee_per_class": 150
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NoNoticeOfAllowanceError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PastSouDeadlineError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "SpecimenRequiredError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_sou_extension",
+      "goal": "Extends time to file a statement of use after a Notice of Allowance, up to five 6-month extensions, each for a fee.",
+      "behavior": "Grants a 6-month extension after a Notice of Allowance, charging $125 per class and advancing sou_due_date. Supports extension_number 1 through 5. A sixth request is refused with ExtensionLimitError; lack of a NOA is refused with NoNoticeOfAllowanceError.",
+      "parameters": [
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "8-digit serial number.",
+          "default": null
+        },
+        {
+          "name": "extension_number",
+          "type": "integer",
+          "description": "Which SOU extension is being requested, from 1 to 5.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "serial_number": "98001345",
+            "extension_number": 1,
+            "new_sou_due_date": "2027-07-20",
+            "fee_per_class": 125
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ExtensionLimitError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NoNoticeOfAllowanceError"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_docket",
+      "goal": "Deterministic advisory connecting clearance, readiness, and deadlines so the applicant can see the full case posture in one place.",
+      "behavior": "Accepts either application_id or serial_number. Returns the clearance verdict computed from the seeded register, readiness reusing the validate_application rules, deadlines including office-action responses and SOU due dates, and the simulated current date. Unknown identifiers are refused with NotFoundError.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Optional application_id; one of application_id or serial_number must be supplied.",
+          "default": null
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "Optional serial_number; one of application_id or serial_number must be supplied.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "docket": {
+              "application_id": "app_0001",
+              "serial_number": "98001345",
+              "clearance": {
+                "verdict": "red",
+                "conflicts": [
+                  {
+                    "serial_number": "97452113",
+                    "wordmark": "MORIYA",
+                    "class_number": 21,
+                    "status": "Pending",
+                    "rationale": "Identical wordmark in the same Nice class"
+                  }
+                ]
+              },
+              "readiness": {
+                "ready_to_file": true,
+                "missing_requirements": []
+              },
+              "deadlines": [
+                {
+                  "type": "office_action_response",
+                  "document_id": "doc-oa-1",
+                  "due": "2027-02-05",
+                  "extended_due": "2027-05-05"
+                },
+                {
+                  "type": "statement_of_use",
+                  "due": null
+                }
+              ],
+              "today": "2026-12-01"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError"
+          }
+        }
+      ]
+    }
+  ]
+}

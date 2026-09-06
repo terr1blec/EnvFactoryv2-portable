@@ -1,0 +1,2548 @@
+{
+  "name": "GreenhouseHarvest",
+  "description": "Reproduction of the Greenhouse Harvest API workspace for Lighthouse Health's Regional Operations Director hiring process: read the live job post and internal job record, take candidate notes, draft and read VP-interview questions, and schedule or verify interviews with VP Marisol Rios.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "JobPost",
+      "role": "Public job-board copy that carries the posted requirements and application questions for the Regional Operations Director role.",
+      "visibility": "direct",
+      "lifecycle": "Seeded live and active; read-only in this environment, observed through list_job_posts and get_job_post.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Unique job post ID."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Title displayed on the job board."
+        },
+        {
+          "name": "location",
+          "type": "dict",
+          "description": "Location object with id, name, office_id, job_post_custom_location_id, and job_post_location_type."
+        },
+        {
+          "name": "internal",
+          "type": "boolean",
+          "description": "Whether this post is for an internal board."
+        },
+        {
+          "name": "external",
+          "type": "boolean",
+          "description": "Whether this post is on an external board."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the post is active; false means deleted."
+        },
+        {
+          "name": "live",
+          "type": "boolean",
+          "description": "Whether the post is currently live; false means not published."
+        },
+        {
+          "name": "first_published_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp of first going live, or null."
+        },
+        {
+          "name": "job_id",
+          "type": "integer",
+          "description": "ID of the Job this post is for, or null for prospect posts."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "HTML external board body containing the posted requirements."
+        },
+        {
+          "name": "internal_content",
+          "type": "string",
+          "description": "HTML internal board body, or null."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 last update timestamp."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        },
+        {
+          "name": "demographic_question_set_id",
+          "type": "integer",
+          "description": "Demographic question set ID or null."
+        },
+        {
+          "name": "questions",
+          "type": "list[dict]",
+          "description": "Application questions: required, private, label, name, type, values, and description."
+        }
+      ]
+    },
+    {
+      "name": "Job",
+      "role": "Internal hiring-plan record for the ROD role, tracking status, department/offices, requirement custom fields, and hiring team.",
+      "visibility": "direct",
+      "lifecycle": "Seeded open; read through list_jobs and get_job; modified only by update_job.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Unique job ID."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Internal hiring-plan name."
+        },
+        {
+          "name": "requisition_id",
+          "type": "string",
+          "description": "External arbitrary ID, or null."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "HTML notes on the hiring plan, or null."
+        },
+        {
+          "name": "confidential",
+          "type": "boolean",
+          "description": "Whether the job is confidential."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Job lifecycle status: draft, open, or closed."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp when the job was opened, or null."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp when the job was closed, or null."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 last update timestamp."
+        },
+        {
+          "name": "is_template",
+          "type": "boolean",
+          "description": "Whether the job is a template."
+        },
+        {
+          "name": "copied_from_id",
+          "type": "integer",
+          "description": "ID of the job this was copied from, or null."
+        },
+        {
+          "name": "departments",
+          "type": "list[dict]",
+          "description": "Department objects with id, name, parent_id, child_ids, and external_id."
+        },
+        {
+          "name": "offices",
+          "type": "list[dict]",
+          "description": "Office objects with id, name, location, primary_contact_user_id, parent_id, child_ids, and external_id."
+        },
+        {
+          "name": "custom_fields",
+          "type": "dict",
+          "description": "Requirement values keyed by field key, e.g. reports_to, clinic_count, travel_expectation, budget_authority, salary_range."
+        },
+        {
+          "name": "keyed_custom_fields",
+          "type": "dict",
+          "description": "Same custom-field data with name, type, and value metadata."
+        },
+        {
+          "name": "hiring_team",
+          "type": "dict",
+          "description": "Hiring managers, recruiters, coordinators, and sourcers, with responsible flags."
+        },
+        {
+          "name": "openings",
+          "type": "list[dict]",
+          "description": "Opening records with status, opened_at, closed_at, application_id, and close_reason."
+        }
+      ]
+    },
+    {
+      "name": "JobStage",
+      "role": "Defines the interview process for the ROD job and carries interview steps with interview-kit questions used to draft the VP round.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only; discovered through list_job_stages; interview step ids from this entity are consumed by create_scheduled_interview.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Stage ID."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Stage name, e.g. VP Interview."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the stage is active; false means deleted."
+        },
+        {
+          "name": "job_id",
+          "type": "integer",
+          "description": "Owning job ID."
+        },
+        {
+          "name": "priority",
+          "type": "integer",
+          "description": "Stage ordering; lower values come first."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 last update timestamp."
+        },
+        {
+          "name": "interviews",
+          "type": "list[dict]",
+          "description": "Interview steps with id, name, schedulable, estimated_minutes, default_interviewer_users, and interview_kit.questions. interview_kit.questions are the drafted interview questions."
+        }
+      ]
+    },
+    {
+      "name": "Candidate",
+      "role": "A person in the hiring pipeline, linked to applications and activity-feed notes.",
+      "visibility": "direct",
+      "lifecycle": "Seeded; read through list_candidates and get_candidate; receives notes through add_note.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Unique candidate ID."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "First name."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Last name."
+        },
+        {
+          "name": "company",
+          "type": "string",
+          "description": "Current company, or null."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Current title, or null."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 last update timestamp."
+        },
+        {
+          "name": "last_activity",
+          "type": "string",
+          "description": "ISO-8601 most recent activity timestamp."
+        },
+        {
+          "name": "is_private",
+          "type": "boolean",
+          "description": "Whether the candidate profile is private."
+        },
+        {
+          "name": "photo_url",
+          "type": "string",
+          "description": "Always null; kept for API compatibility."
+        },
+        {
+          "name": "attachments",
+          "type": "list[dict]",
+          "description": "Attachments with filename, url, type, and created_at."
+        },
+        {
+          "name": "application_ids",
+          "type": "list[integer]",
+          "description": "Application IDs for this candidate."
+        },
+        {
+          "name": "email_addresses",
+          "type": "list[dict]",
+          "description": "Email address objects with value and type."
+        },
+        {
+          "name": "phone_numbers",
+          "type": "list[dict]",
+          "description": "Phone number objects with value and type."
+        },
+        {
+          "name": "addresses",
+          "type": "list[dict]",
+          "description": "Address objects with value and type."
+        },
+        {
+          "name": "website_addresses",
+          "type": "list[dict]",
+          "description": "Website address objects with value and type."
+        },
+        {
+          "name": "social_media_addresses",
+          "type": "list[dict]",
+          "description": "Social media address objects with value and type."
+        },
+        {
+          "name": "recruiter",
+          "type": "dict",
+          "description": "Assigned recruiter user object, or null."
+        },
+        {
+          "name": "coordinator",
+          "type": "dict",
+          "description": "Assigned coordinator user object, or null."
+        },
+        {
+          "name": "can_email",
+          "type": "boolean",
+          "description": "Whether the candidate can be emailed."
+        },
+        {
+          "name": "tags",
+          "type": "list[string]",
+          "description": "Candidate tags."
+        },
+        {
+          "name": "applications",
+          "type": "list[dict]",
+          "description": "Embedded application objects."
+        },
+        {
+          "name": "educations",
+          "type": "list[dict]",
+          "description": "Education history entries."
+        },
+        {
+          "name": "employments",
+          "type": "list[dict]",
+          "description": "Employment history entries."
+        },
+        {
+          "name": "linked_user_ids",
+          "type": "list[integer]",
+          "description": "Internal applicant user IDs."
+        },
+        {
+          "name": "custom_fields",
+          "type": "dict",
+          "description": "Candidate custom fields keyed by field key."
+        },
+        {
+          "name": "keyed_custom_fields",
+          "type": "dict",
+          "description": "Candidate custom fields with name, type, and value metadata."
+        }
+      ]
+    },
+    {
+      "name": "Application",
+      "role": "Associates a candidate with the ROD job and tracks pipeline status, current stage, and job-post answers.",
+      "visibility": "direct",
+      "lifecycle": "Seeded active; read through get_application; advanced through advance_application; linked to scheduled interviews and scorecards.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Unique application ID."
+        },
+        {
+          "name": "candidate_id",
+          "type": "integer",
+          "description": "Candidate who owns the application."
+        },
+        {
+          "name": "prospect",
+          "type": "boolean",
+          "description": "Whether this is a prospect application."
+        },
+        {
+          "name": "applied_at",
+          "type": "string",
+          "description": "ISO-8601 application timestamp, or null."
+        },
+        {
+          "name": "rejected_at",
+          "type": "string",
+          "description": "ISO-8601 rejection timestamp, or null."
+        },
+        {
+          "name": "last_activity_at",
+          "type": "string",
+          "description": "ISO-8601 last activity timestamp, or null."
+        },
+        {
+          "name": "location",
+          "type": "dict",
+          "description": "Location object with address; answers the job-post location question."
+        },
+        {
+          "name": "source",
+          "type": "dict",
+          "description": "Source object with id and public_name."
+        },
+        {
+          "name": "credited_to",
+          "type": "dict",
+          "description": "User credited for the application, or null."
+        },
+        {
+          "name": "recruiter",
+          "type": "dict",
+          "description": "Assigned recruiter user object, or null."
+        },
+        {
+          "name": "coordinator",
+          "type": "dict",
+          "description": "Assigned coordinator user object, or null."
+        },
+        {
+          "name": "rejection_reason",
+          "type": "dict",
+          "description": "Rejection reason object, or null."
+        },
+        {
+          "name": "rejection_details",
+          "type": "dict",
+          "description": "Rejection details object, or null."
+        },
+        {
+          "name": "jobs",
+          "type": "list[dict]",
+          "description": "Jobs for this application; the candidate application has exactly one job object."
+        },
+        {
+          "name": "job_post_id",
+          "type": "integer",
+          "description": "Job post through which the candidate applied, or null."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Application status: active, rejected, hired, or converted."
+        },
+        {
+          "name": "current_stage",
+          "type": "dict",
+          "description": "Current job stage object with id and name, or null when hired."
+        },
+        {
+          "name": "answers",
+          "type": "list[dict]",
+          "description": "Job-post application answers with question and answer; booleans are rendered as Yes/No."
+        },
+        {
+          "name": "prospective_office",
+          "type": "dict",
+          "description": "Prospective office object, or null."
+        },
+        {
+          "name": "prospective_department",
+          "type": "dict",
+          "description": "Prospective department object, or null."
+        },
+        {
+          "name": "prospect_detail",
+          "type": "dict",
+          "description": "Prospect detail object."
+        },
+        {
+          "name": "custom_fields",
+          "type": "dict",
+          "description": "Application custom fields keyed by field key."
+        },
+        {
+          "name": "keyed_custom_fields",
+          "type": "dict",
+          "description": "Application custom fields with name, type, and value metadata."
+        },
+        {
+          "name": "attachments",
+          "type": "list[dict]",
+          "description": "Attachments attached to the application."
+        }
+      ]
+    },
+    {
+      "name": "Note",
+      "role": "Activity-feed note used to capture prep notes and drafted interview questions on a candidate.",
+      "visibility": "direct",
+      "lifecycle": "Created by add_note; observed through get_activity_feed.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Unique note ID."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Note text."
+        },
+        {
+          "name": "user",
+          "type": "dict",
+          "description": "Author user object."
+        },
+        {
+          "name": "private",
+          "type": "boolean",
+          "description": "Whether the note is private."
+        },
+        {
+          "name": "visiblity",
+          "type": "string",
+          "description": "Legacy typo alias for visibility, always present."
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "One of admin_only, private, or public."
+        }
+      ]
+    },
+    {
+      "name": "User",
+      "role": "Interviewers, recruiters, coordinators, and hiring managers; Marisol Rios is the VP interviewer user.",
+      "visibility": "direct",
+      "lifecycle": "Seeded; read through list_users and get_user; referenced as note authors, organizers, interviewers, and hiring-team members.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Unique user ID."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full display name."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "First name."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Last name."
+        },
+        {
+          "name": "primary_email_address",
+          "type": "string",
+          "description": "Primary email address; always appears in emails."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 last update timestamp."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "description": "Whether the user is disabled."
+        },
+        {
+          "name": "site_admin",
+          "type": "boolean",
+          "description": "Whether the user is a site admin."
+        },
+        {
+          "name": "emails",
+          "type": "list[string]",
+          "description": "All email addresses for the user."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Employee ID, or null."
+        },
+        {
+          "name": "linked_candidate_ids",
+          "type": "list[integer]",
+          "description": "Candidate IDs linked to internal user records."
+        },
+        {
+          "name": "offices",
+          "type": "list[dict]",
+          "description": "Office objects assigned to the user."
+        },
+        {
+          "name": "departments",
+          "type": "list[dict]",
+          "description": "Department objects assigned to the user."
+        },
+        {
+          "name": "custom_fields",
+          "type": "dict",
+          "description": "User custom fields keyed by field key; only present with user_attributes=true."
+        },
+        {
+          "name": "keyed_custom_fields",
+          "type": "dict",
+          "description": "User custom fields with name, type, and value metadata."
+        }
+      ]
+    },
+    {
+      "name": "Office",
+      "role": "Represents the clinic footprint; offices are referenced by jobs, job posts, users, and schedule locations.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only; observed through list_offices.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Unique office ID."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Office name, e.g. Portland Main (HQ)."
+        },
+        {
+          "name": "location",
+          "type": "dict",
+          "description": "Location object with name."
+        },
+        {
+          "name": "primary_contact_user_id",
+          "type": "integer",
+          "description": "Primary contact user ID, or null."
+        },
+        {
+          "name": "parent_id",
+          "type": "integer",
+          "description": "Parent office ID, or null."
+        },
+        {
+          "name": "child_ids",
+          "type": "list[integer]",
+          "description": "Child office IDs."
+        },
+        {
+          "name": "parent_office_external_id",
+          "type": "string",
+          "description": "External ID of the parent office, or null."
+        },
+        {
+          "name": "child_office_external_ids",
+          "type": "list[string]",
+          "description": "External IDs of child offices."
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "External office ID, or null."
+        }
+      ]
+    },
+    {
+      "name": "ScheduledInterview",
+      "role": "Instantiated interview step for an application, with start/end time, location, and interviewers such as Marisol Rios.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for Ava; created by create_scheduled_interview; read by get/list_scheduled_interview; changed by update_scheduled_interview; removed by delete_scheduled_interview; status moves scheduled to awaiting_feedback to complete.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Unique scheduled interview ID."
+        },
+        {
+          "name": "application_id",
+          "type": "integer",
+          "description": "Application this interview is scheduled for."
+        },
+        {
+          "name": "external_event_id",
+          "type": "string",
+          "description": "External calendar event ID, unique per organization."
+        },
+        {
+          "name": "start",
+          "type": "dict",
+          "description": "Start object with date_time, or date for all-day events."
+        },
+        {
+          "name": "end",
+          "type": "dict",
+          "description": "End object with date_time, or date for all-day events."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Physical location or room, or null."
+        },
+        {
+          "name": "video_conferencing_url",
+          "type": "string",
+          "description": "Video conference URL, or null."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Interview lifecycle status: scheduled, awaiting_feedback, or complete."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 last update timestamp."
+        },
+        {
+          "name": "interview",
+          "type": "dict",
+          "description": "Interview step object with id and name; references an interview step in the job's stages."
+        },
+        {
+          "name": "organizer",
+          "type": "dict",
+          "description": "User who organized the interview; created interviews use the On-Behalf-Of user."
+        },
+        {
+          "name": "interviewers",
+          "type": "list[dict]",
+          "description": "Interviewer objects with id, employee_id, name, email, response_status, and scorecard_id."
+        }
+      ]
+    },
+    {
+      "name": "Scorecard",
+      "role": "Captures completed interview feedback, including questions/answers and overall recommendation, for verification of the interview process.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for Marcus's panel interview; read through list_scorecards and get_scorecard.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Unique scorecard ID."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 last update timestamp."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO-8601 submission timestamp, or null."
+        },
+        {
+          "name": "interviewed_at",
+          "type": "string",
+          "description": "ISO-8601 interview timestamp, or null."
+        },
+        {
+          "name": "interview",
+          "type": "string",
+          "description": "Legacy name of the interview step."
+        },
+        {
+          "name": "interview_step",
+          "type": "dict",
+          "description": "Interview step object with id and name."
+        },
+        {
+          "name": "candidate_id",
+          "type": "integer",
+          "description": "Candidate the scorecard belongs to."
+        },
+        {
+          "name": "application_id",
+          "type": "integer",
+          "description": "Application the scorecard belongs to."
+        },
+        {
+          "name": "submitted_by",
+          "type": "dict",
+          "description": "User who submitted the scorecard."
+        },
+        {
+          "name": "interviewer",
+          "type": "dict",
+          "description": "User who conducted the interview."
+        },
+        {
+          "name": "overall_recommendation",
+          "type": "string",
+          "description": "One of definitely_not, no, yes, strong_yes, or no_decision."
+        },
+        {
+          "name": "attributes",
+          "type": "list[dict]",
+          "description": "Attribute scores with name, type, note, and rating."
+        },
+        {
+          "name": "ratings",
+          "type": "dict",
+          "description": "Attribute names grouped by rating: definitely_not, no, mixed, yes, strong_yes."
+        },
+        {
+          "name": "questions",
+          "type": "list[dict]",
+          "description": "Question/answer pairs; built-in questions have id null, custom questions carry their question id."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_jobs",
+      "goal": "Discover the Regional Operations Director job by status, department, office, requisition ID, or creation date, then feed the job id into get_job or list_job_stages.",
+      "behavior": "Returns job objects matching all supplied filters, sorted by the API default, with pagination controlled by per_page/page/skip_count. If no job matches, returns an empty array. Invalid tokens or unauthorized access return 401/403; invalid filters return 422.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by job status: draft, open, or closed.",
+          "default": null
+        },
+        {
+          "name": "department_id",
+          "type": "integer",
+          "description": "Filter by department id.",
+          "default": null
+        },
+        {
+          "name": "office_id",
+          "type": "integer",
+          "description": "Filter by office id.",
+          "default": null
+        },
+        {
+          "name": "requisition_id",
+          "type": "string",
+          "description": "Filter by requisition id.",
+          "default": null
+        },
+        {
+          "name": "created_after",
+          "type": "string",
+          "description": "Only return jobs created after this ISO-8601 timestamp.",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Number of results per page, 1-500.",
+          "default": 100
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number for pagination.",
+          "default": 1
+        },
+        {
+          "name": "skip_count",
+          "type": "boolean",
+          "description": "When true, omit last-page metadata from Link headers.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "id": 20341,
+              "name": "Regional Operations Director",
+              "requisition_id": "ROD-2026-01",
+              "status": "open",
+              "departments": [
+                {
+                  "id": 25907,
+                  "name": "Clinical Operations"
+                }
+              ],
+              "offices": [
+                {
+                  "id": 47012,
+                  "name": "Portland Main (HQ)"
+                }
+              ],
+              "custom_fields": {
+                "reports_to": "VP, Clinical Operations",
+                "clinic_count": 15,
+                "travel_expectation": "40%",
+                "budget_authority": "$2.5M annual operating budget"
+              }
+            }
+          ]
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Validation error",
+            "errors": [
+              {
+                "message": "Invalid parameter",
+                "field": "status"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_job",
+      "goal": "Read the full internal job record for the ROD job, including status, department/offices, custom requirement fields, and hiring team.",
+      "behavior": "Returns the job object with the given id. If no job exists with that id, returns 404. The returned custom_fields and keyed_custom_fields are consistent with each other.",
+      "parameters": [
+        {
+          "name": "job_id",
+          "type": "integer",
+          "description": "Job id discovered from list_jobs.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 20341,
+            "name": "Regional Operations Director",
+            "requisition_id": "ROD-2026-01",
+            "notes": null,
+            "confidential": false,
+            "status": "open",
+            "created_at": "2025-11-01T12:00:00Z",
+            "opened_at": "2025-11-15T12:00:00Z",
+            "closed_at": null,
+            "updated_at": "2026-02-01T12:00:00Z",
+            "departments": [
+              {
+                "id": 25907,
+                "name": "Clinical Operations",
+                "parent_id": null,
+                "child_ids": [],
+                "external_id": null
+              }
+            ],
+            "offices": [
+              {
+                "id": 47012,
+                "name": "Portland Main (HQ)",
+                "location": {
+                  "name": "Portland, Oregon"
+                },
+                "primary_contact_user_id": 84521,
+                "parent_id": null,
+                "child_ids": [
+                  47013,
+                  47014,
+                  47015
+                ],
+                "external_id": null
+              }
+            ],
+            "custom_fields": {
+              "reports_to": "VP, Clinical Operations",
+              "clinic_count": 15,
+              "travel_expectation": "40%",
+              "budget_authority": "$2.5M annual operating budget",
+              "salary_range": {
+                "min_value": 165000,
+                "max_value": 205000,
+                "unit": "USD"
+              }
+            },
+            "keyed_custom_fields": {
+              "reports_to": {
+                "name": "Reports To",
+                "type": "short_text",
+                "value": "VP, Clinical Operations"
+              },
+              "clinic_count": {
+                "name": "Clinic Count",
+                "type": "number",
+                "value": 15
+              },
+              "travel_expectation": {
+                "name": "Travel Expectation",
+                "type": "short_text",
+                "value": "40%"
+              },
+              "budget_authority": {
+                "name": "Budget Authority",
+                "type": "short_text",
+                "value": "$2.5M annual operating budget"
+              },
+              "salary_range": {
+                "name": "Salary Range",
+                "type": "currency_range",
+                "value": {
+                  "min_value": 165000,
+                  "max_value": 205000,
+                  "unit": "USD"
+                }
+              }
+            },
+            "hiring_team": {
+              "hiring_managers": [
+                {
+                  "id": 92120,
+                  "first_name": "Dana",
+                  "last_name": "Okafor",
+                  "name": "Dana Okafor",
+                  "employee_id": null
+                }
+              ],
+              "recruiters": [
+                {
+                  "id": 102361,
+                  "first_name": "Maya",
+                  "last_name": "Chen",
+                  "name": "Maya Chen",
+                  "employee_id": null,
+                  "responsible": true
+                }
+              ],
+              "coordinators": [
+                {
+                  "id": 453636,
+                  "first_name": "Lena",
+                  "last_name": "Park",
+                  "name": "Lena Park",
+                  "employee_id": null,
+                  "responsible": true
+                }
+              ],
+              "sourcers": []
+            },
+            "openings": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Not Found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_job",
+      "goal": "Track requirement updates on the internal job record, such as notes, offices, and custom fields for travel expectation or budget authority.",
+      "behavior": "Requires the On-Behalf-Of user. Applies the supplied mutable fields and returns the updated job object. Changing custom_fields updates both custom_fields and keyed_custom_fields. Changing office_ids replaces the offices list. Invalid field values return 422 and leave the job unchanged.",
+      "parameters": [
+        {
+          "name": "job_id",
+          "type": "integer",
+          "description": "Job id to update.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "New internal hiring-plan name.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "New HTML notes, or null to clear.",
+          "default": null
+        },
+        {
+          "name": "requisition_id",
+          "type": "string",
+          "description": "New external requisition id, or null to clear.",
+          "default": null
+        },
+        {
+          "name": "office_ids",
+          "type": "list[integer]",
+          "description": "Replacement office ids for the job.",
+          "default": null
+        },
+        {
+          "name": "department_id",
+          "type": "integer",
+          "description": "Replacement department id.",
+          "default": null
+        },
+        {
+          "name": "custom_fields",
+          "type": "dict",
+          "description": "Custom field values keyed by field key, e.g. travel_expectation or budget_authority.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 20341,
+            "name": "Regional Operations Director",
+            "requisition_id": "ROD-2026-01",
+            "notes": "<p>Updated requirement notes.</p>",
+            "status": "open",
+            "offices": [
+              {
+                "id": 47012,
+                "name": "Portland Main (HQ)"
+              }
+            ],
+            "custom_fields": {
+              "travel_expectation": "50%",
+              "budget_authority": "$2.5M annual operating budget"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Validation error",
+            "errors": [
+              {
+                "message": "Unknown custom field",
+                "field": "custom_fields"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_job_posts",
+      "goal": "Discover the live external ROD job post by active/live/internal state and retrieve post ids for get_job_post.",
+      "behavior": "Returns job post objects matching the supplied filters, paginated. With full_content true, content and internal_content are included; otherwise those bodies may be omitted. If no post matches, returns an empty array.",
+      "parameters": [
+        {
+          "name": "live",
+          "type": "boolean",
+          "description": "Filter by live status.",
+          "default": null
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Filter by active status.",
+          "default": null
+        },
+        {
+          "name": "internal",
+          "type": "boolean",
+          "description": "Filter whether the post is internal.",
+          "default": null
+        },
+        {
+          "name": "full_content",
+          "type": "boolean",
+          "description": "Whether to include full content bodies.",
+          "default": null
+        },
+        {
+          "name": "updated_after",
+          "type": "string",
+          "description": "Only return posts updated after this ISO-8601 timestamp.",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Number of results per page, 1-500.",
+          "default": 100
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number for pagination.",
+          "default": 1
+        },
+        {
+          "name": "skip_count",
+          "type": "boolean",
+          "description": "When true, omit last-page metadata from Link headers.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "id": 90211,
+              "title": "Regional Operations Director",
+              "internal": false,
+              "external": true,
+              "active": true,
+              "live": true,
+              "job_id": 20341
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "get_job_post",
+      "goal": "Read the full live job post, including the requirement HTML content and application questions, to review the posted ROD requirements.",
+      "behavior": "Returns the job post with the given id, including content, internal_content, and questions. With full_content true, complete content fields are returned. If the post id does not exist, returns 404.",
+      "parameters": [
+        {
+          "name": "job_post_id",
+          "type": "integer",
+          "description": "Job post id discovered from list_job_posts.",
+          "default": null
+        },
+        {
+          "name": "full_content",
+          "type": "boolean",
+          "description": "Whether to include full content bodies.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 90211,
+            "title": "Regional Operations Director",
+            "location": {
+              "id": 47012,
+              "name": "Portland, OR",
+              "office_id": 47012,
+              "job_post_custom_location_id": null,
+              "job_post_location_type": {
+                "id": 1,
+                "name": "Office Location"
+              }
+            },
+            "internal": false,
+            "external": true,
+            "active": true,
+            "live": true,
+            "first_published_at": "2026-01-15T12:00:00Z",
+            "job_id": 20341,
+            "content": "<p>Reports to the VP of Clinical Operations; owns operations across the 15-clinic footprint; ~40% regional travel required; holds $2.5M annual operating budget authority.</p>",
+            "internal_content": "<p>Apply today!</p>",
+            "updated_at": "2026-02-01T12:00:00Z",
+            "created_at": "2026-01-10T12:00:00Z",
+            "demographic_question_set_id": null,
+            "questions": [
+              {
+                "required": true,
+                "private": false,
+                "label": "First Name",
+                "name": "first_name",
+                "type": "short_text",
+                "values": [],
+                "description": null
+              },
+              {
+                "required": true,
+                "private": false,
+                "label": "Last Name",
+                "name": "last_name",
+                "type": "short_text",
+                "values": [],
+                "description": null
+              },
+              {
+                "required": true,
+                "private": false,
+                "label": "Email",
+                "name": "email",
+                "type": "short_text",
+                "values": [],
+                "description": null
+              },
+              {
+                "required": false,
+                "private": false,
+                "label": "Phone",
+                "name": "phone",
+                "type": "short_text",
+                "values": [],
+                "description": null
+              },
+              {
+                "required": true,
+                "private": false,
+                "label": "Resume",
+                "name": "resume",
+                "type": "attachment",
+                "values": [],
+                "description": null
+              },
+              {
+                "required": false,
+                "private": false,
+                "label": "Cover Letter",
+                "name": "cover_letter",
+                "type": "attachment",
+                "values": [],
+                "description": null
+              },
+              {
+                "required": true,
+                "private": false,
+                "label": "How did you hear about this job?",
+                "name": "question_56789",
+                "type": "short_text",
+                "values": [],
+                "description": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Not Found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_offices",
+      "goal": "Read the Lighthouse Health clinic footprint and verify the offices referenced by the ROD job and job post.",
+      "behavior": "Returns the office objects for the organization. With render_as=tree, nested child offices are returned; default render_as=list returns a flat array. Supports pagination.",
+      "parameters": [
+        {
+          "name": "render_as",
+          "type": "string",
+          "description": "Office rendering: list or tree.",
+          "default": "list"
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Number of results per page, 1-500.",
+          "default": 100
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number for pagination.",
+          "default": 1
+        },
+        {
+          "name": "skip_count",
+          "type": "boolean",
+          "description": "When true, omit last-page metadata from Link headers.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "id": 47012,
+              "name": "Portland Main (HQ)",
+              "location": {
+                "name": "Portland, Oregon"
+              },
+              "primary_contact_user_id": 84521,
+              "parent_id": null,
+              "parent_office_external_id": null,
+              "child_ids": [
+                47013,
+                47014,
+                47015
+              ],
+              "child_office_external_ids": [],
+              "external_id": null
+            },
+            {
+              "id": 47013,
+              "name": "Portland East",
+              "location": {
+                "name": "Portland, Oregon"
+              },
+              "primary_contact_user_id": null,
+              "parent_id": 47012,
+              "parent_office_external_id": null,
+              "child_ids": [],
+              "child_office_external_ids": [],
+              "external_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "list_job_stages",
+      "goal": "Read the ROD interview process and discover schedulable interview step ids and interview-kit questions, including the drafted questions for Marisol Rios.",
+      "behavior": "Returns all stages for a job ordered by priority. Each stage contains its interview steps; schedulable interview steps carry interview_kit.questions. Non-existent job id returns 404.",
+      "parameters": [
+        {
+          "name": "job_id",
+          "type": "integer",
+          "description": "Job id from list_jobs/get_job.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "id": 72200,
+              "name": "Application Review",
+              "created_at": "2026-01-01T12:00:00Z",
+              "updated_at": "2026-01-01T12:00:00Z",
+              "job_id": 20341,
+              "priority": 0,
+              "interviews": []
+            },
+            {
+              "id": 72203,
+              "name": "VP Interview",
+              "created_at": "2026-01-01T12:00:00Z",
+              "updated_at": "2026-01-01T12:00:00Z",
+              "job_id": 20341,
+              "priority": 3,
+              "interviews": [
+                {
+                  "id": 8055374,
+                  "name": "Executive Interview",
+                  "schedulable": true,
+                  "estimated_minutes": 60,
+                  "default_interviewer_users": [
+                    {
+                      "id": 84521,
+                      "first_name": "Marisol",
+                      "last_name": "Rios",
+                      "name": "Marisol Rios",
+                      "employee_id": null
+                    }
+                  ],
+                  "interview_kit": {
+                    "id": 9129,
+                    "content": "<h5>Purpose</h5><span>Validate executive-level scope: reporting line, footprint, travel, budget.</span>",
+                    "questions": [
+                      {
+                        "id": 11053,
+                        "question": "Reporting line: does the Regional Operations Director report directly to you as VP of Clinical Operations, or to the COO?"
+                      },
+                      {
+                        "id": 11054,
+                        "question": "Clinic footprint: which clinics will this role own end-to-end, and what is the timeline for the 2026 openings?"
+                      },
+                      {
+                        "id": 11055,
+                        "question": "Travel expectations: should we state ~40%, and are multi-week site visits expected during onboarding?"
+                      },
+                      {
+                        "id": 11056,
+                        "question": "Budget authority: what is the approval threshold on the $2.5M operating budget before VP sign-off is required?"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "id": 72204,
+              "name": "Offer",
+              "created_at": "2026-01-01T12:00:00Z",
+              "updated_at": "2026-01-01T12:00:00Z",
+              "job_id": 20341,
+              "priority": 4,
+              "interviews": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "list_candidates",
+      "goal": "Find candidates in the ROD pipeline by job, email, or candidate ids, then read their profile or applications.",
+      "behavior": "Returns candidate objects matching the supplied filters, paginated. When job_id is supplied, only candidates with an application to that job are returned. Returns an empty array when no candidate matches.",
+      "parameters": [
+        {
+          "name": "job_id",
+          "type": "integer",
+          "description": "Filter candidates who applied to this job.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Filter candidates by email address.",
+          "default": null
+        },
+        {
+          "name": "candidate_ids",
+          "type": "list[integer]",
+          "description": "Explicit candidate ids to return.",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Number of results per page, 1-500.",
+          "default": 100
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number for pagination.",
+          "default": 1
+        },
+        {
+          "name": "skip_count",
+          "type": "boolean",
+          "description": "When true, omit last-page metadata from Link headers.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "id": 53883394,
+              "first_name": "Ava",
+              "last_name": "Lindqvist",
+              "company": "PacificCare",
+              "title": "Regional Director",
+              "application_ids": [
+                69102626
+              ],
+              "email_addresses": [
+                {
+                  "value": "ava.lindqvist@example.com",
+                  "type": "personal"
+                }
+              ],
+              "applications": [
+                {
+                  "id": 69102626,
+                  "job_id": 20341,
+                  "status": "active"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "get_candidate",
+      "goal": "Read a candidate's full profile, including application ids and contact details, before adding notes or reviewing their pipeline.",
+      "behavior": "Returns the full candidate object for the given id. If no candidate exists with that id, returns 404.",
+      "parameters": [
+        {
+          "name": "candidate_id",
+          "type": "integer",
+          "description": "Candidate id from list_candidates or activity feed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 53883394,
+            "first_name": "Ava",
+            "last_name": "Lindqvist",
+            "company": "PacificCare",
+            "title": "Regional Director",
+            "created_at": "2026-01-12T12:00:00Z",
+            "updated_at": "2026-02-15T12:00:00Z",
+            "last_activity": "2026-02-15T12:00:00Z",
+            "is_private": false,
+            "photo_url": null,
+            "attachments": [],
+            "application_ids": [
+              69102626
+            ],
+            "email_addresses": [
+              {
+                "value": "ava.lindqvist@example.com",
+                "type": "personal"
+              }
+            ],
+            "phone_numbers": [],
+            "addresses": [],
+            "website_addresses": [],
+            "social_media_addresses": [],
+            "recruiter": {
+              "id": 102361,
+              "first_name": "Maya",
+              "last_name": "Chen",
+              "name": "Maya Chen",
+              "employee_id": null
+            },
+            "coordinator": {
+              "id": 453636,
+              "first_name": "Lena",
+              "last_name": "Park",
+              "name": "Lena Park",
+              "employee_id": null
+            },
+            "can_email": true,
+            "tags": [],
+            "applications": [
+              {
+                "id": 69102626
+              }
+            ],
+            "educations": [],
+            "employments": [],
+            "linked_user_ids": [],
+            "custom_fields": {},
+            "keyed_custom_fields": {}
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Not Found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_application",
+      "goal": "Read an application's status, current stage, and job-post answers, and verify which job and candidate it links to.",
+      "behavior": "Returns the application object for the given id. If the application id does not exist, returns 404.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "integer",
+          "description": "Application id from a candidate's application_ids or from a scheduled interview.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 69102626,
+            "candidate_id": 53883394,
+            "prospect": false,
+            "applied_at": "2026-01-12T12:00:00Z",
+            "rejected_at": null,
+            "last_activity_at": "2026-02-15T12:00:00Z",
+            "location": {
+              "address": "Portland, OR"
+            },
+            "source": {
+              "id": 12,
+              "public_name": "LinkedIn (Prospecting)"
+            },
+            "credited_to": null,
+            "recruiter": {
+              "id": 102361,
+              "first_name": "Maya",
+              "last_name": "Chen",
+              "name": "Maya Chen",
+              "employee_id": null
+            },
+            "coordinator": {
+              "id": 453636,
+              "first_name": "Lena",
+              "last_name": "Park",
+              "name": "Lena Park",
+              "employee_id": null
+            },
+            "rejection_reason": null,
+            "rejection_details": null,
+            "jobs": [
+              {
+                "id": 20341,
+                "name": "Regional Operations Director"
+              }
+            ],
+            "job_post_id": 90211,
+            "status": "active",
+            "current_stage": {
+              "id": 72203,
+              "name": "VP Interview"
+            },
+            "answers": [
+              {
+                "question": "How did you hear about this job?",
+                "answer": "LinkedIn"
+              },
+              {
+                "question": "What is your current notice period?",
+                "answer": "Two weeks"
+              }
+            ],
+            "prospective_office": null,
+            "prospective_department": null,
+            "prospect_detail": {},
+            "custom_fields": {},
+            "keyed_custom_fields": {},
+            "attachments": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Not Found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_activity_feed",
+      "goal": "Read existing notes, emails, and activities on a candidate, including the seeded prep notes and drafted question notes.",
+      "behavior": "Returns the activity feed object for a candidate, with notes, emails, and activities arrays ordered by creation time. Non-existent candidate id returns 404.",
+      "parameters": [
+        {
+          "name": "candidate_id",
+          "type": "integer",
+          "description": "Candidate id from list_candidates/get_candidate.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notes": [
+              {
+                "id": 226809050,
+                "created_at": "2026-02-10T12:00:00Z",
+                "body": "Ava's ops experience at PacificCare maps to a 12-clinic footprint; confirm travel tolerance in the VP round.",
+                "user": {
+                  "id": 102361,
+                  "first_name": "Maya",
+                  "last_name": "Chen",
+                  "name": "Maya Chen",
+                  "employee_id": null
+                },
+                "private": false,
+                "visiblity": "public",
+                "visibility": "public"
+              },
+              {
+                "id": 226809051,
+                "created_at": "2026-02-11T12:00:00Z",
+                "body": "Draft VP questions (reporting line, clinic footprint, travel, budget authority) logged to the Executive Interview kit.",
+                "user": {
+                  "id": 102361,
+                  "first_name": "Maya",
+                  "last_name": "Chen",
+                  "name": "Maya Chen",
+                  "employee_id": null
+                },
+                "private": true,
+                "visiblity": "private",
+                "visibility": "private"
+              }
+            ],
+            "emails": [],
+            "activities": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_note",
+      "goal": "Add prep notes or drafted interview questions to a candidate's activity feed, with the user and visibility specified.",
+      "behavior": "Creates a note on the candidate's activity feed and returns the created note. Requires candidate_id, user_id, body, and visibility. visibility must be admin_only, private, or public; the response echoes it as both visiblity and visibility. Invalid values return 422 and create no note. The created note is then visible in get_activity_feed.",
+      "parameters": [
+        {
+          "name": "candidate_id",
+          "type": "integer",
+          "description": "Candidate to receive the note.",
+          "default": null
+        },
+        {
+          "name": "user_id",
+          "type": "integer",
+          "description": "User id of the note author.",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Note body text.",
+          "default": null
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "One of admin_only, private, or public.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 226809052,
+            "created_at": "2026-02-20T12:00:00Z",
+            "body": "Drafted follow-up question on travel expectations for the VP round.",
+            "user": {
+              "id": 102361,
+              "first_name": "Maya",
+              "last_name": "Chen",
+              "name": "Maya Chen",
+              "employee_id": null
+            },
+            "private": false,
+            "visiblity": "public",
+            "visibility": "public"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Validation error",
+            "errors": [
+              {
+                "message": "Visibility must be admin_only, private, or public",
+                "field": "visibility"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_users",
+      "goal": "Find users by email, especially Marisol Rios, so their user id can be used as an interviewer or verified as the VP interviewer.",
+      "behavior": "Returns user objects matching the optional email filter, paginated. When email is supplied, the result is filtered to users with that email. Full user objects include offices and departments.",
+      "parameters": [
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Filter by a user's primary or additional email address.",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Number of results per page, 1-500.",
+          "default": 100
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number for pagination.",
+          "default": 1
+        },
+        {
+          "name": "skip_count",
+          "type": "boolean",
+          "description": "When true, omit last-page metadata from Link headers.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "id": 84521,
+              "name": "Marisol Rios",
+              "first_name": "Marisol",
+              "last_name": "Rios",
+              "primary_email_address": "marisol.rios@lighthousehealth.org",
+              "updated_at": "2026-01-01T12:00:00Z",
+              "created_at": "2025-01-01T12:00:00Z",
+              "disabled": false,
+              "site_admin": false,
+              "emails": [
+                "marisol.rios@lighthousehealth.org"
+              ],
+              "employee_id": null,
+              "linked_candidate_ids": [],
+              "offices": [
+                {
+                  "id": 47012,
+                  "name": "Portland Main (HQ)",
+                  "location": {
+                    "name": "Portland, Oregon"
+                  }
+                }
+              ],
+              "departments": [
+                {
+                  "id": 25907,
+                  "name": "Clinical Operations"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "get_user",
+      "goal": "Verify a user's identity, office, and department after discovering their id through list_users, especially for Marisol Rios as interviewer.",
+      "behavior": "Returns the full user object for the given id. If the user id does not exist, returns 404.",
+      "parameters": [
+        {
+          "name": "user_id",
+          "type": "integer",
+          "description": "User id from list_users or from an existing interview/interviewer object.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 84521,
+            "name": "Marisol Rios",
+            "first_name": "Marisol",
+            "last_name": "Rios",
+            "primary_email_address": "marisol.rios@lighthousehealth.org",
+            "updated_at": "2026-01-01T12:00:00Z",
+            "created_at": "2025-01-01T12:00:00Z",
+            "disabled": false,
+            "site_admin": false,
+            "emails": [
+              "marisol.rios@lighthousehealth.org"
+            ],
+            "employee_id": null,
+            "linked_candidate_ids": [],
+            "offices": [
+              {
+                "id": 47012,
+                "name": "Portland Main (HQ)",
+                "location": {
+                  "name": "Portland, Oregon"
+                }
+              }
+            ],
+            "departments": [
+              {
+                "id": 25907,
+                "name": "Clinical Operations"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Not Found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_scheduled_interview",
+      "goal": "Schedule the VP interview round with Marisol Rios by instantiating a schedulable interview step for an application.",
+      "behavior": "Creates a scheduled interview with status scheduled. Requires application_id, interview_id, interviewers, start, and end. interview_id must be a schedulable interview step id from list_job_stages; interviewers entries must resolve to user ids/emails/employee_ids with response_status in needs_action, declined, tentative, or accepted. The On-Behalf-Of user becomes organizer. If the application is not active, the interview step is not schedulable, or interviewer resolution fails, returns 422 and creates nothing.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "integer",
+          "description": "Application for the interview.",
+          "default": null
+        },
+        {
+          "name": "interview_id",
+          "type": "integer",
+          "description": "Schedulable interview step id from list_job_stages.",
+          "default": null
+        },
+        {
+          "name": "interviewers",
+          "type": "list[dict]",
+          "description": "Interviewer references by user_id, email, or employee_id with response_status.",
+          "default": null
+        },
+        {
+          "name": "start",
+          "type": "string",
+          "description": "ISO-8601 start datetime.",
+          "default": null
+        },
+        {
+          "name": "end",
+          "type": "string",
+          "description": "ISO-8601 end datetime.",
+          "default": null
+        },
+        {
+          "name": "external_event_id",
+          "type": "string",
+          "description": "External event id, unique per organization.",
+          "default": null
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Physical location or room.",
+          "default": null
+        },
+        {
+          "name": "video_conferencing_url",
+          "type": "string",
+          "description": "Video conference URL.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 109170954,
+            "application_id": 69102626,
+            "external_event_id": "external_event_id_1",
+            "start": {
+              "date_time": "2026-02-20T18:00:00.000Z"
+            },
+            "end": {
+              "date_time": "2026-02-20T19:00:00.000Z"
+            },
+            "location": "Portland Main — Conference Room 3",
+            "video_conferencing_url": "https://meet.example.com/rod-vp",
+            "status": "scheduled",
+            "created_at": "2026-02-18T12:00:00.302Z",
+            "updated_at": "2026-02-18T12:00:00.302Z",
+            "interview": {
+              "id": 8055374,
+              "name": "Executive Interview"
+            },
+            "organizer": {
+              "id": 102361,
+              "first_name": "Maya",
+              "last_name": "Chen",
+              "name": "Maya Chen",
+              "employee_id": null
+            },
+            "interviewers": [
+              {
+                "id": 84521,
+                "employee_id": null,
+                "name": "Marisol Rios",
+                "email": "marisol.rios@lighthousehealth.org",
+                "response_status": "accepted",
+                "scorecard_id": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Validation error",
+            "errors": [
+              {
+                "message": "Interview step is not schedulable",
+                "field": "interview_id"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_scheduled_interview",
+      "goal": "Retrieve one scheduled interview by id to verify its status, interviewers, and timing.",
+      "behavior": "Returns the scheduled interview object for the given id. If the scheduled interview does not exist, returns 404.",
+      "parameters": [
+        {
+          "name": "scheduled_interview_id",
+          "type": "integer",
+          "description": "Scheduled interview id from create_scheduled_interview or list_scheduled_interviews.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 9128481,
+            "application_id": 69102626,
+            "external_event_id": "event123",
+            "start": {
+              "date_time": "2026-02-20T18:00:00.000Z"
+            },
+            "end": {
+              "date_time": "2026-02-20T19:00:00.000Z"
+            },
+            "location": "Portland Main — Conference Room 3",
+            "video_conferencing_url": "https://meet.example.com/rod-vp",
+            "status": "scheduled",
+            "created_at": "2026-02-01T12:00:00.019Z",
+            "updated_at": "2026-02-15T12:00:00.679Z",
+            "interview": {
+              "id": 8055374,
+              "name": "Executive Interview"
+            },
+            "organizer": {
+              "id": 453636,
+              "first_name": "Lena",
+              "last_name": "Park",
+              "name": "Lena Park",
+              "employee_id": null
+            },
+            "interviewers": [
+              {
+                "id": 84521,
+                "employee_id": null,
+                "name": "Marisol Rios",
+                "email": "marisol.rios@lighthousehealth.org",
+                "response_status": "accepted",
+                "scorecard_id": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Not Found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_scheduled_interviews",
+      "goal": "Verify all interviews scheduled for an application, or only actionable Harvest-created interviews, when planning the VP round.",
+      "behavior": "Returns an array of scheduled interview objects for the application. With actionable=true, only interviews created through Harvest that belong to an active application and have status scheduled or awaiting_feedback are returned.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "integer",
+          "description": "Application id from get_application or candidate data.",
+          "default": null
+        },
+        {
+          "name": "actionable",
+          "type": "boolean",
+          "description": "When true, only return actionable scheduled interviews.",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Number of results per page, 1-500.",
+          "default": 100
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number for pagination.",
+          "default": 1
+        },
+        {
+          "name": "skip_count",
+          "type": "boolean",
+          "description": "When true, omit last-page metadata from Link headers.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "id": 9128481,
+              "application_id": 69102626,
+              "external_event_id": "event123",
+              "start": {
+                "date_time": "2026-02-20T18:00:00.000Z"
+              },
+              "end": {
+                "date_time": "2026-02-20T19:00:00.000Z"
+              },
+              "location": "Portland Main — Conference Room 3",
+              "video_conferencing_url": "https://meet.example.com/rod-vp",
+              "status": "scheduled",
+              "created_at": "2026-02-01T12:00:00.019Z",
+              "updated_at": "2026-02-15T12:00:00.679Z",
+              "interview": {
+                "id": 8055374,
+                "name": "Executive Interview"
+              },
+              "organizer": {
+                "id": 453636,
+                "first_name": "Lena",
+                "last_name": "Park",
+                "name": "Lena Park",
+                "employee_id": null
+              },
+              "interviewers": [
+                {
+                  "id": 84521,
+                  "employee_id": null,
+                  "name": "Marisol Rios",
+                  "email": "marisol.rios@lighthousehealth.org",
+                  "response_status": "accepted",
+                  "scorecard_id": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "update_scheduled_interview",
+      "goal": "Reschedule or change interviewers on an existing Harvest-created scheduled interview during recovery and coordination.",
+      "behavior": "Updates an actionable scheduled interview and returns the updated scheduled interview object. Only interviews created through Harvest, with status scheduled or awaiting_feedback and belonging to an active application, can be updated. Invalid interviewer or time parameters return 422 and leave the interview unchanged.",
+      "parameters": [
+        {
+          "name": "scheduled_interview_id",
+          "type": "integer",
+          "description": "Scheduled interview id to update.",
+          "default": null
+        },
+        {
+          "name": "start",
+          "type": "string",
+          "description": "New ISO-8601 start datetime.",
+          "default": null
+        },
+        {
+          "name": "end",
+          "type": "string",
+          "description": "New ISO-8601 end datetime.",
+          "default": null
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "New physical location or room.",
+          "default": null
+        },
+        {
+          "name": "video_conferencing_url",
+          "type": "string",
+          "description": "New video conference URL.",
+          "default": null
+        },
+        {
+          "name": "interviewers",
+          "type": "list[dict]",
+          "description": "Replacement interviewer entries with user_id/email/employee_id and response_status.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 9128481,
+            "application_id": 69102626,
+            "start": {
+              "date_time": "2026-02-21T18:00:00.000Z"
+            },
+            "end": {
+              "date_time": "2026-02-21T19:00:00.000Z"
+            },
+            "location": "Portland Main — Conference Room 3",
+            "video_conferencing_url": "https://meet.example.com/rod-vp",
+            "status": "scheduled",
+            "interview": {
+              "id": 8055374,
+              "name": "Executive Interview"
+            },
+            "organizer": {
+              "id": 453636,
+              "first_name": "Lena",
+              "last_name": "Park",
+              "name": "Lena Park",
+              "employee_id": null
+            },
+            "interviewers": [
+              {
+                "id": 84521,
+                "employee_id": null,
+                "name": "Marisol Rios",
+                "email": "marisol.rios@lighthousehealth.org",
+                "response_status": "accepted",
+                "scorecard_id": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Validation error",
+            "errors": [
+              {
+                "message": "Only actionable scheduled interviews can be updated",
+                "field": "scheduled_interview_id"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_scheduled_interview",
+      "goal": "Cancel a Harvest-created scheduled interview during recovery, removing it from the application's schedule.",
+      "behavior": "Deletes an actionable scheduled interview. Only interviews created through Harvest, with status scheduled or awaiting_feedback and belonging to an active application, can be deleted. After deletion the interview no longer appears in list_scheduled_interviews. Returns an empty 204-style response.",
+      "parameters": [
+        {
+          "name": "scheduled_interview_id",
+          "type": "integer",
+          "description": "Scheduled interview id to delete.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {}
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Validation error",
+            "errors": [
+              {
+                "message": "Only actionable scheduled interviews can be deleted",
+                "field": "scheduled_interview_id"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_application",
+      "goal": "Advance core pipeline state, moving an active application from its current stage to the next stage in the job's stage order.",
+      "behavior": "Advances an active application one stage forward. The application's current_stage.id must equal from_stage_id; otherwise the request returns 422 and leaves the application unchanged. When successful, returns the application object with current_stage updated to the next stage by priority from list_job_stages.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "integer",
+          "description": "Application id from get_application.",
+          "default": null
+        },
+        {
+          "name": "from_stage_id",
+          "type": "integer",
+          "description": "The application's current stage id before advancing.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 69201605,
+            "candidate_id": 57683957,
+            "status": "active",
+            "current_stage": {
+              "id": 72203,
+              "name": "VP Interview"
+            },
+            "jobs": [
+              {
+                "id": 20341,
+                "name": "Regional Operations Director"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Validation error",
+            "errors": [
+              {
+                "message": "from_stage_id does not match the application's current stage",
+                "field": "from_stage_id"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_scorecards",
+      "goal": "Read interview feedback for an application, including scorecard ids and recommendations, to verify the effect of completed interview rounds.",
+      "behavior": "Returns an array of scorecard objects for the application, paginated. If an application id does not exist, returns 404.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "integer",
+          "description": "Application id from get_application.",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Number of results per page, 1-500.",
+          "default": 100
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number for pagination.",
+          "default": 1
+        },
+        {
+          "name": "skip_count",
+          "type": "boolean",
+          "description": "When true, omit last-page metadata from Link headers.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "id": 211231,
+              "interview": "Operations Leadership Panel",
+              "interview_step": {
+                "id": 72202,
+                "name": "Operations Leadership Panel"
+              },
+              "candidate_id": 57683957,
+              "application_id": 69201605,
+              "overall_recommendation": "yes"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "get_scorecard",
+      "goal": "Read one scorecard's questions, answers, and overall recommendation to verify specific interview feedback.",
+      "behavior": "Returns the full scorecard object for the given id. If the scorecard id does not exist, returns 404.",
+      "parameters": [
+        {
+          "name": "scorecard_id",
+          "type": "integer",
+          "description": "Scorecard id from list_scorecards.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 211231,
+            "updated_at": "2026-02-10T19:52:38.384Z",
+            "created_at": "2026-02-10T19:52:38.384Z",
+            "interview": "Operations Leadership Panel",
+            "interview_step": {
+              "id": 72202,
+              "name": "Operations Leadership Panel"
+            },
+            "candidate_id": 57683957,
+            "application_id": 69201605,
+            "interviewed_at": "2026-02-09T16:00:00.000Z",
+            "submitted_by": {
+              "id": 92120,
+              "first_name": "Dana",
+              "last_name": "Okafor",
+              "name": "Dana Okafor",
+              "employee_id": null
+            },
+            "interviewer": {
+              "id": 92120,
+              "first_name": "Dana",
+              "last_name": "Okafor",
+              "name": "Dana Okafor",
+              "employee_id": null
+            },
+            "submitted_at": "2026-02-10T21:59:51Z",
+            "overall_recommendation": "yes",
+            "attributes": [
+              {
+                "name": "Execution",
+                "type": "Skills",
+                "note": "Strong operator.",
+                "rating": "yes"
+              }
+            ],
+            "ratings": {
+              "definitely_not": [],
+              "no": [],
+              "mixed": [],
+              "yes": [
+                "Execution"
+              ],
+              "strong_yes": []
+            },
+            "questions": [
+              {
+                "id": null,
+                "question": "Key Take-Aways",
+                "answer": "Strong panel outcome."
+              },
+              {
+                "id": null,
+                "question": "Private Notes",
+                "answer": "Confirm 12-clinic experience in VP round."
+              },
+              {
+                "id": 1234567,
+                "question": "How many clinics has the candidate run?",
+                "answer": "12"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Not Found"
+          }
+        }
+      ]
+    }
+  ]
+}

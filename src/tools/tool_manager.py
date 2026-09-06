@@ -1,9 +1,11 @@
 """Tool manager for agent tool execution."""
 
+from copy import deepcopy
 import inspect
 import json
 import logging
 import os
+import re
 from functools import lru_cache
 from typing import Any, Dict, List, Optional
 
@@ -15,46 +17,118 @@ from .tool_validation import validate_env_file
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
 
+# The built-in world clock; every environment clock follows it when a world author sets it
+CLOCK_ENV = "Clock"
+# Seed/Advance-only row writer; hidden from planners and the Solve agent
+AUTHOR_ENV = "Author"
+
+_AUTHOR_KEY_FIELDS = ("id", "mid", "lot_id")
+_NON_RECORD_TABLES = frozenset(
+    {"current_time", "current_date", "id_counters", "counters", "next_ids"}
+)
+_AUTHOR_UPDATE_ONLY = frozenset({
+    "custom_fields", "labels", "skill_catalog", "lead_statuses", "call_outcomes",
+})
+_AUTHOR_UPDATE_ONLY_SUFFIXES = ("_statuses", "_outcomes", "_types")
+
+
+def _bump_id_counters(env_state: dict, table: str, row_id: str) -> None:
+    """Push every id counter named after ``table`` past ``row_id``'s numeric suffix so user tools never reuse it."""
+    match = re.search(r"(\d+)$", row_id)
+    if not match:
+        return
+    floor = int(match.group(1)) + 1
+    singular = table[:-3] + "y" if table.endswith("ies") else table.rstrip("s")
+
+    def bump(holder: dict, key: str) -> None:
+        value = holder.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and singular in key.lower():
+            holder[key] = max(value, floor)
+
+    for key, value in env_state.items():
+        if isinstance(value, dict) and value and all(isinstance(v, int) for v in value.values()):
+            for sub in list(value):
+                bump(value, sub)
+        else:
+            bump(env_state, key)
+
+
+def _record_table_kind(name: str, value: Any) -> str | None:
+    """Return ``dict`` or ``list`` when ``value`` is a table of row objects."""
+    if name in _NON_RECORD_TABLES or name.startswith("next_"):
+        return None
+    if isinstance(value, dict):
+        if not value or all(isinstance(item, dict) for item in value.values()):
+            return "dict"
+        return None
+    if isinstance(value, list):
+        if not value or all(isinstance(item, dict) for item in value):
+            return "list"
+        return None
+    return None
+
+
 
 class ToolManager:
     """Manage multiple tool clients."""
 
-    def __init__(self, server_config_path: str = None, check_behavior: bool = True) -> None:
-        """Initialize tool manager from config file.
-
-        `check_behavior` runs the same behavioral gate as EnvGen (round-trip /
-        determinism) at registration; set False to register on structural checks only.
-        """
-        self._servers: Dict[str, Dict[str, Any]] = {}  # server_name -> {tool_class, tool_names, database_schema}
+    def __init__(
+        self,
+        server_config_path: str = None,
+        check_determinism: bool = True,
+        builtin_config_path: str = "configs/environment_builtin_config.json",
+    ) -> None:
+        """Initialize tool manager from config file."""
+        self._servers: Dict[str, Dict[str, Any]] = {}  # server_name -> {tool_class, tool_names, database_schema, module}
         self._clients: Dict[str, Dict[str, Any]] = {}   # client_id -> {instance, tools}
         self._tool_schemas: Dict[str, OpenAIFunctionToolSchema] = {}  # full_name -> schema
-        self._check_behavior = check_behavior
+        self._builtin_servers: List[str] = []  # Registered from environment_builtin_config.json, hidden from the planners
+        self._check_determinism = check_determinism
 
         if server_config_path:
             self._load_config(server_config_path)
+
+        # Registered last so the always-on tools render after the task's own environments
+        if builtin_config_path:
+            self._load_config(builtin_config_path, hidden=True)
 
     # ------------------------------------------------------------------
     # Construction & registration
     # ------------------------------------------------------------------
 
-    def _load_config(self, config_path: str) -> None:
-        """Load tool servers from the environment registry."""
-        with open(config_path, "r", encoding="utf-8") as f:
-            servers = json.load(f)
+    def _load_config(self, config_path: str, *, hidden: bool = False) -> None:
+        """Load tool servers from an environment registry file.
 
+        `hidden` marks every server this call registers as builtin: provisioned for every
+        task like any other server, but left out of `servers` so planners never see or bind to it.
+        """
+        try:
+            with open(config_path, "r", encoding="utf-8") as f:
+                servers = json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError) as e:
+            if hidden:
+                logger.warning(f"⚠️ Builtin registry {config_path} unavailable ({e}); no builtin servers loaded.")
+                return
+            raise
+
+        loaded = 0
         for server_name, server_info in servers.items():
-            self.register_server(
+            ok = self.register_server(
                 server_name = server_name,
                 server_path = server_info["path"],
             )
+            if ok:
+                loaded += 1
+                if hidden:
+                    self._builtin_servers.append(server_name)
 
-        logger.info(f"✅ Load {len(self._servers)} / {len(servers)} servers from {config_path}.")
-
+        kind = "builtin " if hidden else ""
+        logger.info(f"✅ Load {loaded} / {len(servers)} {kind}server(s) from {config_path}.")
 
     def register_server(self, server_name: str, server_path: str) -> bool:
         """Register a tool server."""
         try:
-            result = validate_env_file(server_name, server_path, check_behavior=self._check_behavior)
+            result = validate_env_file(server_name, server_path, check_determinism=self._check_determinism)
         except Exception as e:
             logger.warning(f"❌ Fail to load server {server_name}: {e}")
             return False
@@ -66,6 +140,8 @@ class ToolManager:
             "tool_class": result.tool_class,
             "tool_names": list(result.tools.keys()),
             "database_schema": result.database_schema,
+            "module": result.module,
+            "path": str(server_path),
         }
 
         # Register tool schemas
@@ -101,8 +177,13 @@ class ToolManager:
 
     @property
     def servers(self) -> List[str]:
-        """Registered server (environment) names."""
-        return list(self._servers.keys())
+        """Registered environment names the planners may bind to, excluding the built-ins."""
+        return [name for name in self._servers if name not in self._builtin_servers]
+
+    @property
+    def builtin_servers(self) -> List[str]:
+        """Servers registered from code and provisioned for every task."""
+        return list(self._builtin_servers)
 
     @property
     def tools(self) -> Dict[str, dict]:
@@ -148,6 +229,12 @@ class ToolManager:
             database_schema = self._servers[server_name]["database_schema"]
             if mode == "Python":
                 body = "\n\n".join(inspect.getsource(model) for model in database_schema)
+                domains = self._value_domains(server_name)
+                if domains:
+                    body += (
+                        "\n\n# Module constants (reference values; enforcement depends"
+                        " on field declarations or explicit tool contracts)\n" + domains
+                    )
             elif mode == "JSON":
                 body = json.dumps(database_schema[-1].model_json_schema(), ensure_ascii=False, indent=2)
             else:
@@ -155,14 +242,200 @@ class ToolManager:
             blocks.append(f"## {server_name}\n{body}")
         return "\n\n".join(blocks)
 
-    def validate_config(self, server_name: str, config: dict = {}) -> str:
+    def _value_domains(self, server_name: str, max_chars: int = 2000) -> str:
+        """Render a server module's ALL-CAPS string collections as reference constants."""
+        lines = []
+        for name, value in vars(self._servers[server_name]["module"]).items():
+            if name.startswith("__"):
+                continue
+            exposed = name[1:] if name.startswith("_") else name
+            if not exposed.isupper():
+                continue
+            if not isinstance(value, (list, tuple)) or not value:
+                continue
+            if not all(isinstance(item, str) for item in value):
+                continue
+            rendered = f"{name} = {list(value)!r}"
+            if len(rendered) <= max_chars:
+                lines.append(rendered)
+        return "\n".join(lines)
+
+    def validate_config(
+        self,
+        server_name: str,
+        config: dict = {},
+        *,
+        forbid_extra: bool = False,
+    ) -> str:
         """Validate a config for given server."""
         try:
             config_model = self._servers[server_name]["database_schema"][-1]
-            config_model(**config)
+            config_model.model_validate(
+                config,
+                extra="forbid" if forbid_extra else None,
+            )
             return f"Successfully validate config for {server_name}."
         except Exception as e:
             return f"Fail to validate config for {server_name}: {e}."
+
+    def canonicalize_config(self, server_name: str, config: dict) -> dict:
+        """Round-trip one environment state through its authoritative model."""
+        config_model = self._servers[server_name]["database_schema"][-1]
+        return config_model.model_validate(
+            config,
+            extra="forbid",
+        ).model_dump(mode="json")
+
+    def default_world(self, server_name: str) -> dict:
+        """The environment's built-in opening state, including rows filled in ``__init__``."""
+        instance = self._servers[server_name]["tool_class"]({})
+        config = instance.config
+        if isinstance(config, BaseModel):
+            return BaseModel.model_dump(config, mode="json")
+        return config.model_dump(mode="json")
+
+    def is_author_tool(self, tool_name: str) -> bool:
+        """True when ``tool_name`` belongs to the authoring builtin."""
+        try:
+            return self.resolve_server(tool_name) == AUTHOR_ENV
+        except KeyError:
+            return False
+
+    def record_tables(self, env_state: dict) -> list[str]:
+        """Top-level tables that hold records (list or dict of row objects)."""
+        return [name for name, value in env_state.items() if _record_table_kind(name, value)]
+
+    def apply_author_upsert(self, state: dict, arguments: dict | str) -> str:
+        """Insert or replace one row in ``state[env][table]`` and canonicalize.
+
+        Used by Seed/Advance. ``state`` is mutated in place on success.
+        """
+        try:
+            args = json.loads(arguments) if isinstance(arguments, str) else dict(arguments or {})
+        except (json.JSONDecodeError, TypeError) as e:
+            return f"Error calling author_upsert_row: invalid arguments ({e})."
+
+        env = str(args.get("env") or "").strip()
+        table = str(args.get("table") or "").strip()
+        row_id = str(args.get("id") or "").strip()
+        record = args.get("record")
+        if isinstance(record, str):
+            try:
+                record = json.loads(record)
+            except (json.JSONDecodeError, TypeError) as e:
+                return f"Error calling author_upsert_row: record is not JSON ({e})."
+
+        bound = [name for name in state if name not in {CLOCK_ENV, AUTHOR_ENV}]
+        if env and env not in state:
+            match = next((name for name in bound if name.lower() == env.lower()), None)
+            if match:
+                env = match
+        if not env or env not in state or env in {CLOCK_ENV, AUTHOR_ENV}:
+            return (
+                f"Error calling author_upsert_row: env {env!r} is not a bound environment. "
+                f"Bound environments: {bound}."
+            )
+        if not table or not row_id:
+            return "Error calling author_upsert_row: both table and id are required."
+        if "probe" in table.lower() or "probe" in row_id.lower() or table.startswith("zz_"):
+            available = self.record_tables(state[env]) if env in state else []
+            return (
+                "Error calling author_upsert_row: do not probe with dummy rows. "
+                f"Write the real fact into an existing table. Record tables: {available}."
+            )
+        if not isinstance(record, dict) or not record:
+            return "Error calling author_upsert_row: record must be a non-empty JSON object."
+
+        for field in _AUTHOR_KEY_FIELDS:
+            if field in record and str(record[field]) != row_id:
+                return (
+                    f"Error calling author_upsert_row: record.{field} ({record[field]!r}) "
+                    f"must equal id ({row_id!r})."
+                )
+            if field in record:
+                break
+
+        candidate = deepcopy(state[env])
+        if table not in candidate:
+            available = self.record_tables(candidate)
+            return (
+                f"Error calling author_upsert_row: {env} has no table {table!r}. "
+                f"Record tables: {available}."
+            )
+        kind = _record_table_kind(table, candidate[table])
+        if kind is None:
+            available = self.record_tables(candidate)
+            return (
+                f"Error calling author_upsert_row: {table!r} is not a record table. "
+                f"Record tables: {available}."
+            )
+
+        catalog = table in _AUTHOR_UPDATE_ONLY or table.endswith(_AUTHOR_UPDATE_ONLY_SUFFIXES)
+        existed = False
+        if kind == "dict":
+            rows = dict(candidate[table])
+            existed = row_id in rows
+            if catalog and not existed:
+                return (
+                    f"Error calling author_upsert_row: {table!r} is a catalog; "
+                    f"update an existing id, do not invent a new key. "
+                    f"Existing ids: {list(rows)[:12]}."
+                )
+            rows[row_id] = record
+            candidate[table] = rows
+            if not existed:
+                _bump_id_counters(candidate, table, row_id)
+        else:
+            rows = [dict(row) if isinstance(row, dict) else row for row in candidate[table]]
+            index = next(
+                (
+                    i for i, row in enumerate(rows)
+                    if isinstance(row, dict) and any(
+                        str(row.get(field)) == row_id for field in _AUTHOR_KEY_FIELDS
+                    )
+                ),
+                None,
+            )
+            if index is None:
+                rows.append(record)
+                _bump_id_counters(candidate, table, row_id)
+            else:
+                existed = True
+                rows[index] = record
+            candidate[table] = rows
+
+        try:
+            state[env] = self.canonicalize_config(env, candidate)
+        except Exception as e:
+            return f"Error calling author_upsert_row: schema rejected the row ({e})."
+
+        return json.dumps(
+            {
+                "env": env,
+                "table": table,
+                "id": row_id,
+                "status": "updated" if existed else "created",
+            },
+            ensure_ascii=False,
+        )
+
+    def advance_state(self, server_name: str, state: dict, new_time: str) -> dict:
+        """Move a server's saved state to `new_time`.
+
+        Environment hooks may apply time-driven side effects. Otherwise the top-level
+        clock fields (``current_time``, date-only ``current_date``) are synchronized
+        without inventing domain events.
+        """
+        module = self._servers[server_name]["module"]
+        advance_fn = getattr(module, "advance", None)
+        if advance_fn is not None:
+            return advance_fn(state, new_time)
+        result = deepcopy(state)
+        for clock_field in ("current_time", "current_date"):
+            current = result.get(clock_field)
+            if isinstance(current, str):
+                result[clock_field] = new_time.split("T", 1)[0] if "T" not in current else new_time
+        return self.canonicalize_config(server_name, result)
 
     def resolve_server(self, tool_name: str) -> str:
         """Resolve a namespaced tool name (``envname_tool``) to its server key (``EnvName``)."""
@@ -252,7 +525,7 @@ class ToolManager:
 
     def close_all_clients(self) -> None:
         """Close all clients."""
-        client_ids = list(self._clients.keys())
+        client_ids = list(getattr(self, "_clients", {}))
         for client_id in client_ids:
             self.close_client(client_id)
 

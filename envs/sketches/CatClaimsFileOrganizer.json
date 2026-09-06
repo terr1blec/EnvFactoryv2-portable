@@ -1,0 +1,1534 @@
+{
+  "name": "CatClaimsFileOrganizer",
+  "description": "A Guidewire ClaimCenter REST reproduction for organizing last week's Colorado CAT hail claim files (batch reported 2026-07-13 through 2026-07-17). The agent discovers the ten seeded Open claims, inspects each claim's documents, notes, and policy, files field-photo and signed-form documents, writes file notes, corrects/finalizes document metadata, consults typelists, and verifies per-claim and batch file readiness. Claims are fixed and read-only; documents and notes are never deleted, and claim lifecycle endpoints are out of scope.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Claim",
+      "role": "Parent container and organizing key for the batch. Every document, note, and policy lookup is addressed through a claim, and all seeded claims represent last week's Colorado hail losses.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at environment start as Open and never mutated here; discovered by list_claims and search_claims; inspected by get_claim; provides the claim_id/claim_number used by document, note, policy, and readiness tools.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Resource id, e.g. cc:401."
+        },
+        {
+          "name": "claim_number",
+          "type": "string",
+          "description": "Unique public claim number serialized as claimNumber, format ###-YY-NNNNNN, e.g. 035-26-000401."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ClaimStatus display value, e.g. Open; filter codes are lower-case, e.g. open."
+        },
+        {
+          "name": "loss_type",
+          "type": "string",
+          "description": "LossType code, e.g. property."
+        },
+        {
+          "name": "loss_cause",
+          "type": "string",
+          "description": "LossCause code, e.g. windhail."
+        },
+        {
+          "name": "loss_date",
+          "type": "string",
+          "description": "YYYY-MM-DD loss date, 2026-07-14 for this batch."
+        },
+        {
+          "name": "loss_description",
+          "type": "string",
+          "description": "Free-text loss description."
+        },
+        {
+          "name": "reported_date",
+          "type": "string",
+          "description": "Server-set ISO reporting timestamp."
+        },
+        {
+          "name": "policy_number",
+          "type": "string",
+          "description": "Policy number the claim is filed against."
+        },
+        {
+          "name": "insured",
+          "type": "dict",
+          "description": "Named insured object {id, displayName}."
+        },
+        {
+          "name": "claimant",
+          "type": "dict",
+          "description": "Claimant object {id, displayName}, or null when the insured is the claimant."
+        },
+        {
+          "name": "assigned_adjuster",
+          "type": "dict",
+          "description": "Assigned adjuster {id, displayName} from the seeded CAT adjusters."
+        },
+        {
+          "name": "assigned_group",
+          "type": "string",
+          "description": "Adjuster group, CAT-CO-HAIL for this batch."
+        },
+        {
+          "name": "loss_location",
+          "type": "dict",
+          "description": "Address object with address_line1, address_line2, city, state, postal_code, country."
+        },
+        {
+          "name": "total_incurred",
+          "type": "float",
+          "description": "Total incurred amount; 0.00 in this intake batch."
+        },
+        {
+          "name": "total_paid",
+          "type": "float",
+          "description": "Total paid amount; 0.00 in this intake batch."
+        },
+        {
+          "name": "flagged",
+          "type": "boolean",
+          "description": "Adjuster flag."
+        },
+        {
+          "name": "created_date",
+          "type": "string",
+          "description": "ISO creation timestamp."
+        },
+        {
+          "name": "closed_date",
+          "type": "string",
+          "description": "ISO close timestamp or null; null for all seeded claims."
+        },
+        {
+          "name": "exposures",
+          "type": "list",
+          "description": "Always [] in this environment; preserved for API shape."
+        }
+      ]
+    },
+    {
+      "name": "Document",
+      "role": "A file in the claim file: a field photo (type photo) or a signed form (type signed_form, proof_of_loss, or authorization). Document status and type drive readiness.",
+      "visibility": "direct",
+      "lifecycle": "Created by upload_document, read by list_documents and get_document, corrected/finalized by update_document, and never deleted.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Resource id, e.g. doc:11-31."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Parent claim resource id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "File name, e.g. IMG_2441_north_roof.jpg."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Optional free text describing the photo or form."
+        },
+        {
+          "name": "type",
+          "type": "dict",
+          "description": "DocumentType {code, name}, e.g. {code: photo, name: Field Photo}."
+        },
+        {
+          "name": "status",
+          "type": "dict",
+          "description": "DocumentStatusType {code, name}; draft to final only."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Optional metadata author."
+        },
+        {
+          "name": "mime_type",
+          "type": "string",
+          "description": "MIME type when content is stored; must be in the allowed MIME list."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Stored bytes as base64 when include_content=true and content exists; otherwise null."
+        },
+        {
+          "name": "doc_uid",
+          "type": "string",
+          "description": "DMS identifier; mutually exclusive with pending_doc_uid."
+        },
+        {
+          "name": "pending_doc_uid",
+          "type": "string",
+          "description": "Pending-storage identifier; cannot combine with dms=true or status=final."
+        },
+        {
+          "name": "dms",
+          "type": "boolean",
+          "description": "DMS-managed flag, default false."
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "public or private, default public."
+        },
+        {
+          "name": "uploaded_date",
+          "type": "string",
+          "description": "Server-set ISO upload timestamp; new uploads use the fixed workspace clock."
+        },
+        {
+          "name": "uploaded_by",
+          "type": "dict",
+          "description": "Uploading user {id, displayName}."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "File size when content is stored; null for metadata-only documents."
+        }
+      ]
+    },
+    {
+      "name": "Note",
+      "role": "A file note on a claim capturing intake, coverage, and field observations; a claim needs at least one note to be file-ready.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_note, read by list_notes and get_note, corrected by update_note, and never deleted.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Resource id, e.g. cc:141."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Parent claim resource id."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Note text; the only required field."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Optional subject line."
+        },
+        {
+          "name": "topic",
+          "type": "dict",
+          "description": "NoteTopicType {code, name}, default general."
+        },
+        {
+          "name": "confidential",
+          "type": "boolean",
+          "description": "Confidential flag, default false."
+        },
+        {
+          "name": "security_type",
+          "type": "dict",
+          "description": "NoteSecurityType {code, name} or null."
+        },
+        {
+          "name": "related_to",
+          "type": "dict",
+          "description": "Child object reference {id, type} or null."
+        },
+        {
+          "name": "author",
+          "type": "dict",
+          "description": "Creating user {id, displayName}."
+        },
+        {
+          "name": "created_time",
+          "type": "string",
+          "description": "Server-set ISO creation timestamp."
+        },
+        {
+          "name": "updated_time",
+          "type": "string",
+          "description": "Server-set ISO last-updated timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Policy",
+      "role": "Policy context behind a claim, used when filing proof-of-loss forms and referencing policy number and coverage limits.",
+      "visibility": "direct",
+      "lifecycle": "Read-only via get_policy, resolved through a claim id or claim number.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Policy resource id, e.g. cc:2001."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Parent claim resource id."
+        },
+        {
+          "name": "policy_number",
+          "type": "string",
+          "description": "Policy number, matching the parent claim's policyNumber."
+        },
+        {
+          "name": "policy_type",
+          "type": "dict",
+          "description": "PolicyType {code, name}, e.g. {code: HO3, name: Special Form}."
+        },
+        {
+          "name": "policy_status",
+          "type": "dict",
+          "description": "PolicyStatus {code, name}, e.g. {code: active, name: Active}."
+        },
+        {
+          "name": "insured",
+          "type": "dict",
+          "description": "Named insured {id, displayName}."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Policy effective date, YYYY-MM-DD."
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "Policy expiration date, YYYY-MM-DD."
+        },
+        {
+          "name": "coverages",
+          "type": "list",
+          "description": "Coverage objects with name, type {code,name}, limit, and deductible."
+        }
+      ]
+    },
+    {
+      "name": "User",
+      "role": "Lightweight identity referenced by assigned_adjuster, uploaded_by, and author on claims, documents, and notes.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded as the four CAT-CO-HAIL adjusters; no User endpoints exist.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Resource id, e.g. demo_sample:11."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Display name, e.g. Dana Whitfield."
+        }
+      ]
+    },
+    {
+      "name": "FileReadiness",
+      "role": "Computed workspace aggregation of per-claim photo, signed-form, and note counts plus readiness flags; the goal state for the batch.",
+      "visibility": "direct",
+      "lifecycle": "Computed on demand by get_file_readiness from live claim/document/note state; no separate storage or mutation.",
+      "fields": [
+        {
+          "name": "workspace_date",
+          "type": "string",
+          "description": "Fixed environment clock, 2026-07-20T08:00:00-06:00."
+        },
+        {
+          "name": "batch",
+          "type": "dict",
+          "description": "Batch summary {total_claims, ready, not_ready}."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim resource id for the per-claim entry."
+        },
+        {
+          "name": "claim_number",
+          "type": "string",
+          "description": "Public claim number for the per-claim entry."
+        },
+        {
+          "name": "insured",
+          "type": "string",
+          "description": "Insured display name."
+        },
+        {
+          "name": "photos",
+          "type": "dict",
+          "description": "Photo counts {count, final, draft}."
+        },
+        {
+          "name": "signed_forms",
+          "type": "dict",
+          "description": "Signed-form counts {count, final}."
+        },
+        {
+          "name": "notes",
+          "type": "dict",
+          "description": "Note count {count}."
+        },
+        {
+          "name": "readiness",
+          "type": "dict",
+          "description": "Flags {photos_ok, signed_forms_ok, notes_ok, ready}; ready is all three flags true."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_claims",
+      "goal": "Discover all claims in the batch by date, status, group, adjuster, or flag, producing paginated claim summaries sorted by claim number so the organizer can choose which claim number to inspect next.",
+      "behavior": "GET /claim. Returns claim summaries matching the optional filters, sorted by claim number. Date filters are inclusive YYYY-MM-DD bounds. status uses lower-case ClaimStatus codes such as open; group is an exact assigned-group string; adjuster is a user resource id; flagged is boolean. page_size defaults 25 and page_number defaults 1. Invalid filter values, invalid codes, or invalid pagination are refused and no state changes.",
+      "parameters": [
+        {
+          "name": "loss_date_from",
+          "type": "string",
+          "description": "Inclusive lower bound on loss_date, YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "loss_date_to",
+          "type": "string",
+          "description": "Inclusive upper bound on loss_date, YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "reported_date_from",
+          "type": "string",
+          "description": "Inclusive lower bound on reported_date, YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "reported_date_to",
+          "type": "string",
+          "description": "Inclusive upper bound on reported_date, YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lower-case ClaimStatus code filter, e.g. open.",
+          "default": null
+        },
+        {
+          "name": "group",
+          "type": "string",
+          "description": "Assigned group filter, e.g. CAT-CO-HAIL.",
+          "default": null
+        },
+        {
+          "name": "adjuster",
+          "type": "string",
+          "description": "Assigned adjuster user resource id filter.",
+          "default": null
+        },
+        {
+          "name": "flagged",
+          "type": "boolean",
+          "description": "Whether to filter only flagged claims.",
+          "default": null
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Number of summaries per page.",
+          "default": 25
+        },
+        {
+          "name": "page_number",
+          "type": "integer",
+          "description": "One-based page number.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "cc:401",
+                "claimNumber": "035-26-000401",
+                "status": "Open",
+                "lossDate": "2026-07-14",
+                "lossCause": {
+                  "code": "windhail",
+                  "name": "Wind and Hail"
+                },
+                "insuredName": "Maria Gonzalez",
+                "policyNumber": "HO-88413-01",
+                "assignedAdjuster": {
+                  "id": "demo_sample:11",
+                  "displayName": "Dana Whitfield"
+                },
+                "flagged": false
+              }
+            ],
+            "meta": {
+              "total": 10,
+              "page_size": 25,
+              "page_number": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "errorCode": "INVALID_FILTER",
+            "userMessage": "An invalid filter or pagination value was specified"
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_claims",
+      "goal": "Find a specific claim by claim number, policy number, contact name, or loss date, using the documented claim-search result shape, then inspect it with get_claim.",
+      "behavior": "POST /claimSearch. Requires at least one criterion. first_name must be paired with last_name; company_name cannot be combined with first_name or last_name; name_search_type defaults claimant and accepts claimant, insured, addinsured, or any. Empty or illegal criteria are refused with INVALID_SEARCH_CRITERIA and the environment remains unchanged. On success returns count and a data array whose entries contain attributes.",
+      "parameters": [
+        {
+          "name": "claim_number",
+          "type": "string",
+          "description": "Claim number, e.g. 035-26-000401.",
+          "default": null
+        },
+        {
+          "name": "policy_number",
+          "type": "string",
+          "description": "Policy number on the claim.",
+          "default": null
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Contact first name; requires last_name.",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Contact last name; requires first_name.",
+          "default": null
+        },
+        {
+          "name": "company_name",
+          "type": "string",
+          "description": "Company contact name; cannot be combined with first_name/last_name.",
+          "default": null
+        },
+        {
+          "name": "loss_date_from",
+          "type": "string",
+          "description": "Inclusive lower bound on loss_date, YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "loss_date_to",
+          "type": "string",
+          "description": "Inclusive upper bound on loss_date, YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "name_search_type",
+          "type": "string",
+          "description": "Which contact field the name criteria search; one of claimant, insured, addinsured, any.",
+          "default": "claimant"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "data": [
+              {
+                "attributes": {
+                  "adjusterName": "Dana Whitfield",
+                  "assignedGroup": "CAT-CO-HAIL",
+                  "claimId": "cc:401",
+                  "claimNumber": "035-26-000401",
+                  "claimants": [
+                    "Maria Gonzalez"
+                  ],
+                  "flagged": false,
+                  "futurePayments": {
+                    "amount": "0.00",
+                    "currency": "usd"
+                  },
+                  "insuredName": "Maria Gonzalez",
+                  "lossDate": "2026-07-14T00:00:00.000Z",
+                  "lossCause": {
+                    "code": "windhail",
+                    "name": "Wind and Hail"
+                  },
+                  "paid": {
+                    "amount": "0.00",
+                    "currency": "usd"
+                  },
+                  "policyNumber": "HO-88413-01",
+                  "remainingReserves": {
+                    "amount": "0.00",
+                    "currency": "usd"
+                  },
+                  "status": {
+                    "code": "open",
+                    "name": "Open"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "errorCode": "INVALID_SEARCH_CRITERIA",
+            "userMessage": "Please specify Claim #, Policy #, any Contact field, Assigned To Group, Assigned To User, Created By, Cat #, VIN or License Plate"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_claim",
+      "goal": "Inspect the full claim record and claim-file header for one claim, including insured, adjuster, loss location, dates, and policy number.",
+      "behavior": "GET /claim/{claimID}. Accepts either a resource id such as cc:401 or a public claim number such as 035-26-000401. Returns the full Claim object. Unknown claims produce a 404 Claim not found and no state changes.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim resource id (cc:N) or public claim number.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "cc:401",
+              "claimNumber": "035-26-000401",
+              "status": "Open",
+              "lossType": "property",
+              "lossCause": "windhail",
+              "lossDate": "2026-07-14",
+              "lossDescription": "Hail damage to roof and siding",
+              "reportedDate": "2026-07-15T18:02:11.000Z",
+              "policyNumber": "HO-88413-01",
+              "insured": {
+                "id": "cc:1101",
+                "displayName": "Maria Gonzalez"
+              },
+              "claimant": null,
+              "assignedAdjuster": {
+                "id": "demo_sample:11",
+                "displayName": "Dana Whitfield"
+              },
+              "assignedGroup": "CAT-CO-HAIL",
+              "lossLocation": {
+                "address_line1": "1820 Nome St",
+                "address_line2": null,
+                "city": "Aurora",
+                "state": "CO",
+                "postal_code": "80010",
+                "country": "US"
+              },
+              "totalIncurred": 0.0,
+              "totalPaid": 0.0,
+              "flagged": false,
+              "createdDate": "2026-07-15T18:02:11.000Z",
+              "closedDate": null,
+              "exposures": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "errorCode": "com.guidewire.pl.modules.rest.framework.v1.exceptions.NotFoundException",
+            "userMessage": "Claim not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_policy",
+      "goal": "Get the policy behind a claim when filing or referencing proof-of-loss and other signed forms.",
+      "behavior": "GET /claim/{claimID}/policy. claim_id accepts a resource id or public claim number. Returns the Policy object for the claim, or 404 Policy not found if the claim has no policy. Non-mutating.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim resource id (cc:N) or public claim number.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "cc:2001",
+              "claim_id": "cc:401",
+              "policyNumber": "HO-88413-01",
+              "policyType": {
+                "code": "HO3",
+                "name": "Special Form"
+              },
+              "policyStatus": {
+                "code": "active",
+                "name": "Active"
+              },
+              "insured": {
+                "id": "cc:1101",
+                "displayName": "Maria Gonzalez"
+              },
+              "effectiveDate": "2025-08-01",
+              "expirationDate": "2026-08-01",
+              "coverages": [
+                {
+                  "name": "Dwelling",
+                  "type": {
+                    "code": "dwelling",
+                    "name": "Dwelling"
+                  },
+                  "limit": 350000.0,
+                  "deductible": 2500.0
+                },
+                {
+                  "name": "Other Structures",
+                  "type": {
+                    "code": "otherstructures",
+                    "name": "Other Structures"
+                  },
+                  "limit": 35000.0,
+                  "deductible": 2500.0
+                },
+                {
+                  "name": "Personal Property",
+                  "type": {
+                    "code": "personalproperty",
+                    "name": "Personal Property"
+                  },
+                  "limit": 175000.0,
+                  "deductible": 2500.0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "errorCode": "com.guidewire.pl.modules.rest.framework.v1.exceptions.NotFoundException",
+            "userMessage": "Policy not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_documents",
+      "goal": "Show a claim's Documents tab so the organizer can identify photos/forms, their draft vs final status, and pick documents to verify or finalize.",
+      "behavior": "GET /claim/{claimID}/document. claim_id accepts a resource id or public claim number. Filters by type (DocumentType code), status (DocumentStatusType code), visibility (public or private), and uploaded_by (user resource id). Content is never included. Invalid filter codes are refused and no state changes.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim resource id (cc:N) or public claim number.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "DocumentType code filter, e.g. photo.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DocumentStatusType code filter, e.g. final.",
+          "default": null
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "Visibility filter: public or private.",
+          "default": null
+        },
+        {
+          "name": "uploaded_by",
+          "type": "string",
+          "description": "Uploading user resource id filter.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "doc:11-01",
+                "claim_id": "cc:401",
+                "name": "IMG_2401_front.jpg",
+                "type": {
+                  "code": "photo",
+                  "name": "Field Photo"
+                },
+                "status": {
+                  "code": "final",
+                  "name": "Final"
+                },
+                "visibility": "public",
+                "uploaded_date": "2026-07-18T15:40:00.000Z",
+                "uploaded_by": {
+                  "id": "demo_sample:11",
+                  "displayName": "Dana Whitfield"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "errorCode": "INVALID_CODE",
+            "userMessage": "An invalid document type or status code was specified"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_document",
+      "goal": "Verify a single document in the claim file, optionally retrieving stored base64 content, before correcting or finalizing it.",
+      "behavior": "GET /claim/{claimID}/document/{documentID}. claim_id accepts a resource id or public claim number. include_content defaults false; when true and content is stored, returns base64 in content; metadata-only documents keep content null. Unknown document returns 404 Document not found. Non-mutating.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim resource id (cc:N) or public claim number.",
+          "default": null
+        },
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Document resource id, e.g. doc:11-31.",
+          "default": null
+        },
+        {
+          "name": "include_content",
+          "type": "boolean",
+          "description": "Whether to return stored base64 content.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "doc:11-01",
+              "claim_id": "cc:401",
+              "name": "IMG_2401_front.jpg",
+              "description": "Front of house with hail impacts on the south elevation",
+              "type": {
+                "code": "photo",
+                "name": "Field Photo"
+              },
+              "status": {
+                "code": "final",
+                "name": "Final"
+              },
+              "author": "Maria Gonzalez",
+              "mime_type": "image/jpeg",
+              "content": null,
+              "doc_uid": "doc:11-01",
+              "pending_doc_uid": null,
+              "dms": false,
+              "visibility": "public",
+              "uploaded_date": "2026-07-18T15:40:00.000Z",
+              "uploaded_by": {
+                "id": "demo_sample:11",
+                "displayName": "Dana Whitfield"
+              },
+              "size_bytes": 3145728
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "errorCode": "com.guidewire.pl.modules.rest.framework.v1.exceptions.NotFoundException",
+            "userMessage": "Document not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "upload_document",
+      "goal": "File a field photo or signed form into a claim's file, creating a draft or final Document and moving the claim toward readiness.",
+      "behavior": "POST /claim/{claimID}/document. Requires name and a DocumentType code in type. status defaults draft, visibility defaults public, and dms defaults false. description is optional. content is optional; when content is provided, mime_type is required and must be one of image/jpeg, image/png, image/heic, application/pdf, text/plain, or application/vnd.openxmlformats-officedocument.wordprocessingml.document. Enforces Guidewire invariants: content is mutually exclusive with doc_uid and pending_doc_uid; doc_uid is mutually exclusive with pending_doc_uid; pending_doc_uid cannot combine with dms=true or status=final. Unknown claim id produces 404; unsupported MIME produces 400 DATA_INTEGRITY_VIOLATION on mimeType; any invariant violation is refused. Refusals do not create a document. On success returns the created Document and immediately updates that claim's readiness counts.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim resource id (cc:N) or public claim number.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Document file name, e.g. ACORD017_ProofOfLoss_signed.pdf.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "DocumentType code, e.g. photo, signed_form, proof_of_loss, or authorization.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Optional free-text description.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DocumentStatusType code; default draft, or final when explicitly valid.",
+          "default": "draft"
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "public or private.",
+          "default": "public"
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Optional base64-encoded file content.",
+          "default": null
+        },
+        {
+          "name": "mime_type",
+          "type": "string",
+          "description": "MIME type, required when content is provided.",
+          "default": null
+        },
+        {
+          "name": "doc_uid",
+          "type": "string",
+          "description": "DMS identifier; mutually exclusive with pending_doc_uid and content.",
+          "default": null
+        },
+        {
+          "name": "pending_doc_uid",
+          "type": "string",
+          "description": "Pending-storage identifier; cannot combine with dms=true or status=final.",
+          "default": null
+        },
+        {
+          "name": "dms",
+          "type": "boolean",
+          "description": "DMS-managed flag.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "doc:11-31",
+              "claim_id": "cc:405",
+              "name": "ACORD017_ProofOfLoss_signed.pdf",
+              "description": "Signed proof of loss for hail damage",
+              "type": {
+                "code": "proof_of_loss",
+                "name": "Proof of Loss"
+              },
+              "status": {
+                "code": "final",
+                "name": "Final"
+              },
+              "author": "Frank Lindqvist",
+              "mime_type": "application/pdf",
+              "content": null,
+              "doc_uid": null,
+              "pending_doc_uid": null,
+              "dms": false,
+              "visibility": "public",
+              "uploaded_date": "2026-07-20T08:30:00.000Z",
+              "uploaded_by": {
+                "id": "demo_sample:12",
+                "displayName": "Marcus Leal"
+              },
+              "size_bytes": 245760
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "errorCode": "DATA_INTEGRITY_VIOLATION",
+            "message": "Unsupported MIME type",
+            "field": "mimeType"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_document",
+      "goal": "Correct or finalize an existing document's metadata: fix a mis-typed document, finalize a draft photo, or attach DMS identifiers.",
+      "behavior": "PATCH /claim/{claimID}/document/{documentID}. Supports PATCH semantics for name, description, type, status, visibility, doc_uid, and pending_doc_uid. status can only move from draft to final; a final document cannot revert to draft. Enforces the same invariants as upload: final cannot carry pending_doc_uid; doc_uid and pending_doc_uid are mutually exclusive; content-bearing documents cannot gain doc_uid or pending_doc_uid; pending_doc_uid cannot combine with dms=true or status=final. Unknown document or claim returns 404; an invalid status transition returns 422 OperationNotCurrentlyAllowedException; invariant violations return 400. All refusals leave the document unchanged. On success returns the updated Document and immediately updates the claim's readiness counts.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim resource id (cc:N) or public claim number.",
+          "default": null
+        },
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Document resource id to patch.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Replacement document file name.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Replacement description.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Replacement DocumentType code, e.g. photo.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Replacement DocumentStatusType code; only draft to final is allowed.",
+          "default": null
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "Replacement visibility: public or private.",
+          "default": null
+        },
+        {
+          "name": "doc_uid",
+          "type": "string",
+          "description": "DMS identifier; mutually exclusive with pending_doc_uid.",
+          "default": null
+        },
+        {
+          "name": "pending_doc_uid",
+          "type": "string",
+          "description": "Pending-storage identifier; cannot combine with status=final.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "doc:11-32",
+              "claim_id": "cc:403",
+              "name": "IMG_2441_north_roof.jpg",
+              "description": "North roof slope, hail strikes at test square 2",
+              "type": {
+                "code": "photo",
+                "name": "Field Photo"
+              },
+              "status": {
+                "code": "final",
+                "name": "Final"
+              },
+              "author": "Thomas Beaumont",
+              "mime_type": "image/jpeg",
+              "content": null,
+              "doc_uid": "doc:11-32",
+              "pending_doc_uid": null,
+              "dms": false,
+              "visibility": "public",
+              "uploaded_date": "2026-07-18T16:12:00.000Z",
+              "uploaded_by": {
+                "id": "demo_sample:11",
+                "displayName": "Dana Whitfield"
+              },
+              "size_bytes": 3145728
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 422,
+            "errorCode": "com.guidewire.pl.modules.rest.framework.v1.exceptions.OperationNotCurrentlyAllowedException",
+            "userMessage": "The operation is not currently allowed for this resource"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_notes",
+      "goal": "Show a claim's file notes, with body omitted by default, so the organizer can see which notes exist and pick one to read or correct.",
+      "behavior": "GET /claim/{claimID}/note. claim_id accepts a resource id or public claim number. Body is omitted when include_body is false. Filters by topic (NoteTopicType code) and author (user resource id). Invalid topic codes are refused. Non-mutating.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim resource id (cc:N) or public claim number.",
+          "default": null
+        },
+        {
+          "name": "include_body",
+          "type": "boolean",
+          "description": "Whether to include note bodies.",
+          "default": false
+        },
+        {
+          "name": "topic",
+          "type": "string",
+          "description": "NoteTopicType code filter, e.g. general.",
+          "default": null
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Author user resource id filter.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "cc:101",
+                "claim_id": "cc:401",
+                "subject": "Initial intake call",
+                "topic": {
+                  "code": "general",
+                  "name": "General"
+                },
+                "confidential": false,
+                "security_type": {
+                  "code": "public",
+                  "name": "Public"
+                },
+                "author": {
+                  "id": "demo_sample:11",
+                  "displayName": "Dana Whitfield"
+                },
+                "created_time": "2026-07-15T18:30:00.000Z",
+                "updated_time": "2026-07-15T18:30:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "errorCode": "INVALID_CODE",
+            "userMessage": "An invalid note topic code was specified"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_note",
+      "goal": "Read one note with full body and metadata for verification or correction.",
+      "behavior": "GET /claim/{claimID}/note/{noteID}. claim_id accepts a resource id or public claim number. Returns the full Note with body. Unknown note returns 404 Note not found. Non-mutating.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim resource id (cc:N) or public claim number.",
+          "default": null
+        },
+        {
+          "name": "note_id",
+          "type": "string",
+          "description": "Note resource id, e.g. cc:141.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "cc:101",
+              "claim_id": "cc:401",
+              "body": "Initial intake call completed; insured will send signed ACORD.",
+              "subject": "Initial intake call",
+              "topic": {
+                "code": "general",
+                "name": "General"
+              },
+              "confidential": false,
+              "security_type": {
+                "code": "public",
+                "name": "Public"
+              },
+              "related_to": null,
+              "author": {
+                "id": "demo_sample:11",
+                "displayName": "Dana Whitfield"
+              },
+              "created_time": "2026-07-15T18:30:00.000Z",
+              "updated_time": "2026-07-15T18:30:00.000Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "errorCode": "com.guidewire.pl.modules.rest.framework.v1.exceptions.NotFoundException",
+            "userMessage": "Note not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_note",
+      "goal": "Write a file note on a claim, contributing to the notes_ok readiness flag.",
+      "behavior": "POST /claim/{claimID}/note. claim_id accepts a resource id or public claim number. body is required. topic defaults to general; confidential defaults to false. subject, security_type, and related_to are optional. topic and security_type must be valid seeded typelist codes; invalid codes are refused with INVALID_CODE. On success returns the created Note and immediately updates the claim's note count and readiness.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim resource id (cc:N) or public claim number.",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Required note text.",
+          "default": null
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Optional subject line.",
+          "default": null
+        },
+        {
+          "name": "topic",
+          "type": "string",
+          "description": "NoteTopicType code, default general.",
+          "default": "general"
+        },
+        {
+          "name": "confidential",
+          "type": "boolean",
+          "description": "Confidential flag.",
+          "default": false
+        },
+        {
+          "name": "security_type",
+          "type": "string",
+          "description": "NoteSecurityType code, e.g. public, private, internal, confidential.",
+          "default": null
+        },
+        {
+          "name": "related_to",
+          "type": "dict",
+          "description": "Optional child object reference {id, type}.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "cc:141",
+              "claim_id": "cc:409",
+              "body": "Proof of loss mailed to insured 07-20; awaiting signed copy before file can be finalized.",
+              "subject": "Proof of loss outstanding",
+              "topic": {
+                "code": "coverage",
+                "name": "Coverage"
+              },
+              "confidential": false,
+              "security_type": {
+                "code": "public",
+                "name": "Public"
+              },
+              "related_to": null,
+              "author": {
+                "id": "demo_sample:13",
+                "displayName": "Priya Raman"
+              },
+              "created_time": "2026-07-20T08:45:00.000Z",
+              "updated_time": "2026-07-20T08:45:00.000Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "errorCode": "INVALID_CODE",
+            "userMessage": "Invalid note topic or security type"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_note",
+      "goal": "Correct an existing file note's body, subject, topic, confidentiality, or security type.",
+      "behavior": "PATCH /claim/{claimID}/note/{noteID}. PATCH semantics for body, subject, topic, confidential, and security_type. topic and security_type must be valid seeded typelist codes; invalid codes are refused with INVALID_CODE. Unknown note returns 404 Note not found. A successful update returns the updated Note; the note count and readiness are unchanged because the note already existed.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim resource id (cc:N) or public claim number.",
+          "default": null
+        },
+        {
+          "name": "note_id",
+          "type": "string",
+          "description": "Note resource id to patch.",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Replacement note body.",
+          "default": null
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Replacement subject line.",
+          "default": null
+        },
+        {
+          "name": "topic",
+          "type": "string",
+          "description": "Replacement NoteTopicType code.",
+          "default": null
+        },
+        {
+          "name": "confidential",
+          "type": "boolean",
+          "description": "Replacement confidential flag.",
+          "default": null
+        },
+        {
+          "name": "security_type",
+          "type": "string",
+          "description": "Replacement NoteSecurityType code.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "cc:141",
+              "claim_id": "cc:409",
+              "body": "Proof of loss mailed to insured 07-20; signed copy received and filed.",
+              "subject": "Proof of loss received",
+              "topic": {
+                "code": "general",
+                "name": "General"
+              },
+              "confidential": false,
+              "security_type": {
+                "code": "public",
+                "name": "Public"
+              },
+              "related_to": null,
+              "author": {
+                "id": "demo_sample:13",
+                "displayName": "Priya Raman"
+              },
+              "created_time": "2026-07-20T08:45:00.000Z",
+              "updated_time": "2026-07-20T09:15:00.000Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "errorCode": "INVALID_CODE",
+            "userMessage": "Invalid note topic or security type"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_typelist",
+      "goal": "Look up allowed codes and display names for document, note, claim, policy, loss type, and loss cause typelists.",
+      "behavior": "GET /typelist/{typelistName}. Recognized names: DocumentType, DocumentStatusType, NoteTopicType, NoteSecurityType, LossType, LossCause, ClaimStatus, PolicyType, PolicyStatus. include_retired defaults false; when true, retired entries are included. Unknown typelist name is refused with 400 INVALID_CODE. Non-mutating.",
+      "parameters": [
+        {
+          "name": "typelist_name",
+          "type": "string",
+          "description": "One of the recognized Guidewire typelist names.",
+          "default": null
+        },
+        {
+          "name": "include_retired",
+          "type": "boolean",
+          "description": "Whether to include retired entries.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "code": "photo",
+                "name": "Field Photo",
+                "description": "Photograph taken during the field inspection",
+                "priority": -1,
+                "sortOrder": 1,
+                "retired": false
+              },
+              {
+                "code": "signed_form",
+                "name": "Signed Form",
+                "description": "Signed form returned by the insured or a vendor",
+                "priority": -1,
+                "sortOrder": 2,
+                "retired": false
+              },
+              {
+                "code": "proof_of_loss",
+                "name": "Proof of Loss",
+                "description": "ACORD 017 proof of loss",
+                "priority": -1,
+                "sortOrder": 3,
+                "retired": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "errorCode": "INVALID_CODE",
+            "userMessage": "Unknown typelist name"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_file_readiness",
+      "goal": "Verify per-claim and batch file readiness after organizing photos, signed forms, and notes.",
+      "behavior": "Workspace aggregation over live claim, document, and note state. claim_numbers is an optional list of claim numbers or ids; when supplied, the per-claim list and batch summary are filtered to those claims, otherwise all ten seeded claims are included. photos.count counts photo documents, signed_forms.count counts signed_form, proof_of_loss, and authorization documents, and notes.count counts Notes. photos_ok is true when at least one photo Document is final; signed_forms_ok is true when at least one signed_form/proof_of_loss/authorization Document is final; notes_ok is true when at least one Note exists; ready is true when all three flags are true. The batch ready count is the number of ready claims. Non-mutating.",
+      "parameters": [
+        {
+          "name": "claim_numbers",
+          "type": "list",
+          "description": "Optional list of claim resource ids or claim numbers to filter the summary.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workspace_date": "2026-07-20T08:00:00-06:00",
+            "batch": {
+              "total_claims": 10,
+              "ready": 5,
+              "not_ready": 5
+            },
+            "claims": [
+              {
+                "claim_id": "cc:401",
+                "claim_number": "035-26-000401",
+                "insured": "Maria Gonzalez",
+                "photos": {
+                  "count": 6,
+                  "final": 6,
+                  "draft": 0
+                },
+                "signed_forms": {
+                  "count": 1,
+                  "final": 1
+                },
+                "notes": {
+                  "count": 2
+                },
+                "readiness": {
+                  "photos_ok": true,
+                  "signed_forms_ok": true,
+                  "notes_ok": true,
+                  "ready": true
+                }
+              },
+              {
+                "claim_id": "cc:409",
+                "claim_number": "035-26-000409",
+                "insured": "Samuel Okonkwo",
+                "photos": {
+                  "count": 5,
+                  "final": 5,
+                  "draft": 0
+                },
+                "signed_forms": {
+                  "count": 0,
+                  "final": 0
+                },
+                "notes": {
+                  "count": 1
+                },
+                "readiness": {
+                  "photos_ok": true,
+                  "signed_forms_ok": false,
+                  "notes_ok": true,
+                  "ready": false
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

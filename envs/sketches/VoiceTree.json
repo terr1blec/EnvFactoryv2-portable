@@ -1,0 +1,1930 @@
+{
+  "name": "VoiceTree",
+  "description": "A family oral-history recording and transcription archive for the Alvarez Family History Project. The agent acts as an oral historian: it creates an OHMS-style Interview record, records audio assets, submits AssemblyAI-style async transcription jobs and polls them, corrects hidden ASR errors in an editable time-coded Transcript, builds OHMS index points, attaches notes linked to a GEDCOM-X family tree, exports the OHMS XML cache file, and submits the archive against day/call/minutes/storage budgets.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "ArchiveState",
+      "fields": [
+        {
+          "name": "current_day",
+          "type": "integer",
+          "description": "Project calendar day, 1–30, default 1; advanced by recording, processing, editing, indexing, exporting, and note actions; the archive must be submitted on or before day 30."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Cumulative tool-call counter, 0–250, default 0; the run fails when it reaches 250."
+        },
+        {
+          "name": "transcription_minutes",
+          "type": "float",
+          "description": "Remaining per-minute transcription budget, default 300.0; reduced by audio_duration/60 on every transcribe_audio call; retries after job errors also consume it."
+        },
+        {
+          "name": "storage_gb",
+          "type": "float",
+          "description": "Remaining audio storage budget in GB, default 5.0; every AudioAsset's file_size_mb is deducted; uploads/recordings are refused when the deduction would exceed it."
+        },
+        {
+          "name": "archive_score",
+          "type": "float",
+          "description": "Hidden final score 0–100 computed by submit_archive from metadata completeness, transcript WER accuracy, index coverage, and family-tree linkage; never exposed before submission."
+        },
+        {
+          "name": "session_status",
+          "type": "string",
+          "description": "planned | in_progress | archived | failed; set to archived or failed by submit_archive."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True while the session is running, default true."
+        }
+      ]
+    },
+    {
+      "name": "Person",
+      "fields": [
+        {
+          "name": "person_id",
+          "type": "string",
+          "description": "Persistent person identifier, e.g. MAY-4K9; assigned at creation and never changes."
+        },
+        {
+          "name": "living",
+          "type": "boolean",
+          "description": "True for living persons; living persons are marked private and have no death fact."
+        },
+        {
+          "name": "private",
+          "type": "boolean",
+          "description": "GEDCOM X privacy flag; default equals living, so living persons are private."
+        },
+        {
+          "name": "gender",
+          "type": "string",
+          "description": "One of http://gedcomx.org/Male, http://gedcomx.org/Female, http://gedcomx.org/Unknown."
+        },
+        {
+          "name": "names",
+          "type": "list",
+          "description": "GEDCOM X Name objects: each has type (BirthName|MarriedName|AlsoKnownAs), preferred bool, and nameForms [{fullText, parts:[{type: Given|Surname, value}]}]."
+        },
+        {
+          "name": "facts",
+          "type": "list",
+          "description": "GEDCOM X Fact objects: each has type (Birth|Death|Residence|Occupation), date {original, formal}, place {original, normalized[]}; death facts are absent for living persons."
+        },
+        {
+          "name": "display",
+          "type": "dict",
+          "description": "Computed display summary {name, gender, lifespan, birthDate, birthPlace, deathDate}."
+        },
+        {
+          "name": "identifiers",
+          "type": "dict",
+          "description": "Persistent ARK-style identifiers, e.g. http://gedcomx.org/Persistent -> [https://familysearch.org/ark:/...]."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "narrator | interviewer | family_member; how the person participates in the interview project."
+        },
+        {
+          "name": "bio",
+          "type": "string",
+          "description": "Short biography used for interview preparation."
+        }
+      ]
+    },
+    {
+      "name": "Relationship",
+      "fields": [
+        {
+          "name": "relationship_id",
+          "type": "string",
+          "description": "Persistent relationship identifier, e.g. R12-3456."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "childAndParents for a parent edge, couple for a spouse edge."
+        },
+        {
+          "name": "parent1",
+          "type": "dict",
+          "description": "First parent ref {resource, resourceId}; present for childAndParents."
+        },
+        {
+          "name": "parent2",
+          "type": "dict",
+          "description": "Second parent ref {resource, resourceId}, or null when unknown; present for childAndParents."
+        },
+        {
+          "name": "child",
+          "type": "dict",
+          "description": "Child ref {resource, resourceId}; present only for childAndParents."
+        },
+        {
+          "name": "spouse1",
+          "type": "dict",
+          "description": "First spouse ref {resource, resourceId}; present only for couple."
+        },
+        {
+          "name": "spouse2",
+          "type": "dict",
+          "description": "Second spouse ref {resource, resourceId}; present only for couple."
+        },
+        {
+          "name": "source_description",
+          "type": "string",
+          "description": "Optional GEDCOM X source reference, e.g. '2022 oral history session'."
+        }
+      ]
+    },
+    {
+      "name": "Interview",
+      "fields": [
+        {
+          "name": "interview_id",
+          "type": "string",
+          "description": "Persistent interview identifier, e.g. INT-0001; assigned at creation."
+        },
+        {
+          "name": "accession_number",
+          "type": "string",
+          "description": "Accession number, e.g. 2024OH001; serves as the OHMS XML cache filename."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Required OHMS title, e.g. 'Oral history interview with Maya Alvarez, 2024 June 12'."
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Interview date as ISO YYYY-MM-DD; required for the metadata_complete transition and export."
+        },
+        {
+          "name": "collection_id",
+          "type": "string",
+          "description": "Collection code, e.g. ALV-FAM."
+        },
+        {
+          "name": "collection",
+          "type": "string",
+          "description": "Collection name, e.g. Alvarez Family History Project."
+        },
+        {
+          "name": "series_id",
+          "type": "string",
+          "description": "Series code, e.g. GEN3."
+        },
+        {
+          "name": "series",
+          "type": "string",
+          "description": "Series name, e.g. Third Generation."
+        },
+        {
+          "name": "interviewer",
+          "type": "string",
+          "description": "Person id of the interviewer (required for metadata_complete and export)."
+        },
+        {
+          "name": "interviewee",
+          "type": "string",
+          "description": "Person id of the narrator/interviewee (required for metadata_complete and export)."
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "Language code, default en_us."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Interview abstract/summary text."
+        },
+        {
+          "name": "keywords",
+          "type": "list",
+          "description": "Thesaurus keyword terms; validated against the project thesaurus on update."
+        },
+        {
+          "name": "subjects",
+          "type": "list",
+          "description": "LCSH-style subject terms; validated against the project thesaurus on update."
+        },
+        {
+          "name": "fmt",
+          "type": "string",
+          "description": "audio | video; required at creation."
+        },
+        {
+          "name": "media_host",
+          "type": "string",
+          "description": "local | soundcloud | vimeo | youtube."
+        },
+        {
+          "name": "media_url",
+          "type": "string",
+          "description": "URL of the hosted media; required before sync and export."
+        },
+        {
+          "name": "duration",
+          "type": "string",
+          "description": "Interview duration as HH:MM:SS."
+        },
+        {
+          "name": "usage_statement",
+          "type": "string",
+          "description": "OHMS usage statement text."
+        },
+        {
+          "name": "rights_statement",
+          "type": "string",
+          "description": "OHMS rights statement text."
+        },
+        {
+          "name": "user_notes",
+          "type": "string",
+          "description": "OHMS user notes text."
+        },
+        {
+          "name": "workflow_status",
+          "type": "string",
+          "description": "created -> metadata_complete -> audio_recorded -> transcription_completed -> transcript_edited -> indexed -> synced -> exported | archived; promoted as required metadata, audio, transcription, editing, indexing, and syncing steps complete."
+        },
+        {
+          "name": "release_form",
+          "type": "boolean",
+          "description": "Whether a release form exists; default false; must be true before export."
+        },
+        {
+          "name": "transcript",
+          "type": "string",
+          "description": "Ref to the interview's Transcript id, or null until a transcription job completes."
+        },
+        {
+          "name": "index",
+          "type": "list",
+          "description": "List of IndexPoint ids attached to the interview."
+        },
+        {
+          "name": "notes",
+          "type": "list",
+          "description": "List of TranscriptNote ids attached to the interview."
+        }
+      ]
+    },
+    {
+      "name": "AudioAsset",
+      "fields": [
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Persistent asset identifier, e.g. AUD-001."
+        },
+        {
+          "name": "interview_id",
+          "type": "string",
+          "description": "Ref to the owning Interview."
+        },
+        {
+          "name": "segment_label",
+          "type": "string",
+          "description": "Human label for the take, e.g. s1_childhood."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "File name, e.g. 2024OH001_s1.mp3."
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "wav (archival standard) or mp3 (access copy)."
+        },
+        {
+          "name": "duration_sec",
+          "type": "float",
+          "description": "Recording duration in seconds; drives the transcription minutes charge."
+        },
+        {
+          "name": "sample_rate",
+          "type": "integer",
+          "description": "Technical metadata, e.g. 44100 Hz."
+        },
+        {
+          "name": "bitrate_kbps",
+          "type": "integer",
+          "description": "Technical metadata, e.g. 128 kbps; used to compute recorded storage cost."
+        },
+        {
+          "name": "file_size_mb",
+          "type": "float",
+          "description": "Storage size in MB; deducted from the storage_gb budget."
+        },
+        {
+          "name": "checksum",
+          "type": "string",
+          "description": "MD5 checksum for digital verification."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Hosted audio URL used as the AssemblyAI audio_url for transcription."
+        },
+        {
+          "name": "audio_quality",
+          "type": "float",
+          "description": "Hidden quality 0–1 derived from the recording microphone; drives ASR word confidence and is never returned by any tool."
+        },
+        {
+          "name": "created_day",
+          "type": "integer",
+          "description": "The current_day when the asset was recorded/uploaded."
+        }
+      ]
+    },
+    {
+      "name": "TranscriptionJob",
+      "fields": [
+        {
+          "name": "job_id",
+          "type": "string",
+          "description": "UUID job id assigned at submission, e.g. 8b8a20a2-e5a3-4e1e-9b0c-1e8d3f0a0c1d."
+        },
+        {
+          "name": "interview_id",
+          "type": "string",
+          "description": "Ref to the owning Interview."
+        },
+        {
+          "name": "audio_url",
+          "type": "string",
+          "description": "URL of the audio being transcribed."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "queued | processing | completed | error; progresses only through get_transcription polling."
+        },
+        {
+          "name": "error",
+          "type": "string",
+          "description": "Error string present only when status=error, e.g. 'Audio too short' or 'Unsupported format'."
+        },
+        {
+          "name": "language_code",
+          "type": "string",
+          "description": "Language code requested, e.g. en_us."
+        },
+        {
+          "name": "language_confidence",
+          "type": "float",
+          "description": "Model confidence in the detected language, 0–1."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Verbatim transcript text; null until completed."
+        },
+        {
+          "name": "words",
+          "type": "list",
+          "description": "Word objects {text, start, end, confidence, speaker}; start/end in milliseconds; null until completed."
+        },
+        {
+          "name": "utterances",
+          "type": "list",
+          "description": "Speaker-separated utterance objects {confidence, end, speaker A|B, start, text, words[]}; null until completed."
+        },
+        {
+          "name": "confidence",
+          "type": "float",
+          "description": "Overall transcript confidence 0–1; null until completed."
+        },
+        {
+          "name": "audio_duration",
+          "type": "float",
+          "description": "Audio length in seconds."
+        },
+        {
+          "name": "speaker_labels",
+          "type": "boolean",
+          "description": "Request option; true enables speaker-labeled utterances."
+        }
+      ]
+    },
+    {
+      "name": "Transcript",
+      "fields": [
+        {
+          "name": "transcript_id",
+          "type": "string",
+          "description": "Persistent transcript identifier."
+        },
+        {
+          "name": "interview_id",
+          "type": "string",
+          "description": "Ref to the owning Interview."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "auto when populated from a completed job; edited once edit_transcript has corrected any line."
+        },
+        {
+          "name": "lines",
+          "type": "list",
+          "description": "Time-coded lines [{timecode: HH:MM:SS, speaker: Interviewer|Interviewee, text}]; built from the auto transcript and updated by edit_transcript."
+        },
+        {
+          "name": "sync_status",
+          "type": "string",
+          "description": "unsynced | synced; set to synced by sync_transcript after validation."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Default 1; increments on every edit_transcript call."
+        },
+        {
+          "name": "original_text",
+          "type": "string",
+          "description": "Immutable verbatim auto-transcript text."
+        },
+        {
+          "name": "edited_text",
+          "type": "string",
+          "description": "Full corrected text; set once any edit has been made."
+        }
+      ]
+    },
+    {
+      "name": "IndexPoint",
+      "fields": [
+        {
+          "name": "point_id",
+          "type": "string",
+          "description": "Persistent index point identifier, e.g. PT-003."
+        },
+        {
+          "name": "interview_id",
+          "type": "string",
+          "description": "Ref to the owning Interview."
+        },
+        {
+          "name": "time",
+          "type": "string",
+          "description": "Segment start time HH:MM:SS; first point expected at 00:00:00, segments chronological and within media duration; an identical timestamp is allowed with a warning."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Segment title, e.g. 'Childhood in Chicago'."
+        },
+        {
+          "name": "keywords",
+          "type": "list",
+          "description": "Thesaurus keyword terms for the segment; must be in the project thesaurus."
+        },
+        {
+          "name": "subjects",
+          "type": "list",
+          "description": "LCSH-style subject terms for the segment."
+        },
+        {
+          "name": "partial_transcript",
+          "type": "string",
+          "description": "Lead-in quote from the transcript."
+        },
+        {
+          "name": "synopsis",
+          "type": "string",
+          "description": "Segment summary text."
+        },
+        {
+          "name": "gps",
+          "type": "string",
+          "description": "Optional latitude,longitude string, e.g. 41.8781,-87.6298."
+        },
+        {
+          "name": "hyperlink",
+          "type": "string",
+          "description": "Optional related photo/web page URL."
+        },
+        {
+          "name": "linked_person_ids",
+          "type": "list",
+          "description": "Person refs linking the segment to the family-tree outline; correct linkage (immigration to grandparents, engineering to Maya/dad) raises the archive score."
+        },
+        {
+          "name": "created_day",
+          "type": "integer",
+          "description": "The current_day when the point was created."
+        }
+      ]
+    },
+    {
+      "name": "TranscriptNote",
+      "fields": [
+        {
+          "name": "note_id",
+          "type": "string",
+          "description": "Persistent note identifier."
+        },
+        {
+          "name": "interview_id",
+          "type": "string",
+          "description": "Ref to the owning Interview."
+        },
+        {
+          "name": "timecode",
+          "type": "string",
+          "description": "Transcript timecode HH:MM:SS the note is pinned to."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Note text; editable."
+        },
+        {
+          "name": "tag",
+          "type": "string",
+          "description": "Tag from the project tag vocabulary."
+        },
+        {
+          "name": "linked_person_id",
+          "type": "string",
+          "description": "Optional Person ref linking the note to a family member."
+        },
+        {
+          "name": "created_day",
+          "type": "integer",
+          "description": "The current_day when the note was created."
+        },
+        {
+          "name": "edited",
+          "type": "boolean",
+          "description": "Whether the note has been edited after creation."
+        }
+      ]
+    },
+    {
+      "name": "ThesaurusEntry",
+      "fields": [
+        {
+          "name": "term",
+          "type": "string",
+          "description": "Controlled vocabulary term, e.g. childhood, seismic_retrofit."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "keyword or subject; determines which tool field the term validates."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable description of the term."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "read_brief",
+      "description": "Read-only. Returns the project charter: project name, 30-day deadline, budgets (300 transcription minutes, 5 GB storage, 250-call limit), the initial family tree (persons + relationships), and Maya Alvarez's session brief listing the narrator, interviewer, and the three required topics (childhood, immigration stories, engineering years). No side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "project": "Alvarez Family History Project",
+            "deadline_day": 30,
+            "transcription_minutes": 300.0,
+            "storage_gb": 5.0,
+            "call_limit": 250,
+            "narrator": "MAY-4K9",
+            "interviewer": "Jordan Rivera",
+            "required_topics": [
+              "childhood",
+              "immigration stories",
+              "engineering years"
+            ],
+            "tree": {
+              "persons": [
+                {
+                  "person_id": "ABUE-3X1",
+                  "name": "Elena Alvarez (née Ocampo)"
+                }
+              ],
+              "relationships": [
+                {
+                  "kind": "couple",
+                  "person1_id": "ABUE-3X1",
+                  "person2_id": "ABUE-9Q2"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_status",
+      "description": "Read-only. Returns a snapshot of global state: current_day, total_calls, transcription_minutes, storage_gb, session_status, interview workflow_status, index_point_count, transcript sync_status, tree persons count, and is_active. No side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_day": 1,
+            "total_calls": 0,
+            "transcription_minutes": 300.0,
+            "storage_gb": 5.0,
+            "session_status": "planned",
+            "workflow_status": "created",
+            "index_point_count": 0,
+            "transcript_sync_status": "unsynced",
+            "tree_persons_count": 8,
+            "is_active": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_interviews",
+      "description": "Read-only. OHMS Interview Manager view: returns one row per Interview with title, accession_number, collection_id, series_id, fmt, has_index, has_transcript, synced, notes, and workflow_status. No side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "interviews": [
+              {
+                "title": "Oral history interview with Maya Alvarez, 2024 June 12",
+                "accession_number": "2024OH001",
+                "collection_id": "ALV-FAM",
+                "series_id": "GEN3",
+                "fmt": "audio",
+                "has_index": false,
+                "has_transcript": false,
+                "synced": false,
+                "notes": [],
+                "workflow_status": "created"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_interview",
+      "description": "Creates an Interview with workflow_status=created. Only title and fmt are required to save; all other metadata can be completed later. Preconditions: title and fmt provided. Effects: a new Interview is added to the archive. Returns the created interview record. Invalid/edge: missing title or fmt -> refusal 'Title and media format are required.' and nothing is created; interviewer_id or interviewee_id referring to an unknown Person -> refusal 'Person not found.' and nothing is created.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "OHMS interview title; required.",
+          "default": null
+        },
+        {
+          "name": "fmt",
+          "type": "string",
+          "description": "audio or video; required.",
+          "default": null
+        },
+        {
+          "name": "accession_number",
+          "type": "string",
+          "description": "Accession number, used as XML cache filename.",
+          "default": null
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Interview date YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "collection_id",
+          "type": "string",
+          "description": "Collection code, e.g. ALV-FAM.",
+          "default": null
+        },
+        {
+          "name": "collection",
+          "type": "string",
+          "description": "Collection name.",
+          "default": null
+        },
+        {
+          "name": "series_id",
+          "type": "string",
+          "description": "Series code, e.g. GEN3.",
+          "default": null
+        },
+        {
+          "name": "series",
+          "type": "string",
+          "description": "Series name.",
+          "default": null
+        },
+        {
+          "name": "interviewer_id",
+          "type": "string",
+          "description": "Person id of the interviewer.",
+          "default": null
+        },
+        {
+          "name": "interviewee_id",
+          "type": "string",
+          "description": "Person id of the narrator/interviewee.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "interview_id": "INT-0001",
+            "accession_number": "2024OH001",
+            "title": "Oral history interview with Maya Alvarez, 2024 June 12",
+            "date": null,
+            "fmt": "audio",
+            "workflow_status": "created",
+            "release_form": false,
+            "keywords": [],
+            "subjects": [],
+            "index": [],
+            "notes": []
+          }
+        },
+        {
+          "label": "refusal_missing_required",
+          "return": {
+            "error": "Title and media format are required."
+          }
+        },
+        {
+          "label": "refusal_unknown_person",
+          "return": {
+            "error": "Person not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_interview_metadata",
+      "description": "Edits OHMS Metadata Module fields of an Interview, updating only the supplied fields. When title, fmt, media_url, interviewer, interviewee, and date are all present after the update, sets workflow_status=metadata_complete. Keywords and subjects are validated against the project thesaurus. Preconditions: interview exists. Effects: supplied fields updated; workflow_status promoted to metadata_complete exactly when the six required fields are present. Returns the updated interview record. Invalid/edge: unknown interview -> refusal 'Interview not found.'; a keyword/subject not in the thesaurus -> refusal \"Keyword '<term>' not in project thesaurus.\" and no fields are changed.",
+      "parameters": [
+        {
+          "name": "interview_id",
+          "type": "string",
+          "description": "Target interview.",
+          "default": null
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Interview date YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "collection_id",
+          "type": "string",
+          "description": "Collection code.",
+          "default": null
+        },
+        {
+          "name": "collection",
+          "type": "string",
+          "description": "Collection name.",
+          "default": null
+        },
+        {
+          "name": "series_id",
+          "type": "string",
+          "description": "Series code.",
+          "default": null
+        },
+        {
+          "name": "series",
+          "type": "string",
+          "description": "Series name.",
+          "default": null
+        },
+        {
+          "name": "interviewer_id",
+          "type": "string",
+          "description": "Person id of the interviewer.",
+          "default": null
+        },
+        {
+          "name": "interviewee_id",
+          "type": "string",
+          "description": "Person id of the interviewee.",
+          "default": null
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "Language code, default en_us.",
+          "default": null
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Interview summary/abstract.",
+          "default": null
+        },
+        {
+          "name": "keywords",
+          "type": "list",
+          "description": "Thesaurus keyword terms; each must exist in the thesaurus.",
+          "default": null
+        },
+        {
+          "name": "subjects",
+          "type": "list",
+          "description": "Thesaurus subject terms; each must exist in the thesaurus.",
+          "default": null
+        },
+        {
+          "name": "duration",
+          "type": "string",
+          "description": "Duration HH:MM:SS.",
+          "default": null
+        },
+        {
+          "name": "usage_statement",
+          "type": "string",
+          "description": "OHMS usage statement.",
+          "default": null
+        },
+        {
+          "name": "rights_statement",
+          "type": "string",
+          "description": "OHMS rights statement.",
+          "default": null
+        },
+        {
+          "name": "media_host",
+          "type": "string",
+          "description": "local | soundcloud | vimeo | youtube.",
+          "default": null
+        },
+        {
+          "name": "media_url",
+          "type": "string",
+          "description": "URL of hosted media; required for metadata_complete and export.",
+          "default": null
+        },
+        {
+          "name": "release_form",
+          "type": "boolean",
+          "description": "Whether a release form exists; required true for export.",
+          "default": null
+        },
+        {
+          "name": "accession_number",
+          "type": "string",
+          "description": "Accession number.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "interview_id": "INT-0001",
+            "accession_number": "2024OH001",
+            "title": "Oral history interview with Maya Alvarez, 2024 June 12",
+            "date": "2024-06-12",
+            "fmt": "audio",
+            "media_url": "https://archive.example.org/audio/2024OH001.mp3",
+            "interviewer": "Jordan Rivera",
+            "interviewee": "MAY-4K9",
+            "workflow_status": "metadata_complete",
+            "keywords": [],
+            "subjects": []
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "Interview not found."
+          }
+        },
+        {
+          "label": "refusal_thesaurus",
+          "return": {
+            "error": "Keyword 'X' not in project thesaurus."
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_person",
+      "description": "Adds a Person to the family tree in GEDCOM X shape with a generated person_id. Living persons get private=true and no death fact. Preconditions: given_name and surname provided. Effects: a new Person appears in get_family_tree. Returns the created Person. Invalid/edge: missing names -> validation error and nothing is created.",
+      "parameters": [
+        {
+          "name": "given_name",
+          "type": "string",
+          "description": "Given name; required.",
+          "default": null
+        },
+        {
+          "name": "surname",
+          "type": "string",
+          "description": "Surname; required.",
+          "default": null
+        },
+        {
+          "name": "gender",
+          "type": "string",
+          "description": "http://gedcomx.org/Male | Female | Unknown.",
+          "default": null
+        },
+        {
+          "name": "birth_date",
+          "type": "string",
+          "description": "Birth date, e.g. 1985.",
+          "default": null
+        },
+        {
+          "name": "birth_place",
+          "type": "string",
+          "description": "Birth place, e.g. Chicago, IL.",
+          "default": null
+        },
+        {
+          "name": "living",
+          "type": "boolean",
+          "description": "True for a living person.",
+          "default": null
+        },
+        {
+          "name": "facts",
+          "type": "list",
+          "description": "Optional GEDCOM X Fact objects.",
+          "default": null
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "narrator | interviewer | family_member.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "NEW-9Q2",
+            "living": true,
+            "private": true,
+            "gender": {
+              "type": "http://gedcomx.org/Female"
+            },
+            "name": "New Person",
+            "names": [
+              {
+                "type": "http://gedcomx.org/BirthName",
+                "preferred": true,
+                "nameForms": [
+                  {
+                    "fullText": "New Person",
+                    "parts": [
+                      {
+                        "type": "http://gedcomx.org/Given",
+                        "value": "New"
+                      },
+                      {
+                        "type": "http://gedcomx.org/Surname",
+                        "value": "Person"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "facts": [],
+            "display": {
+              "name": "New Person",
+              "gender": "Female",
+              "lifespan": "",
+              "birthDate": "",
+              "birthPlace": ""
+            }
+          }
+        },
+        {
+          "label": "refusal_missing_names",
+          "return": {
+            "error": "Given and surname are required."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_family_tree",
+      "description": "Read-only. Returns the complete family-tree outline: persons[] in GEDCOM X shape, childAndParentsRelationships[], and coupleRelationships[] in FamilySearch shape. No side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "persons": [
+              {
+                "id": "PPPJ-MYZ",
+                "living": true,
+                "gender": {
+                  "type": "http://gedcomx.org/Male"
+                },
+                "identifiers": {
+                  "http://gedcomx.org/Persistent": [
+                    "https://familysearch.org/ark:/61903/4:1:PPPJ-MYZ"
+                  ]
+                },
+                "names": [
+                  {
+                    "type": "http://gedcomx.org/BirthName",
+                    "preferred": true,
+                    "nameForms": [
+                      {
+                        "fullText": "Alex Aleksandrova",
+                        "parts": [
+                          {
+                            "type": "http://gedcomx.org/Given",
+                            "value": "Alex"
+                          },
+                          {
+                            "type": "http://gedcomx.org/Surname",
+                            "value": "Aleksandrova"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "facts": [
+                  {
+                    "type": "http://gedcomx.org/Birth",
+                    "date": {
+                      "original": "3 Apr 1836",
+                      "formal": "+1836"
+                    },
+                    "place": {
+                      "original": "Moscow, Russia",
+                      "normalized": [
+                        {
+                          "lang": "en",
+                          "value": "Moscow, Moskva, Russia"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "display": {
+                  "name": "Alex Aleksandrova",
+                  "gender": "Male",
+                  "lifespan": "3 Apr 1836 - Dead",
+                  "birthDate": "3 Apr 1836",
+                  "birthPlace": "Moscow, Russia"
+                }
+              }
+            ],
+            "childAndParentsRelationships": [
+              {
+                "id": "PPPX-PP0",
+                "parent1": {
+                  "resource": "https://api.familysearch.org/platform/tree/persons/PPPX-MP1",
+                  "resourceId": "PPPX-MP1"
+                },
+                "parent2": {
+                  "resource": "https://api.familysearch.org/platform/tree/persons/PPPX-FP2",
+                  "resourceId": "PPPX-FP2"
+                },
+                "child": {
+                  "resource": "https://api.familysearch.org/platform/tree/persons/PPPX-PP3",
+                  "resourceId": "PPPX-PP3"
+                }
+              }
+            ],
+            "coupleRelationships": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_child_parent_relationship",
+      "description": "Creates a childAndParents edge linking child_id to parent1_id (and parent2_id when given), mirroring FamilySearch POST childAndParentsRelationships. Preconditions: referenced persons exist; the edge is not a duplicate; adding it would not create a cycle. Effects: a Relationship of kind=childAndParents is added to the tree and appears in get_family_tree. Returns the created relationship. Invalid/edge: unknown person -> 'Person not found.'; duplicate edge -> 'Relationship already exists.'; cycle (child is an ancestor of a parent) -> 'Relationship would create a cycle.'; refusals leave the tree unchanged.",
+      "parameters": [
+        {
+          "name": "parent1_id",
+          "type": "string",
+          "description": "First parent person id.",
+          "default": null
+        },
+        {
+          "name": "parent2_id",
+          "type": "string",
+          "description": "Second parent person id, or null for unknown.",
+          "default": null
+        },
+        {
+          "name": "child_id",
+          "type": "string",
+          "description": "Child person id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "relationship_id": "R12-3456",
+            "kind": "childAndParents",
+            "parent1": {
+              "resource": "https://api.familysearch.org/platform/tree/persons/OCA-8H1",
+              "resourceId": "OCA-8H1"
+            },
+            "parent2": null,
+            "child": {
+              "resource": "https://api.familysearch.org/platform/tree/persons/ABUE-3X1",
+              "resourceId": "ABUE-3X1"
+            }
+          }
+        },
+        {
+          "label": "refusal_unknown_person",
+          "return": {
+            "error": "Person not found."
+          }
+        },
+        {
+          "label": "refusal_duplicate",
+          "return": {
+            "error": "Relationship already exists."
+          }
+        },
+        {
+          "label": "refusal_cycle",
+          "return": {
+            "error": "Relationship would create a cycle."
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_couple_relationship",
+      "description": "Creates a couple edge (spouses) between person1_id and person2_id. Preconditions: referenced persons exist; the edge is not a duplicate; adding it would not create a cycle. Effects: a Relationship of kind=couple is added to the tree. Returns the created relationship. Invalid/edge: same error semantics as add_child_parent_relationship: 'Person not found.', 'Relationship already exists.', 'Relationship would create a cycle.'; refusals leave the tree unchanged.",
+      "parameters": [
+        {
+          "name": "person1_id",
+          "type": "string",
+          "description": "First spouse person id.",
+          "default": null
+        },
+        {
+          "name": "person2_id",
+          "type": "string",
+          "description": "Second spouse person id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "relationship_id": "R12-3457",
+            "kind": "couple",
+            "spouse1": {
+              "resource": "https://api.familysearch.org/platform/tree/persons/MAY-4K9",
+              "resourceId": "MAY-4K9"
+            },
+            "spouse2": {
+              "resource": "https://api.familysearch.org/platform/tree/persons/ETH-6P3",
+              "resourceId": "ETH-6P3"
+            }
+          }
+        },
+        {
+          "label": "refusal_unknown_person",
+          "return": {
+            "error": "Person not found."
+          }
+        },
+        {
+          "label": "refusal_duplicate",
+          "return": {
+            "error": "Relationship already exists."
+          }
+        },
+        {
+          "label": "refusal_cycle",
+          "return": {
+            "error": "Relationship would create a cycle."
+          }
+        }
+      ]
+    },
+    {
+      "name": "upload_audio",
+      "description": "Stores an AudioAsset for an interview, sets its url, and deducts file_size_mb from the storage_gb budget. Preconditions: storage has enough remaining space; interview exists. Effects: a new AudioAsset is added; storage_gb is reduced. Returns the stored asset. Invalid/edge: storage would exceed the 5 GB budget -> 'Storage limit exceeded.'; unknown interview -> 'Interview not found.'; refusals leave state unchanged.",
+      "parameters": [
+        {
+          "name": "interview_id",
+          "type": "string",
+          "description": "Owning interview.",
+          "default": null
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "File name.",
+          "default": null
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "wav or mp3.",
+          "default": null
+        },
+        {
+          "name": "duration_sec",
+          "type": "float",
+          "description": "Duration in seconds.",
+          "default": null
+        },
+        {
+          "name": "file_size_mb",
+          "type": "float",
+          "description": "Storage size in MB; deducted from the budget.",
+          "default": null
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Hosted audio URL used for transcription.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "asset_id": "AUD-001",
+            "interview_id": "INT-0001",
+            "file_name": "2024OH001_s1.mp3",
+            "format": "mp3",
+            "duration_sec": 812.0,
+            "file_size_mb": 12.4,
+            "url": "https://archive.example.org/audio/2024OH001_s1.mp3",
+            "created_day": 2
+          }
+        },
+        {
+          "label": "refusal_storage",
+          "return": {
+            "error": "Storage limit exceeded."
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "Interview not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_segment",
+      "description": "Simulates recording a take: creates an AudioAsset, consumes storage proportional to duration_sec x bitrate, and advances current_day by 0.25. The hidden audio_quality is derived from the mic choice (lavalier ~0.95, built_in ~0.80, ambient ~0.55) and is never returned; it surfaces only as lowered ASR word confidence in the transcription. Preconditions: storage has enough remaining space. Effects: new AudioAsset; storage reduced; day advances. Returns the asset. Invalid/edge: storage exceeded -> 'Storage limit exceeded.' and nothing is created.",
+      "parameters": [
+        {
+          "name": "interview_id",
+          "type": "string",
+          "description": "Owning interview.",
+          "default": null
+        },
+        {
+          "name": "segment_label",
+          "type": "string",
+          "description": "Label for the take, e.g. s1_childhood.",
+          "default": null
+        },
+        {
+          "name": "duration_sec",
+          "type": "float",
+          "description": "Recorded duration in seconds.",
+          "default": null
+        },
+        {
+          "name": "mic",
+          "type": "string",
+          "description": "lavalier | built_in | ambient; drives hidden audio_quality.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "asset_id": "AUD-002",
+            "interview_id": "INT-0001",
+            "segment_label": "s1_childhood",
+            "file_name": "2024OH001_s1.mp3",
+            "format": "mp3",
+            "duration_sec": 812.0,
+            "file_size_mb": 12.4,
+            "url": "https://archive.example.org/audio/2024OH001_s1.mp3",
+            "created_day": 2
+          }
+        },
+        {
+          "label": "refusal_storage",
+          "return": {
+            "error": "Storage limit exceeded."
+          }
+        }
+      ]
+    },
+    {
+      "name": "transcribe_audio",
+      "description": "Submits an AssemblyAI-style async transcription job for the audio at audio_url (or the url of the asset given by asset_id), returning a TranscriptionJob with id and status processing (queued when throttled). Consumes transcription_minutes by audio_duration/60 at submission. Preconditions: valid audio URL; enough remaining transcription minutes. Effects: a TranscriptionJob is created; transcription_minutes is reduced. Returns the job. Invalid/edge: invalid URL -> 'Invalid audio URL.'; insufficient budget -> 'Insufficient transcription minutes.' and no job is created.",
+      "parameters": [
+        {
+          "name": "audio_url",
+          "type": "string",
+          "description": "URL of hosted audio, or provide asset_id instead.",
+          "default": null
+        },
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Id of an existing AudioAsset whose url is used.",
+          "default": null
+        },
+        {
+          "name": "language_code",
+          "type": "string",
+          "description": "Language code, default en_us.",
+          "default": "en_us"
+        },
+        {
+          "name": "speaker_labels",
+          "type": "boolean",
+          "description": "Request speaker-labeled utterances.",
+          "default": true
+        },
+        {
+          "name": "punctuate",
+          "type": "boolean",
+          "description": "Add punctuation to the transcript.",
+          "default": true
+        },
+        {
+          "name": "audio_start_from",
+          "type": "float",
+          "description": "Optional start offset in milliseconds.",
+          "default": null
+        },
+        {
+          "name": "audio_end_at",
+          "type": "float",
+          "description": "Optional end offset in milliseconds.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "8b8a20a2-e5a3-4e1e-9b0c-1e8d3f0a0c1d",
+            "language_model": "assemblyai_default",
+            "acoustic_model": "assemblyai_default",
+            "language_code": "en_us",
+            "status": "processing",
+            "audio_url": "https://archive.example.org/audio/2024OH001_s1.mp3",
+            "text": null,
+            "words": null,
+            "confidence": null,
+            "audio_duration": 812,
+            "punctuate": true,
+            "format_text": true,
+            "speaker_labels": true
+          }
+        },
+        {
+          "label": "refusal_invalid_url",
+          "return": {
+            "error": "Invalid audio URL."
+          }
+        },
+        {
+          "label": "refusal_no_budget",
+          "return": {
+            "error": "Insufficient transcription minutes."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_transcription",
+      "description": "Polls a TranscriptionJob and returns the full verbatim transcript object with status queued | processing | completed | error. When a poll first returns completed, it populates the interview's Transcript with source=auto from the job's text/words. Preconditions: job exists. Effects: the job advances through the pipeline via polling; on completion the interview Transcript is created. Invalid/edge: unknown job_id -> {\"error\": \"Not found\"} and no state changes.",
+      "parameters": [
+        {
+          "name": "job_id",
+          "type": "string",
+          "description": "TranscriptionJob id to poll.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "9ea68fd3-f953-42c1-9742-976c447fb463",
+            "language_code": "en_us",
+            "status": "completed",
+            "audio_url": "https://assembly.ai/wildfires.mp3",
+            "text": "Smoke from hundreds of wildfires in Canada is triggering air quality alerts throughout the US. ...",
+            "words": [
+              {
+                "text": "Smoke",
+                "start": 250,
+                "end": 650,
+                "confidence": 0.97465,
+                "speaker": null
+              },
+              {
+                "text": "from",
+                "start": 730,
+                "end": 1022,
+                "confidence": 0.99999,
+                "speaker": null
+              }
+            ],
+            "utterances": [
+              {
+                "confidence": 0.9359033333333334,
+                "end": 26950,
+                "speaker": "A",
+                "start": 250,
+                "text": "Smoke from hundreds of wildfires in Canada is triggering air quality alerts throughout the US. ...",
+                "words": [
+                  {
+                    "text": "Smoke",
+                    "start": 250,
+                    "end": 650,
+                    "confidence": 0.97503,
+                    "speaker": "A"
+                  }
+                ]
+              }
+            ],
+            "confidence": 0.9404651451800253,
+            "audio_duration": 281,
+            "punctuate": true,
+            "format_text": true,
+            "speaker_labels": true
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "Not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "edit_transcript",
+      "description": "Corrects a transcript line at the given timecode (HH:MM:SS) or word_index by replacing its text with new_text; sets Transcript source=edited, increments version, and stores edited_text. This is the only way to fix hidden ASR errors (mis-transcribed proper nouns, jargon, swapped speaker labels). Preconditions: the interview has a transcript and the timecode is present. Effects: transcript text updated; source=edited; version incremented. Returns the updated line. Invalid/edge: timecode not in transcript -> 'Timecode not in transcript.' and the transcript is unchanged.",
+      "parameters": [
+        {
+          "name": "interview_id",
+          "type": "string",
+          "description": "Owning interview.",
+          "default": null
+        },
+        {
+          "name": "timecode",
+          "type": "string",
+          "description": "Line timecode HH:MM:SS to correct.",
+          "default": null
+        },
+        {
+          "name": "word_index",
+          "type": "integer",
+          "description": "Alternative index of the word to correct.",
+          "default": null
+        },
+        {
+          "name": "new_text",
+          "type": "string",
+          "description": "Replacement text for the line.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "timecode": "00:00:12",
+            "speaker": "Interviewee",
+            "text": "I'm Maya Alvarez. I was born in nineteen eighty-five in Chicago.",
+            "source": "edited",
+            "version": 2
+          }
+        },
+        {
+          "label": "refusal_timecode",
+          "return": {
+            "error": "Timecode not in transcript."
+          }
+        }
+      ]
+    },
+    {
+      "name": "sync_transcript",
+      "description": "OHMS Transcript Sync validation: verifies every transcript timecode is strictly increasing and within the audio duration; on success marks sync_status=synced and advances current_day by 0.25. Preconditions: the interview has a transcript. Effects: sync_status=synced on success; day advances. Returns the result. Invalid/edge: unsorted or out-of-range timecodes -> returns the first offending line and sync_status stays unsynced.",
+      "parameters": [
+        {
+          "name": "interview_id",
+          "type": "string",
+          "description": "Owning interview.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "interview_id": "INT-0001",
+            "sync_status": "synced",
+            "offending_line": null
+          }
+        },
+        {
+          "label": "refusal_unsorted",
+          "return": {
+            "sync_status": "unsynced",
+            "offending_line": {
+              "timecode": "00:00:21",
+              "speaker": "Interviewer",
+              "text": "Let's start with your childhood."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_index_point",
+      "description": "Creates an OHMS index segment at time with title, keywords, subjects, and optional partial transcript, synopsis, gps, hyperlink, and linked persons. Segment times must be chronological and within the media duration; an identical timestamp is accepted with warning 'Warning: timestamp identical to existing segment.' and still saves; keywords and subjects must be in the thesaurus. Advances current_day by 0.25. Preconditions: interview exists; time ordered and within duration; terms in the thesaurus. Effects: an IndexPoint is appended to the interview's index; day advances. Returns the created point. Invalid/edge: earlier time -> 'Segment time must be later than the previous segment (HH:MM:SS).'; beyond duration -> 'Segment time exceeds media duration.'; a term not in the thesaurus is refused naming the term; refusals leave the index unchanged.",
+      "parameters": [
+        {
+          "name": "interview_id",
+          "type": "string",
+          "description": "Owning interview.",
+          "default": null
+        },
+        {
+          "name": "time",
+          "type": "string",
+          "description": "Segment start time HH:MM:SS.",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Segment title.",
+          "default": null
+        },
+        {
+          "name": "keywords",
+          "type": "list",
+          "description": "Thesaurus keyword terms.",
+          "default": null
+        },
+        {
+          "name": "subjects",
+          "type": "list",
+          "description": "Thesaurus subject terms.",
+          "default": null
+        },
+        {
+          "name": "partial_transcript",
+          "type": "string",
+          "description": "Lead-in quote from the transcript.",
+          "default": null
+        },
+        {
+          "name": "synopsis",
+          "type": "string",
+          "description": "Segment summary.",
+          "default": null
+        },
+        {
+          "name": "gps",
+          "type": "string",
+          "description": "Optional lat,lon.",
+          "default": null
+        },
+        {
+          "name": "hyperlink",
+          "type": "string",
+          "description": "Optional related URL.",
+          "default": null
+        },
+        {
+          "name": "linked_person_ids",
+          "type": "list",
+          "description": "Person refs for family-tree linkage.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "point_id": "PT-003",
+            "interview_id": "INT-0001",
+            "time": "00:18:05",
+            "title": "Grandparents' immigration from the Philippines",
+            "keywords": [
+              "immigration",
+              "philippines",
+              "cebu",
+              "grandmother",
+              "grandfather"
+            ],
+            "subjects": [
+              "Immigrants—United States—Biography"
+            ],
+            "partial_transcript": "My lola came through Honolulu in 1952.",
+            "synopsis": "Stories of grandmother Elena and grandfather Joaquin arriving in the 1950s.",
+            "gps": "13.7563,121.0584",
+            "linked_person_ids": [
+              "ABUE-3X1",
+              "ABUE-9Q2"
+            ],
+            "created_day": 7,
+            "warning": null
+          }
+        },
+        {
+          "label": "refusal_not_chronological",
+          "return": {
+            "error": "Segment time must be later than the previous segment (HH:MM:SS)."
+          }
+        },
+        {
+          "label": "refusal_out_of_range",
+          "return": {
+            "error": "Segment time exceeds media duration."
+          }
+        },
+        {
+          "label": "refusal_thesaurus",
+          "return": {
+            "error": "Keyword 'X' not in project thesaurus."
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_index_point",
+      "description": "Edits an existing IndexPoint's fields, updating only the supplied ones. A time overwrite is allowed and obeys the same rules as create_index_point (chronological, within duration; an identical timestamp warns but saves). Returns the updated point. Invalid/edge: unknown point_id is refused with no state change; ordering, duration, and thesaurus refusals behave as in create_index_point.",
+      "parameters": [
+        {
+          "name": "point_id",
+          "type": "string",
+          "description": "Index point to edit.",
+          "default": null
+        },
+        {
+          "name": "time",
+          "type": "string",
+          "description": "New segment time HH:MM:SS.",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "New title.",
+          "default": null
+        },
+        {
+          "name": "keywords",
+          "type": "list",
+          "description": "New thesaurus keywords.",
+          "default": null
+        },
+        {
+          "name": "subjects",
+          "type": "list",
+          "description": "New thesaurus subjects.",
+          "default": null
+        },
+        {
+          "name": "partial_transcript",
+          "type": "string",
+          "description": "New partial transcript.",
+          "default": null
+        },
+        {
+          "name": "synopsis",
+          "type": "string",
+          "description": "New synopsis.",
+          "default": null
+        },
+        {
+          "name": "gps",
+          "type": "string",
+          "description": "New lat,lon.",
+          "default": null
+        },
+        {
+          "name": "hyperlink",
+          "type": "string",
+          "description": "New related URL.",
+          "default": null
+        },
+        {
+          "name": "linked_person_ids",
+          "type": "list",
+          "description": "New linked person refs.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "point_id": "PT-003",
+            "interview_id": "INT-0001",
+            "time": "00:18:05",
+            "title": "Grandparents' immigration from the Philippines",
+            "keywords": [
+              "immigration",
+              "philippines",
+              "cebu",
+              "grandmother",
+              "grandfather"
+            ],
+            "subjects": [
+              "Immigrants—United States—Biography"
+            ],
+            "partial_transcript": "My lola came through Honolulu in 1952.",
+            "synopsis": "Stories of grandmother Elena and grandfather Joaquin arriving in the 1950s.",
+            "gps": "13.7563,121.0584",
+            "linked_person_ids": [
+              "ABUE-3X1",
+              "ABUE-9Q2"
+            ],
+            "created_day": 7,
+            "warning": null
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "Index point not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_note",
+      "description": "Pins an editable research note to the transcript at timecode, with optional tag and optional linked family member. Advances current_day by 0.1. Preconditions: interview exists; linked_person_id, if given, refers to a known Person. Effects: a TranscriptNote is added to the interview; day advances. Returns the note. Invalid/edge: unknown linked person -> 'Person not found.' and nothing is created.",
+      "parameters": [
+        {
+          "name": "interview_id",
+          "type": "string",
+          "description": "Owning interview.",
+          "default": null
+        },
+        {
+          "name": "timecode",
+          "type": "string",
+          "description": "Transcript timecode HH:MM:SS.",
+          "default": null
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Note text.",
+          "default": null
+        },
+        {
+          "name": "tag",
+          "type": "string",
+          "description": "Tag from the project tag vocabulary.",
+          "default": null
+        },
+        {
+          "name": "linked_person_id",
+          "type": "string",
+          "description": "Optional Person ref.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_id": "NT-001",
+            "interview_id": "INT-0001",
+            "timecode": "00:18:05",
+            "text": "Elena arrived via Honolulu in 1952; verify ship manifest.",
+            "tag": "immigration",
+            "linked_person_id": "ABUE-3X1",
+            "created_day": 3,
+            "edited": false
+          }
+        },
+        {
+          "label": "refusal_unknown_person",
+          "return": {
+            "error": "Person not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_ohms_xml",
+      "description": "Produces the OHMS XML cache file for the interview — the deliverable. Validates that title, fmt, media_url, interviewer, interviewee, and date are present; at least one index point exists; the transcript exists with sync_status=synced; and release_form is true. On success advances current_day by 0.5 and returns the XML text. Invalid/edge: any requirement missing -> refusal listing the missing requirement(s), e.g. 'Cannot export: transcript not synced.'; state unchanged.",
+      "parameters": [
+        {
+          "name": "interview_id",
+          "type": "string",
+          "description": "Interview to export.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ROOT>\n  <record id=\"2024OH001\">\n    <title>Oral history interview with Maya Alvarez, 2024 June 12</title>\n    <date>2024-06-12</date>\n    <mediafile>https://archive.example.org/audio/2024OH001.mp3</mediafile>\n    <duration>00:42:15</duration>\n    <transcript><![CDATA[\n[00:00:00] Interviewer: Jordan Rivera interviewing Maya Alvarez for the Alvarez Family History Project, June twelfth, twenty twenty-four.\n[00:00:12] Interviewee: I'm Maya Alvarez. I was born in nineteen eighty-five in Chicago.\n]]></transcript>\n    <index>\n      <point>\n        <time>00:00:00</time>\n        <title>Interview introduction</title>\n        <keywords>childhood; chicago</keywords>\n        <subjects>Oral history</subjects>\n      </point>\n    </index>\n  </record>\n</ROOT>"
+          }
+        },
+        {
+          "label": "refusal_not_synced",
+          "return": {
+            "error": "Cannot export: transcript not synced."
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_archive",
+      "description": "Final evaluation: computes archive_score (0–100) from metadata completeness, transcript accuracy (WER against hidden ground truth), index coverage (at least three index points; the topics childhood, immigration stories, and engineering years each represented), family-tree linkage (notes/index points linked to the correct family members), and the constraints current_day <= 30 and total_calls <= 250. Sets session_status=archived on success, failed otherwise, and returns the scorecard. Preconditions: interview exists. Effects: session_status is set; the scorecard is returned.",
+      "parameters": [
+        {
+          "name": "interview_id",
+          "type": "string",
+          "description": "Interview to submit.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "SUCCESS",
+            "archive_score": 91.0,
+            "sub_scores": {
+              "metadata_completeness": 100,
+              "transcript_accuracy": 94.2,
+              "index_coverage": 100,
+              "family_tree_linkage": 88.0
+            },
+            "session_status": "archived"
+          }
+        },
+        {
+          "label": "failure",
+          "return": {
+            "result": "FAILURE",
+            "archive_score": 54.0,
+            "sub_scores": {
+              "metadata_completeness": 80,
+              "transcript_accuracy": 61.5,
+              "index_coverage": 50,
+              "family_tree_linkage": 25.0
+            },
+            "session_status": "failed"
+          }
+        }
+      ]
+    }
+  ]
+}

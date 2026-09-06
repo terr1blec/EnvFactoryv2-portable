@@ -1,0 +1,1859 @@
+{
+  "name": "SCCNaa100Tracker",
+  "description": "Single-applicant application tracker for the SCC NAA 100 Spring 2027 cohort: the applicant creates an application, completes the three seeded clinical paperwork requirements (health form/physical, 2-step TB test, background check), books regional appointments, submits paperwork by 2027-04-13, pays tuition, and pursues admission against the 3/15 early-registration and 3/20 application deadlines.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "Program",
+      "role": "Read-only reference record for the SCC NAA 100 program targeted by the tracker; supplies program facts, contacts, and citation.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data returned by get_program_overview; never mutated.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Program id, scc-naa100-laurel-south."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Course name, NAA 100 - Nursing Assistant Skills I."
+        },
+        {
+          "name": "institution",
+          "type": "dict",
+          "description": "Sponsoring institution name and phone."
+        },
+        {
+          "name": "campus",
+          "type": "string",
+          "description": "Laurel Campus South."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "London."
+        },
+        {
+          "name": "county",
+          "type": "string",
+          "description": "Laurel."
+        },
+        {
+          "name": "hours",
+          "type": "dict",
+          "description": "Training hours: total 75, theory 59, clinical 16."
+        },
+        {
+          "name": "length_weeks",
+          "type": "integer",
+          "description": "Program length, 8 weeks."
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "Delivery format, hybrid."
+        },
+        {
+          "name": "clinical_setting",
+          "type": "string",
+          "description": "Area nursing homes."
+        },
+        {
+          "name": "state_approved",
+          "type": "boolean",
+          "description": "Kentucky state-approved, true."
+        },
+        {
+          "name": "contact",
+          "type": "dict",
+          "description": "Nurse Aide Instructor contact, Christy Crabtree."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Citation for program facts."
+        }
+      ]
+    },
+    {
+      "name": "Cohort",
+      "role": "Mutable target offering for Spring 2027; carries all deadlines, pricing, and seat capacity that drive application, discount, and waitlist behavior.",
+      "visibility": "direct",
+      "lifecycle": "Read via get_program_overview/get_cohort; seats_remaining and status are changed by submit_application and withdraw_application; date-derived status changes are exposed by get_cohort.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Cohort id, scc-naa100-spring2027."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Owning program id."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Spring 2027 8-week AM/PM."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "2027-04-27 class start."
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "2027-06-22 class end."
+        },
+        {
+          "name": "clinical_start_date",
+          "type": "string",
+          "description": "2027-06-01 clinical rotation start; health-form validity anchor."
+        },
+        {
+          "name": "application_deadline",
+          "type": "string",
+          "description": "2027-03-20 hard application deadline."
+        },
+        {
+          "name": "early_registration_deadline",
+          "type": "string",
+          "description": "2027-03-15 early-registration discount cutoff."
+        },
+        {
+          "name": "paperwork_deadline",
+          "type": "string",
+          "description": "2027-04-13 all-paperwork deadline."
+        },
+        {
+          "name": "seats_capacity",
+          "type": "integer",
+          "description": "10 seats."
+        },
+        {
+          "name": "seats_remaining",
+          "type": "integer",
+          "description": "Current available seats; decremented by submit_application, restored by withdrawal where a seat was consumed."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, waitlist, full, started, or completed; open initially, waitlist when seats_remaining reaches 0, started after 2027-04-27, completed after 2027-06-22."
+        },
+        {
+          "name": "tuition",
+          "type": "integer",
+          "description": "Course tuition, 750."
+        },
+        {
+          "name": "early_discount_amount",
+          "type": "integer",
+          "description": "Early-registration discount, 50."
+        },
+        {
+          "name": "meeting_pattern",
+          "type": "string",
+          "description": "Meets one day a week."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Nullable cohort notes."
+        }
+      ]
+    },
+    {
+      "name": "Applicant",
+      "role": "The person applying; owns the application and all paperwork items, and is the legal identity used by the background-check request.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_application; read back through get_application and create_application outputs; never mutated by other tools.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Generated applicant id, e.g. APP-A1."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Legal first name."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Legal last name."
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "YYYY-MM-DD; must imply age >= 16 at creation."
+        },
+        {
+          "name": "age",
+          "type": "integer",
+          "description": "Derived from date_of_birth at creation time."
+        },
+        {
+          "name": "ky_resident",
+          "type": "boolean",
+          "description": "Derived from the mailing address being in Kentucky; recorded but not required."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Mailing address."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Contact phone."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email."
+        },
+        {
+          "name": "education_status",
+          "type": "string",
+          "description": "hs_diploma, ged, or none; hs_diploma/ged required at application submission."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp in America/New_York."
+        }
+      ]
+    },
+    {
+      "name": "Application",
+      "role": "The applicant's admission record; owns discount, payment, and decision state, and is the anchor for all paperwork tracking.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_application; progressed by submit_application, update_application_status, withdraw_application; finances changed by pay_registration_fee; read by get_application and check_readiness.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Generated application id, e.g. APP-2027-001."
+        },
+        {
+          "name": "applicant_id",
+          "type": "string",
+          "description": "Owning applicant id."
+        },
+        {
+          "name": "cohort_id",
+          "type": "string",
+          "description": "Target cohort id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft, submitted, under_review, accepted, waitlisted, denied, or withdrawn."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Nullable submission timestamp; defaults to now but overridable for deadline demos."
+        },
+        {
+          "name": "early_registration_qualified",
+          "type": "boolean",
+          "description": "True iff submitted_at and at least one payment paid_at are both on or before 2027-03-15T23:59:59-04:00."
+        },
+        {
+          "name": "discount_applied",
+          "type": "integer",
+          "description": "50 when qualified, otherwise 0; recomputed on each payment."
+        },
+        {
+          "name": "total_due",
+          "type": "integer",
+          "description": "tuition minus discount_applied: 700 or 750."
+        },
+        {
+          "name": "total_paid",
+          "type": "integer",
+          "description": "Sum of all Payment.amount values."
+        },
+        {
+          "name": "payment_status",
+          "type": "string",
+          "description": "unpaid, partial, or paid_in_full; derived from total_paid vs total_due."
+        },
+        {
+          "name": "decision_date",
+          "type": "string",
+          "description": "Nullable; set when an admission decision (accepted/denied/waitlisted) is recorded."
+        },
+        {
+          "name": "decision_notes",
+          "type": "string",
+          "description": "Nullable decision notes."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Nullable free text."
+        }
+      ]
+    },
+    {
+      "name": "Requirement",
+      "role": "Immutable seeded requirement definitions that specify what clinical paperwork must be cleared.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data returned by list_requirements and get_requirement; never mutated.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "req-health-form, req-tb, or req-bg."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "health_screening or background_check."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Short name of the requirement."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Full verbatim requirement wording."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Citation, e.g. SCC program page or KRS 216.789."
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "description": "Always true."
+        },
+        {
+          "name": "deadline_role",
+          "type": "string",
+          "description": "paperwork; all three items fall under the 2027-04-13 deadline."
+        },
+        {
+          "name": "sort_order",
+          "type": "integer",
+          "description": "Display order: 1 health form, 2 TB test, 3 background check."
+        }
+      ]
+    },
+    {
+      "name": "PaperworkItem",
+      "role": "The tracked per-applicant state for one requirement, including type-specific TB fields and flags.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at not_started by create_application; advanced by schedule_appointment, record_appointment_result, submit_paperwork, approve_paperwork, flag_paperwork, initiate_background_check, and record_background_result; read by list_paperwork, get_paperwork, get_application, and check_readiness.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Generated item id, e.g. PI-1."
+        },
+        {
+          "name": "applicant_id",
+          "type": "string",
+          "description": "Owning applicant id."
+        },
+        {
+          "name": "requirement_id",
+          "type": "string",
+          "description": "Which requirement the item tracks."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "not_started, in_progress, submitted, approved, or flagged; approved is terminal."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Nullable; when submit_paperwork was called."
+        },
+        {
+          "name": "approved_at",
+          "type": "string",
+          "description": "Nullable; when approve_paperwork was called."
+        },
+        {
+          "name": "flagged_reason",
+          "type": "string",
+          "description": "Nullable; reason set by flag_paperwork or by a positive TB/background outcome."
+        },
+        {
+          "name": "exam_date",
+          "type": "string",
+          "description": "Nullable; health item only; date of physical exam, must be on or after 2026-06-01 for approval."
+        },
+        {
+          "name": "tb_step1_at",
+          "type": "string",
+          "description": "Nullable; TB item only; step-1 placement date."
+        },
+        {
+          "name": "tb_step1_result",
+          "type": "string",
+          "description": "Nullable; negative or positive."
+        },
+        {
+          "name": "tb_step2_at",
+          "type": "string",
+          "description": "Nullable; TB item only; step-2 read date, 7-21 days after step 1."
+        },
+        {
+          "name": "tb_step2_result",
+          "type": "string",
+          "description": "Nullable; negative or positive."
+        },
+        {
+          "name": "chest_xray_required",
+          "type": "boolean",
+          "description": "Nullable; true after any positive PPD step."
+        },
+        {
+          "name": "chest_xray_result",
+          "type": "string",
+          "description": "Nullable; no_active_tb or active_tb after a chest-xray appointment result."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Nullable free text."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last change timestamp in America/New_York."
+        }
+      ]
+    },
+    {
+      "name": "Appointment",
+      "role": "A booked clinical appointment that advances a paperwork item toward submittable status.",
+      "visibility": "direct",
+      "lifecycle": "Created by schedule_appointment; completed by record_appointment_result; cancelled state is refused by result recording.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Generated appointment id, e.g. APT-1."
+        },
+        {
+          "name": "applicant_id",
+          "type": "string",
+          "description": "Owning applicant id."
+        },
+        {
+          "name": "paperwork_item_id",
+          "type": "string",
+          "description": "The paperwork item the appointment advances."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "physical_exam, tb_test_step1, tb_test_step2, or chest_xray."
+        },
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Provider id from the provider directory."
+        },
+        {
+          "name": "scheduled_at",
+          "type": "string",
+          "description": "Future appointment datetime, America/New_York."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "scheduled, completed, or cancelled."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "Nullable; set by record_appointment_result."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Nullable free text."
+        }
+      ]
+    },
+    {
+      "name": "BackgroundCheckRequest",
+      "role": "The requested/cleared/flagged lifecycle of the background-check and registries check tied to the req-bg item.",
+      "visibility": "direct",
+      "lifecycle": "Created by initiate_background_check; outcome set by record_background_result; read back through those tool outputs.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Generated request id, e.g. BCR-1."
+        },
+        {
+          "name": "applicant_id",
+          "type": "string",
+          "description": "Owning applicant id."
+        },
+        {
+          "name": "paperwork_item_id",
+          "type": "string",
+          "description": "The req-bg paperwork item."
+        },
+        {
+          "name": "agency",
+          "type": "string",
+          "description": "KY State Police + KBN registries (KRS 216.789)."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "Initiation timestamp."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "requested, clear, or flagged."
+        },
+        {
+          "name": "report_reference",
+          "type": "string",
+          "description": "Nullable report/control number returned on clear."
+        },
+        {
+          "name": "fee",
+          "type": "integer",
+          "description": "0; no separate fee in this environment."
+        }
+      ]
+    },
+    {
+      "name": "Payment",
+      "role": "Tuition payment against an application; its paid_at timestamp participates in the early-registration discount rule.",
+      "visibility": "direct",
+      "lifecycle": "Created by pay_registration_fee; read through get_application and check_readiness.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Generated payment id, e.g. PAY-1."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Owning application id."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Positive amount paid in USD."
+        },
+        {
+          "name": "paid_at",
+          "type": "string",
+          "description": "Payment timestamp; defaults to now but overridable; drives discount qualification."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "card, check, cash, or scholarship."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "tuition; fixed in this environment."
+        },
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Generated receipt number, e.g. RCPT-8821."
+        }
+      ]
+    },
+    {
+      "name": "Provider",
+      "role": "Regional appointment provider directory used to book physical exams, TB tests, and chest x-rays.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data returned by list_appointment_providers; consumed as the provider_id in schedule_appointment; never mutated.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Provider id, e.g. prov-pulaski-hd."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Facility name."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Somerset or London, KY."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "tb_testing, physical_exam, or both."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_program_overview",
+      "goal": "Entry-point reference call: provides the Program and Spring 2027 Cohort with all deadlines, seats, tuition, discount, contact, and days until key deadlines.",
+      "behavior": "No parameters. Never refuses. Returns the static program record, the current cohort snapshot, the fixed environment time, and computed days until the early-registration and application deadlines.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "program": {
+              "id": "scc-naa100-laurel-south",
+              "name": "NAA 100 – Nursing Assistant Skills I",
+              "institution": {
+                "name": "Somerset Community College",
+                "phone": "(877) 629-9722"
+              },
+              "campus": "Laurel Campus South",
+              "city": "London",
+              "county": "Laurel",
+              "hours": {
+                "total": 75,
+                "theory": 59,
+                "clinical": 16
+              },
+              "length_weeks": 8,
+              "format": "hybrid",
+              "clinical_setting": "Area nursing homes",
+              "state_approved": true,
+              "contact": {
+                "name": "Christy Crabtree",
+                "role": "Nurse Aide Instructor",
+                "phone": "606-451-6841",
+                "email": "christy.crabtree@kctcs.edu"
+              },
+              "source": "SCC program page; caregiverlist.com – SCC Laurel Campus South"
+            },
+            "cohort": {
+              "id": "scc-naa100-spring2027",
+              "label": "Spring 2027 8-week AM/PM",
+              "start_date": "2027-04-27",
+              "end_date": "2027-06-22",
+              "clinical_start_date": "2027-06-01",
+              "application_deadline": "2027-03-20",
+              "early_registration_deadline": "2027-03-15",
+              "paperwork_deadline": "2027-04-13",
+              "seats_remaining": 10,
+              "status": "open",
+              "tuition": 750,
+              "early_discount_amount": 50
+            },
+            "now": "2027-03-10T09:00:00-04:00",
+            "days_until_early_deadline": 5,
+            "days_until_application_deadline": 10
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_requirements",
+      "goal": "Lists the seeded paperwork checklist and the shared 2027-04-13 paperwork deadline so the applicant knows what must be cleared.",
+      "behavior": "No parameters. Never refuses. Returns the three tracked requirements in display order with verbatim descriptions, sources, and the paperwork deadline.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "paperwork_deadline": "2027-04-13",
+            "requirements": [
+              {
+                "id": "req-health-form",
+                "category": "health_screening",
+                "name": "Health form & physical exam",
+                "description": "Complete the SCC Nurse Aide Health Form and physical examination by a licensed healthcare provider (physician, APRN, or PA). Physical must be within 12 months of the clinical start date. Document conditions affecting clinical duties.",
+                "source": "Scenario spec; SCC Health Sciences Division standard",
+                "required": true,
+                "deadline_role": "paperwork",
+                "sort_order": 1
+              },
+              {
+                "id": "req-tb",
+                "category": "health_screening",
+                "name": "TB test (2-step)",
+                "description": "2-step TB skin test (PPD) required: step 2 must be read 1–3 weeks after step 1; a TB blood test (IGRA) may substitute. If PPD is positive, chest x-ray and symptom screening are required.",
+                "source": "SCC program page",
+                "required": true,
+                "deadline_role": "paperwork",
+                "sort_order": 2
+              },
+              {
+                "id": "req-bg",
+                "category": "background_check",
+                "name": "Background check / drug screen",
+                "description": "Background check/drug screen required: KY State Police criminal records check plus KY Nurse Aide Abuse Registry / Adult Caregiver Misconduct Registry (KRS 216.789).",
+                "source": "SCC program page; KRS 216.789",
+                "required": true,
+                "deadline_role": "paperwork",
+                "sort_order": 3
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_requirement",
+      "goal": "Returns one seeded requirement with its full wording and source when a requirement_id is known.",
+      "behavior": "Requires requirement_id from list_requirements. Returns the full requirement. Unknown id returns not_found and changes no state.",
+      "parameters": [
+        {
+          "name": "requirement_id",
+          "type": "string",
+          "description": "One of req-health-form, req-tb, or req-bg.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requirement": {
+              "id": "req-tb",
+              "category": "health_screening",
+              "name": "TB test (2-step)",
+              "description": "2-step TB skin test (PPD) required: step 2 must be read 1–3 weeks after step 1; a TB blood test (IGRA) may substitute. If PPD is positive, chest x-ray and symptom screening are required.",
+              "source": "SCC program page",
+              "required": true,
+              "deadline_role": "paperwork",
+              "sort_order": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_found",
+            "message": "Requirement not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_cohort",
+      "goal": "Returns the current Spring 2027 cohort snapshot with live seats/status, all deadlines, and date-derived status transitions.",
+      "behavior": "No parameters. Never refuses. Computes cohort status from seats and the fixed environment date: open before start if seats remain, waitlist at 0 seats, started on/after 2027-04-27, completed on/after 2027-06-22.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cohort": {
+              "id": "scc-naa100-spring2027",
+              "program_id": "scc-naa100-laurel-south",
+              "label": "Spring 2027 8-week AM/PM",
+              "start_date": "2027-04-27",
+              "end_date": "2027-06-22",
+              "clinical_start_date": "2027-06-01",
+              "application_deadline": "2027-03-20",
+              "early_registration_deadline": "2027-03-15",
+              "paperwork_deadline": "2027-04-13",
+              "seats_capacity": 10,
+              "seats_remaining": 10,
+              "status": "open",
+              "tuition": 750,
+              "early_discount_amount": 50,
+              "meeting_pattern": "Meets one day a week",
+              "notes": null
+            },
+            "now": "2027-03-10T09:00:00-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_cost_summary",
+      "goal": "Provides tuition, early-discount totals, current application payment status, and the separate SCC exam fee schedule.",
+      "behavior": "Optional application_id overrides the default choice of the most recently created application. Unknown application_id returns not_found. Returns payment_status from the application's derived finances; with no application, payment_status is unpaid and application_id is null. State is unchanged.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Optional application id from create_application; defaults to the most recent application.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tuition": 750,
+            "early_discount_amount": 50,
+            "early_registration_total": 700,
+            "standard_total": 750,
+            "application_id": "APP-2027-001",
+            "payment_status": "unpaid",
+            "exam_fees": {
+              "full_srna": 95,
+              "written_only": 40,
+              "oral_written": 55,
+              "scheduling_contact": "nurseaidetesting@kctcs.edu"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_found",
+            "message": "Application not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_application",
+      "goal": "Creates the applicant, draft application, and the three not_started PaperworkItems, producing the ids required by every later workflow step.",
+      "behavior": "Validates age >= 16 (UNDERAGE refusal) and no existing applicant with the same first_name, last_name, and date_of_birth (DUPLICATE_APPLICANT refusal). On success creates the Applicant, the draft Application, and PaperworkItems PI-x for req-health-form, req-tb, and req-bg. Returns the application, applicant, and seeded paperwork list.",
+      "parameters": [
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Legal first name.",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Legal last name.",
+          "default": null
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "YYYY-MM-DD; age must be at least 16.",
+          "default": null
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Mailing address; KY residency is derived from it.",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Contact phone.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email.",
+          "default": null
+        },
+        {
+          "name": "education_status",
+          "type": "string",
+          "description": "hs_diploma, ged, or none.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application": {
+              "id": "APP-2027-001",
+              "applicant_id": "APP-A1",
+              "cohort_id": "scc-naa100-spring2027",
+              "status": "draft",
+              "submitted_at": null,
+              "early_registration_qualified": false,
+              "discount_applied": 0,
+              "total_due": 750,
+              "total_paid": 0,
+              "payment_status": "unpaid"
+            },
+            "applicant": {
+              "id": "APP-A1",
+              "first_name": "Jordan",
+              "last_name": "Avery",
+              "date_of_birth": "2003-02-14",
+              "age": 24,
+              "ky_resident": true,
+              "education_status": "hs_diploma",
+              "address": "100 Main St, London, KY",
+              "phone": "606-555-0142",
+              "email": "jordan.avery@example.com",
+              "created_at": "2027-03-10T09:00:00-04:00"
+            },
+            "paperwork": [
+              {
+                "paperwork_item_id": "PI-1",
+                "requirement_id": "req-health-form",
+                "status": "not_started"
+              },
+              {
+                "paperwork_item_id": "PI-2",
+                "requirement_id": "req-tb",
+                "status": "not_started"
+              },
+              {
+                "paperwork_item_id": "PI-3",
+                "requirement_id": "req-bg",
+                "status": "not_started"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNDERAGE",
+            "message": "Applicant must be at least 16 years old for the Kentucky nurse aide pre-requisite."
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_application",
+      "goal": "Submits the draft application, consumes a cohort seat, and exposes early-registration discount guidance or a waitlisted late-submission outcome.",
+      "behavior": "Requires application_id from create_application. Validates status is draft (ALREADY_SUBMITTED refusal otherwise), education_status is hs_diploma or ged (EDUCATION_REQUIRED refusal), and seats_remaining > 0 (COHORT_FULL refusal). If submitted_at (default now) is on/before 2027-03-20T23:59:59-04:00, sets status submitted; if after the deadline but seats remain, sets status waitlisted. Decrements seats_remaining and recalcs cohort status. Returns the updated application, cohort_after, and discount hint. For late submission with seats remaining, the success body includes waitlisted_reason.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id from create_application.",
+          "default": null
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Optional submission timestamp in America/New_York; defaults to now.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application": {
+              "id": "APP-2027-001",
+              "status": "submitted",
+              "submitted_at": "2027-03-10T09:20:00-04:00",
+              "early_registration_qualified": false,
+              "total_due": 750
+            },
+            "cohort_after": {
+              "id": "scc-naa100-spring2027",
+              "seats_remaining": 9,
+              "status": "open"
+            },
+            "discount_hint": "Pay any tuition amount by 2027-03-15T23:59:59-04:00 to lock in the $50 early-registration discount (total due drops to $700)."
+          }
+        },
+        {
+          "label": "success_after_deadline",
+          "return": {
+            "application": {
+              "id": "APP-2027-001",
+              "status": "waitlisted",
+              "submitted_at": "2027-03-21T10:00:00-04:00"
+            },
+            "cohort_after": {
+              "id": "scc-naa100-spring2027",
+              "seats_remaining": 9,
+              "status": "open"
+            },
+            "waitlisted_reason": "Submitted after the 2027-03-20 application deadline."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "EDUCATION_REQUIRED",
+            "message": "A high school diploma or G.E.D. is required to submit the application."
+          }
+        }
+      ]
+    },
+    {
+      "name": "quote_early_registration",
+      "goal": "Quotes the current early-registration discount qualification and how much can still be saved before the 3/15 cutoff.",
+      "behavior": "Requires application_id. Unknown id returns not_found. Computes early_registration_qualified from submitted_at <= 2027-03-15T23:59:59-04:00 and existence of a Payment with paid_at <= that cutoff. Returns qualified, discount_applied, deadline datetime, amount_still_saved (50 if not yet qualified and still possible, otherwise 0), and total_due.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "APP-2027-001",
+            "early_registration_qualified": false,
+            "discount_applied": 0,
+            "deadline": "2027-03-15T23:59:59-04:00",
+            "amount_still_saved": 50,
+            "total_due": 750
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_found",
+            "message": "Application not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "pay_registration_fee",
+      "goal": "Records a tuition payment and re-derives discount_applied, total_due, total_paid, and payment_status under the early-registration rule.",
+      "behavior": "Requires application_id. Unknown id returns not_found; amount <= 0 returns INVALID_AMOUNT. Creates a Payment with kind tuition, paid_at default now (overridable), then recomputes early_registration_qualified, discount_applied, total_due, total_paid, and payment_status. Returns the payment and updated application finances.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Positive payment amount in USD.",
+          "default": null
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "card, check, cash, or scholarship.",
+          "default": null
+        },
+        {
+          "name": "paid_at",
+          "type": "string",
+          "description": "Optional payment timestamp in America/New_York; defaults to now.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment": {
+              "id": "PAY-1",
+              "application_id": "APP-2027-001",
+              "amount": 700,
+              "kind": "tuition",
+              "method": "card",
+              "paid_at": "2027-03-11T14:05:00-04:00",
+              "receipt_id": "RCPT-8821"
+            },
+            "application": {
+              "id": "APP-2027-001",
+              "early_registration_qualified": true,
+              "discount_applied": 50,
+              "total_due": 700,
+              "total_paid": 700,
+              "payment_status": "paid_in_full"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "INVALID_AMOUNT",
+            "message": "Payment amount must be greater than zero."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_application",
+      "goal": "Reads the complete application state: applicant, cohort deadlines/seats, paperwork statuses, payments, discount, balances, and decision.",
+      "behavior": "Requires application_id. Unknown id returns not_found. Returns the application with nested applicant, cohort, per-item paperwork, and payments lists, reflecting all prior mutations. State is unchanged.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application": {
+              "id": "APP-2027-001",
+              "applicant_id": "APP-A1",
+              "cohort_id": "scc-naa100-spring2027",
+              "status": "submitted",
+              "submitted_at": "2027-03-10T09:20:00-04:00",
+              "early_registration_qualified": true,
+              "discount_applied": 50,
+              "total_due": 700,
+              "total_paid": 700,
+              "payment_status": "paid_in_full",
+              "decision_date": null,
+              "decision_notes": null,
+              "notes": null
+            },
+            "applicant": {
+              "id": "APP-A1",
+              "first_name": "Jordan",
+              "last_name": "Avery",
+              "age": 24,
+              "ky_resident": true,
+              "education_status": "hs_diploma"
+            },
+            "cohort": {
+              "id": "scc-naa100-spring2027",
+              "application_deadline": "2027-03-20",
+              "early_registration_deadline": "2027-03-15",
+              "paperwork_deadline": "2027-04-13",
+              "seats_remaining": 9,
+              "status": "open",
+              "tuition": 750,
+              "early_discount_amount": 50
+            },
+            "paperwork": [
+              {
+                "paperwork_item_id": "PI-1",
+                "requirement_id": "req-health-form",
+                "status": "in_progress",
+                "exam_date": "2027-03-12",
+                "submitted_at": null,
+                "approved_at": null
+              },
+              {
+                "paperwork_item_id": "PI-2",
+                "requirement_id": "req-tb",
+                "status": "in_progress",
+                "tb_step1_at": "2027-03-12",
+                "tb_step1_result": "negative",
+                "tb_step2_at": null,
+                "tb_step2_result": null
+              },
+              {
+                "paperwork_item_id": "PI-3",
+                "requirement_id": "req-bg",
+                "status": "not_started"
+              }
+            ],
+            "payments": [
+              {
+                "id": "PAY-1",
+                "application_id": "APP-2027-001",
+                "amount": 700,
+                "paid_at": "2027-03-11T14:05:00-04:00",
+                "method": "card",
+                "kind": "tuition",
+                "receipt_id": "RCPT-8821"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_found",
+            "message": "Application not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_application_status",
+      "goal": "Program-side admission decision: moves a submitted application through review to acceptance or a terminal decision.",
+      "behavior": "Requires application_id and target status. Allowed transitions: submitted->under_review, submitted/under_review->waitlisted|denied|withdrawn, under_review->accepted (only when all three paperwork items are approved; otherwise PAPERWORK_INCOMPLETE), accepted->enrolled (only when now >= 2027-04-27; otherwise invalid_transition). Sets decision_date and decision_notes on accepted/denied/waitlisted transitions. Unknown id returns not_found; any other transition returns invalid_transition.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Target application status: under_review, accepted, waitlisted, denied, withdrawn, or enrolled.",
+          "default": null
+        },
+        {
+          "name": "decision_date",
+          "type": "string",
+          "description": "Optional decision timestamp; defaults to now.",
+          "default": null
+        },
+        {
+          "name": "decision_notes",
+          "type": "string",
+          "description": "Optional decision notes.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application": {
+              "id": "APP-2027-001",
+              "status": "accepted",
+              "decision_date": "2027-04-15T10:00:00-04:00",
+              "decision_notes": "All paperwork cleared."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PAPERWORK_INCOMPLETE",
+            "message": "All three paperwork items must be approved before acceptance."
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_application",
+      "goal": "Recovery path that withdraws a draft/in-review application and restores the cohort seat if one had been consumed.",
+      "behavior": "Requires application_id. Withdraws only from draft, submitted, or under_review (NOT_WITHDRAWABLE otherwise). Sets status withdrawn; restores one seat only if the application had previously consumed a seat (submitted or under_review). Unknown id returns not_found. Returns the application and cohort_after.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application": {
+              "id": "APP-2027-001",
+              "status": "withdrawn",
+              "decision_date": "2027-03-12T09:00:00-04:00"
+            },
+            "cohort_after": {
+              "id": "scc-naa100-spring2027",
+              "seats_remaining": 10,
+              "status": "open"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_WITHDRAWABLE",
+            "message": "This application cannot be withdrawn from its current status."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_paperwork",
+      "goal": "Lists every tracked paperwork item for an application with status, milestone timestamps, and deadline posture.",
+      "behavior": "Requires application_id. Unknown application returns an empty list and changes no state. Deadline posture: approved/submitted/in_progress is on_track, not_started is due_soon, flagged is at_risk, and any not-approved item after 2027-04-13 is overdue.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "APP-2027-001",
+            "paperwork": [
+              {
+                "paperwork_item_id": "PI-1",
+                "requirement_id": "req-health-form",
+                "status": "in_progress",
+                "submitted_at": null,
+                "approved_at": null,
+                "deadline_posture": "on_track"
+              },
+              {
+                "paperwork_item_id": "PI-2",
+                "requirement_id": "req-tb",
+                "status": "in_progress",
+                "submitted_at": null,
+                "approved_at": null,
+                "deadline_posture": "on_track"
+              },
+              {
+                "paperwork_item_id": "PI-3",
+                "requirement_id": "req-bg",
+                "status": "flagged",
+                "submitted_at": null,
+                "approved_at": null,
+                "flagged_reason": "Adult Caregiver Misconduct Registry discrepancy under review",
+                "deadline_posture": "at_risk"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_paperwork",
+      "goal": "Returns one tracked paperwork item including requirement-specific TB fields, exam date, flags, and milestone timestamps.",
+      "behavior": "Requires paperwork_item_id from create_application, list_paperwork, or get_application. Unknown id returns not_found. State is unchanged.",
+      "parameters": [
+        {
+          "name": "paperwork_item_id",
+          "type": "string",
+          "description": "Paperwork item id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "paperwork_item": {
+              "paperwork_item_id": "PI-2",
+              "requirement_id": "req-tb",
+              "applicant_id": "APP-A1",
+              "status": "in_progress",
+              "submitted_at": null,
+              "approved_at": null,
+              "flagged_reason": null,
+              "exam_date": null,
+              "tb_step1_at": "2027-03-12",
+              "tb_step1_result": "negative",
+              "tb_step2_at": null,
+              "tb_step2_result": null,
+              "chest_xray_required": false,
+              "chest_xray_result": null,
+              "notes": null,
+              "updated_at": "2027-03-12T09:00:00-04:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_found",
+            "message": "Paperwork item not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_appointment",
+      "goal": "Books an appointment for a paperwork item and advances that item to in_progress so a result can be recorded.",
+      "behavior": "Requires paperwork_item_id, appointment type, provider_id from list_appointment_providers, and a future scheduled_at. Validates item exists, type matches the item's requirement (TYPE_MISMATCH), provider exists (PROVIDER_NOT_FOUND), scheduled_at is future (PAST_APPOINTMENT), and for tb_test_step2 step 1 exists and the scheduled date is 7-21 days after tb_step1_at; for chest_xray, chest_xray_required must be true. Sets the item to in_progress and returns the appointment. Items already submitted or approved refuse with ITEM_NOT_SCHEDULABLE.",
+      "parameters": [
+        {
+          "name": "paperwork_item_id",
+          "type": "string",
+          "description": "Paperwork item id.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "physical_exam, tb_test_step1, tb_test_step2, or chest_xray.",
+          "default": null
+        },
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Provider id from list_appointment_providers.",
+          "default": null
+        },
+        {
+          "name": "scheduled_at",
+          "type": "string",
+          "description": "Future appointment datetime, America/New_York.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment": {
+              "id": "APT-1",
+              "paperwork_item_id": "PI-2",
+              "type": "tb_test_step1",
+              "provider_id": "prov-pulaski-hd",
+              "scheduled_at": "2027-03-12T09:00:00-04:00",
+              "status": "scheduled",
+              "result": null,
+              "notes": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PAST_APPOINTMENT",
+            "message": "Appointment must be scheduled in the future."
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_appointment_result",
+      "goal": "Applies a completed appointment result to the paperwork item, producing the type-specific field updates and flags required for submittability.",
+      "behavior": "Requires appointment_id from schedule_appointment and a result valid for that appointment type. Marks the appointment completed. physical_exam: cleared sets exam_date and keeps item in_progress. tb_test_step1: negative/positive sets tb_step1_at/result; positive sets chest_xray_required and flags the item. tb_test_step2: requires step 1 and the 7-21-day gap; negative/positive sets step 2; both negative leaves item in_progress, any positive sets chest_xray_required and flags. chest_xray: no_active_tb clears flag to in_progress; active_tb keeps the item flagged (terminal and not approvable). Invalid result returns INVALID_RESULT; unknown appointment returns not_found; already recorded returns ALREADY_RECORDED; cancelled returns APPOINTMENT_CANCELLED. For TB step 1, the response includes the computed next_step window.",
+      "parameters": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Appointment id from schedule_appointment.",
+          "default": null
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "Type-specific result: cleared, negative, positive, no_active_tb, or active_tb.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Optional notes, e.g. provider name.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment": {
+              "id": "APT-1",
+              "status": "completed",
+              "result": "negative"
+            },
+            "paperwork_item": {
+              "paperwork_item_id": "PI-2",
+              "requirement_id": "req-tb",
+              "status": "in_progress",
+              "tb_step1_at": "2027-03-12",
+              "tb_step1_result": "negative",
+              "next_step": "Schedule tb_test_step2 between 2027-03-19 and 2027-04-02 (7–21 days after step 1)."
+            }
+          }
+        },
+        {
+          "label": "success_active_tb",
+          "return": {
+            "appointment": {
+              "id": "APT-4",
+              "status": "completed",
+              "result": "active_tb"
+            },
+            "paperwork_item": {
+              "paperwork_item_id": "PI-2",
+              "requirement_id": "req-tb",
+              "status": "flagged",
+              "chest_xray_required": true,
+              "chest_xray_result": "active_tb",
+              "flagged_reason": "Active TB on chest x-ray; cannot be approved."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "INVALID_RESULT",
+            "message": "Result is not valid for this appointment type."
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_paperwork",
+      "goal": "Marks a paperwork item as submitted to SCC after its underlying clinical prerequisite is satisfied and before the 2027-04-13 deadline.",
+      "behavior": "Requires paperwork_item_id. Allowed from in_progress or flagged only (NOT_SUBMITTABLE otherwise). Health item requires exam_date present; TB item requires either both steps negative or a cleared chest_xray_result of no_active_tb; background item requires a clear BackgroundCheckRequest. If the current time is after 2027-04-13T23:59:59-04:00, refuses with PAPERWORK_DEADLINE_PASSED and leaves state unchanged. On success sets status submitted and submitted_at now, and returns the item with deadline posture.",
+      "parameters": [
+        {
+          "name": "paperwork_item_id",
+          "type": "string",
+          "description": "Paperwork item id.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Optional submission notes.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "paperwork_item": {
+              "paperwork_item_id": "PI-1",
+              "requirement_id": "req-health-form",
+              "status": "submitted",
+              "exam_date": "2027-03-12",
+              "submitted_at": "2027-03-14T10:00:00-04:00",
+              "notes": "SCC Nurse Aide Health Form, signed by Dr. L. Chen"
+            },
+            "deadline_status": {
+              "paperwork_deadline": "2027-04-13",
+              "days_remaining": 30,
+              "status": "on_track"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PAPERWORK_DEADLINE_PASSED",
+            "message": "All paperwork must be submitted by 2027-04-13T23:59:59-04:00; contact Christy Crabtree (606-451-6841) about late submission."
+          }
+        }
+      ]
+    },
+    {
+      "name": "approve_paperwork",
+      "goal": "Program-side verification that a submitted paperwork item is cleared and approvable.",
+      "behavior": "Requires paperwork_item_id. Item must be submitted (NOT_SUBMITTED otherwise). Health item must have exam_date on/after 2026-06-01, otherwise EXPIRED_EXAM refusal. On success sets status approved and approved_at now. Returns the approved item.",
+      "parameters": [
+        {
+          "name": "paperwork_item_id",
+          "type": "string",
+          "description": "Paperwork item id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "paperwork_item": {
+              "paperwork_item_id": "PI-1",
+              "requirement_id": "req-health-form",
+              "status": "approved",
+              "exam_date": "2027-03-12",
+              "submitted_at": "2027-03-14T10:00:00-04:00",
+              "approved_at": "2027-03-16T09:30:00-04:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "EXPIRED_EXAM",
+            "message": "The physical exam must be within 12 months of the clinical start date (2027-06-01)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "flag_paperwork",
+      "goal": "Program-side flag for abnormal TB, background discrepancy, incomplete form, or other paperwork blocker.",
+      "behavior": "Requires paperwork_item_id and a reason. Can only flag an item currently in_progress or submitted; otherwise NOT_FLAGGABLE. Sets status flagged and flagged_reason. Returns the flagged item.",
+      "parameters": [
+        {
+          "name": "paperwork_item_id",
+          "type": "string",
+          "description": "Paperwork item id.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Free-text flag reason.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "paperwork_item": {
+              "paperwork_item_id": "PI-2",
+              "requirement_id": "req-tb",
+              "status": "flagged",
+              "flagged_reason": "Positive PPD; chest x-ray required."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "initiate_background_check",
+      "goal": "Starts a KY State Police + KBN registries background check against the req-bg paperwork item and moves the item to in_progress.",
+      "behavior": "Requires the req-bg paperwork_item_id. Item must be not_started, in_progress, or flagged (NOT_INITIATABLE otherwise). Creates a BackgroundCheckRequest with status requested and sets the item to in_progress. Returns the request and the updated item.",
+      "parameters": [
+        {
+          "name": "paperwork_item_id",
+          "type": "string",
+          "description": "The req-bg paperwork item id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "background_check_request": {
+              "id": "BCR-1",
+              "applicant_id": "APP-A1",
+              "paperwork_item_id": "PI-3",
+              "agency": "KY State Police + KBN registries (KRS 216.789)",
+              "requested_at": "2027-03-12T10:00:00-04:00",
+              "status": "requested",
+              "report_reference": null,
+              "fee": 0
+            },
+            "paperwork_item": {
+              "paperwork_item_id": "PI-3",
+              "requirement_id": "req-bg",
+              "status": "in_progress"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_INITIATABLE",
+            "message": "The background check cannot be initiated from this item state."
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_background_result",
+      "goal": "Records the outcome of a background check request, making the req-bg item submittable on clear or flagged on discrepancy.",
+      "behavior": "Requires request_id from initiate_background_check. Unknown request returns not_found; already recorded returns ALREADY_RECORDED. clear sets request status clear and report_reference (e.g. KBN-2027-####) and item in_progress. flagged sets request status flagged and item flagged with reason; a later clear requires a new initiate_background_check after explanation. Returns the request and item.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Background check request id.",
+          "default": null
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "clear or flagged.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_clear",
+          "return": {
+            "background_check_request": {
+              "id": "BCR-1",
+              "status": "clear",
+              "report_reference": "KBN-2027-8821"
+            },
+            "paperwork_item": {
+              "paperwork_item_id": "PI-3",
+              "requirement_id": "req-bg",
+              "status": "in_progress"
+            }
+          }
+        },
+        {
+          "label": "success_flagged",
+          "return": {
+            "background_check_request": {
+              "id": "BCR-1",
+              "status": "flagged",
+              "report_reference": null
+            },
+            "paperwork_item": {
+              "paperwork_item_id": "PI-3",
+              "requirement_id": "req-bg",
+              "status": "flagged",
+              "flagged_reason": "Adult Caregiver Misconduct Registry discrepancy under review"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ALREADY_RECORDED",
+            "message": "This background check request already has a result."
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_readiness",
+      "goal": "Overall pipeline readiness: paperwork posture, application submission, discount, payment, and clinical-readiness boolean.",
+      "behavior": "Requires application_id. Unknown id returns not_found. Computes per-requirement status/deadline posture, TB step completion, flags and next action, application submission, discount qualification, payment_status, ready_for_clinicals (all three items approved), and a summary sentence. State is unchanged.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "APP-2027-001",
+            "application_status": "submitted",
+            "early_registration_qualified": true,
+            "payment_status": "paid_in_full",
+            "paperwork": [
+              {
+                "requirement_id": "req-health-form",
+                "status": "approved",
+                "deadline_posture": "on_track"
+              },
+              {
+                "requirement_id": "req-tb",
+                "status": "in_progress",
+                "tb_steps_complete": "1 of 2 negative",
+                "deadline_posture": "on_track",
+                "next_action": "Schedule tb_test_step2 read 7–21 days after step 1"
+              },
+              {
+                "requirement_id": "req-bg",
+                "status": "flagged",
+                "flagged_reason": "Adult Caregiver Misconduct Registry discrepancy under review",
+                "deadline_posture": "at_risk",
+                "next_action": "Contact SCC Health Sciences; re-initiate background check after resolution"
+              }
+            ],
+            "ready_for_clinicals": false,
+            "summary": "2 of 3 paperwork items cleared; address the background check flag before 2027-04-13."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_found",
+            "message": "Application not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_deadline_status",
+      "goal": "Deadline calendar with days remaining and status for every milestone from early registration through class end.",
+      "behavior": "No parameters. Never refuses. Returns the fixed environment time and the deadline list: early_registration, application, paperwork, class_start, clinical_start, class_end. Days_remaining is positive for future dates, zero on the day, negative after. Status is open when more than 3 days remain, closing_soon from 1-3 days, and passed after the cutoff.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "now": "2027-03-10T09:00:00-04:00",
+            "deadlines": [
+              {
+                "milestone": "early_registration",
+                "datetime": "2027-03-15T23:59:59-04:00",
+                "days_remaining": 5,
+                "status": "open"
+              },
+              {
+                "milestone": "application",
+                "datetime": "2027-03-20T23:59:59-04:00",
+                "days_remaining": 10,
+                "status": "open"
+              },
+              {
+                "milestone": "paperwork",
+                "datetime": "2027-04-13T23:59:59-04:00",
+                "days_remaining": 34,
+                "status": "open"
+              },
+              {
+                "milestone": "class_start",
+                "datetime": "2027-04-27T00:00:00-04:00",
+                "days_remaining": 48,
+                "status": "open"
+              },
+              {
+                "milestone": "clinical_start",
+                "datetime": "2027-06-01T00:00:00-04:00",
+                "days_remaining": 83,
+                "status": "open"
+              },
+              {
+                "milestone": "class_end",
+                "datetime": "2027-06-22T00:00:00-04:00",
+                "days_remaining": 104,
+                "status": "open"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_appointment_providers",
+      "goal": "Provides the regional provider directory from which schedule_appointment provider_id values are taken.",
+      "behavior": "No parameters. Never refuses. Returns the static provider roster with type tags. State is unchanged.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "providers": [
+              {
+                "provider_id": "prov-pulaski-hd",
+                "name": "Pulaski County Health Department",
+                "city": "Somerset",
+                "type": "tb_testing"
+              },
+              {
+                "provider_id": "prov-laurel-hd",
+                "name": "Laurel County Health Department",
+                "city": "London",
+                "type": "tb_testing"
+              },
+              {
+                "provider_id": "prov-lcr-occ",
+                "name": "Lake Cumberland Regional Hospital – Occupational Health",
+                "city": "Somerset",
+                "type": "physical_exam"
+              },
+              {
+                "provider_id": "prov-sjl-occ",
+                "name": "Saint Joseph London – Occupational Health",
+                "city": "London",
+                "type": "physical_exam"
+              },
+              {
+                "provider_id": "prov-cfm",
+                "name": "Cumberland Family Medical",
+                "city": "Somerset / London",
+                "type": "both"
+              },
+              {
+                "provider_id": "prov-somerset-uc",
+                "name": "MedExpress Urgent Care",
+                "city": "Somerset",
+                "type": "both"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

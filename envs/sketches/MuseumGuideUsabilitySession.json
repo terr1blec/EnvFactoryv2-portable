@@ -1,0 +1,1617 @@
+{
+  "name": "MuseumGuideUsabilitySession",
+  "description": "Scripted voice-interaction usability lab: facilitator Kevin runs a timed museum-guide Alexa skill script against a configured Echo Show 8 with accessibility settings applied, while an append-only raw observation log records every prompt, utterance, recognition result, mishear, and recovery event.",
+  "domain": "general",
+  "entities": [
+    {
+      "name": "Participant",
+      "fields": [
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Unique primary key for the human participant, e.g. P-3001."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name used in session summaries."
+        },
+        {
+          "name": "age",
+          "type": "integer",
+          "description": "Demographic field, must be >= 18; used in the NIST-style summary demographic line."
+        },
+        {
+          "name": "hearing_profile",
+          "type": "string",
+          "description": "typical | hard_of_hearing | deaf; drives which hearing accessibility settings should be applied."
+        },
+        {
+          "name": "vision_profile",
+          "type": "string",
+          "description": "typical | low_vision | blind; drives which vision accessibility settings should be applied."
+        },
+        {
+          "name": "speech_profile",
+          "type": "string",
+          "description": "typical | speech_disability; drives Tap to Alexa or text-to-speech alternatives."
+        },
+        {
+          "name": "preferred_speaking_rate",
+          "type": "integer",
+          "description": "Desired Alexa speech speed, valid range -2..+4, default 0; rendered as response metadata."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Optional free-text observer note about the participant."
+        }
+      ]
+    },
+    {
+      "name": "EchoDevice",
+      "fields": [
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "Unique primary key, e.g. ECHO-8-001."
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "description": "Fixed device model, Echo Show 8."
+        },
+        {
+          "name": "generation",
+          "type": "integer",
+          "description": "Device generation, fixed at 3 (2023)."
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "Physical device serial number."
+        },
+        {
+          "name": "online",
+          "type": "boolean",
+          "description": "Whether commands work; sessions and speech require online true."
+        },
+        {
+          "name": "wake_word",
+          "type": "string",
+          "description": "Fixed wake word, Alexa."
+        },
+        {
+          "name": "mic_muted",
+          "type": "boolean",
+          "description": "Privacy indicator; when true the device cannot hear participant speech."
+        },
+        {
+          "name": "camera_covered",
+          "type": "boolean",
+          "description": "Privacy indicator for the camera shutter."
+        },
+        {
+          "name": "red_light",
+          "type": "boolean",
+          "description": "Privacy indicator showing mic/camera off."
+        },
+        {
+          "name": "blue_light",
+          "type": "boolean",
+          "description": "Privacy indicator showing assistant active."
+        },
+        {
+          "name": "firmware",
+          "type": "string",
+          "description": "Current firmware version string."
+        },
+        {
+          "name": "accessibility",
+          "type": "dict",
+          "description": "Current AccessibilitySettings object; must be fully applied before a usability session can start."
+        }
+      ]
+    },
+    {
+      "name": "AccessibilitySettings",
+      "fields": [
+        {
+          "name": "voiceview",
+          "type": "boolean",
+          "description": "Vision setting, default false; screen-reader alternative, mutually exclusive with screen_magnifier."
+        },
+        {
+          "name": "screen_magnifier",
+          "type": "boolean",
+          "description": "Vision setting, default false; mutually exclusive with voiceview."
+        },
+        {
+          "name": "color_inversion",
+          "type": "boolean",
+          "description": "Vision setting, default false."
+        },
+        {
+          "name": "color_correction",
+          "type": "string",
+          "description": "off | deuteranomaly | protanomaly | tritanomaly; default off."
+        },
+        {
+          "name": "closed_captioning",
+          "type": "boolean",
+          "description": "Hearing setting, default false; when on, skill responses carry caption_text."
+        },
+        {
+          "name": "alexa_captions",
+          "type": "boolean",
+          "description": "Hearing setting, default false; when on, skill responses carry caption_text."
+        },
+        {
+          "name": "call_captioning",
+          "type": "boolean",
+          "description": "Hearing setting, default false."
+        },
+        {
+          "name": "real_time_text",
+          "type": "boolean",
+          "description": "Hearing setting, default false; RTT for calls."
+        },
+        {
+          "name": "caption_preferences",
+          "type": "dict",
+          "description": "Caption styling: text_size, font, text_color, background_opacity."
+        },
+        {
+          "name": "preferred_speaking_rate",
+          "type": "integer",
+          "description": "Speech speed, -2..+4, default 0; -2 is slowest, +4 fastest."
+        },
+        {
+          "name": "adaptive_listening",
+          "type": "boolean",
+          "description": "Speech/session setting, default true; extends the response window by 6 s."
+        },
+        {
+          "name": "tap_to_alexa",
+          "type": "boolean",
+          "description": "Touch alternative to speaking, default false."
+        }
+      ]
+    },
+    {
+      "name": "MuseumSkill",
+      "fields": [
+        {
+          "name": "skill_id",
+          "type": "string",
+          "description": "Skill identifier, e.g. amzn1.ask.skill.museum-guide-lab."
+        },
+        {
+          "name": "invocation_name",
+          "type": "string",
+          "description": "Alexa invocation phrase, museum guide."
+        },
+        {
+          "name": "docent_name",
+          "type": "string",
+          "description": "In-skill guide character, e.g. Rosa."
+        },
+        {
+          "name": "locale",
+          "type": "string",
+          "description": "Skill locale, en-US."
+        },
+        {
+          "name": "intents",
+          "type": "list",
+          "description": "Custom-skill intents: LaunchRequest, NextStopIntent, StopInfoIntent, RepeatIntent, AMAZON.HelpIntent, AMAZON.StopIntent, AMAZON.CancelIntent, AMAZON.FallbackIntent."
+        },
+        {
+          "name": "mishear_notes",
+          "type": "list",
+          "description": "Documented confusable pairs from the real museum skill, e.g. exhibit vs exit, motivating the 'gallery' vocabulary."
+        }
+      ]
+    },
+    {
+      "name": "Exhibit",
+      "fields": [
+        {
+          "name": "stop_id",
+          "type": "string",
+          "description": "Unique stop primary key, e.g. gallery-01."
+        },
+        {
+          "name": "stop_number",
+          "type": "integer",
+          "description": "Physical guide stop number, 1..12 in the seeded museum."
+        },
+        {
+          "name": "gallery_name",
+          "type": "string",
+          "description": "Gallery or collection name, e.g. Vintage Radio Commercials."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Exhibit title, e.g. Alka-Seltzer — Speedy's Jingle."
+        },
+        {
+          "name": "narrator_script",
+          "type": "string",
+          "description": "Docent's spoken commentary for the stop."
+        },
+        {
+          "name": "audio_length_sec",
+          "type": "integer",
+          "description": "Length of the audio guide track, in seconds; a measured usability dimension."
+        }
+      ]
+    },
+    {
+      "name": "SessionScript",
+      "fields": [
+        {
+          "name": "script_id",
+          "type": "string",
+          "description": "Unique script primary key, e.g. script-gallery-tour-v1."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Human-readable script title."
+        },
+        {
+          "name": "default_response_window_sec",
+          "type": "integer",
+          "description": "Default Alexa open-microphone window in seconds, default 8."
+        },
+        {
+          "name": "items",
+          "type": "list",
+          "description": "Ordered list of PromptItems making up the timed test protocol."
+        }
+      ]
+    },
+    {
+      "name": "PromptItem",
+      "fields": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Unique item primary key, conventionally p1..p8."
+        },
+        {
+          "name": "order",
+          "type": "integer",
+          "description": "Position in the script; only the item at the current index may be issued."
+        },
+        {
+          "name": "scheduled_offset_sec",
+          "type": "integer",
+          "description": "Seconds after session start when the prompt is due."
+        },
+        {
+          "name": "task_text",
+          "type": "string",
+          "description": "Task instruction the facilitator reads to the participant."
+        },
+        {
+          "name": "expected_utterance",
+          "type": "string",
+          "description": "Canonical participant utterance, e.g. alexa tell rosa about the first gallery."
+        },
+        {
+          "name": "target_intent",
+          "type": "string",
+          "description": "Intended NLU resolution, e.g. StopInfoIntent."
+        },
+        {
+          "name": "target_slots",
+          "type": "dict",
+          "description": "Intended slot values, e.g. {\"stop\": \"gallery-01\"}."
+        },
+        {
+          "name": "phrasing_variants",
+          "type": "list",
+          "description": "Alternate wording options, each with expected_utterance, target_intent/target_slots, and optional mishear_trigger."
+        },
+        {
+          "name": "response_window_sec",
+          "type": "integer",
+          "description": "Per-item response window override; default 8 s."
+        },
+        {
+          "name": "recovery_protocol",
+          "type": "string",
+          "description": "Allowed recovery action chain, e.g. reprompt -> rephrase -> confirm -> escalate."
+        },
+        {
+          "name": "max_retries",
+          "type": "integer",
+          "description": "Maximum consecutive dialog-error recovery attempts, default 3."
+        }
+      ]
+    },
+    {
+      "name": "UsabilitySession",
+      "fields": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Unique session primary key, e.g. US-2026-04-17-001."
+        },
+        {
+          "name": "facilitator",
+          "type": "string",
+          "description": "Session facilitator, Kevin."
+        },
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Foreign key to Participant."
+        },
+        {
+          "name": "script_id",
+          "type": "string",
+          "description": "Foreign key to SessionScript."
+        },
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "Foreign key to EchoDevice."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle state: scheduled -> in_progress -> completed|aborted."
+        },
+        {
+          "name": "accessibility_snapshot",
+          "type": "dict",
+          "description": "Copy of the device AccessibilitySettings at session creation, grouped into vision/hearing/speech."
+        },
+        {
+          "name": "started_at",
+          "type": "string",
+          "description": "ISO 8601 start time, null until start_session succeeds."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO 8601 completion/abort time, set only when the session ends."
+        }
+      ]
+    },
+    {
+      "name": "InteractionTurn",
+      "fields": [
+        {
+          "name": "turn_id",
+          "type": "string",
+          "description": "Unique turn primary key, e.g. T-1."
+        },
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Foreign key to UsabilitySession."
+        },
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Foreign key to PromptItem."
+        },
+        {
+          "name": "scheduled_at",
+          "type": "string",
+          "description": "ISO 8601 due time for the prompt, started_at + scheduled_offset_sec."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 time the facilitator actually issued the prompt."
+        },
+        {
+          "name": "pacing",
+          "type": "string",
+          "description": "on_time | early | late, computed against scheduled_at with a +/-10 s grace."
+        },
+        {
+          "name": "utterance_heard",
+          "type": "string",
+          "description": "ASR transcript, i.e. what the system actually heard."
+        },
+        {
+          "name": "expected_utterance",
+          "type": "string",
+          "description": "Canonical utterance expected for the item."
+        },
+        {
+          "name": "recognized_intent",
+          "type": "string",
+          "description": "NLU intent resolution, or 'n/a' when no intent was selected."
+        },
+        {
+          "name": "recognized_slots",
+          "type": "dict",
+          "description": "Resolved slot values, or empty when none."
+        },
+        {
+          "name": "expected_intent",
+          "type": "string",
+          "description": "Target intent for the item."
+        },
+        {
+          "name": "match",
+          "type": "string",
+          "description": "success | mishear | fallback | low_confidence | no_input | wrong_wake."
+        },
+        {
+          "name": "confidence",
+          "type": "string",
+          "description": "ASR/NLU confidence: low | medium | high."
+        },
+        {
+          "name": "alexa_response",
+          "type": "string",
+          "description": "Spoken skill output."
+        },
+        {
+          "name": "display_content",
+          "type": "dict",
+          "description": "Optional APL/display content; includes caption_text when captioning is enabled."
+        },
+        {
+          "name": "latency_ms",
+          "type": "integer",
+          "description": "Simulated pipeline latency in milliseconds."
+        },
+        {
+          "name": "responded_within_window",
+          "type": "boolean",
+          "description": "Whether the utterance arrived inside the open response window."
+        },
+        {
+          "name": "recovery_attempts",
+          "type": "integer",
+          "description": "Number of recovery actions already applied to the item."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "passed | recovered | failed | escalated, plus awaiting_recovery while a misheard turn is open."
+        }
+      ]
+    },
+    {
+      "name": "RecoveryEvent",
+      "fields": [
+        {
+          "name": "recovery_id",
+          "type": "string",
+          "description": "Unique recovery primary key, e.g. R-1."
+        },
+        {
+          "name": "turn_id",
+          "type": "string",
+          "description": "Foreign key to the misheard InteractionTurn."
+        },
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Foreign key to PromptItem."
+        },
+        {
+          "name": "mishear_type",
+          "type": "string",
+          "description": "low_confidence | false_accept | timeout | out_of_domain; timeout corresponds to no_input turns."
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "reprompt | rephrase | confirm | fallback | escalate."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "Content of the action, e.g. the reprompt text or rephrased task."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of the recovery action."
+        },
+        {
+          "name": "success",
+          "type": "boolean",
+          "description": "Whether the following turn matched after the recovery."
+        }
+      ]
+    },
+    {
+      "name": "ObservationLogEntry",
+      "fields": [
+        {
+          "name": "log_id",
+          "type": "integer",
+          "description": "Auto-incrementing primary key; entries are append-only and never reordered."
+        },
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Foreign key to UsabilitySession."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of the observation."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "participant | alexa | skill | facilitator | system."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "session_event | prompt_issued | user_utterance | asr_result | intent_resolved | skill_response | mishear_detected | recovery | facilitator_note."
+        },
+        {
+          "name": "payload",
+          "type": "dict",
+          "description": "Raw verbatim JSON: IntentRequest, Alexa response, utterance-profiler resolution, or facilitator text."
+        }
+      ]
+    },
+    {
+      "name": "RecognitionRule",
+      "fields": [
+        {
+          "name": "rule_id",
+          "type": "string",
+          "description": "Unique rule primary key."
+        },
+        {
+          "name": "trigger_phrase",
+          "type": "string",
+          "description": "Normalized spoken form that activates the rule."
+        },
+        {
+          "name": "asr_transcript",
+          "type": "string",
+          "description": "What ASR produces, possibly misheard from the trigger."
+        },
+        {
+          "name": "confidence",
+          "type": "string",
+          "description": "low | medium | high."
+        },
+        {
+          "name": "resolved_intent",
+          "type": "string",
+          "description": "NLU intent or 'n/a'."
+        },
+        {
+          "name": "resolved_slots",
+          "type": "dict",
+          "description": "Resolved slots or empty dict."
+        },
+        {
+          "name": "error_type",
+          "type": "string",
+          "description": "none | false_accept | low_confidence | out_of_domain | no_input."
+        },
+        {
+          "name": "condition",
+          "type": "dict",
+          "description": "Optional condition when the rule applies, e.g. {\"adaptive_listening\": false, \"pace\": \"fast\"}."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_participant",
+      "description": "Creates a Participant. Preconditions: participant_id unique and age >= 18. Side effect: participant is stored. Returns the created participant. Refuses INVALID_AGE for age < 18 and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Unique participant ID, e.g. P-3001.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name.",
+          "default": null
+        },
+        {
+          "name": "age",
+          "type": "integer",
+          "description": "Age in years, must be >= 18.",
+          "default": null
+        },
+        {
+          "name": "hearing_profile",
+          "type": "string",
+          "description": "typical | hard_of_hearing | deaf.",
+          "default": "typical"
+        },
+        {
+          "name": "vision_profile",
+          "type": "string",
+          "description": "typical | low_vision | blind.",
+          "default": "typical"
+        },
+        {
+          "name": "speech_profile",
+          "type": "string",
+          "description": "typical | speech_disability.",
+          "default": "typical"
+        },
+        {
+          "name": "preferred_speaking_rate",
+          "type": "integer",
+          "description": "Speech speed, -2..+4.",
+          "default": 0
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Optional free-text note.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "participant": {
+              "participant_id": "P-3001",
+              "name": "Gloria Alvarez",
+              "age": 72,
+              "hearing_profile": "hard_of_hearing",
+              "vision_profile": "typical",
+              "speech_profile": "typical",
+              "preferred_speaking_rate": -1,
+              "notes": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_AGE",
+              "message": "Participant must be at least 18 years old."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_participant",
+      "description": "Read-only. Returns the stored Participant for an ID. Refuses PARTICIPANT_NOT_FOUND when the participant does not exist.",
+      "parameters": [
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Participant primary key.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "participant": {
+              "participant_id": "P-3001",
+              "name": "Gloria Alvarez",
+              "age": 72,
+              "hearing_profile": "hard_of_hearing",
+              "vision_profile": "typical",
+              "speech_profile": "typical",
+              "preferred_speaking_rate": -1,
+              "notes": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PARTICIPANT_NOT_FOUND",
+              "message": "Participant P-3001 was not found."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_exhibits",
+      "description": "Read-only. Returns the seeded museum-guide stops, the content the docent narrates: stop_number, gallery_name, title, audio_length_sec. No preconditions; no state change.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exhibits": [
+              {
+                "stop_number": 1,
+                "gallery_name": "Vintage Radio Commercials",
+                "title": "Alka-Seltzer — Speedy's Jingle",
+                "audio_length_sec": 42
+              },
+              {
+                "stop_number": 2,
+                "gallery_name": "Vintage Radio Commercials",
+                "title": "Camel Cigarettes — March of Time",
+                "audio_length_sec": 38
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_session_script",
+      "description": "Read-only. Returns a SessionScript with all ordered PromptItems, including scheduled offsets, task text, expected utterance, target intent/slots, phrasing variants, response window, recovery protocol, and max retries. Refuses SCRIPT_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "script_id",
+          "type": "string",
+          "description": "Script primary key, e.g. script-gallery-tour-v1.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "script_id": "script-gallery-tour-v1",
+            "title": "Gallery Tour",
+            "default_response_window_sec": 8,
+            "items": [
+              {
+                "item_id": "p2",
+                "order": 2,
+                "scheduled_offset_sec": 120,
+                "task_text": "Ask Rosa about the exhibit.",
+                "expected_utterance": "alexa tell rosa about the exhibit",
+                "target_intent": "StopInfoIntent",
+                "target_slots": {
+                  "stop": "gallery-01"
+                },
+                "phrasing_variants": [
+                  {
+                    "variant": "A",
+                    "expected_utterance": "alexa tell rosa about the first gallery",
+                    "target_intent": "StopInfoIntent",
+                    "target_slots": {
+                      "stop": "gallery-01"
+                    }
+                  }
+                ],
+                "response_window_sec": 8,
+                "recovery_protocol": "reprompt -> rephrase -> confirm -> escalate",
+                "max_retries": 3
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SCRIPT_NOT_FOUND",
+              "message": "Script script-gallery-tour-v1 was not found."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_usability_session",
+      "description": "Creates a session in scheduled status. Preconditions: participant and script exist; device exists, is online, mic is unmuted, and accessibility settings are fully applied. Side effects: snapshots the device AccessibilitySettings into accessibility_snapshot and logs a session_event observation. Returns the session with snapshot. Refuses DEVICE_NOT_READY, PARTICIPANT_NOT_FOUND, or SCRIPT_NOT_FOUND and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Participant primary key.",
+          "default": null
+        },
+        {
+          "name": "script_id",
+          "type": "string",
+          "description": "SessionScript primary key.",
+          "default": null
+        },
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "EchoDevice primary key.",
+          "default": null
+        },
+        {
+          "name": "facilitator",
+          "type": "string",
+          "description": "Usability facilitator name.",
+          "default": "Kevin"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session": {
+              "session_id": "US-2026-04-17-001",
+              "facilitator": "Kevin",
+              "participant": {
+                "participant_id": "P-3001",
+                "name": "Gloria Alvarez",
+                "hearing_profile": "hard_of_hearing"
+              },
+              "script_id": "script-gallery-tour-v1",
+              "status": "scheduled",
+              "device_id": "ECHO-8-001",
+              "accessibility_snapshot": {
+                "vision": {
+                  "voiceview": false,
+                  "screen_magnifier": true,
+                  "color_inversion": false,
+                  "color_correction": "off"
+                },
+                "hearing": {
+                  "closed_captioning": true,
+                  "alexa_captions": true,
+                  "call_captioning": false,
+                  "real_time_text": false,
+                  "caption_preferences": {
+                    "text_size": "large",
+                    "font": "Default",
+                    "background_opacity": 0.8
+                  }
+                },
+                "speech": {
+                  "preferred_speaking_rate": -1,
+                  "adaptive_listening": true,
+                  "tap_to_alexa": false
+                }
+              },
+              "started_at": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DEVICE_NOT_READY",
+              "message": "Device is offline, muted, or accessibility is not fully applied."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "start_session",
+      "description": "Opens the skill with a LaunchRequest and makes the first prompt due. Preconditions: session status scheduled. Side effects: status becomes in_progress, started_at is set, a session_event observation is logged. Returns welcome message and first_item_due_at. Refuses SESSION_NOT_SCHEDULED.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Session primary key.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_id": "US-2026-04-17-001",
+            "status": "in_progress",
+            "started_at": "2026-04-17T10:00:00Z",
+            "welcome": "Welcome to the Museum Guide. I'm Rosa, your docent. Say, next stop, to begin the tour.",
+            "first_item_due_at": "2026-04-17T10:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SESSION_NOT_SCHEDULED",
+              "message": "Session is not in scheduled status."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_prompt_item",
+      "description": "Read-only. Returns the current next non-terminal PromptItem with its due time, phrasing variants, and response window. Refuses SESSION_NOT_IN_PROGRESS, or SCRIPT_EXHAUSTED when all items are terminal.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Session primary key.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "item_id": "p2",
+            "order": 2,
+            "task_text": "Ask Rosa about the exhibit.",
+            "expected_utterance": "alexa tell rosa about the exhibit",
+            "target_intent": "StopInfoIntent",
+            "target_slots": {
+              "stop": "gallery-01"
+            },
+            "response_window_sec": 8,
+            "recovery_protocol": "reprompt -> rephrase -> confirm -> escalate",
+            "max_retries": 3,
+            "due_at": "2026-04-17T10:02:00Z",
+            "state": "pending"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SESSION_NOT_IN_PROGRESS",
+              "message": "Session is not in_progress."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_prompt",
+      "description": "Facilitator reads the chosen phrasing variant to the participant. Preconditions: session in_progress, item exists, item is pending and is the current script index. Side effects: stamps issued_at, computes pacing (on_time within +/-10 s of due, else early/late), opens the response window (response_window_sec plus 6 s when adaptive_listening is on), and logs prompt_issued. Returns the prompt card with task text, expected utterance, pacing, and window end. Refuses SESSION_NOT_IN_PROGRESS, ITEM_ALREADY_ISSUED, UNKNOWN_ITEM, ITEM_OUT_OF_ORDER and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Session primary key.",
+          "default": null
+        },
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "PromptItem primary key to issue.",
+          "default": null
+        },
+        {
+          "name": "phrasing_variant",
+          "type": "string",
+          "description": "Which phrasing variant to read; A by default.",
+          "default": "A"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "item_id": "p2",
+            "order": 2,
+            "task_text": "Ask Rosa about the exhibit.",
+            "expected_utterance": "alexa tell rosa about the exhibit",
+            "phrasing_variant": "B",
+            "scheduled_at": "2026-04-17T10:02:00Z",
+            "issued_at": "2026-04-17T10:02:05Z",
+            "pacing": "on_time",
+            "response_window_sec": 8,
+            "adaptive_listening_extended": true,
+            "window_end_at": "2026-04-17T10:02:19Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ITEM_OUT_OF_ORDER",
+              "message": "Item p3 is not the next pending item in the script."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "speak",
+      "description": "Participant speaks and the deterministic simulated pipeline runs (wake word -> ASR -> NLU -> skill response). Preconditions: session in_progress, a prompt is issued and awaiting response, utterance non-empty, device online and mic unmuted. Behavior: normalizes the utterance, matches the first RecognitionRule whose trigger and condition hold, produces utterance_heard, confidence, recognized intent/slots (or n/a), computes match vs. expected intent, builds the Alexa response (with caption_text when captioning is on), stamps latency_ms, and appends user_utterance, asr_result, intent_resolved, skill_response, plus mishear_detected when match != success. Side effects: creates the InteractionTurn and advances the item or opens recovery. Refuses SESSION_NOT_IN_PROGRESS, NO_ACTIVE_PROMPT, DEVICE_OFFLINE, MIC_MUTED, EMPTY_UTTERANCE.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Session primary key.",
+          "default": null
+        },
+        {
+          "name": "utterance",
+          "type": "string",
+          "description": "What the participant says, e.g. Alexa, tell Rosa about the exhibit.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "turn": {
+              "turn_id": "T-1",
+              "item_id": "p1",
+              "utterance_heard": "alexa open museum guide",
+              "match": "success",
+              "confidence": "high",
+              "recognized_intent": "LaunchRequest",
+              "recognized_slots": {},
+              "expected_intent": "LaunchRequest",
+              "latency_ms": 214,
+              "responded_within_window": true,
+              "outcome": "passed",
+              "alexa_response": "Welcome to the Museum Guide. I'm Rosa, your docent. Say, next stop, to begin the tour.",
+              "display_content": {
+                "type": "launch",
+                "caption_text": "Welcome to the Museum Guide. I'm Rosa, your docent."
+              }
+            },
+            "request_payload": {
+              "session": {
+                "sessionId": "SessionId.6ab325dd-0000-0000-aee5-456cd330932a",
+                "application": {
+                  "applicationId": "amzn1.ask.skill.museum-guide-lab"
+                },
+                "attributes": {},
+                "user": {
+                  "userId": "amzn1.ask.account.XXXXXX"
+                },
+                "new": true
+              },
+              "request": {
+                "type": "IntentRequest",
+                "requestId": "EdwRequestId.b851ed18-2ca8-0000-0000-cca3f2b521e4",
+                "timestamp": "2026-04-17T10:00:03Z",
+                "intent": {
+                  "name": "LaunchRequest",
+                  "slots": {}
+                },
+                "locale": "en-US"
+              },
+              "version": "1.0"
+            }
+          }
+        },
+        {
+          "label": "mishear",
+          "return": {
+            "turn": {
+              "turn_id": "T-4",
+              "item_id": "p2",
+              "utterance_heard": "alexa tell rosa about the exit",
+              "match": "mishear",
+              "mishear_type": "false_accept",
+              "confidence": "high",
+              "recognized_intent": "AMAZON.FallbackIntent",
+              "recognized_slots": {},
+              "expected_intent": "StopInfoIntent",
+              "expected_slots": {
+                "stop": "gallery-01"
+              },
+              "latency_ms": 188,
+              "responded_within_window": true,
+              "outcome": "awaiting_recovery",
+              "alexa_response": "I'm sorry, I didn't catch that. Say, tell Rosa about the first gallery, or say next stop.",
+              "display_content": {
+                "type": "fallback",
+                "caption_text": "I'm sorry, I didn't catch that."
+              }
+            },
+            "log": [
+              {
+                "log_id": 9,
+                "at": "2026-04-17T10:02:07Z",
+                "source": "participant",
+                "event_type": "user_utterance",
+                "payload": {
+                  "spoken": "Alexa, tell Rosa about the exhibit."
+                }
+              },
+              {
+                "log_id": 10,
+                "at": "2026-04-17T10:02:07Z",
+                "source": "alexa",
+                "event_type": "asr_result",
+                "payload": {
+                  "transcript": "alexa tell rosa about the exit",
+                  "confidence": "high"
+                }
+              },
+              {
+                "log_id": 11,
+                "at": "2026-04-17T10:02:07Z",
+                "source": "skill",
+                "event_type": "intent_resolved",
+                "payload": {
+                  "intent": "AMAZON.FallbackIntent",
+                  "slots": {},
+                  "profiler_note": "expected StopInfoIntent; documented exhibit->exit confusion"
+                }
+              },
+              {
+                "log_id": 12,
+                "at": "2026-04-17T10:02:08Z",
+                "source": "skill",
+                "event_type": "skill_response",
+                "payload": {
+                  "outputSpeech": {
+                    "type": "PlainText",
+                    "text": "I'm sorry, I didn't catch that. Say, tell Rosa about the first gallery, or say next stop."
+                  }
+                }
+              },
+              {
+                "log_id": 13,
+                "at": "2026-04-17T10:02:08Z",
+                "source": "system",
+                "event_type": "mishear_detected",
+                "payload": {
+                  "turn_id": "T-4",
+                  "mishear_type": "false_accept",
+                  "recovery_protocol": [
+                    "reprompt",
+                    "rephrase",
+                    "confirm",
+                    "escalate"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_ACTIVE_PROMPT",
+              "message": "No prompt is currently awaiting a response."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "recover_mishear",
+      "description": "Applies the next step of the item's recovery protocol to a misheard turn. Preconditions: session in_progress, turn exists with match != success, recovery_attempts < max_retries, and action is exactly the next allowed protocol step. Actions: reprompt opens another response window; rephrase re-issues the prompt with an alternate phrasing variant; confirm asks explicit confirmation; fallback returns AMAZON.FallbackIntent text; escalate marks the item escalated. Side effects: creates a RecoveryEvent, increments recovery_attempts, logs a recovery observation; when attempts reach max_retries the item is marked failed and the script advances. Refuses TURN_NOT_MISHEARD, MAX_RETRIES_EXCEEDED, INVALID_ACTION_FOR_PROTOCOL, SESSION_NOT_IN_PROGRESS.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Session primary key.",
+          "default": null
+        },
+        {
+          "name": "turn_id",
+          "type": "string",
+          "description": "InteractionTurn primary key to recover.",
+          "default": null
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "reprompt | rephrase | confirm | fallback | escalate.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recovery": {
+              "recovery_id": "R-1",
+              "turn_id": "T-4",
+              "mishear_type": "false_accept",
+              "action": "confirm",
+              "detail": "Did you mean the first gallery, Vintage Radio Commercials?",
+              "at": "2026-04-17T10:02:14Z",
+              "success": true
+            },
+            "turn": {
+              "turn_id": "T-5",
+              "item_id": "p2",
+              "utterance_heard": "yes",
+              "match": "success",
+              "recognized_intent": "AMAZON.YesIntent",
+              "expected_intent": "StopInfoIntent",
+              "alexa_response": "Gallery one. Vintage Radio Commercials. Alka-Seltzer, Speedy's Jingle, 1949.",
+              "outcome": "recovered",
+              "recovery_attempts": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ACTION_FOR_PROTOCOL",
+              "message": "The chosen action is not the next step in this item's recovery protocol."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "log_observation",
+      "description": "Facilitator or system appends a raw observation note to the append-only log. Preconditions: session in_progress, source facilitator or system, payload non-empty. Side effects: appends an immutable ObservationLogEntry with event_type facilitator_note. Refuses SESSION_NOT_FOUND or EMPTY_PAYLOAD, leaving state unchanged.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Session primary key.",
+          "default": null
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "facilitator or system.",
+          "default": "facilitator"
+        },
+        {
+          "name": "payload",
+          "type": "dict",
+          "description": "Non-empty raw note payload, e.g. {\"note\": \"Participant paused after hearing 'exit'.\"}.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "log_entry": {
+              "log_id": 16,
+              "session_id": "US-2026-04-17-001",
+              "at": "2026-04-17T10:02:20Z",
+              "source": "facilitator",
+              "event_type": "facilitator_note",
+              "payload": {
+                "note": "Participant paused after hearing 'exit'; needed the caption to follow."
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EMPTY_PAYLOAD",
+              "message": "Observation payload must be non-empty."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_observation_log",
+      "description": "Read-only. Returns the append-only raw observation log for a session, optionally filtered by source, event_type, or since. Entries are returned in ascending log_id order with verbatim payloads; they are never mutated or reordered.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Session primary key.",
+          "default": null
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Optional filter: participant | alexa | skill | facilitator | system.",
+          "default": null
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "Optional filter: one of the ObservationLogEntry event types.",
+          "default": null
+        },
+        {
+          "name": "since",
+          "type": "string",
+          "description": "Optional ISO 8601 filter; only entries at or after this time are returned.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_id": "US-2026-04-17-001",
+            "entries": [
+              {
+                "log_id": 14,
+                "at": "2026-04-17T10:02:20Z",
+                "source": "facilitator",
+                "event_type": "facilitator_note",
+                "payload": {
+                  "note": "Participant paused after hearing 'exit'; needed the caption to follow. Recovery to 'Did you mean' resolved it."
+                }
+              },
+              {
+                "log_id": 15,
+                "at": "2026-04-17T10:02:20Z",
+                "source": "system",
+                "event_type": "recovery",
+                "payload": {
+                  "turn_id": "T-4",
+                  "action": "confirm",
+                  "success": true
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SESSION_NOT_FOUND",
+              "message": "Session was not found."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_session_summary",
+      "description": "Read-only. Aggregates the session: prompt outcomes, mishear counts by type, pacing deviations, average latency, observation count, participant demographic line, and status. Computed from the session's actual turns, recovery events, and log entries. Refuses SESSION_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Session primary key.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_id": "US-2026-04-17-001",
+            "status": "completed",
+            "participant": {
+              "participant_id": "P-3001",
+              "name": "Gloria Alvarez",
+              "age": 72,
+              "hearing_profile": "hard_of_hearing"
+            },
+            "prompts": {
+              "issued": 8,
+              "passed": 5,
+              "recovered": 2,
+              "failed": 0,
+              "escalated": 1
+            },
+            "mishears": {
+              "false_accept": 2,
+              "low_confidence": 0,
+              "out_of_domain": 0,
+              "no_input": 1
+            },
+            "pacing": {
+              "on_time": 6,
+              "early": 1,
+              "late": 1
+            },
+            "avg_latency_ms": 203,
+            "observations_logged": 47,
+            "completed_at": "2026-04-17T10:16:30Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SESSION_NOT_FOUND",
+              "message": "Session was not found."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "complete_session",
+      "description": "Completes the session when every PromptItem is terminal. Preconditions: session in_progress and no pending items. Side effects: status becomes completed, completed_at is set, and a final session_event observation is logged. Refuses SESSION_NOT_IN_PROGRESS or ITEMS_PENDING.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Session primary key.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_id": "US-2026-04-17-001",
+            "status": "completed",
+            "completed_at": "2026-04-17T10:16:30Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ITEMS_PENDING",
+              "message": "Cannot complete the session while prompts remain pending."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "abort_session",
+      "description": "Aborts the session early. Preconditions: session in_progress. Side effects: status becomes aborted, an end timestamp is set, and a session_event observation is logged. Refuses SESSION_NOT_IN_PROGRESS.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Session primary key.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_id": "US-2026-04-17-001",
+            "status": "aborted",
+            "aborted_at": "2026-04-17T10:00:30Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SESSION_NOT_IN_PROGRESS",
+              "message": "Session is not in_progress."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_device_status",
+      "description": "Read-only. Mirrors the Echo Show device-status surface. Returns model, generation, serial, online, wake word, privacy indicators, and firmware for a device. No state change.",
+      "parameters": [
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "EchoDevice primary key.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "device_id": "ECHO-8-001",
+            "model": "Echo Show 8",
+            "generation": 3,
+            "serial_number": "SN-12345",
+            "online": true,
+            "wake_word": "Alexa",
+            "mic_muted": false,
+            "camera_covered": false,
+            "red_light": false,
+            "blue_light": false,
+            "firmware": "Fire OS 8"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_accessibility_settings",
+      "description": "Read-only. Returns the device's current AccessibilitySettings grouped into vision, hearing, and speech. No state change.",
+      "parameters": [
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "EchoDevice primary key.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "vision": {
+              "voiceview": false,
+              "screen_magnifier": true,
+              "color_inversion": false,
+              "color_correction": "off"
+            },
+            "hearing": {
+              "closed_captioning": true,
+              "alexa_captions": true,
+              "call_captioning": false,
+              "real_time_text": false,
+              "caption_preferences": {
+                "text_size": "large",
+                "font": "Default",
+                "background_opacity": 0.8
+              }
+            },
+            "speech": {
+              "preferred_speaking_rate": -1,
+              "adaptive_listening": true,
+              "tap_to_alexa": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_accessibility_setting",
+      "description": "Updates one accessibility setting on the device. Supports the SmartHomeShoppingSetup setting names plus adaptive_listening and tap_to_alexa. Enforces: voiceview and screen_magnifier cannot both be true; preferred_speaking_rate stays within -2..+4 with 'already at lowest/highest' refusals; the consolidated captions switch toggles closed_captioning, call_captioning, and alexa_captions together. Creates no Domain events. Refuses with DeviceNotReady when accessibility is not yet applied, and leaves settings unchanged on any refusal.",
+      "parameters": [
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "EchoDevice primary key.",
+          "default": null
+        },
+        {
+          "name": "setting",
+          "type": "string",
+          "description": "Setting key: voiceview, screen_magnifier, color_inversion, color_correction, closed_captioning, alexa_captions, call_captioning, real_time_text, caption_preferences, preferred_speaking_rate, adaptive_listening, tap_to_alexa, or captions.",
+          "default": null
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "New value. Boolean for toggles, integer for preferred_speaking_rate, string for color_correction, dict for caption_preferences.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "vision": {
+              "voiceview": false,
+              "screen_magnifier": true,
+              "color_inversion": false,
+              "color_correction": "off"
+            },
+            "hearing": {
+              "closed_captioning": true,
+              "alexa_captions": true,
+              "call_captioning": false,
+              "real_time_text": false,
+              "caption_preferences": {
+                "text_size": "large",
+                "font": "Default",
+                "background_opacity": 0.8
+              }
+            },
+            "speech": {
+              "preferred_speaking_rate": -1,
+              "adaptive_listening": true,
+              "tap_to_alexa": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DeviceNotReady",
+              "message": "Accessibility settings are not yet applied."
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

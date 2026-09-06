@@ -1,0 +1,2142 @@
+{
+  "name": "SmokeRing",
+  "description": "A personal smartphone environment (Android address book, Twilio Conversations group thread, WhatsApp Cloud API message behaviors, Google Calendar events, Apple APNs notifications) used to coordinate the Sunday Brisket Cookout crew. The phone owner runs the Brisket Crew group chat: search the address book, create the crew conversation, add participants, exchange text/media/polls and reactions, track read receipts, schedule and RSVP the cookout event, and verify the resulting notifications.",
+  "domain": "social_media",
+  "entities": [
+    {
+      "name": "Contact",
+      "role": "The crew roster stored in the phone's Android ContactsContract provider; the source of phone numbers used to enroll participants in conversations.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with 12 crew members; observed via search_contacts and get_contact; consumed by add_participant, which resolves a contact_id into a participant messaging_binding.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque Android Contacts._ID returned by search/get and used as add_participant's contact_id."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Contacts.DISPLAY_NAME, searched by prefix."
+        },
+        {
+          "name": "phone_numbers",
+          "type": "list",
+          "description": "One or more objects {number, type, label?}; type 1=home, 2=mobile, 3=work; the phone's E.164 number becomes the participant's messaging_binding.address."
+        },
+        {
+          "name": "photo_uri",
+          "type": "string",
+          "description": "Contacts.PHOTO_URI avatar, null when absent."
+        },
+        {
+          "name": "last_updated",
+          "type": "string",
+          "description": "ContactsContract sync timestamp (RFC3339)."
+        }
+      ]
+    },
+    {
+      "name": "Conversation",
+      "role": "The Brisket Crew group thread (Twilio Conversation Resource); the container whose participants and messages drive unread counts and notifications.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_conversation (state set at creation); observed via create/list/get; participants are added/removed while active or inactive; unread_count changes as messages arrive and the owner marks read.",
+      "fields": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "Unique conversation id matching ^CH[0-9a-fA-F]{32}$; used as conversation_sid in all conversation-scoped tools."
+        },
+        {
+          "name": "account_sid",
+          "type": "string",
+          "description": "Twilio account id."
+        },
+        {
+          "name": "chat_service_sid",
+          "type": "string",
+          "description": "Twilio Conversation Service id."
+        },
+        {
+          "name": "messaging_service_sid",
+          "type": "string",
+          "description": "Messaging Service id (MG…), null when unused."
+        },
+        {
+          "name": "friendly_name",
+          "type": "string",
+          "description": "Human title, e.g. 'Brisket Crew'; up to 256 characters."
+        },
+        {
+          "name": "unique_name",
+          "type": "string",
+          "description": "App-unique addressable name; may be used in place of sid in get_conversation; null when unset; duplicates refused with 409."
+        },
+        {
+          "name": "attributes",
+          "type": "string",
+          "description": "Valid JSON metadata string, e.g. '{\"crew\":\"brisket\"}'."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Lifecycle: initializing|active|inactive|closed; set at creation and unchanged by the shipped tools."
+        },
+        {
+          "name": "date_created",
+          "type": "string",
+          "description": "Creation timestamp (RFC3339)."
+        },
+        {
+          "name": "date_updated",
+          "type": "string",
+          "description": "Last update timestamp (RFC3339)."
+        },
+        {
+          "name": "timers",
+          "type": "dict",
+          "description": "Inactivity/closure timers {date_inactive, date_closed}; empty when no timers configured."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Absolute resource URL."
+        },
+        {
+          "name": "links",
+          "type": "dict",
+          "description": "Links to participants/messages/webhooks/export subresources."
+        },
+        {
+          "name": "unread_count",
+          "type": "integer",
+          "description": "Derived: count of messages with index greater than the phone owner's participant last_read_message_index and with an author different from the owner; drives the APNs badge."
+        }
+      ]
+    },
+    {
+      "name": "Participant",
+      "role": "Crew membership in the conversation, carrying the SMS binding and the read position that powers unread counts, delivery.read, and read receipts.",
+      "visibility": "direct",
+      "lifecycle": "Created by add_participant; observed via list_participants/add/update; updated by update_participant and mark_read (last_read_message_index/timestamp, attributes, role); removed by remove_participant; past messages by the member survive removal.",
+      "fields": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "Participant id matching ^MB[0-9a-fA-F]{32}$; used as participant_sid."
+        },
+        {
+          "name": "conversation_sid",
+          "type": "string",
+          "description": "Owning conversation id (CH…)."
+        },
+        {
+          "name": "identity",
+          "type": "string",
+          "description": "SDK user identity; null for SMS-only members; the phone owner's participant has the owner identity."
+        },
+        {
+          "name": "attributes",
+          "type": "string",
+          "description": "JSON metadata string, e.g. '{\"role\":\"pit_master\"}'."
+        },
+        {
+          "name": "messaging_binding",
+          "type": "dict",
+          "description": "SMS binding {type:'sms', address, proxy_address}; address is the member's phone, proxy_address is the crew's Twilio number."
+        },
+        {
+          "name": "role_sid",
+          "type": "string",
+          "description": "Conversation Role sid (RL…), null when unset; settable via add/update."
+        },
+        {
+          "name": "date_created",
+          "type": "string",
+          "description": "Join timestamp (RFC3339)."
+        },
+        {
+          "name": "date_updated",
+          "type": "string",
+          "description": "Last update timestamp (RFC3339)."
+        },
+        {
+          "name": "last_read_message_index",
+          "type": "integer",
+          "description": "Index of the last message read; null until the first mark_read; drives unread_count and delivery.read."
+        },
+        {
+          "name": "last_read_timestamp",
+          "type": "string",
+          "description": "Timestamp of the last read; null until the first mark_read."
+        },
+        {
+          "name": "unread_count",
+          "type": "integer",
+          "description": "Derived: messages with index greater than this participant's last_read_message_index not authored by this participant."
+        }
+      ]
+    },
+    {
+      "name": "Message",
+      "role": "A message in the crew thread (Twilio Conversation Message shape with WhatsApp overlays): text, media, poll, reactions, edit/delete windows, and delivery summary.",
+      "visibility": "direct",
+      "lifecycle": "Created by send_message, send_media_message, and create_poll; observed via list_messages/get_message; edited (15-minute window, author only), deleted (all/me windows), reacted to (one per author), and removed by delete_message; date_updated is null until the first edit; delivery.read transitions with participant read positions.",
+      "fields": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "Message id matching ^IM[0-9a-fA-F]{32}$; used as message_sid."
+        },
+        {
+          "name": "conversation_sid",
+          "type": "string",
+          "description": "Owning conversation id (CH…)."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "description": "Position in the conversation; increases per appended message and may skip; used for read positions and unread counts."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Author id/name; 'system' for system messages; used for author-only edit checks and unread exclusion."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Text content up to 1600 chars; null for media-only messages and poll bodies."
+        },
+        {
+          "name": "media",
+          "type": "list",
+          "description": "Attached media [{sid, size, content_type, filename}], null when no attachment."
+        },
+        {
+          "name": "participant_sid",
+          "type": "string",
+          "description": "Author participant (MB…), null for system messages."
+        },
+        {
+          "name": "date_created",
+          "type": "string",
+          "description": "Send timestamp (RFC3339); the reference point for edit/delete windows."
+        },
+        {
+          "name": "date_updated",
+          "type": "string",
+          "description": "Null until the message is edited; set on every successful edit."
+        },
+        {
+          "name": "delivery",
+          "type": "dict",
+          "description": "Summary {total, sent, delivered, read, failed, undelivered}; each status is all|some|none; read derives from participants' last_read_message_index."
+        },
+        {
+          "name": "attributes",
+          "type": "string",
+          "description": "JSON metadata string."
+        },
+        {
+          "name": "content_sid",
+          "type": "string",
+          "description": "Rich-content template id; always null in this environment (templates unused)."
+        },
+        {
+          "name": "reply_to_message_id",
+          "type": "string",
+          "description": "WhatsApp context.message_id of the message being replied to; must reference a message in the same conversation."
+        },
+        {
+          "name": "reactions",
+          "type": "list",
+          "description": "Derived aggregated reactions [{emoji, author, added_at}]; at most one entry per author per message."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Derived content type: text|image|poll|reaction."
+        },
+        {
+          "name": "poll",
+          "type": "dict",
+          "description": "Poll overlay {title, options:[{id, description}], count} on poll messages; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "Media",
+      "role": "Camera-roll attachments (smoke-ring photos/videos) that can be attached to messages via their ME… sid.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded in the camera roll (4 items); consumed by send_media_message; observed inside Message.media arrays returned by send/list/get.",
+      "fields": [
+        {
+          "name": "sid",
+          "type": "string",
+          "description": "Media id matching ^ME[0-9a-fA-F]{32}$; used as send_media_message's media_id."
+        },
+        {
+          "name": "size",
+          "type": "integer",
+          "description": "Size in bytes."
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "description": "MIME type, e.g. image/jpeg."
+        },
+        {
+          "name": "filename",
+          "type": "string",
+          "description": "File name, e.g. smoke_ring_sunday.jpg."
+        }
+      ]
+    },
+    {
+      "name": "CalendarEvent",
+      "role": "The Google Calendar cookout schedule and RSVP tracker; the calendar side of the workflow that also feeds event_reminder notifications.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_event with attendees defaulting to needsAction; observed via create/list/get/update/rsvp/cancel; updated by update_event (patch semantics) and rsvp_event (attendeesOmitted-only response changes); cancelled by cancel_event, after which get_event returns 404.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque Google Calendar event id; used as event_id."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Resource type, always 'calendar#event'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "confirmed|tentative|cancelled; cancelled means deleted; default confirmed."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Title, e.g. 'Sunday Brisket Cookout'."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text description."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Free-text location, e.g. 'Riverside Park — Pavilion 4'."
+        },
+        {
+          "name": "start",
+          "type": "dict",
+          "description": "{dateTime, timeZone} or {date} (RFC3339)."
+        },
+        {
+          "name": "end",
+          "type": "dict",
+          "description": "{dateTime, timeZone} or {date} (RFC3339)."
+        },
+        {
+          "name": "creator",
+          "type": "dict",
+          "description": "{id, email, displayName, self}; the phone owner's email, self=true."
+        },
+        {
+          "name": "organizer",
+          "type": "dict",
+          "description": "{id, email, displayName, self}."
+        },
+        {
+          "name": "attendees",
+          "type": "list",
+          "description": "Attendee objects {id, email, displayName, optional, responseStatus, comment, additionalGuests}; responseStatus is needsAction|declined|tentative|accepted and is the RSVP target."
+        },
+        {
+          "name": "attendeesOmitted",
+          "type": "boolean",
+          "description": "Flag used during rsvp_event patches to signal only participant responses are updated."
+        },
+        {
+          "name": "reminders",
+          "type": "dict",
+          "description": "{useDefault, overrides:[{method:email|popup, minutes:0–40320}]}; at most 5 overrides."
+        },
+        {
+          "name": "created",
+          "type": "string",
+          "description": "Creation timestamp (RFC3339)."
+        },
+        {
+          "name": "updated",
+          "type": "string",
+          "description": "Last modification timestamp (RFC3339)."
+        },
+        {
+          "name": "htmlLink",
+          "type": "string",
+          "description": "Web UI link for the event."
+        },
+        {
+          "name": "iCalUID",
+          "type": "string",
+          "description": "iCal unique id."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "Modification sequence number."
+        }
+      ]
+    },
+    {
+      "name": "Notification",
+      "role": "The phone's derived, read-only APNs-style view that verifies messaging and calendar side effects: unread message/reaction alerts plus fired event reminders.",
+      "visibility": "direct",
+      "lifecycle": "Derived from conversation unread state and calendar reminders; observed only via list_notifications; cleared by mark_read and by message deletion; created by reminder firing.",
+      "fields": [
+        {
+          "name": "aps",
+          "type": "dict",
+          "description": "APNs payload {alert:{title, body}, badge, sound}; badge equals total unread across conversations."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "message|reaction|event_reminder."
+        },
+        {
+          "name": "timestamp",
+          "type": "string",
+          "description": "When the notification was generated (RFC3339)."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "search_contacts",
+      "goal": "Discover crew members in the address book (Android ContactsContract) to obtain contact_ids for add_participant.",
+      "behavior": "Queries contacts where display_name starts with the query or a phone number matches the query. Returns at most max_results Contact objects with their full phone_numbers arrays; an empty list means no match.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Prefix of display_name or an exact phone number substring to match.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of contacts returned.",
+          "default": 10
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contacts": [
+              {
+                "id": "42",
+                "display_name": "Marcus Reyes",
+                "phone_numbers": [
+                  {
+                    "number": "+15550142271",
+                    "type": 2
+                  }
+                ],
+                "photo_uri": null,
+                "last_updated": "2025-06-01T10:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_contact",
+      "goal": "Fetch a single contact by id to verify it exists before adding it to a conversation.",
+      "behavior": "Returns the full Contact for the given contact_id. Unknown ids are refused with 404.",
+      "parameters": [
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Contacts._ID returned by search_contacts.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "42",
+            "display_name": "Marcus Reyes",
+            "phone_numbers": [
+              {
+                "number": "+15550142271",
+                "type": 2
+              }
+            ],
+            "photo_uri": null,
+            "last_updated": "2025-06-01T10:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "message": "contact not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_conversation",
+      "goal": "Create a new group thread (Twilio Conversation); for example the seed's Brisket Crew.",
+      "behavior": "Creates a conversation with the given friendly_name, unique_name, attributes JSON, and initial state. attributes must be valid JSON and state must be initializing|active|inactive|closed, otherwise 400. A duplicate unique_name is refused with 409 and no conversation is created. Returns the full Conversation with unread_count 0.",
+      "parameters": [
+        {
+          "name": "friendly_name",
+          "type": "string",
+          "description": "Human-readable name, up to 256 chars.",
+          "default": null
+        },
+        {
+          "name": "unique_name",
+          "type": "string",
+          "description": "App-unique addressable name; null allowed.",
+          "default": null
+        },
+        {
+          "name": "attributes",
+          "type": "string",
+          "description": "Valid JSON metadata string.",
+          "default": "{}"
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "initializing|active|inactive|closed.",
+          "default": "active"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "account_sid": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "chat_service_sid": "ISaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "messaging_service_sid": "MGaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "friendly_name": "Brisket Crew",
+            "unique_name": "brisket_crew",
+            "attributes": "{\"topic\":\"brisket\"}",
+            "date_created": "2025-06-08T18:30:00Z",
+            "date_updated": "2025-06-08T18:30:00Z",
+            "state": "active",
+            "timers": {},
+            "url": "https://conversations.twilio.com/v1/Conversations/CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "links": {
+              "participants": "https://conversations.twilio.com/v1/Conversations/CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Participants",
+              "messages": "https://conversations.twilio.com/v1/Conversations/CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Messages",
+              "webhooks": "https://conversations.twilio.com/v1/Conversations/CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Webhooks"
+            },
+            "unread_count": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 409,
+            "code": 50434,
+            "message": "conversation unique name already exists",
+            "more_info": "https://www.twilio.com/docs/errors/50434"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_conversations",
+      "goal": "Discover and verify conversations, optionally filtered by state, to obtain conversation_sids.",
+      "behavior": "Returns conversations sorted by recent activity. state filters active|inactive|closed (400 on other values). Each conversation carries the derived unread_count for the phone owner. Pagination follows the Twilio meta object.",
+      "parameters": [
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Maximum conversations per page.",
+          "default": 50
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Zero-based page index.",
+          "default": 0
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Optional state filter: active|inactive|closed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "conversations": [
+              {
+                "sid": "CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "account_sid": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "chat_service_sid": "ISaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "messaging_service_sid": "MGaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "friendly_name": "Brisket Crew",
+                "unique_name": "brisket_crew",
+                "attributes": "{}",
+                "date_created": "2025-06-08T18:30:00Z",
+                "date_updated": "2025-06-08T18:30:00Z",
+                "state": "active",
+                "timers": {},
+                "url": "https://conversations.twilio.com/v1/Conversations/CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "links": {
+                  "participants": "…/Participants",
+                  "messages": "…/Messages",
+                  "webhooks": "…/Webhooks"
+                },
+                "unread_count": 3
+              }
+            ],
+            "meta": {
+              "page": 0,
+              "page_size": 50,
+              "first_page_url": "https://conversations.twilio.com/v1/Conversations?PageSize=50&Page=0",
+              "previous_page_url": null,
+              "url": "https://conversations.twilio.com/v1/Conversations?PageSize=50&Page=0",
+              "next_page_url": null,
+              "key": "conversations"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "code": 50400,
+            "message": "invalid state filter",
+            "more_info": "https://www.twilio.com/docs/errors/50400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_conversation",
+      "goal": "Verify a conversation by sid or unique_name before acting on it.",
+      "behavior": "Returns the full Conversation (including derived unread_count) for the given sid or unique_name. Unknown identifiers are refused with 404.",
+      "parameters": [
+        {
+          "name": "conversation_sid",
+          "type": "string",
+          "description": "Conversation sid (CH…) or unique_name of an existing conversation.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "account_sid": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "chat_service_sid": "ISaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "messaging_service_sid": "MGaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "friendly_name": "Brisket Crew",
+            "unique_name": "brisket_crew",
+            "attributes": "{}",
+            "date_created": "2025-06-08T18:30:00Z",
+            "date_updated": "2025-06-08T18:30:00Z",
+            "state": "active",
+            "timers": {},
+            "url": "https://conversations.twilio.com/v1/Conversations/CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "links": {
+              "participants": "…/Participants",
+              "messages": "…/Messages",
+              "webhooks": "…/Webhooks"
+            },
+            "unread_count": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "code": 20404,
+            "message": "conversation not found",
+            "more_info": "https://www.twilio.com/docs/errors/20404"
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_participant",
+      "goal": "Enroll a crew member from the address book into a conversation by phone.",
+      "behavior": "Resolves the contact_id to the contact's phone and creates a participant whose messaging_binding.address is that phone and proxy_address is the crew's Twilio number. Refuses 404 when the contact or conversation is unknown, and 409 when the phone already belongs to a participant of the conversation (state unchanged). New participants join with last_read_message_index null.",
+      "parameters": [
+        {
+          "name": "conversation_sid",
+          "type": "string",
+          "description": "Target conversation (CH…).",
+          "default": null
+        },
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Contact id from search_contacts; its mobile number becomes the binding address.",
+          "default": null
+        },
+        {
+          "name": "attributes",
+          "type": "string",
+          "description": "Valid JSON metadata, e.g. '{\"role\":\"pit_master\"}'.",
+          "default": "{}"
+        },
+        {
+          "name": "role_sid",
+          "type": "string",
+          "description": "Optional conversation Role sid (RL…).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "account_sid": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "conversation_sid": "CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "sid": "MBaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "identity": null,
+            "attributes": "{\"role\":\"pit_master\"}",
+            "messaging_binding": {
+              "type": "sms",
+              "address": "+15550142271",
+              "proxy_address": "+15017122661"
+            },
+            "role_sid": null,
+            "date_created": "2025-06-08T19:00:00Z",
+            "date_updated": "2025-06-08T19:00:00Z",
+            "url": "https://conversations.twilio.com/v1/Conversations/CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Participants/MBaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "last_read_message_index": null,
+            "last_read_timestamp": null
+          }
+        },
+        {
+          "label": "refusal_duplicate",
+          "return": {
+            "status": 409,
+            "code": 50434,
+            "message": "participant with this phone already exists in the conversation",
+            "more_info": "https://www.twilio.com/docs/errors/50434"
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "status": 404,
+            "code": 20404,
+            "message": "contact or conversation not found",
+            "more_info": "https://www.twilio.com/docs/errors/20404"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_participants",
+      "goal": "Discover the members of a conversation to obtain participant_sids and verify who is enrolled.",
+      "behavior": "Returns participants of the conversation with derived unread_count per participant, paginated with the Twilio meta object. Unknown conversation is refused with 404.",
+      "parameters": [
+        {
+          "name": "conversation_sid",
+          "type": "string",
+          "description": "Conversation sid (CH…).",
+          "default": null
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Maximum participants per page.",
+          "default": 50
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Zero-based page index.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "participants": [
+              {
+                "account_sid": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "conversation_sid": "CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "sid": "MBaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "identity": null,
+                "attributes": "{}",
+                "messaging_binding": {
+                  "type": "sms",
+                  "address": "+15550142271",
+                  "proxy_address": "+15017122661"
+                },
+                "role_sid": null,
+                "date_created": "2025-06-08T19:00:00Z",
+                "date_updated": "2025-06-08T19:00:00Z",
+                "url": "…/Participants/MBaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "last_read_message_index": 5,
+                "last_read_timestamp": "2025-06-14T08:12:00Z",
+                "unread_count": 2
+              }
+            ],
+            "meta": {
+              "page": 0,
+              "page_size": 50,
+              "first_page_url": "…?PageSize=50&Page=0",
+              "previous_page_url": null,
+              "url": "…?PageSize=50&Page=0",
+              "next_page_url": null,
+              "key": "participants"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "code": 20404,
+            "message": "conversation not found",
+            "more_info": "https://www.twilio.com/docs/errors/20404"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_participant",
+      "goal": "Change a participant's attributes or role, or advance the read position directly (the general API underneath mark_read).",
+      "behavior": "Partially updates only the provided fields of the participant: attributes, role_sid, last_read_message_index, and/or last_read_timestamp. Returns the updated Participant. Unknown conversation or participant is refused with 404.",
+      "parameters": [
+        {
+          "name": "conversation_sid",
+          "type": "string",
+          "description": "Conversation sid (CH…).",
+          "default": null
+        },
+        {
+          "name": "participant_sid",
+          "type": "string",
+          "description": "Participant sid (MB…) to update.",
+          "default": null
+        },
+        {
+          "name": "attributes",
+          "type": "string",
+          "description": "New JSON metadata string; null leaves unchanged.",
+          "default": null
+        },
+        {
+          "name": "role_sid",
+          "type": "string",
+          "description": "New role sid; null leaves unchanged.",
+          "default": null
+        },
+        {
+          "name": "last_read_message_index",
+          "type": "integer",
+          "description": "New read position (latest read message index); affects unread_count and delivery.read.",
+          "default": null
+        },
+        {
+          "name": "last_read_timestamp",
+          "type": "string",
+          "description": "New read timestamp; null leaves unchanged.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "account_sid": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "conversation_sid": "CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "sid": "MBaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "identity": null,
+            "attributes": "{\"role\":\"fire_tender\"}",
+            "messaging_binding": {
+              "type": "sms",
+              "address": "+15550148832",
+              "proxy_address": "+15017122661"
+            },
+            "role_sid": null,
+            "date_created": "2025-06-08T19:00:00Z",
+            "date_updated": "2025-06-14T09:00:00Z",
+            "url": "…/Participants/MBaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "last_read_message_index": 12,
+            "last_read_timestamp": "2025-06-14T09:00:00Z",
+            "unread_count": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "code": 20404,
+            "message": "participant not found",
+            "more_info": "https://www.twilio.com/docs/errors/20404"
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_participant",
+      "goal": "Remove a member from the conversation; they keep past messages but receive nothing new.",
+      "behavior": "Removes the participant and returns 204 No Content. The removed member's past messages remain in history with their participant_sid; future messages are not delivered to nor counted as unread for them; the member is no longer listed by list_participants. Unknown participant is refused with 404.",
+      "parameters": [
+        {
+          "name": "conversation_sid",
+          "type": "string",
+          "description": "Conversation sid (CH…).",
+          "default": null
+        },
+        {
+          "name": "participant_sid",
+          "type": "string",
+          "description": "Participant sid (MB…) to remove.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {}
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "code": 20404,
+            "message": "participant not found",
+            "more_info": "https://www.twilio.com/docs/errors/20404"
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_message",
+      "goal": "Send text into the crew thread, optionally as a reply to an earlier message.",
+      "behavior": "Appends a message with the given author and body (required, ≤1600 chars). reply_to_message_id, when set, must reference an existing message in the same conversation, otherwise 400. The returned Message has the next index, a delivery summary, date_updated null, and empty reactions. If the author differs from the phone owner, the message is unread for the owner and yields a message notification.",
+      "parameters": [
+        {
+          "name": "conversation_sid",
+          "type": "string",
+          "description": "Conversation sid (CH…).",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Text content, up to 1600 chars.",
+          "default": null
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Author id/name of the message; the phone owner's identity when the owner sends.",
+          "default": null
+        },
+        {
+          "name": "attributes",
+          "type": "string",
+          "description": "Valid JSON metadata string.",
+          "default": "{}"
+        },
+        {
+          "name": "reply_to_message_id",
+          "type": "string",
+          "description": "IM… sid of a message in the same conversation to reply to; null for a standalone message.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "IMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "account_sid": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "conversation_sid": "CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "body": "Smoke's rolling at 250°F 🔥",
+            "media": null,
+            "author": "Marcus Reyes",
+            "participant_sid": "MBaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "attributes": "{}",
+            "date_created": "2025-06-14T08:12:00Z",
+            "date_updated": null,
+            "index": 13,
+            "delivery": {
+              "total": 6,
+              "sent": "all",
+              "delivered": "some",
+              "read": "some",
+              "failed": "none",
+              "undelivered": "none"
+            },
+            "content_sid": null,
+            "url": "…/Messages/IMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "links": {
+              "delivery_receipts": "…/Messages/IMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Receipts",
+              "channel_metadata": "…/Messages/IMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ChannelMetadata"
+            },
+            "reply_to_message_id": null,
+            "reactions": [],
+            "type": "text",
+            "poll": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "code": 50400,
+            "message": "reply_to_message_id must reference a message in the same conversation",
+            "more_info": "https://www.twilio.com/docs/errors/50400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_media_message",
+      "goal": "Attach a camera-roll photo/video (with optional caption) to the thread.",
+      "behavior": "Appends a media message using the given media_id (ME… sid from the camera roll; unknown ids are refused 404). The optional body is a caption. Returns a Message whose type is image (or video by content_type) and whose media array contains {sid, size, content_type, filename}.",
+      "parameters": [
+        {
+          "name": "conversation_sid",
+          "type": "string",
+          "description": "Conversation sid (CH…).",
+          "default": null
+        },
+        {
+          "name": "media_id",
+          "type": "string",
+          "description": "Camera-roll media sid (ME…) to attach.",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Optional caption text.",
+          "default": null
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Author id/name of the message.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "IMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "account_sid": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "conversation_sid": "CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "body": "First ring of the day!",
+            "media": [
+              {
+                "sid": "MEaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "size": 42176,
+                "content_type": "image/jpeg",
+                "filename": "smoke_ring_sunday.jpg"
+              }
+            ],
+            "author": "you",
+            "participant_sid": "MBaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "attributes": "{}",
+            "date_created": "2025-06-14T08:30:00Z",
+            "date_updated": null,
+            "index": 14,
+            "delivery": {
+              "total": 6,
+              "sent": "all",
+              "delivered": "some",
+              "read": "some",
+              "failed": "none",
+              "undelivered": "none"
+            },
+            "content_sid": null,
+            "url": "…/Messages/IMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "links": {
+              "delivery_receipts": "…/Receipts",
+              "channel_metadata": "…/ChannelMetadata"
+            },
+            "reply_to_message_id": null,
+            "reactions": [],
+            "type": "image",
+            "poll": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "code": 20404,
+            "message": "media id not in the camera roll",
+            "more_info": "https://www.twilio.com/docs/errors/20404"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_messages",
+      "goal": "Discover messages in a conversation (ascending or descending) and read their reactions, polls, and delivery.",
+      "behavior": "Returns messages paginated with the Twilio meta object. order must be asc|desc (400 otherwise). Each message includes derived type, reactions, and poll overlay. Unknown conversation is refused with 404.",
+      "parameters": [
+        {
+          "name": "conversation_sid",
+          "type": "string",
+          "description": "Conversation sid (CH…).",
+          "default": null
+        },
+        {
+          "name": "order",
+          "type": "string",
+          "description": "asc|desc chronological order.",
+          "default": "asc"
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Maximum messages per page.",
+          "default": 50
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Zero-based page index.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "messages": [
+              {
+                "sid": "IMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "account_sid": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "conversation_sid": "CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "body": "Smoke's rolling at 250°F 🔥",
+                "media": null,
+                "author": "Marcus Reyes",
+                "participant_sid": "MBaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "attributes": "{}",
+                "date_created": "2025-06-14T08:12:00Z",
+                "date_updated": null,
+                "index": 13,
+                "delivery": {
+                  "total": 6,
+                  "sent": "all",
+                  "delivered": "some",
+                  "read": "some",
+                  "failed": "none",
+                  "undelivered": "none"
+                },
+                "content_sid": null,
+                "url": "…/Messages/IMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "links": {
+                  "delivery_receipts": "…/Receipts",
+                  "channel_metadata": "…/ChannelMetadata"
+                },
+                "reply_to_message_id": null,
+                "reactions": [],
+                "type": "text",
+                "poll": null
+              }
+            ],
+            "meta": {
+              "page": 0,
+              "page_size": 50,
+              "first_page_url": "…?PageSize=50&Page=0",
+              "previous_page_url": null,
+              "url": "…?PageSize=50&Page=0",
+              "next_page_url": null,
+              "key": "messages"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "code": 50400,
+            "message": "order must be asc or desc",
+            "more_info": "https://www.twilio.com/docs/errors/50400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_message",
+      "goal": "Verify a single message's body, delivery summary, reactions, and poll.",
+      "behavior": "Returns the full Message including delivery summary and links to delivery_receipts/channel_metadata. Unknown message is refused with 404.",
+      "parameters": [
+        {
+          "name": "conversation_sid",
+          "type": "string",
+          "description": "Conversation sid (CH…).",
+          "default": null
+        },
+        {
+          "name": "message_sid",
+          "type": "string",
+          "description": "Message sid (IM…).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "IMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "account_sid": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "conversation_sid": "CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "body": "Smoke's rolling at 250°F 🔥",
+            "media": null,
+            "author": "Marcus Reyes",
+            "participant_sid": "MBaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "attributes": "{}",
+            "date_created": "2025-06-14T08:12:00Z",
+            "date_updated": null,
+            "index": 13,
+            "delivery": {
+              "total": 6,
+              "sent": "all",
+              "delivered": "some",
+              "read": "some",
+              "failed": "none",
+              "undelivered": "none"
+            },
+            "content_sid": null,
+            "url": "…/Messages/IMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "links": {
+              "delivery_receipts": "…/Receipts",
+              "channel_metadata": "…/ChannelMetadata"
+            },
+            "reply_to_message_id": null,
+            "reactions": [
+              {
+                "emoji": "👍",
+                "author": "you",
+                "added_at": "2025-06-14T08:15:00Z"
+              }
+            ],
+            "type": "text",
+            "poll": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "code": 20404,
+            "message": "message not found",
+            "more_info": "https://www.twilio.com/docs/errors/20404"
+          }
+        }
+      ]
+    },
+    {
+      "name": "edit_message",
+      "goal": "Correct the body of the owner's own message within the 15-minute WhatsApp edit window.",
+      "behavior": "Refuses 403 when the message author is not the phone owner. Refuses 410 when more than 15 minutes have elapsed since date_created. On success, replaces body with the new text and sets date_updated (previously null) to the edit time; all subsequent reads show the new body and non-null date_updated.",
+      "parameters": [
+        {
+          "name": "conversation_sid",
+          "type": "string",
+          "description": "Conversation sid (CH…).",
+          "default": null
+        },
+        {
+          "name": "message_sid",
+          "type": "string",
+          "description": "Message sid (IM…) to edit.",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "New text body, up to 1600 chars.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "IMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "conversation_sid": "CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "body": "Smoke's rolling at 250°F 🔥 — temp check soon",
+            "author": "you",
+            "participant_sid": "MBaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "date_created": "2025-06-14T08:30:00Z",
+            "date_updated": "2025-06-14T08:40:00Z",
+            "index": 14,
+            "delivery": {
+              "total": 6,
+              "sent": "all",
+              "delivered": "some",
+              "read": "some",
+              "failed": "none",
+              "undelivered": "none"
+            },
+            "reactions": [],
+            "type": "text"
+          }
+        },
+        {
+          "label": "refusal_window",
+          "return": {
+            "status": 410,
+            "code": 50410,
+            "message": "edit window expired (15 minutes)",
+            "more_info": "https://www.twilio.com/docs/errors/50410"
+          }
+        },
+        {
+          "label": "refusal_author",
+          "return": {
+            "status": 403,
+            "code": 50403,
+            "message": "only the author may edit this message",
+            "more_info": "https://www.twilio.com/docs/errors/50403"
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_message",
+      "goal": "Remove a message: for everyone within the 60-hour window, or for the owner anytime.",
+      "behavior": "With delete_for='all', deletes only within 60 hours (2 days) of date_created, otherwise 410. With delete_for='me', always allowed. On success returns 204 and the message disappears from list_messages/get_message, its notification disappears, and conversation unread counts drop accordingly.",
+      "parameters": [
+        {
+          "name": "conversation_sid",
+          "type": "string",
+          "description": "Conversation sid (CH…).",
+          "default": null
+        },
+        {
+          "name": "message_sid",
+          "type": "string",
+          "description": "Message sid (IM…) to delete.",
+          "default": null
+        },
+        {
+          "name": "delete_for",
+          "type": "string",
+          "description": "'all' (within 60h window) or 'me' (always).",
+          "default": "all"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {}
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 410,
+            "code": 50410,
+            "message": "delete for everyone window expired (60 hours)",
+            "more_info": "https://www.twilio.com/docs/errors/50410"
+          }
+        }
+      ]
+    },
+    {
+      "name": "react_to_message",
+      "goal": "React to a message with a single emoji; replaces the caller's prior reaction on that message.",
+      "behavior": "Sends the WhatsApp reaction payload {type:'reaction', reaction:{message_id, emoji}}. emoji must be a single emoji character (400 otherwise). The reaction is appended under the phone owner's author in the target message's reactions array, replacing any earlier emoji by the same author. Returns the updated target Message with the aggregated reactions array. Unknown messages are refused with 404.",
+      "parameters": [
+        {
+          "name": "conversation_sid",
+          "type": "string",
+          "description": "Conversation sid (CH…).",
+          "default": null
+        },
+        {
+          "name": "message_sid",
+          "type": "string",
+          "description": "Message sid (IM…) to react to.",
+          "default": null
+        },
+        {
+          "name": "emoji",
+          "type": "string",
+          "description": "Single emoji character, e.g. 👍, ❤️, 😂.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "IMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "conversation_sid": "CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "body": "Smoke's rolling at 250°F 🔥",
+            "author": "Marcus Reyes",
+            "participant_sid": "MBaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "index": 13,
+            "date_created": "2025-06-14T08:12:00Z",
+            "date_updated": null,
+            "delivery": {
+              "total": 6,
+              "sent": "all",
+              "delivered": "some",
+              "read": "some",
+              "failed": "none",
+              "undelivered": "none"
+            },
+            "reactions": [
+              {
+                "emoji": "👍",
+                "author": "you",
+                "added_at": "2025-06-14T08:15:00Z"
+              }
+            ],
+            "type": "text"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "code": 50400,
+            "message": "emoji must be a single emoji character",
+            "more_info": "https://www.twilio.com/docs/errors/50400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_reaction",
+      "goal": "Remove the caller's reaction from a message (WhatsApp empty-emoji removal).",
+      "behavior": "Sends the reaction payload with emoji '', removing the phone owner's reaction entry from the target message's reactions array. Idempotent when the owner had no reaction; returns 204. Observable through get_message's reactions array. Unknown messages are refused with 404.",
+      "parameters": [
+        {
+          "name": "conversation_sid",
+          "type": "string",
+          "description": "Conversation sid (CH…).",
+          "default": null
+        },
+        {
+          "name": "message_sid",
+          "type": "string",
+          "description": "Message sid (IM…) to unreact.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {}
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "code": 20404,
+            "message": "message not found",
+            "more_info": "https://www.twilio.com/docs/errors/20404"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_poll",
+      "goal": "Create a WhatsApp-style interactive poll message in the thread.",
+      "behavior": "Appends a poll message with type 'poll' and poll {title, options:[{id, description}], count}. question ≤255 chars, 2–12 options, each option ≤100 chars, duplicate option texts rejected (400 otherwise). multiple_answers defaults false. count starts at 0. Returns the poll Message.",
+      "parameters": [
+        {
+          "name": "conversation_sid",
+          "type": "string",
+          "description": "Conversation sid (CH…).",
+          "default": null
+        },
+        {
+          "name": "question",
+          "type": "string",
+          "description": "Poll question, up to 255 chars.",
+          "default": null
+        },
+        {
+          "name": "options",
+          "type": "list",
+          "description": "2–12 option strings, each up to 100 chars; no duplicates.",
+          "default": null
+        },
+        {
+          "name": "multiple_answers",
+          "type": "boolean",
+          "description": "Allow multiple answers.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sid": "IMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "conversation_sid": "CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "body": null,
+            "media": null,
+            "author": "you",
+            "participant_sid": "MBaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "date_created": "2025-06-14T08:20:00Z",
+            "date_updated": null,
+            "index": 15,
+            "delivery": {
+              "total": 6,
+              "sent": "all",
+              "delivered": "some",
+              "read": "some",
+              "failed": "none",
+              "undelivered": "none"
+            },
+            "reactions": [],
+            "type": "poll",
+            "poll": {
+              "title": "Fire up time?",
+              "options": [
+                {
+                  "id": "1",
+                  "description": "4 AM"
+                },
+                {
+                  "id": "2",
+                  "description": "5 AM"
+                },
+                {
+                  "id": "3",
+                  "description": "6 AM"
+                },
+                {
+                  "id": "4",
+                  "description": "Whenever I wake up"
+                }
+              ],
+              "count": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "code": 50400,
+            "message": "poll must have 2-12 unique options each up to 100 chars and a question up to 255 chars",
+            "more_info": "https://www.twilio.com/docs/errors/50400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mark_read",
+      "goal": "Mark the owner's (or a given participant's) position as up to date, clearing unread count and notifications.",
+      "behavior": "Sets the participant's last_read_message_index to the latest message index in the conversation and last_read_timestamp to now, zeroing the derived unread_count. For the phone owner it removes the conversation's unread message notifications and lowers the APNs badge by the cleared count. Defaults to the phone owner's participant when participant_sid is omitted. Returns the updated Participant.",
+      "parameters": [
+        {
+          "name": "conversation_sid",
+          "type": "string",
+          "description": "Conversation sid (CH…).",
+          "default": null
+        },
+        {
+          "name": "participant_sid",
+          "type": "string",
+          "description": "Participant to advance; null means the phone owner's participant.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "account_sid": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "conversation_sid": "CHaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "sid": "MBaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "identity": "you",
+            "attributes": "{}",
+            "messaging_binding": {
+              "type": "sms",
+              "address": "+15550142271",
+              "proxy_address": "+15017122661"
+            },
+            "role_sid": null,
+            "date_created": "2025-06-08T19:00:00Z",
+            "date_updated": "2025-06-14T09:00:00Z",
+            "url": "…/Participants/MBaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "last_read_message_index": 15,
+            "last_read_timestamp": "2025-06-14T09:00:00Z",
+            "unread_count": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "code": 20404,
+            "message": "participant not found",
+            "more_info": "https://www.twilio.com/docs/errors/20404"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_event",
+      "goal": "Schedule the cookout on the primary calendar with attendees and reminders.",
+      "behavior": "Inserts an event with summary, start/end (RFC3339 with optional time_zone), location, description, attendees, and reminders. Attendees require an RFC5322 email (400 otherwise); attendees start with responseStatus needsAction. Reminders allow at most 5 overrides with minutes 0–40320 (400 otherwise). start must precede end. Returns the created CalendarEvent with status confirmed.",
+      "parameters": [
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Event title, e.g. 'Sunday Brisket Cookout'.",
+          "default": null
+        },
+        {
+          "name": "start_date_time",
+          "type": "string",
+          "description": "Start as RFC3339 dateTime, e.g. 2025-06-15T06:00:00-05:00.",
+          "default": null
+        },
+        {
+          "name": "end_date_time",
+          "type": "string",
+          "description": "End as RFC3339 dateTime, e.g. 2025-06-15T18:00:00-05:00.",
+          "default": null
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA time zone, e.g. America/Chicago.",
+          "default": null
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Free-text location.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text description.",
+          "default": null
+        },
+        {
+          "name": "attendees",
+          "type": "list",
+          "description": "Attendees [{email, display_name?}]; each email required.",
+          "default": []
+        },
+        {
+          "name": "reminders",
+          "type": "dict",
+          "description": "Reminders {use_default, overrides:[{method, minutes}]}; null means calendar default.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "kind": "calendar#event",
+            "id": "0abc1234def56789",
+            "status": "confirmed",
+            "htmlLink": "https://www.google.com/calendar/event?eid=…",
+            "created": "2025-06-08T18:30:00.000Z",
+            "updated": "2025-06-08T18:31:12.000Z",
+            "summary": "Sunday Brisket Cookout",
+            "location": "Riverside Park — Pavilion 4",
+            "creator": {
+              "email": "you@gmail.com",
+              "self": true
+            },
+            "organizer": {
+              "email": "you@gmail.com",
+              "self": true
+            },
+            "start": {
+              "dateTime": "2025-06-15T06:00:00-05:00",
+              "timeZone": "America/Chicago"
+            },
+            "end": {
+              "dateTime": "2025-06-15T18:00:00-05:00",
+              "timeZone": "America/Chicago"
+            },
+            "attendees": [
+              {
+                "email": "marcus.reyes@example.com",
+                "displayName": "Marcus Reyes",
+                "responseStatus": "needsAction"
+              },
+              {
+                "email": "dana.whitfield@example.com",
+                "displayName": "Dana Whitfield",
+                "responseStatus": "needsAction"
+              }
+            ],
+            "reminders": {
+              "useDefault": false,
+              "overrides": [
+                {
+                  "method": "popup",
+                  "minutes": 1440
+                },
+                {
+                  "method": "popup",
+                  "minutes": 60
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "invalid value: attendee email must be RFC5322"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_events",
+      "goal": "Discover and verify calendar events, e.g. the upcoming Sunday cookout.",
+      "behavior": "Returns events from the primary calendar as {items:[CalendarEvent]}. time_min filters to events at or after the given RFC3339 time; max_results caps the result; single_events expands recurring events. Cancelled events are not surfaced.",
+      "parameters": [
+        {
+          "name": "time_min",
+          "type": "string",
+          "description": "RFC3339 lower bound filter for upcoming events.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum events returned.",
+          "default": 100
+        },
+        {
+          "name": "single_events",
+          "type": "boolean",
+          "description": "Expand recurring events into single instances.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "kind": "calendar#event",
+                "id": "0abc1234def56789",
+                "status": "confirmed",
+                "summary": "Sunday Brisket Cookout",
+                "location": "Riverside Park — Pavilion 4",
+                "start": {
+                  "dateTime": "2025-06-15T06:00:00-05:00",
+                  "timeZone": "America/Chicago"
+                },
+                "end": {
+                  "dateTime": "2025-06-15T18:00:00-05:00",
+                  "timeZone": "America/Chicago"
+                },
+                "attendees": [
+                  {
+                    "email": "marcus.reyes@example.com",
+                    "displayName": "Marcus Reyes",
+                    "responseStatus": "accepted"
+                  }
+                ],
+                "reminders": {
+                  "useDefault": false,
+                  "overrides": [
+                    {
+                      "method": "popup",
+                      "minutes": 1440
+                    },
+                    {
+                      "method": "popup",
+                      "minutes": 60
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_event",
+      "goal": "Verify a single event by id, including its current RSVP statuses.",
+      "behavior": "Returns the CalendarEvent for the given id. Unknown ids and cancelled-without-details events are refused with 404.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Google Calendar event id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "kind": "calendar#event",
+            "id": "0abc1234def56789",
+            "status": "confirmed",
+            "summary": "Sunday Brisket Cookout",
+            "start": {
+              "dateTime": "2025-06-15T06:00:00-05:00",
+              "timeZone": "America/Chicago"
+            },
+            "end": {
+              "dateTime": "2025-06-15T18:00:00-05:00",
+              "timeZone": "America/Chicago"
+            },
+            "attendees": [
+              {
+                "email": "marcus.reyes@example.com",
+                "displayName": "Marcus Reyes",
+                "responseStatus": "accepted"
+              }
+            ],
+            "reminders": {
+              "useDefault": false,
+              "overrides": [
+                {
+                  "method": "popup",
+                  "minutes": 1440
+                },
+                {
+                  "method": "popup",
+                  "minutes": 60
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Not Found"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_event",
+      "goal": "Patch cookout details or replace the attendee list (Google patch semantics).",
+      "behavior": "Applies patch semantics: only provided fields replace current values; arrays replace whole arrays. attendees_add, when provided, replaces the full attendees array, so callers must include all desired attendees; each entry requires an email. reminders replaces the whole reminders object with validation (≤5 overrides, minutes 0–40320). Returns the updated CalendarEvent; unknown event id is refused with 404.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Google Calendar event id.",
+          "default": null
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "New title; null unchanged.",
+          "default": null
+        },
+        {
+          "name": "start",
+          "type": "dict",
+          "description": "New start {dateTime, timeZone}; null unchanged.",
+          "default": null
+        },
+        {
+          "name": "end",
+          "type": "dict",
+          "description": "New end {dateTime, timeZone}; null unchanged.",
+          "default": null
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "New location; null unchanged.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "New description; null unchanged.",
+          "default": null
+        },
+        {
+          "name": "attendees_add",
+          "type": "list",
+          "description": "Replacement attendee array [{email, display_name?}]; each email required.",
+          "default": []
+        },
+        {
+          "name": "reminders",
+          "type": "dict",
+          "description": "Replacement reminders object; null unchanged.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "kind": "calendar#event",
+            "id": "0abc1234def56789",
+            "status": "confirmed",
+            "summary": "Sunday Brisket Cookout (rain plan)",
+            "start": {
+              "dateTime": "2025-06-15T06:00:00-05:00",
+              "timeZone": "America/Chicago"
+            },
+            "end": {
+              "dateTime": "2025-06-15T18:00:00-05:00",
+              "timeZone": "America/Chicago"
+            },
+            "attendees": [
+              {
+                "email": "marcus.reyes@example.com",
+                "displayName": "Marcus Reyes",
+                "responseStatus": "accepted"
+              }
+            ],
+            "reminders": {
+              "useDefault": false,
+              "overrides": [
+                {
+                  "method": "popup",
+                  "minutes": 60
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Not Found"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "rsvp_event",
+      "goal": "Update only one attendee's RSVP response on the cookout event.",
+      "behavior": "Patches the event with attendeesOmitted semantics so only the targeted attendee's responseStatus changes and all other attendees are untouched. response_status must be needsAction|declined|tentative|accepted (400 otherwise). attendee_email defaults to 'self', the phone owner's email; the attendee must already exist in the event (404 otherwise). Returns the updated CalendarEvent.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Google Calendar event id.",
+          "default": null
+        },
+        {
+          "name": "response_status",
+          "type": "string",
+          "description": "needsAction|declined|tentative|accepted.",
+          "default": null
+        },
+        {
+          "name": "attendee_email",
+          "type": "string",
+          "description": "Email of the attendee whose RSVP changes; 'self' means the owner.",
+          "default": "self"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "kind": "calendar#event",
+            "id": "0abc1234def56789",
+            "status": "confirmed",
+            "summary": "Sunday Brisket Cookout",
+            "start": {
+              "dateTime": "2025-06-15T06:00:00-05:00",
+              "timeZone": "America/Chicago"
+            },
+            "end": {
+              "dateTime": "2025-06-15T18:00:00-05:00",
+              "timeZone": "America/Chicago"
+            },
+            "attendees": [
+              {
+                "email": "you@gmail.com",
+                "displayName": "You",
+                "responseStatus": "accepted"
+              },
+              {
+                "email": "marcus.reyes@example.com",
+                "displayName": "Marcus Reyes",
+                "responseStatus": "accepted"
+              }
+            ],
+            "reminders": {
+              "useDefault": false,
+              "overrides": [
+                {
+                  "method": "popup",
+                  "minutes": 1440
+                },
+                {
+                  "method": "popup",
+                  "minutes": 60
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "response_status must be one of needsAction, declined, tentative, accepted"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_event",
+      "goal": "Cancel the cookout (Google 'delete' surfaces as status cancelled).",
+      "behavior": "Sets the event status to 'cancelled'. Afterwards get_event returns 404 and list_events no longer surfaces the event; reminders that have not fired are suppressed. Returns the event with status cancelled.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Google Calendar event id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "kind": "calendar#event",
+            "id": "0abc1234def56789",
+            "status": "cancelled",
+            "summary": "Sunday Brisket Cookout",
+            "start": {
+              "dateTime": "2025-06-15T06:00:00-05:00",
+              "timeZone": "America/Chicago"
+            },
+            "end": {
+              "dateTime": "2025-06-15T18:00:00-05:00",
+              "timeZone": "America/Chicago"
+            },
+            "attendees": [
+              {
+                "email": "marcus.reyes@example.com",
+                "displayName": "Marcus Reyes",
+                "responseStatus": "accepted"
+              }
+            ],
+            "reminders": {
+              "useDefault": false,
+              "overrides": [
+                {
+                  "method": "popup",
+                  "minutes": 1440
+                },
+                {
+                  "method": "popup",
+                  "minutes": 60
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Not Found"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_notifications",
+      "goal": "Read the phone's APNs view to verify unread messages/reactions and fired event reminders.",
+      "behavior": "Read-only, derived. Returns one notification per unread message for the phone owner (category 'message'; 'reaction' for reactions by others on the owner's messages), with aps.badge equal to the total unread count across all conversations, plus one notification with category 'event_reminder' per cookout reminder whose scheduled fire time has passed. mark_read and delete_message remove the corresponding notifications and lower the badge.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "aps": {
+                "alert": {
+                  "title": "Brisket Crew",
+                  "body": "Marcus: Smoke's rolling at 250°F 🔥"
+                },
+                "badge": 3,
+                "sound": "default"
+              },
+              "category": "message",
+              "timestamp": "2025-06-14T08:12:00Z"
+            },
+            {
+              "aps": {
+                "alert": {
+                  "title": "Brisket Crew",
+                  "body": "Dana reacted 👍 to your message"
+                },
+                "badge": 3,
+                "sound": "default"
+              },
+              "category": "reaction",
+              "timestamp": "2025-06-14T08:15:00Z"
+            },
+            {
+              "aps": {
+                "alert": {
+                  "title": "Sunday Brisket Cookout",
+                  "body": "Starts tomorrow at 6:00 AM"
+                },
+                "badge": 3,
+                "sound": "default"
+              },
+              "category": "event_reminder",
+              "timestamp": "2025-06-14T06:00:00Z"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

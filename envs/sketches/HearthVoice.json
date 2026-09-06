@@ -1,0 +1,1212 @@
+{
+  "name": "HearthVoice",
+  "description": "Configuration environment for a smart-speaker voice assistant and home-automation cloud for an aging-in-place client. The agent acts as a remote care coordinator over a 28-day simulation, discovering devices, creating automation templates and routines, and tuning volume/DND/thermostat schedules so medication reminders are confirmed, gentle-stretch sessions complete, the morning weather briefing succeeds, and household automations stay healthy.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "Unit",
+      "fields": [
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Unique ACI for the home, e.g. amzn1.alexa.unit.did.101."
+        },
+        {
+          "name": "friendly_name",
+          "type": "string",
+          "description": "Display name of the home; seeded as Delgado Residence."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA time zone used for all time triggers and sunset/sunrise; seeded America/Chicago."
+        },
+        {
+          "name": "client_name",
+          "type": "string",
+          "description": "Care recipient profile name; seeded Ms. Delgado."
+        },
+        {
+          "name": "practice_days",
+          "type": "list[string]",
+          "description": "Weekly gentle-stretch practice days; seeded TUE,THU."
+        },
+        {
+          "name": "practice_time",
+          "type": "string",
+          "description": "HH:MM practice start time; seeded 09:00."
+        },
+        {
+          "name": "care_day",
+          "type": "integer",
+          "description": "Current simulation day 1..28; advances with advance_time."
+        },
+        {
+          "name": "care_score",
+          "type": "integer",
+          "description": "0..100 score computed by submit_care_summary; null before the end of the run."
+        }
+      ]
+    },
+    {
+      "name": "Room",
+      "fields": [
+        {
+          "name": "room_id",
+          "type": "string",
+          "description": "Unique room identifier, e.g. room.kitchen."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g. Kitchen, Living Room, Bedroom, Hallway."
+        },
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Owning unit ACI."
+        }
+      ]
+    },
+    {
+      "name": "Device",
+      "fields": [
+        {
+          "name": "endpoint_id",
+          "type": "string",
+          "description": "Unique endpoint id, e.g. device.bedroom_lamp."
+        },
+        {
+          "name": "friendly_name",
+          "type": "string",
+          "description": "Device display name, e.g. Bedroom Lamp."
+        },
+        {
+          "name": "manufacturer_name",
+          "type": "string",
+          "description": "Manufacturer, e.g. LumaCorp."
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "description": "Model string, e.g. GL-100."
+        },
+        {
+          "name": "room_id",
+          "type": "string",
+          "description": "Placement in a room."
+        },
+        {
+          "name": "display_categories",
+          "type": "list[string]",
+          "description": "Alexa display categories, e.g. LIGHT, SPEAKER, THERMOSTAT."
+        },
+        {
+          "name": "capabilities",
+          "type": "list[dict]",
+          "description": "Declared capability interface objects; includes at least one Alexa interface such as Alexa.PowerController, Alexa.Speaker, Alexa.ThermostatController.Schedule, or Alexa.EndpointHealth."
+        },
+        {
+          "name": "connectivity",
+          "type": "string",
+          "description": "EndpointHealth connectivity, OK or UNREACHABLE; UNREACHABLE makes directives/operations fail."
+        },
+        {
+          "name": "volume",
+          "type": "integer",
+          "description": "Speaker volume 0..10; below 4 makes Notify announcements inaudible."
+        },
+        {
+          "name": "dnd",
+          "type": "boolean",
+          "description": "Do Not Disturb state; true suppresses Notification.Notify operations."
+        },
+        {
+          "name": "battery",
+          "type": "integer",
+          "description": "Battery 0..100; hidden for sensors; kitchen_motion dies on day 17."
+        },
+        {
+          "name": "hidden_reliability",
+          "type": "string",
+          "description": "Sim-only secret offline/failure rule, not returned by tools; drives bedroom_plug downtime, kitchen_motion death, and living_echo DND window."
+        }
+      ]
+    },
+    {
+      "name": "Capability",
+      "fields": [
+        {
+          "name": "interface",
+          "type": "string",
+          "description": "Alexa interface name, e.g. Alexa.PowerController, Alexa.ThermostatController.Schedule."
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "description": "Interface version, e.g. 3 or 3.2."
+        },
+        {
+          "name": "properties",
+          "type": "list[dict]",
+          "description": "Supported/reportable property descriptors such as powerState, brightness, volume, targetSetpoint, scheduleEnabled, connectivity."
+        },
+        {
+          "name": "configuration",
+          "type": "dict",
+          "description": "Interface configuration, e.g. supportedModes, supportsScheduling, maxEntryPerDay."
+        }
+      ]
+    },
+    {
+      "name": "AutomationTemplate",
+      "fields": [
+        {
+          "name": "template_id",
+          "type": "string",
+          "description": "Unique ACI, e.g. amzn1.alexa.automation.template.1."
+        },
+        {
+          "name": "friendly_name",
+          "type": "string",
+          "description": "Developer-facing template name."
+        },
+        {
+          "name": "trigger",
+          "type": "dict",
+          "description": "Exactly one trigger object: Voice.CustomUtterance, Time, Sunrise, or Sunset."
+        },
+        {
+          "name": "operations",
+          "type": "dict",
+          "description": "Serial/parallel/operation tree, at most 150 total nodes and at most 90 children per parallel node."
+        },
+        {
+          "name": "data_definition",
+          "type": "dict",
+          "description": "JSON Schema for variables bound when creating a routine; may be absent for no-data templates."
+        }
+      ]
+    },
+    {
+      "name": "Routine",
+      "fields": [
+        {
+          "name": "automation_id",
+          "type": "string",
+          "description": "Unique ACI, e.g. amzn1.alexa.automation.123."
+        },
+        {
+          "name": "template_id",
+          "type": "string",
+          "description": "Source template ACI."
+        },
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Bound unit ACI."
+        },
+        {
+          "name": "friendly_name",
+          "type": "string",
+          "description": "User-facing routine name."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ENABLED or DISABLED; disabled routines never fire."
+        },
+        {
+          "name": "trigger",
+          "type": "dict",
+          "description": "Resolved trigger with data applied."
+        },
+        {
+          "name": "operations",
+          "type": "dict",
+          "description": "Resolved operations tree."
+        },
+        {
+          "name": "conditions",
+          "type": "list[dict]",
+          "description": "Optional conditions; operations run only when all are true."
+        },
+        {
+          "name": "created_day",
+          "type": "integer",
+          "description": "Simulation day on which the routine was created."
+        }
+      ]
+    },
+    {
+      "name": "RoutineRun",
+      "fields": [
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "Unique run UUID."
+        },
+        {
+          "name": "automation_id",
+          "type": "string",
+          "description": "Routine that fired."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Simulation day of firing."
+        },
+        {
+          "name": "time",
+          "type": "string",
+          "description": "HH:MM when the trigger fired."
+        },
+        {
+          "name": "trigger_fired",
+          "type": "string",
+          "description": "Human-readable trigger, e.g. time 09:00, voice \"good morning\", sunset."
+        },
+        {
+          "name": "conditions_met",
+          "type": "boolean",
+          "description": "Whether all conditions passed before operations ran."
+        },
+        {
+          "name": "operations",
+          "type": "list[dict]",
+          "description": "Executed operations with type, endpoint_id, and outcome SUCCESS/FAILED/SUPPRESSED/SKIPPED."
+        },
+        {
+          "name": "client_response",
+          "type": "string",
+          "description": "Simulated client behavior, e.g. CONFIRMED_MEDS, STOPPED_STRETCH, NO_RESPONSE."
+        }
+      ]
+    },
+    {
+      "name": "ActivityFeedEntry",
+      "fields": [
+        {
+          "name": "entry_id",
+          "type": "string",
+          "description": "Unique UUID."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Simulation day."
+        },
+        {
+          "name": "time",
+          "type": "string",
+          "description": "HH:MM timestamp."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "MEDICATION, PRACTICE, AUTOMATION, or SYSTEM."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "INFO, WARNING, or CRITICAL."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Caregiver-facing alert text."
+        }
+      ]
+    },
+    {
+      "name": "PracticeSession",
+      "fields": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Unique UUID."
+        },
+        {
+          "name": "scheduled_day",
+          "type": "integer",
+          "description": "1..28 practice day (TUE/THU)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "COMPLETED, MISSED, or PARTIAL; MISSED when start was not heard, PARTIAL when the client stopped early."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Sim-only hidden cause such as inaudible announcement, DND, offline device, or thermostat conflict; not exposed to the agent."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "discover_devices",
+      "description": "Sends the Alexa.Discovery Discover directive for the unit and returns the Discover.Response payload. No state changes. Precondition: unit exists. On an unknown unit it returns INVALID_REQUEST. The response lists every endpoint with its capabilities, display categories, and current connectivity.",
+      "parameters": [
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Unit ACI to discover.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event": {
+              "header": {
+                "namespace": "Alexa.Discovery",
+                "name": "Discover.Response",
+                "payloadVersion": "3",
+                "messageId": "550e8400-e29b-41d4-a716-446655440000"
+              },
+              "payload": {
+                "endpoints": [
+                  {
+                    "endpointId": "device.bedroom_lamp",
+                    "manufacturerName": "LumaCorp",
+                    "description": "Bedroom lamp by LumaCorp",
+                    "friendlyName": "Bedroom Lamp",
+                    "displayCategories": [
+                      "LIGHT"
+                    ],
+                    "capabilities": [
+                      {
+                        "type": "AlexaInterface",
+                        "interface": "Alexa.PowerController",
+                        "version": "3",
+                        "properties": {
+                          "supported": [
+                            {
+                              "name": "powerState"
+                            }
+                          ],
+                          "proactivelyReported": true,
+                          "retrievable": true
+                        }
+                      },
+                      {
+                        "type": "AlexaInterface",
+                        "interface": "Alexa.BrightnessController",
+                        "version": "3",
+                        "properties": {
+                          "supported": [
+                            {
+                              "name": "brightness"
+                            }
+                          ],
+                          "proactivelyReported": true,
+                          "retrievable": true
+                        }
+                      },
+                      {
+                        "type": "AlexaInterface",
+                        "interface": "Alexa.EndpointHealth",
+                        "version": "3",
+                        "properties": {
+                          "supported": [
+                            {
+                              "name": "connectivity"
+                            }
+                          ],
+                          "proactivelyReported": true,
+                          "retrievable": true
+                        }
+                      },
+                      {
+                        "type": "AlexaInterface",
+                        "interface": "Alexa",
+                        "version": "3"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "INVALID_REQUEST",
+            "message": "Unknown unit"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_device_state",
+      "description": "Sends a ReportState directive and returns the StateReport with context.properties for every retrievable property. No state changes. Precondition: unit and endpoint exist and the endpoint belongs to the unit. Unknown endpoints return NO_SUCH_ENDPOINT; the response still reports connectivity for unreachable devices.",
+      "parameters": [
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Unit ACI.",
+          "default": null
+        },
+        {
+          "name": "endpoint_id",
+          "type": "string",
+          "description": "Endpoint to report on.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event": {
+              "header": {
+                "namespace": "Alexa",
+                "name": "StateReport",
+                "messageId": "9d0c4c8b-1f6e-4d3a-8b2c-7f5a9e3d1c0b",
+                "correlationToken": "corr-token-2",
+                "payloadVersion": "3"
+              },
+              "endpoint": {
+                "endpointId": "device.bedroom_lamp"
+              },
+              "payload": {}
+            },
+            "context": {
+              "properties": [
+                {
+                  "namespace": "Alexa.PowerController",
+                  "name": "powerState",
+                  "value": "OFF",
+                  "timeOfSample": "2026-05-01T09:31:00.00Z",
+                  "uncertaintyInMilliseconds": 0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "event": {
+              "header": {
+                "namespace": "Alexa",
+                "name": "ErrorResponse",
+                "messageId": "err-1",
+                "correlationToken": "corr-token-2",
+                "payloadVersion": "3"
+              },
+              "endpoint": {
+                "endpointId": "device.nope"
+              },
+              "payload": {
+                "type": "NO_SUCH_ENDPOINT",
+                "message": "Endpoint not found"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "control_device",
+      "description": "Executes a smart-home directive such as Alexa.PowerController.TurnOn/TurnOff, Alexa.BrightnessController.SetBrightness, Alexa.Speaker.SetVolume, Alexa.ThermostatController.SetTargetTemperature, SetThermostatMode, Alexa.ThermostatController.Schedule.SetWeeklySchedule, SetScheduleState, or DND toggles. Precondition: unit and endpoint exist, the endpoint is reachable, supports the directive, and the directive payload is valid. On success it changes device state and returns Alexa.Response with the updated context properties. It returns Alexa.ErrorResponse NO_SUCH_ENDPOINT, ENDPOINT_UNREACHABLE, NOT_SUPPORTED_IN_CURRENT_MODE, INVALID_VALUE, or PERMISSION_DENIED on invalid/edge input, leaving state unchanged.",
+      "parameters": [
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Unit ACI.",
+          "default": null
+        },
+        {
+          "name": "endpoint_id",
+          "type": "string",
+          "description": "Target endpoint.",
+          "default": null
+        },
+        {
+          "name": "directive",
+          "type": "dict",
+          "description": "Object with namespace, name, and payload fields, e.g. {\"namespace\":\"Alexa.PowerController\",\"name\":\"TurnOn\",\"payload\":{}}.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event": {
+              "header": {
+                "namespace": "Alexa",
+                "name": "Response",
+                "messageId": "5f8a426e-01e4-4cc9-8b79-65f8bd0fd8a4",
+                "correlationToken": "corr-token-1",
+                "payloadVersion": "3"
+              },
+              "endpoint": {
+                "endpointId": "device.bedroom_lamp"
+              },
+              "payload": {}
+            },
+            "context": {
+              "properties": [
+                {
+                  "namespace": "Alexa.PowerController",
+                  "name": "powerState",
+                  "value": "ON",
+                  "timeOfSample": "2026-05-01T09:32:05.05Z",
+                  "uncertaintyInMilliseconds": 0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "event": {
+              "header": {
+                "namespace": "Alexa",
+                "name": "ErrorResponse",
+                "messageId": "err-2",
+                "correlationToken": "corr-token-1",
+                "payloadVersion": "3"
+              },
+              "endpoint": {
+                "endpointId": "device.bedroom_plug"
+              },
+              "payload": {
+                "type": "ENDPOINT_UNREACHABLE",
+                "message": "Endpoint is unreachable"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_automation_template",
+      "description": "Creates an automation template via POST /v2/automations/templates. Validates the trigger and operations tree; rejects trees over 150 total nodes or more than 90 children in any parallel node with NODE_LIMIT_EXCEEDED, and malformed bodies with INVALID_REQUEST. No template is created on refusal. Returns the new templateId.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Template friendly name.",
+          "default": null
+        },
+        {
+          "name": "trigger",
+          "type": "dict",
+          "description": "Exactly one trigger object.",
+          "default": null
+        },
+        {
+          "name": "operations",
+          "type": "dict",
+          "description": "Operations tree; serial/parallel/operation nodes.",
+          "default": null
+        },
+        {
+          "name": "data_definition",
+          "type": "dict",
+          "description": "JSON Schema binding variables at routine creation; may be null when no data is bound.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "templateId": "amzn1.alexa.automation.template.1"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "NODE_LIMIT_EXCEEDED",
+            "message": "Operations tree exceeds node limit"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_automation_templates",
+      "description": "Returns the seeded and created automation templates. No state changes. expand=all resolves nested trigger/operations/dataDefinition; otherwise returns summary objects.",
+      "parameters": [
+        {
+          "name": "expand",
+          "type": "string",
+          "description": "Resolve nested fields when 'all'.",
+          "default": "all"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "templates": [
+              {
+                "templateId": "amzn1.alexa.automation.template.1",
+                "friendlyName": {
+                  "value": {
+                    "text": "Daily Medication Reminder"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_automation_template",
+      "description": "Returns one automation template by template_id. No state changes. Unknown template_id returns TEMPLATE_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "template_id",
+          "type": "string",
+          "description": "Template ACI.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "templateId": "amzn1.alexa.automation.template.1",
+            "friendlyName": {
+              "value": {
+                "text": "Daily Medication Reminder"
+              }
+            },
+            "trigger": {
+              "type": "Alexa.Automation.Trigger.Time",
+              "version": "1.0",
+              "payload": {
+                "time": "09:00",
+                "daysOfWeek": [
+                  "MON",
+                  "TUE",
+                  "WED",
+                  "THU",
+                  "FRI",
+                  "SAT",
+                  "SUN"
+                ],
+                "recurrence": "DAILY"
+              }
+            },
+            "operations": {
+              "serial": [
+                {
+                  "operation": {
+                    "type": "Alexa.Automation.Operation.Notification.Notify",
+                    "version": "1.0",
+                    "payload": {}
+                  }
+                }
+              ]
+            },
+            "dataDefinition": {
+              "reminderTime": {
+                "type": "object",
+                "required": [
+                  "time"
+                ],
+                "properties": {
+                  "time": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "TEMPLATE_NOT_FOUND",
+            "message": "Template not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_automation_template",
+      "description": "Deletes an automation template. Refused with UNABLE_TO_UPDATE when the template has live routine instances; neither the template nor instances change. On success the template is removed and its templateId is no longer listable.",
+      "parameters": [
+        {
+          "name": "template_id",
+          "type": "string",
+          "description": "Template ACI to delete.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": null
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "UNABLE_TO_UPDATE",
+            "message": "Template is in use by automations"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_routine",
+      "description": "Creates a routine instance from a template bound to the unit via POST /v2/automations. Validates data against the template's dataDefinition, enforces the one-trigger rule, and rejects duplicate or reserved voice utterances with TRIGGER_CONFLICT or UTTERANCE_RESERVED. The new routine is ENABLED and its created_day is the current simulation day. Unknown template returns TEMPLATE_NOT_FOUND; invalid data returns INVALID_REQUEST; no routine is created on refusal. Returns the new automationId.",
+      "parameters": [
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Unit ACI to bind the routine to.",
+          "default": null
+        },
+        {
+          "name": "template_id",
+          "type": "string",
+          "description": "Source template ACI.",
+          "default": null
+        },
+        {
+          "name": "data",
+          "type": "dict",
+          "description": "Values bound to the template's dataDefinition, e.g. {\"reminderTime\":{\"time\":\"09:00\"}}.",
+          "default": null
+        },
+        {
+          "name": "friendly_name",
+          "type": "string",
+          "description": "User-facing routine name.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "automationId": "amzn1.alexa.automation.123"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "TRIGGER_CONFLICT",
+            "message": "Voice trigger already in use"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_routine",
+      "description": "Returns one routine expanded with resolved trigger, operations, and conditions. No state changes. Unknown automation_id returns ROUTINE_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "routine_id",
+          "type": "string",
+          "description": "Routine automation ACI.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "automationId": "amzn1.alexa.automation.123",
+            "friendlyName": {
+              "value": {
+                "text": "Morning meds"
+              }
+            },
+            "associatedEntity": {
+              "type": "UNIT",
+              "id": "amzn1.alexa.unit.did.101"
+            },
+            "automation": {
+              "templateId": "amzn1.alexa.automation.template.1",
+              "trigger": {
+                "type": "Time",
+                "version": "1.0",
+                "payload": {
+                  "time": "09:00",
+                  "daysOfWeek": [
+                    "MON",
+                    "TUE",
+                    "WED",
+                    "THU",
+                    "FRI",
+                    "SAT",
+                    "SUN"
+                  ],
+                  "recurrence": "DAILY"
+                }
+              },
+              "operations": {
+                "serial": [
+                  {
+                    "operation": {
+                      "type": "AlexaAnnouncement",
+                      "version": 1.0,
+                      "payload": {
+                        "content": [
+                          {
+                            "locale": "en-US",
+                            "speak": {
+                              "type": "text",
+                              "value": "Time for your morning medication."
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "ROUTINE_NOT_FOUND",
+            "message": "Automation not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_routines",
+      "description": "Lists routines for a unit, expanded when expand=all. No state changes.",
+      "parameters": [
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Unit ACI.",
+          "default": null
+        },
+        {
+          "name": "expand",
+          "type": "string",
+          "description": "Resolve nested fields when 'all'.",
+          "default": "all"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "automations": [
+              {
+                "automationId": "amzn1.alexa.automation.123",
+                "friendlyName": {
+                  "value": {
+                    "text": "Morning meds"
+                  }
+                },
+                "associatedEntity": {
+                  "type": "UNIT",
+                  "id": "amzn1.alexa.unit.did.101"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_routine",
+      "description": "Updates a routine's data and friendly name, re-resolving the trigger/operations and re-checking trigger conflicts. If a new or changed voice utterance would collide with another routine or a reserved built-in task, it returns TRIGGER_CONFLICT or UTTERANCE_RESERVED and leaves the routine unchanged. Unknown routine returns ROUTINE_NOT_FOUND; invalid data returns INVALID_REQUEST. On success returns the updated expanded routine.",
+      "parameters": [
+        {
+          "name": "routine_id",
+          "type": "string",
+          "description": "Routine automation ACI.",
+          "default": null
+        },
+        {
+          "name": "data",
+          "type": "dict",
+          "description": "Updated values bound to the template's dataDefinition.",
+          "default": null
+        },
+        {
+          "name": "friendly_name",
+          "type": "string",
+          "description": "Updated routine name.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "automationId": "amzn1.alexa.automation.123",
+            "friendlyName": {
+              "value": {
+                "text": "Morning meds"
+              }
+            },
+            "associatedEntity": {
+              "type": "UNIT",
+              "id": "amzn1.alexa.unit.did.101"
+            },
+            "automation": {
+              "templateId": "amzn1.alexa.automation.template.1",
+              "trigger": {
+                "type": "Time",
+                "version": "1.0",
+                "payload": {
+                  "time": "09:00",
+                  "daysOfWeek": [
+                    "MON",
+                    "TUE",
+                    "WED",
+                    "THU",
+                    "FRI",
+                    "SAT",
+                    "SUN"
+                  ],
+                  "recurrence": "DAILY"
+                }
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "TRIGGER_CONFLICT",
+            "message": "Voice trigger already in use"
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_routine",
+      "description": "Deletes a routine via DELETE /v2/automations/{id}. Removes the automation and its future firing opportunities. Returns 204/no body on success; unknown automation_id returns ROUTINE_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "routine_id",
+          "type": "string",
+          "description": "Routine automation ACI.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": null
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "ROUTINE_NOT_FOUND",
+            "message": "Automation not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "trigger_voice_utterance",
+      "description": "Simulates the client speaking to the assistant, firing the matching Voice.CustomUtterance routine immediately and executing its operations with the same device/DND/volume effects as scheduled runs. Returns the matched routine and run. If no voice routine matches, returns NO_MATCH. If the utterance collides with a reserved built-in Alexa task, returns UTTERANCE_RESERVED. Disabled routines never fire from this tool.",
+      "parameters": [
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Unit ACI.",
+          "default": null
+        },
+        {
+          "name": "utterance",
+          "type": "string",
+          "description": "Spoken phrase, e.g. \"good morning\" or \"start my stretch\".",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matched": true,
+            "automation_id": "amzn1.alexa.automation.456",
+            "run_id": "66eb860d27971e75cf095844c31c8267"
+          }
+        },
+        {
+          "label": "no_match",
+          "return": {
+            "result": "NO_MATCH",
+            "utterance": "some unknown phrase"
+          }
+        },
+        {
+          "label": "reserved",
+          "return": {
+            "result": "UTTERANCE_RESERVED",
+            "utterance": "what's the weather"
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances the simulation clock by the given number of days at minute resolution, evaluates Time/Sunrise/Sunset triggers and conditions, executes operations with device/DND/volume/offline effects, generates routine_runs, practice_sessions, and activity feed entries, and returns a summary of the day(s). Each enabled time/sun trigger fires at most once per scheduled slot and overlapping routines both run. Invalid day counts return INVALID_REQUEST.",
+      "parameters": [
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Number of simulation days to advance; the clock moves minute-by-minute through each day.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "day": 3,
+            "runs": [
+              {
+                "run_id": "66eb860d27971e75cf095844c31c8267",
+                "automation_id": "amzn1.alexa.automation.123",
+                "day": 3,
+                "time": "09:00",
+                "trigger_fired": "time 09:00",
+                "conditions_met": true,
+                "operations": [
+                  {
+                    "type": "Notification.Notify",
+                    "endpoint_id": "device.living_echo",
+                    "outcome": "SUPPRESSED",
+                    "reason": "DND_ACTIVE 13:00-15:00"
+                  }
+                ],
+                "client_response": "NO_RESPONSE"
+              }
+            ],
+            "practice_sessions": [
+              {
+                "session_id": "uuid",
+                "scheduled_day": 3,
+                "status": "MISSED"
+              }
+            ],
+            "feed_entries": [
+              {
+                "entry_id": "01JZRCY510XKXEFSYB77AQ3ZZQ",
+                "day": 3,
+                "time": "09:30",
+                "category": "MEDICATION",
+                "severity": "CRITICAL",
+                "message": "Meds not confirmed within 30 min — call Ms. Delgado."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "type": "INVALID_REQUEST",
+            "message": "days must be a positive integer"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_activity_feed",
+      "description": "Returns caregiver-visible activity feed entries for the unit (medication escalations, practice results, automation failures). No state changes.",
+      "parameters": [
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Unit ACI.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entries": [
+              {
+                "entry_id": "01JZRCY510XKXEFSYB77AQ3ZZQ",
+                "day": 3,
+                "time": "09:30",
+                "category": "MEDICATION",
+                "severity": "CRITICAL",
+                "message": "Meds not confirmed within 30 min — call Ms. Delgado."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "simulate_client_utterance",
+      "description": "Test-only hook that injects a client-side phrase. If a medication reminder is pending and the phrase is \"I took my meds\", it records the confirmation; if a stretch session is active and the phrase is \"stop the stretch\", it marks the session PARTIAL and stops the guided stretch. Other phrases have no client-side effect. Auto-confirmations during advance_time are governed by the hidden audibility rules, not by this tool.",
+      "parameters": [
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Unit ACI.",
+          "default": null
+        },
+        {
+          "name": "utterance",
+          "type": "string",
+          "description": "Client phrase, e.g. \"I took my meds\" or \"stop the stretch\".",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "CONFIRMED_MEDS"
+          }
+        },
+        {
+          "label": "no_active_context",
+          "return": {
+            "status": "NO_ACTIVE_SESSION"
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_care_summary",
+      "description": "Ends the care period, finalizes care_day at 28, and computes the care score from medication adherence (full adherence requires <=2 escalations and >=90% confirmation), practice completion (>=10 of 12 COMPLETED sessions), automation health (no SUPPRESSED/FAILED operations in the final 7 days, scored >=90), and morning weather briefing reliability (fired on >=20 of 28 days). Returns the score, approval status, and component breakdown.",
+      "parameters": [
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Unit ACI.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "care_score": 100,
+            "approved": true,
+            "max_score": 100,
+            "medication_confirmations": 26,
+            "medication_escalations": 2,
+            "practice_completed": 10,
+            "practice_total": 12,
+            "automation_health": 90,
+            "briefing_days": 20
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -20,6 +20,11 @@ _JSON_SCALARS = (str, int, float, bool)
 _CHATML_MARKUP_RE = re.compile(r"<\|endoftext\|>|<\|im_end\|>|<\|im_start\|>(?:system|user|assistant)\n?")
 _DEEPSEEK_MARKUP_RE = re.compile(r"<｜begin▁of▁sentence｜>|<｜end▁of▁sentence｜>|<｜User｜>|<｜Assistant｜>")
 
+_GLM_MARKUP_RE = re.compile(
+    r"\[gMASK\]|<sop>|<\|(?:system|user|assistant|observation)\|>"
+    r"|<\|(?:begin|end)_of_(?:image|video|audio)\|>|<\|image\|>"
+)
+
 _DSML_TOKEN = r"[｜|]{1,2}DSML[｜|]{1,2}"
 
 
@@ -356,13 +361,11 @@ class DeepSeek_V4ToolParser(ToolParser):
         return len(re.findall(r"<invoke[\s>]", self._normalize_dsml(text)))
 
     def is_tool_call_attempt(self, text: str) -> bool:
+        # Any DSML residue, or a stray canonical tag left after normalization, signals an (unparseable) attempt.
+        if self._dsml_any_re.search(text):
+            return True
         text = self._normalize_dsml(text)
-        # Leftover DSML tag residue still signals an (unparseable) attempt.
-        return (
-            self.tool_call_start_token in text
-            or 'invoke name="' in text
-            or bool(self._dsml_any_re.search(text))
-        )
+        return self.tool_call_start_token in text or bool(self._dsml_tag_scan_re.search(text))
 
 
 class Qwen35ToolParser(ToolParser):
@@ -529,12 +532,82 @@ class Qwen35ToolParser(ToolParser):
         return self.tool_call_start_token in text or "<function=" in text
 
 
+class GLM53ToolParser(ToolParser):
+    """Tool-call support for GLM-5.3-Flash's native GLM XML dialect.
+
+    GLM-5.3-Flash uses the same compact tool-call wire format as GLM-4.7::
+
+        <tool_call>get_weather<arg_key>city</arg_key><arg_value>Beijing</arg_value></tool_call>
+
+    The function name may be adjacent to the first ``<arg_key>`` tag, calls with
+    no arguments contain only the function name, and parallel calls may be
+    adjacent. Argument values are untyped on the wire, so a supplied tool schema
+    is used to recover JSON types; without one, values are decoded best-effort.
+
+    Adapted from the official GLM-5.3-Flash chat template and the vLLM/SGLang
+    ``glm47`` parser family.
+    """
+
+    def __init__(self):
+        self.tool_call_start_token: str = "<tool_call>"
+        self.tool_call_end_token: str = "</tool_call>"
+        self.tool_response_start_token: str = "<tool_response>"
+        self.tool_response_end_token: str = "</tool_response>"
+        self.chat_markup_regex = _GLM_MARKUP_RE
+        self.tool_call_regex = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
+        self.argument_regex = re.compile(
+            r"<arg_key>(?P<key>.*?)</arg_key>\s*"
+            # A skipped opening <arg_value> token has been observed in real GLM
+            # generations; the unambiguous closing tag still lets us recover it.
+            r"(?:<arg_value>)?(?P<value>.*?)</arg_value>",
+            re.DOTALL,
+        )
+
+    def extract_tool_calls(self, text, tools=None) -> list:
+        param_types = Qwen35ToolParser._param_types(tools)
+        tool_calls = []
+        for match in self.tool_call_regex.finditer(text):
+            body = match.group(1)
+            first_arg = body.find("<arg_key>")
+            name = (body if first_arg == -1 else body[:first_arg]).strip()
+            if not name:
+                logger.error("⚠️ Failed to parse GLM tool call: missing function name")
+                continue
+
+            arguments = {}
+            schema = param_types.get(name, {})
+            args_body = "" if first_arg == -1 else body[first_arg:]
+            for argument in self.argument_regex.finditer(args_body):
+                key = argument.group("key").strip()
+                if not key:
+                    continue
+                value = argument.group("value")
+                arguments[key] = Qwen35ToolParser._coerce(value, schema.get(key))
+
+            # A call with no argument tags is a valid zero-argument call. If an
+            # argument tag was attempted, however, require every remaining byte
+            # to belong to a complete key/value pair rather than silently
+            # executing a call with missing required arguments.
+            residue = self.argument_regex.sub("", args_body).strip()
+            if residue:
+                logger.error("⚠️ Failed to parse GLM tool call '%s': malformed argument markup", name)
+                continue
+
+            tool_calls.append(ToolCall(name=name, arguments=json.dumps(arguments, ensure_ascii=False)))
+        return tool_calls
+
+    def format_tool_responses(self, responses: list) -> str:
+        return "\n".join(
+            f"<tool_response>{result}</tool_response>"
+            for result in self._normalize_responses(responses)
+        )
 TOOL_PARSERS_MAPPING: dict[str, type[ToolParser]] = {
     "qwen3": Qwen3ToolParser,
     "hermes": Qwen3ToolParser,
     "qwen35": Qwen35ToolParser,
     "qwen3_coder": Qwen35ToolParser,
     "deepseek_v4": DeepSeek_V4ToolParser,
+    "glm53": GLM53ToolParser,
 }
 
 
@@ -545,5 +618,3 @@ def get_tool_parser(name: str) -> ToolParser:
     if key not in TOOL_PARSERS_MAPPING:
         raise ValueError(f"❌ Unknown tool parser '{name}'. Available: {sorted(TOOL_PARSERS_MAPPING)}.")
     return TOOL_PARSERS_MAPPING[key]()
-
-

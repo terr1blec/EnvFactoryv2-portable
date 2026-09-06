@@ -1,0 +1,1041 @@
+{
+  "name": "HillCountryTrailblazersMeetup",
+  "description": "A smartphone acting as an OAuth-authenticated Meetup GraphQL API client for the Hill Country Trailblazers hiking club. The member browses the hike calendar, opens hike details, signs up for the Pedernales Falls Saturday hike, changes or cancels the RSVP, and verifies it through RSVP and calendar reads.",
+  "domain": "social_media",
+  "entities": [
+    {
+      "name": "Member",
+      "role": "Identity of the authenticated phone owner (self) and of every hiker shown in RSVP and membership results.",
+      "visibility": "direct",
+      "lifecycle": "Read by get_self; embedded in RSVP and Membership results from get_event_rsvps and get_group_members; never mutated by member-facing tools.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique member id, e.g. \"m-103\"."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address; only present for self, null or absent for other members."
+        },
+        {
+          "name": "bio",
+          "type": "string",
+          "description": "Profile bio, empty string when unset."
+        },
+        {
+          "name": "member_url",
+          "type": "string",
+          "description": "Profile URL, memberUrl."
+        },
+        {
+          "name": "member_photo",
+          "type": "dict",
+          "description": "Profile photo object {base_url} or null."
+        },
+        {
+          "name": "organized_group_count",
+          "type": "integer",
+          "description": "Number of groups the member organizes."
+        },
+        {
+          "name": "is_organizer",
+          "type": "boolean",
+          "description": "Self-only flag; true if the member organizes any group."
+        },
+        {
+          "name": "is_leader",
+          "type": "boolean",
+          "description": "Self-only flag; true if the member is a group leader."
+        },
+        {
+          "name": "is_member_plus_subscriber",
+          "type": "boolean",
+          "description": "Self-only Meetup membership subscription flag."
+        },
+        {
+          "name": "is_pro_organizer",
+          "type": "boolean",
+          "description": "Self-only Meetup Pro organizer flag."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Self-only city, nullable."
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "Self-only country code, nullable."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Self-only state or province, nullable."
+        },
+        {
+          "name": "lat",
+          "type": "float",
+          "description": "Self-only latitude, nullable."
+        },
+        {
+          "name": "lon",
+          "type": "float",
+          "description": "Self-only longitude, nullable."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Self-only member start date, ISO-8601 datetime."
+        },
+        {
+          "name": "preferred_locale",
+          "type": "string",
+          "description": "Self-only preferred locale, e.g. \"en-US\"."
+        }
+      ]
+    },
+    {
+      "name": "Group",
+      "role": "The Hill Country Trailblazers club, the canonical container for all hikes and the URL-name-keyed namespace for calendar and roster queries.",
+      "visibility": "direct",
+      "lifecycle": "Discovered by find_groups, fetched by get_group, embedded in every Event result; no member tool creates or edits the group.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique group id, e.g. \"g-1001\"."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Club name, e.g. Hill Country Trailblazers."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Markdown club description."
+        },
+        {
+          "name": "urlname",
+          "type": "string",
+          "description": "Unique URL slug and canonical lookup key, e.g. \"hill-country-trailblazers\"."
+        },
+        {
+          "name": "link",
+          "type": "string",
+          "description": "Group URL."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Group city."
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "Group country code."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "Group timezone, e.g. \"America/Chicago\"."
+        },
+        {
+          "name": "founded_date",
+          "type": "string",
+          "description": "ISO-8601 founding datetime."
+        },
+        {
+          "name": "stats",
+          "type": "dict",
+          "description": "Group statistics, e.g. {\"member_count\": {\"all\": 214}}."
+        },
+        {
+          "name": "organizer",
+          "type": "dict",
+          "description": "Lead organizer object {id, name}."
+        },
+        {
+          "name": "key_group_photo",
+          "type": "dict",
+          "description": "Photo object {base_url} or null."
+        },
+        {
+          "name": "topic_category",
+          "type": "dict",
+          "description": "Category object {id, name}, e.g. Outdoors & Adventure."
+        },
+        {
+          "name": "events_total_count",
+          "type": "integer",
+          "description": "All events ever published by the group, events.totalCount."
+        }
+      ]
+    },
+    {
+      "name": "Event",
+      "role": "A scheduled hike on the club calendar; the object members browse, open, and RSVP to.",
+      "visibility": "direct",
+      "lifecycle": "Read by get_group_events, get_event, and get_my_events; RSVP aggregate counts are recomputed by set_rsvp; no member tool creates or edits events.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique event id, e.g. \"e-7001\"."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Hike title."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Markdown hike description."
+        },
+        {
+          "name": "event_url",
+          "type": "string",
+          "description": "Event URL."
+        },
+        {
+          "name": "created_time",
+          "type": "string",
+          "description": "ISO-8601 creation datetime."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle status: ACTIVE, PAST, CANCELLED, or DRAFT; ACTIVE is the only RSVP-able state."
+        },
+        {
+          "name": "date_time",
+          "type": "string",
+          "description": "ISO-8601 start time with UTC offset, e.g. \"2025-06-07T08:00:00-05:00\"."
+        },
+        {
+          "name": "duration",
+          "type": "string",
+          "description": "ISO-8601 duration, e.g. \"PT4H\"."
+        },
+        {
+          "name": "group",
+          "type": "dict",
+          "description": "Hosting group object {id, name, urlname}."
+        },
+        {
+          "name": "venues",
+          "type": "list[Venue]",
+          "description": "Meeting locations, usually one park or trailhead."
+        },
+        {
+          "name": "featured_event_photo",
+          "type": "dict",
+          "description": "Photo object {base_url} or null."
+        },
+        {
+          "name": "rsvps",
+          "type": "dict",
+          "description": "RSVP aggregation, e.g. {total_count: 19}; calendar rows expose totalCount but may omit edges."
+        },
+        {
+          "name": "fee_settings",
+          "type": "dict",
+          "description": "Fee settings {required, amount, currency, accepts, refund_policy} or null for free hikes."
+        }
+      ]
+    },
+    {
+      "name": "Venue",
+      "role": "Physical meeting location of a hike, such as a state park or trailhead.",
+      "visibility": "indirect",
+      "lifecycle": "Read-only; appears only inside Event.venues results; never individually queried or mutated.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Venue id, e.g. \"v1\"."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Venue name, e.g. Pedernales Falls State Park."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Street address."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "State or province code."
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "Postal code."
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "Country code."
+        },
+        {
+          "name": "lat",
+          "type": "float",
+          "description": "Latitude."
+        },
+        {
+          "name": "lon",
+          "type": "float",
+          "description": "Longitude."
+        },
+        {
+          "name": "venue_type",
+          "type": "string",
+          "description": "Venue type, e.g. park, trailhead, or preserve."
+        }
+      ]
+    },
+    {
+      "name": "RSVP",
+      "role": "A member's signup record for one hike; created or updated by set_rsvp and aggregated into Event.rsvps counts.",
+      "visibility": "direct",
+      "lifecycle": "Created or updated by set_rsvp; read through get_event_rsvps; its status and guests_count are directly observable after every mutation.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Compound RSVP id, e.g. \"rsvp-7001-m103!chp\"."
+        },
+        {
+          "name": "member",
+          "type": "dict",
+          "description": "Member object {id, name, bio, member_url, member_photo, organized_group_count}."
+        },
+        {
+          "name": "guests_count",
+          "type": "integer",
+          "description": "Number of guests accompanying the member; non-zero only for status yes, default 0."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RSVP response: yes, no, or waitlist; waitlist is assigned automatically when the event is full."
+        }
+      ]
+    },
+    {
+      "name": "Membership",
+      "role": "A member's association and role within the club, used for roster display and access control.",
+      "visibility": "direct",
+      "lifecycle": "Read by get_group_members; seeded for every roster member; never mutated by member-facing tools.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Member id, equal to Member.id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "member_url",
+          "type": "string",
+          "description": "Profile URL."
+        },
+        {
+          "name": "member_photo_base_url",
+          "type": "string",
+          "description": "Profile photo base URL, nullable."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Membership status: ACTIVE or LEADER."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Group role: ORGANIZER, COORGANIZER, or MEMBER."
+        },
+        {
+          "name": "join_time",
+          "type": "string",
+          "description": "ISO-8601 join datetime."
+        },
+        {
+          "name": "last_access_time",
+          "type": "string",
+          "description": "ISO-8601 last access datetime."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_self",
+      "goal": "Establish who the authenticated phone owner is, including the member id, name, and email used to recognize the self RSVP in later reads.",
+      "behavior": "Requires a valid Bearer token. Returns the self Member with self-only fields. With a missing or invalid token it returns AUTH_REQUIRED; on rate-limit exhaustion it returns the RATE_LIMITED error shape. No state is changed.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "self": {
+                "id": "m-103",
+                "name": "Priya Nair",
+                "email": "priya.nair@example.com",
+                "isOrganizer": false,
+                "isLeader": false,
+                "isMemberPlusSubscriber": false,
+                "isProOrganizer": false,
+                "bio": "Weekend hiker, loves Hill Country canyons.",
+                "city": "Austin",
+                "country": "us",
+                "state": "TX",
+                "lat": 30.2672,
+                "lon": -97.7431,
+                "startDate": "2019-04-02T15:00:00.000Z",
+                "preferredLocale": "en-US",
+                "memberUrl": "https://www.meetup.com/members/103"
+              }
+            }
+          }
+        },
+        {
+          "label": "rate_limited",
+          "return": {
+            "errors": [
+              {
+                "message": "Too many requests, please try again shortly.",
+                "locations": [
+                  {
+                    "line": 2,
+                    "column": 3
+                  }
+                ],
+                "path": [
+                  "self"
+                ],
+                "extensions": {
+                  "code": "RATE_LIMITED",
+                  "consumedPoints": 500,
+                  "resetAt": "2021-12-12T18:37:51.644Z"
+                }
+              }
+            ],
+            "data": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "find_groups",
+      "goal": "Discover club identifiers by keyword and location; the returned urlname is the canonical key consumed by get_group, get_group_events, and get_group_members.",
+      "behavior": "Requires a valid Bearer token. Runs groupSearch with query, latitude, longitude, and radius, and returns group summaries up to max_results. Search can return an empty edge list when nothing matches. Invalid or missing token returns AUTH_REQUIRED; rate-limit exhaustion returns RATE_LIMITED.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Keyword search text, e.g. \"hill country hiking\".",
+          "default": null
+        },
+        {
+          "name": "lat",
+          "type": "float",
+          "description": "Search latitude anchor.",
+          "default": 0.0
+        },
+        {
+          "name": "lon",
+          "type": "float",
+          "description": "Search longitude anchor.",
+          "default": 0.0
+        },
+        {
+          "name": "radius",
+          "type": "float",
+          "description": "Search radius.",
+          "default": 100000000.0
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of group summary edges to return.",
+          "default": 1000
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "groupSearch": {
+                "edges": [
+                  {
+                    "node": {
+                      "id": "g-1001",
+                      "name": "Hill Country Trailblazers",
+                      "urlname": "hill-country-trailblazers",
+                      "city": "Austin",
+                      "state": "TX",
+                      "country": "us",
+                      "lat": 30.2672,
+                      "lon": -97.7431,
+                      "membershipsCount": 214,
+                      "foundedDate": "2016-03-12T00:00:00.000Z",
+                      "timezone": "America/Chicago",
+                      "joinMode": "open",
+                      "isPrivate": false,
+                      "membershipStatus": "ACTIVE"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_group",
+      "goal": "Fetch full club information by unique urlname, including organizer, member count, topic category, and all-events count.",
+      "behavior": "Requires a valid Bearer token. Runs groupByUrlname(urlname) and returns the Group object. If no group has that urlname, returns the 'Group not found' refusal and changes no state. On rate-limit exhaustion returns RATE_LIMITED.",
+      "parameters": [
+        {
+          "name": "urlname",
+          "type": "string",
+          "description": "Unique group URL slug, e.g. \"hill-country-trailblazers\".",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "groupByUrlname": {
+                "id": "g-1001",
+                "name": "Hill Country Trailblazers",
+                "description": "Hill Country hiking club.",
+                "urlname": "hill-country-trailblazers",
+                "link": "https://www.meetup.com/hill-country-trailblazers/",
+                "city": "Austin",
+                "country": "us",
+                "timezone": "America/Chicago",
+                "foundedDate": "2016-03-12T00:00:00.000Z",
+                "stats": {
+                  "memberCount": {
+                    "all": 214
+                  }
+                },
+                "organizer": {
+                  "id": "m-101",
+                  "name": "Dana Whitfield"
+                },
+                "keyGroupPhoto": {
+                  "baseUrl": "https://secure-content.meetupstatic.com/images/classic-groups/"
+                },
+                "topicCategory": {
+                  "id": "tc-1",
+                  "name": "Outdoors & Adventure"
+                },
+                "events": {
+                  "totalCount": 156
+                }
+              }
+            }
+          }
+        },
+        {
+          "label": "group_not_found",
+          "return": {
+            "errors": [
+              {
+                "message": "Group not found"
+              }
+            ],
+            "data": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_group_events",
+      "goal": "List the club's hike calendar with status and date filters; produces event ids consumed by get_event, get_event_rsvps, and set_rsvp.",
+      "behavior": "Requires a valid Bearer token. Runs groupByUrlname.events(filter: {status, afterDateTime, beforeDateTime}) using the supplied status list and UTC date boundaries. Returns one Event per edge, sorted ascending by date_time. totalCount is the number of events matching the filter. Invalid urlname returns 'Group not found'; invalid status values or date formats are rejected without state change.",
+      "parameters": [
+        {
+          "name": "urlname",
+          "type": "string",
+          "description": "Unique group URL slug.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "list[string]",
+          "description": "Event statuses to include: ACTIVE, PAST, CANCELLED, DRAFT.",
+          "default": [
+            "ACTIVE"
+          ]
+        },
+        {
+          "name": "date_after",
+          "type": "string",
+          "description": "ISO-8601 UTC instant (YYYY-MM-DDTHH:MM:SSZ); only events at or after this time are returned.",
+          "default": null
+        },
+        {
+          "name": "date_before",
+          "type": "string",
+          "description": "ISO-8601 UTC instant (YYYY-MM-DDTHH:MM:SSZ); only events before this time are returned.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of event edges to return.",
+          "default": 1000
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "groupByUrlname": {
+                "id": "g-1001",
+                "name": "Hill Country Trailblazers",
+                "events": {
+                  "totalCount": 4,
+                  "edges": [
+                    {
+                      "node": {
+                        "id": "e-7001",
+                        "title": "Saturday Trailblazers Hill Country hike at Pedernales Falls",
+                        "eventUrl": "https://www.meetup.com/hill-country-trailblazers/events/e-7001/",
+                        "createdTime": "2025-05-01T14:30:00.000Z",
+                        "status": "ACTIVE",
+                        "dateTime": "2025-06-07T08:00:00-05:00",
+                        "duration": "PT4H",
+                        "description": "Follow the Pedernales River over layered limestone steps at Pedernales Falls State Park...",
+                        "group": {
+                          "id": "g-1001",
+                          "name": "Hill Country Trailblazers",
+                          "urlname": "hill-country-trailblazers"
+                        },
+                        "venues": [
+                          {
+                            "id": "v1",
+                            "name": "Pedernales Falls State Park",
+                            "address": "2585 Park Road 6026",
+                            "city": "Johnson City",
+                            "state": "TX",
+                            "postalCode": "78636",
+                            "country": "us",
+                            "lat": 30.308054,
+                            "lon": -98.257649,
+                            "venueType": "park"
+                          }
+                        ],
+                        "rsvps": {
+                          "totalCount": 19
+                        },
+                        "featuredEventPhoto": {
+                          "baseUrl": "https://secure-content.meetupstatic.com/images/classic-events/"
+                        },
+                        "feeSettings": {
+                          "required": false,
+                          "amount": "0",
+                          "currency": "USD",
+                          "accepts": "none",
+                          "refundPolicy": {
+                            "notes": "",
+                            "days": 0
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_event",
+      "goal": "Open a hike detail page, including venue, RSVP total, fee settings, featured photo, and hosting group.",
+      "behavior": "Requires a valid Bearer token. Runs event(id) and returns the full Event object, including rsvps.totalCount. If no event has that id, returns the 'Event not found' refusal and changes no state.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Event id, e.g. \"e-7001\".",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "event": {
+                "id": "e-7001",
+                "title": "Saturday Trailblazers Hill Country hike at Pedernales Falls",
+                "eventUrl": "https://www.meetup.com/hill-country-trailblazers/events/e-7001/",
+                "createdTime": "2025-05-01T14:30:00.000Z",
+                "status": "ACTIVE",
+                "description": "Follow the Pedernales River over layered limestone steps...",
+                "dateTime": "2025-06-07T08:00:00-05:00",
+                "duration": "PT4H",
+                "group": {
+                  "id": "g-1001",
+                  "name": "Hill Country Trailblazers",
+                  "urlname": "hill-country-trailblazers"
+                },
+                "venues": [
+                  {
+                    "id": "v1",
+                    "name": "Pedernales Falls State Park",
+                    "address": "2585 Park Road 6026",
+                    "city": "Johnson City",
+                    "state": "TX",
+                    "postalCode": "78636",
+                    "country": "us",
+                    "lat": 30.308054,
+                    "lon": -98.257649,
+                    "venueType": "park"
+                  }
+                ],
+                "rsvps": {
+                  "totalCount": 19
+                },
+                "featuredEventPhoto": {
+                  "baseUrl": "https://secure-content.meetupstatic.com/images/classic-events/"
+                },
+                "feeSettings": {
+                  "required": false,
+                  "amount": "0",
+                  "currency": "USD",
+                  "accepts": "none",
+                  "refundPolicy": {
+                    "notes": "",
+                    "days": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "label": "event_not_found",
+          "return": {
+            "errors": [
+              {
+                "message": "Event not found"
+              }
+            ],
+            "data": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_event_rsvps",
+      "goal": "Verify who is going, no, or waitlisted for a hike, and confirm the authenticated member's RSVP after set_rsvp.",
+      "behavior": "Requires a valid Bearer token. Runs event(id).rsvps and returns RSVP edges. If response is provided, the edges are filtered client-side by node.status to yes, no, or waitlist; totalCount still reflects all RSVPs before filtering. max_results limits returned edges. If the event id is invalid, returns 'Event not found'. Some member fields may be hidden by privacy settings.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Event id, e.g. \"e-7001\".",
+          "default": null
+        },
+        {
+          "name": "response",
+          "type": "string",
+          "description": "Optional status filter: yes, no, or waitlist.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of RSVP edges to return.",
+          "default": 1000
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "event": {
+                "id": "e-7001",
+                "title": "Saturday Trailblazers Hill Country hike at Pedernales Falls",
+                "dateTime": "2025-06-07T08:00:00-05:00",
+                "rsvps": {
+                  "totalCount": 19,
+                  "edges": [
+                    {
+                      "node": {
+                        "id": "rsvp-7001-m103!chp",
+                        "member": {
+                          "id": "m-103",
+                          "name": "Priya Nair",
+                          "bio": "Weekend hiker, loves Hill Country canyons.",
+                          "memberUrl": "https://www.meetup.com/members/103",
+                          "memberPhoto": {
+                            "baseUrl": "https://secure-content.meetupstatic.com/images/classic-events/"
+                          },
+                          "organizedGroupCount": 1
+                        },
+                        "guestsCount": 1,
+                        "status": "yes"
+                      }
+                    },
+                    {
+                      "node": {
+                        "id": "rsvp-7001-m101!chp",
+                        "member": {
+                          "id": "m-101",
+                          "name": "Dana Whitfield"
+                        },
+                        "guestsCount": 0,
+                        "status": "yes"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_group_members",
+      "goal": "Read the club roster to confirm membership status, role, and identity of other hikers.",
+      "behavior": "Requires a valid Bearer token. Runs groupByUrlname.memberships and returns Membership edges. max_results limits the returned members. If the urlname is invalid, returns 'Group not found'. The authenticated self appears as ACTIVE/MEMBER.",
+      "parameters": [
+        {
+          "name": "urlname",
+          "type": "string",
+          "description": "Unique group URL slug.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of membership edges to return.",
+          "default": 1000
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "groupByUrlname": {
+                "memberships": {
+                  "edges": [
+                    {
+                      "node": {
+                        "id": "m-103",
+                        "name": "Priya Nair",
+                        "memberUrl": "https://www.meetup.com/members/103",
+                        "memberPhotoBaseUrl": "https://secure-content.meetupstatic.com/images/classic-events/",
+                        "status": "ACTIVE",
+                        "role": "MEMBER",
+                        "joinTime": "2019-04-02T15:00:00.000Z",
+                        "lastAccessTime": "2025-06-01T10:00:00.000Z"
+                      }
+                    },
+                    {
+                      "node": {
+                        "id": "m-101",
+                        "name": "Dana Whitfield",
+                        "memberUrl": "https://www.meetup.com/members/101",
+                        "memberPhotoBaseUrl": null,
+                        "status": "LEADER",
+                        "role": "ORGANIZER",
+                        "joinTime": "2016-03-12T00:00:00.000Z",
+                        "lastAccessTime": "2025-06-01T10:00:00.000Z"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_my_events",
+      "goal": "Show the authenticated member's personal calendar: events they are involved in, matching the requested lifecycle status.",
+      "behavior": "Requires a valid Bearer token. Runs self.memberEvents(filter: {status}) and returns Event edges for events involving the self member. Supports UPCOMING, PAST, CANCELLED, and DRAFT filters. Returns events sorted by date_time. max_results limits returned edges.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "list[string]",
+          "description": "Calendar statuses to include: UPCOMING, PAST, CANCELLED, DRAFT.",
+          "default": [
+            "UPCOMING"
+          ]
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of event edges to return.",
+          "default": 1000
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "self": {
+                "memberEvents": {
+                  "totalCount": 1,
+                  "edges": [
+                    {
+                      "node": {
+                        "id": "e-7001",
+                        "title": "Saturday Trailblazers Hill Country hike at Pedernales Falls",
+                        "status": "ACTIVE",
+                        "dateTime": "2025-06-07T08:00:00-05:00",
+                        "eventUrl": "https://www.meetup.com/hill-country-trailblazers/events/e-7001/",
+                        "group": {
+                          "id": "g-1001",
+                          "name": "Hill Country Trailblazers",
+                          "urlname": "hill-country-trailblazers"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_rsvp",
+      "goal": "Sign up for, update, or cancel the authenticated member's RSVP for a hike, returning the resulting RSVP object.",
+      "behavior": "Requires a valid Bearer token and an ACTIVE membership in the hosting group. Runs mutation rsvp(input: {eventId, response, guests}) and upserts exactly one RSVP for the self member and event. response accepts yes or no; guests are valid only with yes. A yes with no prior RSVP creates a going RSVP; if the event is at capacity and waitlisting is enabled, the new status is waitlist; if waitlisting is disabled, the request is refused with 'Event is full' and no state changes. A no is idempotent and sets status no, resets guestsCount to 0, and replaces any existing yes or waitlist. RSVPs to non-ACTIVE or RSVP-closed events are refused with 'RSVP closed'. Unknown events return 'Event not found'. The returned RSVP object is immediately visible in get_event_rsvps and reflected in Event.rsvps.totalCount.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Event id, e.g. \"e-7001\".",
+          "default": null
+        },
+        {
+          "name": "response",
+          "type": "string",
+          "description": "RSVP response: yes or no. Waitlist is assigned automatically, never accepted as input.",
+          "default": "yes"
+        },
+        {
+          "name": "guests",
+          "type": "integer",
+          "description": "Number of guests; ignored unless response is yes, and must be 0 when response is no.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_yes",
+          "return": {
+            "data": {
+              "rsvp": {
+                "id": "rsvp-7001-m103!chp",
+                "member": {
+                  "id": "m-103",
+                  "name": "Priya Nair"
+                },
+                "status": "yes",
+                "guestsCount": 1
+              }
+            }
+          }
+        },
+        {
+          "label": "success_waitlist",
+          "return": {
+            "data": {
+              "rsvp": {
+                "id": "rsvp-7001-m103!chp",
+                "member": {
+                  "id": "m-103",
+                  "name": "Priya Nair"
+                },
+                "status": "waitlist",
+                "guestsCount": 0
+              }
+            }
+          }
+        },
+        {
+          "label": "success_no",
+          "return": {
+            "data": {
+              "rsvp": {
+                "id": "rsvp-7001-m103!chp",
+                "member": {
+                  "id": "m-103",
+                  "name": "Priya Nair"
+                },
+                "status": "no",
+                "guestsCount": 0
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal_event_full",
+          "return": {
+            "errors": [
+              {
+                "message": "Event is full"
+              }
+            ],
+            "data": null
+          }
+        },
+        {
+          "label": "refusal_rsvp_closed",
+          "return": {
+            "errors": [
+              {
+                "message": "RSVP closed"
+              }
+            ],
+            "data": null
+          }
+        }
+      ]
+    }
+  ]
+}

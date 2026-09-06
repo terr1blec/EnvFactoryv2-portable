@@ -7,6 +7,12 @@ from pathlib import Path
 from src.gen.query_gen.prompts import SOLVE_AGENT_PROMPT as INSTRUCTION
 from src.tools.tool_manager import ToolManager
 from src.utils.parser import to_JSON
+from src.utils.query_sample import is_query_sample, sample_turns
+
+
+# The uni-agent scenario these rows are executed by, written into every row so
+# routing is visible in the data instead of depending on the launcher's shell.
+SLIME_SCENARIO = "toolagent"
 
 
 _MALFORMED_CALL_RE = re.compile(
@@ -90,6 +96,85 @@ def _gold_tool_calls(trajectory: list) -> list:
     return calls
 
 
+def turns_with_phases(sample: dict) -> list:
+    """Pair each turn with its scenario's phase ladder (empty for legacy flat samples)."""
+    if "turns" in sample:
+        return [(turn, []) for turn in sample.get("turns") or []]
+    return [
+        (turn, scenario.get("phases") or scenario.get("todo_list") or [])
+        for scenario in sample.get("scenarios") or []
+        for turn in scenario.get("turns") or []
+    ]
+
+
+def unlocked_envs(phases: list, turn: dict, init_state: dict) -> list:
+    """The envs unlocked at this turn: union of phases up to the one it covers.
+
+    Gold traces run under progressively unlocked toolsets, so each training row must
+    rebuild exactly that toolset — never the full init_state key set, which keeps
+    still-locked environments.
+    """
+    covered = set((turn.get("best_task") or {}).get("covered") or [])
+    boundary = max(
+        (i for i, phase in enumerate(phases) if phase.get("id") in covered),
+        default=None,
+    )
+    if boundary is None:  # legacy sample or unattributed turn: keep the old behavior
+        return list(init_state)
+    unlocked = {env for phase in phases[: boundary + 1] for env in phase.get("envs") or []}
+    return [env for env in init_state if env in unlocked]
+
+
+def _is_v2(sample: dict) -> bool:
+    return sample.get("schema_version") == 2
+
+
+def _v2_task_and_attempts(
+    turn: dict,
+    *,
+    require_trust: bool,
+) -> tuple[dict, list[dict]] | None:
+    """Return the committed v2 task and its mechanically eligible attempts."""
+    task = turn.get("best_task")
+    if not isinstance(task, dict):
+        return None
+    if require_trust and (
+        task.get("grade_status") != "successful"
+        or task.get("grade_trustworthy") is not True
+    ):
+        return None
+    if task.get("quality_status") != "accepted":
+        return None
+    attempts = task.get("attempts") or []
+    eligible = task.get("quality_eligible_indices")
+    if not isinstance(eligible, list) or not eligible:
+        return None
+    selected = []
+    for index in eligible:
+        if not isinstance(index, int) or isinstance(index, bool):
+            return None
+        if index < 0 or index >= len(attempts):
+            return None
+        selected.append(attempts[index])
+    best = task.get("best_attempt")
+    if best is None or not any(best == attempt for attempt in selected):
+        return None
+    return task, selected
+
+
+def _training_turns(sample: dict, *, require_trust: bool) -> list:
+    """Every turn in order with its exportable (task, attempts) pairs; a turn with none still carries the history."""
+    result = []
+    for turn, phases in turns_with_phases(sample):
+        if _is_v2(sample):
+            admitted = _v2_task_and_attempts(turn, require_trust=require_trust)
+            exportable = [admitted] if admitted is not None else []
+        else:
+            exportable = [(task, task.get("attempts") or []) for task in turn.get("tasks") or []]
+        result.append((turn, phases, exportable))
+    return result
+
+
 def load_raw_data(raw_data_folders) -> list:
     """Load QueryGen sample files from one or more folders as ``[(path, sample)]``."""
     if isinstance(raw_data_folders, (str, Path)):
@@ -108,7 +193,7 @@ def load_raw_data(raw_data_folders) -> list:
             except Exception as e:
                 print(f"⚠️ Bad json, skip {f}: {e}")
                 continue
-            if not isinstance(data, dict) or "turns" not in data:
+            if not is_query_sample(data):
                 print(f"⚠️ Not a QueryGen sample, skip {f}")
                 continue
             samples.append((str(f), data))
@@ -130,12 +215,12 @@ def convert_to_verl_format(sample: dict, data_source: str = "tool_agent", agent_
     """Convert one sample into verl RL rows, one per solvable task, with prior turns as frozen history."""
     rows = []
     history = []
-    for turn in sample.get("turns") or []:
+    for turn, phases, exportable in _training_turns(sample, require_trust=True):
         init_state = turn.get("init_state") or {}
         initial_state = json.dumps(init_state, ensure_ascii=False)
-        envs = json.dumps(list(init_state.keys()), ensure_ascii=False)
+        envs = json.dumps(unlocked_envs(phases, turn, init_state), ensure_ascii=False)
 
-        for task in turn.get("tasks") or []:
+        for task, _ in exportable:
             best = task.get("best_attempt")
             if not best:  # unsolvable task
                 continue
@@ -175,14 +260,21 @@ def convert_to_verl_format(sample: dict, data_source: str = "tool_agent", agent_
     return rows
 
 
-def convert_to_slime_format(sample: dict) -> list:
-    """Convert one sample into slime RL rows, one per solvable task, with prior turns as frozen history."""
+def convert_to_slime_format(sample: dict, scenario: str = SLIME_SCENARIO, image: str = None) -> list:
+    """Convert one sample into slime RL rows, one per solvable task, with prior turns as frozen history.
+
+    `scenario` and `image` travel in each row's metadata because slime's uni-agent
+    router reads them from the sample, and rollouts run in Ray workers that only
+    receive an allow-listed subset of the launcher's environment -- a scenario or
+    image exported at launch time never reaches them.
+    """
     rows = []
     history = []
-    for turn in sample.get("turns") or []:
+    for turn, phases, exportable in _training_turns(sample, require_trust=True):
         init_state = turn.get("init_state") or {}
+        unlocked = unlocked_envs(phases, turn, init_state)
 
-        for task in turn.get("tasks") or []:
+        for task, _ in exportable:
             best = task.get("best_attempt")
             if not best:  # unsolvable task
                 continue
@@ -200,7 +292,8 @@ def convert_to_slime_format(sample: dict) -> list:
                 "prompt": prompt,
                 "label": {"ground_truth": gold_calls},
                 "metadata": {
-                    "envs": list(init_state.keys()),
+                    "scenario": scenario,
+                    "envs": unlocked,
                     "initial_state": init_state,
                     "final_state": best.get("final_state") or {},
                     "grade_fcn": task.get("grade_fcn") or "",
@@ -211,6 +304,8 @@ def convert_to_slime_format(sample: dict) -> list:
                     },
                 },
             })
+            if image:
+                rows[-1]["metadata"]["image"] = image
 
         # Add the best attempt to history
         best_task = turn.get("best_task") or {}
@@ -316,11 +411,13 @@ def convert_to_swift_format(
 
     rows = []
     history = []
-    tools = json.dumps(tool_manager.filter_tools(sample["envs"]), ensure_ascii=False)
-    for turn in sample["turns"]:
-        for task in turn["tasks"]:
+    for turn, phases, exportable in _training_turns(sample, require_trust=False):
+        # Tools must match the toolset the turn's gold trace actually ran under
+        unlocked = unlocked_envs(phases, turn, turn.get("init_state") or {})
+        tools = json.dumps(tool_manager.filter_tools(unlocked or sample["envs"]), ensure_ascii=False)
+        for task, attempts in exportable:
             # Each trainable attempt is a SFT sample
-            for attempt in task["attempts"]:
+            for attempt in attempts:
                 if not _is_trainable(attempt):
                     continue
                 messages = (
@@ -361,12 +458,15 @@ def convert_to_rl_data(samples: list, output_path, shuffle: bool = False, seed: 
     return rows
 
 
-def convert_to_slime_data(samples: list, output_path, shuffle: bool = False, seed: int = 42) -> list:
+def convert_to_slime_data(
+    samples: list, output_path, shuffle: bool = False, seed: int = 42,
+    scenario: str = SLIME_SCENARIO, image: str = None,
+) -> list:
     """Convert a split to slime RL rows, write them as JSONL, and return them."""
     rows = []
     for path, sample in samples:
         try:
-            rows.extend(convert_to_slime_format(sample))
+            rows.extend(convert_to_slime_format(sample, scenario=scenario, image=image))
         except Exception as e:
             print(f"⚠️ slime conversion error ({path}): {e}")
 
@@ -391,7 +491,7 @@ def convert_to_swift_data(
     environment_config_path = Path(environment_config_path)
     if not environment_config_path.exists():
         raise FileNotFoundError(f"Environment config not found: {environment_config_path}.")
-    tool_manager = ToolManager(str(environment_config_path), check_behavior=False)
+    tool_manager = ToolManager(str(environment_config_path), check_determinism=False)
 
     rows = []
     for path, sample in samples:
@@ -419,7 +519,7 @@ def print_stats(path, samples: list, rows: list) -> None:
     n_attempts = n_successful_attempts = 0
     gold_steps = []
     for _, sample in samples:
-        turns = sample.get("turns") or []
+        turns = sample_turns(sample)
         n_turns += len(turns)
         for turn in turns:
             tasks = turn.get("tasks") or []
@@ -465,7 +565,8 @@ def print_stats(path, samples: list, rows: list) -> None:
         n_calls = [len(calls) for calls in gold_calls]
         graded = sum(1 for i in info if i.get("grade_fcn"))
         metrics = [i.get("metrics") or {} for i in info]
-        mean = lambda key: sum(m.get(key, 0.0) for m in metrics) / len(metrics)
+        def mean(key):
+            return sum(m.get(key, 0.0) for m in metrics) / len(metrics)
         stats += (
             f"\n        avg gold calls {sum(n_calls) / len(rows):.1f} | "
             f"dropped (no gold calls) {n_no_gold} | "
@@ -483,6 +584,11 @@ def parse_args():
     parser.add_argument("--rl_output_val_path", type=str, default=None)
     parser.add_argument("--slime_output_train_path", type=str, default=None)
     parser.add_argument("--slime_output_val_path", type=str, default=None)
+    parser.add_argument("--slime_scenario", type=str, default=SLIME_SCENARIO,
+                        help="uni-agent scenario written into every slime row's metadata")
+    parser.add_argument("--slime_image", type=str, default=None,
+                        help="sandbox image written into every slime row's metadata; "
+                             "omit to let the scenario fall back to its own default")
     parser.add_argument("--swift_sft_output_path", type=str, default=None)
     parser.add_argument("--environment_config_path", type=str, default="configs/environment_config_v1.json")
     parser.add_argument("--train_val_split_ratio", type=float, default=0.9)
@@ -506,8 +612,10 @@ def main():
 
     if args.slime_output_train_path:
         train, val = split_raw_data(samples, args.train_val_split_ratio)
-        train_rows = convert_to_slime_data(train, args.slime_output_train_path, shuffle=args.shuffle, seed=args.seed)
-        val_rows = convert_to_slime_data(val, args.slime_output_val_path, shuffle=args.shuffle, seed=args.seed)
+        slime_kwargs = {"shuffle": args.shuffle, "seed": args.seed,
+                        "scenario": args.slime_scenario, "image": args.slime_image}
+        train_rows = convert_to_slime_data(train, args.slime_output_train_path, **slime_kwargs)
+        val_rows = convert_to_slime_data(val, args.slime_output_val_path, **slime_kwargs)
         print_stats(args.slime_output_train_path, train, train_rows)
         print_stats(args.slime_output_val_path, val, val_rows)
 

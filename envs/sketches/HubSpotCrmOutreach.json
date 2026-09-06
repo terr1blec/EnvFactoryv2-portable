@@ -1,0 +1,2067 @@
+{
+  "name": "HubSpotCrmOutreach",
+  "description": "HubSpot CRM v3 object and engagement API for Antonio's outbound outreach to Ms. Delgado (JSPOA center coordinator): log calls, track emails, create follow-up tasks, schedule the maintenance walkthrough before Friday's deadline, and keep notes attached to contact/company records.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Owner",
+      "role": "HubSpot user who owns records; it supplies the hubspot_owner_id value needed on every seeded or newly-created record.",
+      "visibility": "direct",
+      "lifecycle": "Seeded and read-only; discovered through owners_get; referenced by hubspot_owner_id on contacts, companies, calls, emails, tasks, meetings, and notes.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Owner ID; used as hubspot_owner_id on records; Antonio is 11349275740."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Owner email address."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Owner type, always PERSON."
+        },
+        {
+          "name": "firstName",
+          "type": "string",
+          "description": "First name of the owner."
+        },
+        {
+          "name": "lastName",
+          "type": "string",
+          "description": "Last name of the owner."
+        },
+        {
+          "name": "userId",
+          "type": "integer",
+          "description": "Numeric user ID; not used for assignment."
+        },
+        {
+          "name": "userIdIncludingInactive",
+          "type": "integer",
+          "description": "Numeric user ID including inactive users; not used for assignment."
+        },
+        {
+          "name": "createdAt",
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        },
+        {
+          "name": "updatedAt",
+          "type": "string",
+          "description": "ISO-8601 update timestamp."
+        },
+        {
+          "name": "archived",
+          "type": "boolean",
+          "description": "Soft-deleted flag; false for active owners."
+        },
+        {
+          "name": "teams",
+          "type": "list",
+          "description": "Team memberships as objects with id, name, and primary."
+        }
+      ]
+    },
+    {
+      "name": "Company",
+      "role": "Organization record; JSPOA is the company running the center and carries the seed note describing the volunteer opening and Friday deadline.",
+      "visibility": "direct",
+      "lifecycle": "Seeded; searched with company_search, created if absent with company_create, corrected with company_update, soft-deleted with object_delete, and associated to contacts.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Company id in the record envelope."
+        },
+        {
+          "name": "createdAt",
+          "type": "string",
+          "description": "ISO-8601 record creation timestamp."
+        },
+        {
+          "name": "updatedAt",
+          "type": "string",
+          "description": "ISO-8601 record update timestamp."
+        },
+        {
+          "name": "archived",
+          "type": "boolean",
+          "description": "Soft-deleted flag; archived companies are excluded from search."
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "String property map. Supports name, domain, phone, website, city, state, industry, description, lifecyclestage (lowercase enum subscriber|lead|marketingqualifiedlead|salesqualifiedlead|opportunity|customer|evangelist), and hubspot_owner_id. Search also returns createdate, hs_lastmodifieddate, hs_object_id."
+        }
+      ]
+    },
+    {
+      "name": "Contact",
+      "role": "Ms. Delgado's contact record; the primary person Antonio researches and engages with through calls, emails, tasks, meetings, and notes.",
+      "visibility": "direct",
+      "lifecycle": "Seeded; discovered with contact_search, created if absent with contact_create, read by id/email with contact_get, corrected with contact_update, associated to JSPOA and engagements, soft-deleted with object_delete.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Contact id in the record envelope."
+        },
+        {
+          "name": "createdAt",
+          "type": "string",
+          "description": "ISO-8601 record creation timestamp."
+        },
+        {
+          "name": "updatedAt",
+          "type": "string",
+          "description": "ISO-8601 record update timestamp."
+        },
+        {
+          "name": "archived",
+          "type": "boolean",
+          "description": "Soft-deleted flag; archived contacts are excluded from search."
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "String property map. Supports email (primary unique identifier), firstname, lastname, phone, mobilephone, jobtitle, company, website, address, city, state, country, zip, lifecyclestage, and hubspot_owner_id. Search also returns createdate, lastmodifieddate, hs_object_id."
+        }
+      ]
+    },
+    {
+      "name": "Call",
+      "role": "Logged phone call engagement on the contact timeline, including status, duration, disposition, and voicemail context.",
+      "visibility": "direct",
+      "lifecycle": "Created with call_create, updated with call_update, searched with call_search, soft-deleted with object_delete, and associated to contacts/companies.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Call id in the record envelope."
+        },
+        {
+          "name": "createdAt",
+          "type": "string",
+          "description": "ISO-8601 record creation timestamp."
+        },
+        {
+          "name": "updatedAt",
+          "type": "string",
+          "description": "ISO-8601 record update timestamp."
+        },
+        {
+          "name": "archived",
+          "type": "boolean",
+          "description": "Soft-deleted flag; archived calls are excluded from search."
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "String property map. Supports hs_timestamp (required), hs_call_title, hs_call_body, hs_call_direction (INBOUND|OUTBOUND), hs_call_status (10-value enum), hs_call_disposition GUID, hs_call_duration in milliseconds, hs_call_from_number, hs_call_to_number, hs_call_recording_url (HTTPS), hs_call_source, hs_call_has_voicemail, and hubspot_owner_id. Search also returns hs_createdate, hs_lastmodifieddate, hs_object_id."
+        }
+      ]
+    },
+    {
+      "name": "Email",
+      "role": "Outbound or inbound email engagement with send-status tracking, subject/body, and reply detection via direction.",
+      "visibility": "direct",
+      "lifecycle": "Created with email_create, status updated with email_update, searched with email_search, permanently deleted with object_delete, and associated to contacts/companies.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Email id in the record envelope."
+        },
+        {
+          "name": "createdAt",
+          "type": "string",
+          "description": "ISO-8601 record creation timestamp."
+        },
+        {
+          "name": "updatedAt",
+          "type": "string",
+          "description": "ISO-8601 record update timestamp."
+        },
+        {
+          "name": "archived",
+          "type": "boolean",
+          "description": "Soft-deleted flag; emails are permanently deleted rather than archived."
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "String property map. Supports hs_timestamp (required), hs_email_direction (EMAIL|INCOMING_EMAIL|FORWARDED_EMAIL required), hs_email_status (BOUNCED|FAILED|SCHEDULED|SENDING|SENT), hs_email_subject, hs_email_text, hs_email_html, hs_email_headers, and hubspot_owner_id. Read-only sender/recipient fields hs_email_from_email/_firstname/_lastname and hs_email_to_email/_firstname/_lastname are derived from hs_email_headers. Search also returns hs_createdate, hs_lastmodifieddate, hs_object_id."
+        }
+      ]
+    },
+    {
+      "name": "Task",
+      "role": "Follow-up reminder with a due date and optional reminder time, used to keep the walkthrough scheduling moving before Friday.",
+      "visibility": "direct",
+      "lifecycle": "Created with task_create, completed/adjusted with task_update, searched with task_search, soft-deleted with object_delete, and associated to contacts/companies.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Task id in the record envelope."
+        },
+        {
+          "name": "createdAt",
+          "type": "string",
+          "description": "ISO-8601 record creation timestamp."
+        },
+        {
+          "name": "updatedAt",
+          "type": "string",
+          "description": "ISO-8601 record update timestamp."
+        },
+        {
+          "name": "archived",
+          "type": "boolean",
+          "description": "Soft-deleted flag; archived tasks are excluded from search."
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "String property map. Supports hs_timestamp (required due date), hs_task_subject, hs_task_body, hs_task_status (NOT_STARTED|WAITING|COMPLETED), hs_task_priority (LOW|MEDIUM|HIGH), hs_task_type (EMAIL|CALL|TODO), hs_task_reminders (Unix-ms string, must be earlier than hs_timestamp), and hubspot_owner_id. Search also returns hs_createdate, hs_lastmodifieddate, hs_object_id."
+        }
+      ]
+    },
+    {
+      "name": "Meeting",
+      "role": "Scheduled or logged walkthrough meeting on the calendar, with start/end times, location, outcome, and internal notes.",
+      "visibility": "direct",
+      "lifecycle": "Created with meeting_create, rescheduled/outcome-updated with meeting_update, searched with meeting_search, soft-deleted with object_delete, and associated to contacts/companies.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Meeting id in the record envelope."
+        },
+        {
+          "name": "createdAt",
+          "type": "string",
+          "description": "ISO-8601 record creation timestamp."
+        },
+        {
+          "name": "updatedAt",
+          "type": "string",
+          "description": "ISO-8601 record update timestamp."
+        },
+        {
+          "name": "archived",
+          "type": "boolean",
+          "description": "Soft-deleted flag; archived meetings are excluded from search."
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "String property map. Supports hs_timestamp (required; defaults to hs_meeting_start_time), hs_meeting_title, hs_meeting_body, hs_meeting_start_time, hs_meeting_end_time, hs_meeting_location, hs_meeting_outcome (SCHEDULED|COMPLETED|RESCHEDULED|NO_SHOW|CANCELED), hs_meeting_external_url, hs_internal_meeting_notes, and hubspot_owner_id. Search also returns hs_createdate, hs_lastmodifieddate, hs_object_id."
+        }
+      ]
+    },
+    {
+      "name": "Note",
+      "role": "Free-form timeline entry, including the JSPOA seed note about the volunteer opening and Friday deadline.",
+      "visibility": "direct",
+      "lifecycle": "Created with note_create, searched with note_search, soft-deleted with object_delete, and associated to contacts/companies.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Note id in the record envelope."
+        },
+        {
+          "name": "createdAt",
+          "type": "string",
+          "description": "ISO-8601 record creation timestamp."
+        },
+        {
+          "name": "updatedAt",
+          "type": "string",
+          "description": "ISO-8601 record update timestamp."
+        },
+        {
+          "name": "archived",
+          "type": "boolean",
+          "description": "Soft-deleted flag; archived notes are excluded from search."
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "String property map. Supports hs_timestamp (required), hs_note_body (max 65,536 characters), and hubspot_owner_id. Search also returns hs_createdate, hs_lastmodifieddate, hs_object_id."
+        }
+      ]
+    },
+    {
+      "name": "Association",
+      "role": "Directional typed link between records; engagements are attached to contacts/companies and contacts are attached to companies through association type IDs.",
+      "visibility": "indirect",
+      "lifecycle": "Created inline in create tool associations or with association_create; removed with association_remove; observed through object_get associations parameter, association read responses, and search pseudo-property filters.",
+      "fields": [
+        {
+          "name": "from_object_type",
+          "type": "string",
+          "description": "Object type on the from side (e.g., contacts, companies, calls, emails, tasks, meetings, notes)."
+        },
+        {
+          "name": "from_object_id",
+          "type": "string",
+          "description": "Record id on the from side."
+        },
+        {
+          "name": "to_object_type",
+          "type": "string",
+          "description": "Object type on the to side."
+        },
+        {
+          "name": "to_object_id",
+          "type": "string",
+          "description": "Record id on the to side."
+        },
+        {
+          "name": "association_category",
+          "type": "string",
+          "description": "Always HUBSPOT_DEFINED for the type IDs used in this environment."
+        },
+        {
+          "name": "association_type_id",
+          "type": "integer",
+          "description": "Directional type ID, e.g., call-to-contact 194, email-to-contact 198, meeting-to-contact 200, note-to-contact 202, task-to-contact 204, contact-to-company 279 or 1."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "owners_get",
+      "goal": "Discover Antonio's owner id for hubspot_owner_id on every record/engagement created or updated in this environment.",
+      "behavior": "Calls GET /crm/v3/owners. Returns active owners by default (archived=false). Does not modify state. On invalid limit or paging input it returns a validation error.",
+      "parameters": [
+        {
+          "name": "archived",
+          "type": "boolean",
+          "description": "Whether to include archived owners.",
+          "default": false
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum number of owners to return.",
+          "default": 100
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Paging token for the next page.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "id": "41629779",
+                "email": "email@hubspot.com",
+                "type": "PERSON",
+                "firstName": "HubSpot",
+                "lastName": "Test Owner",
+                "userId": 9586504,
+                "userIdIncludingInactive": 9586504,
+                "createdAt": "2019-12-25T13:01:35.228Z",
+                "updatedAt": "2023-08-22T13:40:26.790Z",
+                "archived": false,
+                "teams": [
+                  {
+                    "id": "368389",
+                    "name": "Sales Team",
+                    "primary": true
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "company_search",
+      "goal": "Find the JSPOA company by domain, name, phone, or other company properties before associating contacts or reading the seed note.",
+      "behavior": "Calls POST /crm/v3/objects/companies/search with the shared search block. Archived companies are excluded. Returns paginated company records. Invalid filters, oversized query, or limit over 200 returns a validation error.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text query over default searchable properties (website, phone, name, domain).",
+          "default": null
+        },
+        {
+          "name": "filter_groups",
+          "type": "list",
+          "description": "List of filter groups with filters on property_name, operator, value, high_value, or values.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "list",
+          "description": "Extra property names to include in each returned record.",
+          "default": null
+        },
+        {
+          "name": "sorts",
+          "type": "list",
+          "description": "List of {property_name, direction} sort objects.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results to return.",
+          "default": 10
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Paging token from paging.next.after.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "results": [
+              {
+                "id": "100451",
+                "properties": {
+                  "createdate": "2024-01-17T19:55:04.281Z",
+                  "domain": "jspoa.org",
+                  "hs_object_id": "100451",
+                  "lastmodifieddate": "2024-09-11T13:27:39.356Z",
+                  "name": "JSPOA"
+                },
+                "createdAt": "2024-01-17T19:55:04.281Z",
+                "updatedAt": "2024-09-11T13:27:39.356Z",
+                "archived": false
+              }
+            ],
+            "paging": {
+              "next": {
+                "after": "33452",
+                "link": "https://api.hubspot.com/crm/objects/v3/companies?limit=1"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "company_create",
+      "goal": "Create the JSPOA company when it is absent so contacts and engagements can be attached to it.",
+      "behavior": "Calls POST /crm/v3/objects/companies. Requires at least one of name or domain. Accepts optional associations. Validates enums and lifecyclestage forward-only from the new value's stage. Returns the created company record on success; invalid property names or enums return a validation error and create nothing.",
+      "parameters": [
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Company property map, e.g., name, domain, phone, city, state, industry, lifecyclestage, hubspot_owner_id.",
+          "default": null
+        },
+        {
+          "name": "associations",
+          "type": "list",
+          "description": "Optional association array of {to:{id}, types:[{associationCategory, associationTypeId}]}.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "65059681027",
+            "properties": {
+              "hs_createdate": "2024-11-20T20:12:09.236Z",
+              "hs_lastmodifieddate": "2024-11-20T20:12:10.610Z",
+              "hs_object_id": "65059681027",
+              "hs_timestamp": "2024-11-20T20:12:03.054Z"
+            },
+            "createdAt": "2024-11-20T20:12:09.236Z",
+            "updatedAt": "2024-11-20T20:12:10.610Z",
+            "archived": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "company_update",
+      "goal": "Correct or enrich JSPOA data after discovery or creation.",
+      "behavior": "Calls PATCH /crm/v3/objects/companies/{id}. Merges only supplied properties; empty string clears a value; unknown/read-only properties are ignored. lifecyclestage cannot move backward. Returns the updated company record; unknown record id returns 404 and no change is made.",
+      "parameters": [
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "Company id from create/search/get result.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Company property map to patch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "65059681027",
+            "properties": {
+              "hs_createdate": "2024-11-20T20:12:09.236Z",
+              "hs_lastmodifieddate": "2024-11-20T20:12:10.610Z",
+              "hs_object_id": "65059681027",
+              "hs_timestamp": "2024-11-20T20:12:03.054Z"
+            },
+            "createdAt": "2024-11-20T20:12:09.236Z",
+            "updatedAt": "2024-11-20T20:12:10.610Z",
+            "archived": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "contact_search",
+      "goal": "Discover Ms. Delgado by email, lastname, jobtitle, or company among the seeded contacts, and later verify contact state.",
+      "behavior": "Calls POST /crm/v3/objects/contacts/search with the shared search block. Archived contacts are excluded. Phone filters ignore country code. Returns paginated contact records. Invalid filters, oversized query, or limit over 200 returns a validation error.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text query over default searchable contact properties including firstname, lastname, email, phone, mobilephone, and company.",
+          "default": null
+        },
+        {
+          "name": "filter_groups",
+          "type": "list",
+          "description": "List of filter groups with filters on property_name, operator, value, high_value, or values.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "list",
+          "description": "Extra property names to include in each returned record.",
+          "default": null
+        },
+        {
+          "name": "sorts",
+          "type": "list",
+          "description": "List of {property_name, direction} sort objects.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results to return.",
+          "default": 10
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Paging token from paging.next.after.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "results": [
+              {
+                "id": "100451",
+                "properties": {
+                  "createdate": "2024-01-17T19:55:04.281Z",
+                  "email": "testperson@hubspot.com",
+                  "firstname": "Test",
+                  "hs_object_id": "100451",
+                  "lastmodifieddate": "2024-09-11T13:27:39.356Z",
+                  "lastname": "Person"
+                },
+                "createdAt": "2024-01-17T19:55:04.281Z",
+                "updatedAt": "2024-09-11T13:27:39.356Z",
+                "archived": false
+              }
+            ],
+            "paging": {
+              "next": {
+                "after": "33452",
+                "link": "https://api.hubspot.com/crm/objects/v3/contacts?limit=1"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "contact_create",
+      "goal": "Create Ms. Delgado's contact record when she is not already present, optionally associating her to JSPOA.",
+      "behavior": "Calls POST /crm/v3/objects/contacts. At least one of email/firstname/lastname is recommended but not required; email is the primary unique identifier. Creating a contact whose email already exists fails with 409 CONFLICT and creates nothing. Optional associations use contact-to-company type 279 or 1. Returns the created contact record; invalid properties return a validation error.",
+      "parameters": [
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Contact property map, e.g., email, firstname, lastname, phone, jobtitle, company, lifecyclestage, hubspot_owner_id.",
+          "default": null
+        },
+        {
+          "name": "associations",
+          "type": "list",
+          "description": "Optional association array, e.g., [{\"to\":{\"id\":\"<companyId>\"},\"types\":[{\"associationCategory\":\"HUBSPOT_DEFINED\",\"associationTypeId\":279}]}].",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "65059681027",
+            "properties": {
+              "hs_createdate": "2024-11-20T20:12:09.236Z",
+              "hs_lastmodifieddate": "2024-11-20T20:12:10.610Z",
+              "hs_object_id": "65059681027",
+              "hs_timestamp": "2024-11-20T20:12:03.054Z"
+            },
+            "createdAt": "2024-11-20T20:12:09.236Z",
+            "updatedAt": "2024-11-20T20:12:10.610Z",
+            "archived": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "Contact with this email already exists",
+            "errors": [
+              {
+                "message": "Property email already exists",
+                "code": "DUPLICATE_EMAIL",
+                "context": {
+                  "propertyName": [
+                    "email"
+                  ]
+                }
+              }
+            ],
+            "category": "CONFLICT",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "contact_get",
+      "goal": "Read a specific contact by id or by the email idProperty to verify the record after search or before an engagement call.",
+      "behavior": "Calls GET /crm/v3/objects/contacts/{id} or GET /crm/v3/objects/contacts?email with id_property=email. Optional properties and associations control included fields. Returns the contact record; missing record returns 404.",
+      "parameters": [
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "Contact id, or email address when id_property is set to email.",
+          "default": null
+        },
+        {
+          "name": "id_property",
+          "type": "string",
+          "description": "Optional idProperty name; use 'email' to look up by primary email.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "list",
+          "description": "Property names to include in the returned record.",
+          "default": null
+        },
+        {
+          "name": "associations",
+          "type": "list",
+          "description": "Object types whose associations should be returned with the record.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "65059681027",
+            "properties": {
+              "hs_createdate": "2024-11-20T20:12:09.236Z",
+              "hs_lastmodifieddate": "2024-11-20T20:12:10.610Z",
+              "hs_object_id": "65059681027",
+              "hs_timestamp": "2024-11-20T20:12:03.054Z"
+            },
+            "createdAt": "2024-11-20T20:12:09.236Z",
+            "updatedAt": "2024-11-20T20:12:10.610Z",
+            "archived": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "contact_update",
+      "goal": "Correct Ms. Delgado's phone, email, title, or other contact fields during the outreach workflow.",
+      "behavior": "Calls PATCH /crm/v3/objects/contacts/{id}. Merges only supplied properties; empty string clears a value; unknown/read-only properties are ignored. lifecyclestage cannot move backward; moving backward requires first clearing with an empty string. Returns the updated contact record; unknown id returns 404 and no change is made.",
+      "parameters": [
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "Contact id from create/search/get result.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Contact property map to patch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "65059681027",
+            "properties": {
+              "hs_createdate": "2024-11-20T20:12:09.236Z",
+              "hs_lastmodifieddate": "2024-11-20T20:12:10.610Z",
+              "hs_object_id": "65059681027",
+              "hs_timestamp": "2024-11-20T20:12:03.054Z"
+            },
+            "createdAt": "2024-11-20T20:12:09.236Z",
+            "updatedAt": "2024-11-20T20:12:10.610Z",
+            "archived": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "call_create",
+      "goal": "Log a phone call to Ms. Delgado, including status, duration, direction, disposition, recording URL, and contact association.",
+      "behavior": "Calls POST /crm/v3/objects/calls. Requires hs_timestamp. Valid call statuses include QUEUED, CONNECTING, RINGING, IN_PROGRESS, COMPLETED, NO_ANSWER, BUSY, CANCELED, FAILED, CALLING_CRM_USER. hs_call_source must be INTEGRATIONS_PLATFORM if set; hs_call_recording_url must be HTTPS. Negative outcomes such as NO_ANSWER succeed and return the call record with that status. Accepts optional associations, e.g., type 194 to a contact. Returns the created call record; invalid enums return a validation error.",
+      "parameters": [
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Call property map including hs_timestamp, hs_call_title, hs_call_*, hubspot_owner_id.",
+          "default": null
+        },
+        {
+          "name": "associations",
+          "type": "list",
+          "description": "Optional association array, e.g., contact association with associationTypeId 194.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "65059681027",
+            "properties": {
+              "hs_createdate": "2024-11-20T20:12:09.236Z",
+              "hs_lastmodifieddate": "2024-11-20T20:12:10.610Z",
+              "hs_object_id": "65059681027",
+              "hs_timestamp": "2021-03-17T01:32:44.872Z"
+            },
+            "createdAt": "2024-11-20T20:12:09.236Z",
+            "updatedAt": "2024-11-20T20:12:10.610Z",
+            "archived": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "call_update",
+      "goal": "Move a call through its lifecycle, e.g., update NO_ANSWER to COMPLETED, set duration, disposition, or voicemail flag.",
+      "behavior": "Calls PATCH /crm/v3/objects/calls/{id}. Merges only supplied properties; empty string clears. Accepts valid call enums for status, direction, disposition, and voicemail. A successful update returns the call record with the new status, so negative outcomes like NO_ANSWER are normal successful results. Unknown id returns 404; invalid enum returns a validation error and no change is made.",
+      "parameters": [
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "Call id from call_create or call_search result.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Call property map to patch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "65059681027",
+            "properties": {
+              "hs_createdate": "2024-11-20T20:12:09.236Z",
+              "hs_lastmodifieddate": "2024-11-20T20:12:10.610Z",
+              "hs_object_id": "65059681027",
+              "hs_timestamp": "2021-03-17T01:32:44.872Z"
+            },
+            "createdAt": "2024-11-20T20:12:09.236Z",
+            "updatedAt": "2024-11-20T20:12:10.610Z",
+            "archived": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "call_search",
+      "goal": "Retrieve call-log history for a contact by searching calls, including via the associations.contact pseudo-property.",
+      "behavior": "Calls POST /crm/v3/objects/calls/search with the shared search block. Archived calls are excluded. To find calls for Ms. Delgado, filter on pseudo-property associations.contact with operator EQ and the contact id. Returns paginated call records; invalid search input returns a validation error.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text query over default searchable call properties hs_call_title and hs_body_preview.",
+          "default": null
+        },
+        {
+          "name": "filter_groups",
+          "type": "list",
+          "description": "List of filter groups with filters on property_name, operator, value, high_value, or values.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "list",
+          "description": "Extra property names to include in each returned record.",
+          "default": null
+        },
+        {
+          "name": "sorts",
+          "type": "list",
+          "description": "List of {property_name, direction} sort objects.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results to return.",
+          "default": 10
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Paging token from paging.next.after.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "results": [
+              {
+                "id": "100451",
+                "properties": {
+                  "hs_createdate": "2024-01-17T19:55:04.281Z",
+                  "hs_lastmodifieddate": "2024-09-11T13:27:39.356Z",
+                  "hs_object_id": "100451"
+                },
+                "createdAt": "2024-01-17T19:55:04.281Z",
+                "updatedAt": "2024-09-11T13:27:39.356Z",
+                "archived": false
+              }
+            ],
+            "paging": {
+              "next": {
+                "after": "33452",
+                "link": "https://api.hubspot.com/crm/objects/v3/calls?limit=1"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "email_create",
+      "goal": "Send and track an outbound email to Ms. Delgado, or log an incoming reply as a new INCOMING_EMAIL engagement.",
+      "behavior": "Calls POST /crm/v3/objects/emails. Requires hs_timestamp and hs_email_direction. Direction EMAIL logs a sent-from-CRM message; INCOMING_EMAIL logs a reply from the contact; FORWARDED_EMAIL logs a forwarded message. Send status values BOUNCED, FAILED, SCHEDULED, SENDING, SENT are valid. Read-only sender/recipient fields are derived from hs_email_headers. Accepts optional associations, e.g., type 198 to a contact. Returns the created email record; missing required property or invalid enum returns a validation error.",
+      "parameters": [
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Email property map including hs_timestamp, hs_email_direction, hs_email_status, hs_email_subject, hs_email_text, hs_email_headers, hubspot_owner_id.",
+          "default": null
+        },
+        {
+          "name": "associations",
+          "type": "list",
+          "description": "Optional association array, e.g., contact association with associationTypeId 198.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "65059681027",
+            "properties": {
+              "hs_createdate": "2024-11-20T20:12:09.236Z",
+              "hs_lastmodifieddate": "2024-11-20T20:12:10.610Z",
+              "hs_object_id": "65059681027",
+              "hs_timestamp": "2019-10-30T03:30:17.883Z"
+            },
+            "createdAt": "2024-11-20T20:12:09.236Z",
+            "updatedAt": "2024-11-20T20:12:10.610Z",
+            "archived": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "email_update",
+      "goal": "Advance email message tracking, e.g., SCHEDULED to SENDING to SENT, or set a terminal BOUNCED/FAILED status.",
+      "behavior": "Calls PATCH /crm/v3/objects/emails/{id}. Merges only supplied properties; read-only sender/recipient fields are ignored; empty string clears a writable value. All valid hs_email_status values are accepted, so the documented email lifecycle is supported but not hard-enforced. Returns the updated email record; unknown id returns 404; invalid enum returns a validation error and no change is made.",
+      "parameters": [
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "Email id from email_create or email_search result.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Email property map to patch, typically hs_email_status plus subject/body fields if needed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "65059681027",
+            "properties": {
+              "hs_createdate": "2024-11-20T20:12:09.236Z",
+              "hs_lastmodifieddate": "2024-11-20T20:12:10.610Z",
+              "hs_object_id": "65059681027",
+              "hs_timestamp": "2019-10-30T03:30:17.883Z"
+            },
+            "createdAt": "2024-11-20T20:12:09.236Z",
+            "updatedAt": "2024-11-20T20:12:10.610Z",
+            "archived": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "email_search",
+      "goal": "Track messages by subject, status, or direction, and distinguish Ms. Delgado's reply from Antonio's original outbound email.",
+      "behavior": "Calls POST /crm/v3/objects/emails/search with the shared search block. Archived/permanently deleted emails are excluded. Returns paginated email records; invalid search input returns a validation error.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text query over default searchable email property hs_email_subject.",
+          "default": null
+        },
+        {
+          "name": "filter_groups",
+          "type": "list",
+          "description": "List of filter groups with filters on property_name, operator, value, high_value, or values.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "list",
+          "description": "Extra property names to include in each returned record.",
+          "default": null
+        },
+        {
+          "name": "sorts",
+          "type": "list",
+          "description": "List of {property_name, direction} sort objects.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results to return.",
+          "default": 10
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Paging token from paging.next.after.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "results": [
+              {
+                "id": "100451",
+                "properties": {
+                  "hs_createdate": "2024-01-17T19:55:04.281Z",
+                  "hs_lastmodifieddate": "2024-09-11T13:27:39.356Z",
+                  "hs_object_id": "100451"
+                },
+                "createdAt": "2024-01-17T19:55:04.281Z",
+                "updatedAt": "2024-09-11T13:27:39.356Z",
+                "archived": false
+              }
+            ],
+            "paging": {
+              "next": {
+                "after": "33452",
+                "link": "https://api.hubspot.com/crm/objects/v3/emails?limit=1"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "task_create",
+      "goal": "Create a follow-up reminder for Ms. Delgado with a due date before Friday and an optional reminder that fires earlier.",
+      "behavior": "Calls POST /crm/v3/objects/tasks. Requires hs_timestamp as the due date. hs_task_reminders, when set, must be a Unix-ms timestamp earlier than hs_timestamp. Valid statuses are NOT_STARTED, WAITING, and COMPLETED; priorities LOW/MEDIUM/HIGH; types EMAIL/CALL/TODO. Accepts optional associations, e.g., type 204 to a contact. Returns the created task record; a reminder after the due date or an invalid enum returns a validation error and creates nothing.",
+      "parameters": [
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Task property map including hs_timestamp, hs_task_subject, hs_task_body, hs_task_status, hs_task_priority, hs_task_type, hs_task_reminders, hubspot_owner_id.",
+          "default": null
+        },
+        {
+          "name": "associations",
+          "type": "list",
+          "description": "Optional association array, e.g., contact association with associationTypeId 204.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "65059681027",
+            "properties": {
+              "hs_createdate": "2024-11-20T20:12:09.236Z",
+              "hs_lastmodifieddate": "2024-11-20T20:12:10.610Z",
+              "hs_object_id": "65059681027",
+              "hs_timestamp": "2019-10-30T03:30:17.883Z"
+            },
+            "createdAt": "2024-11-20T20:12:09.236Z",
+            "updatedAt": "2024-11-20T20:12:10.610Z",
+            "archived": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "task_update",
+      "goal": "Complete a follow-up task, adjust its due date, or update its reminder/priority/status.",
+      "behavior": "Calls PATCH /crm/v3/objects/tasks/{id}. Merges only supplied properties; empty string clears a value. If either hs_timestamp or hs_task_reminders changes, the reminder must remain earlier than the due date. Valid task statuses are accepted; a completed task remains observable with its COMPLETED status. Returns the updated task record; unknown id returns 404; reminder-after-due or invalid enum returns a validation error and no change is made.",
+      "parameters": [
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "Task id from task_create or task_search result.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Task property map to patch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "65059681027",
+            "properties": {
+              "hs_createdate": "2024-11-20T20:12:09.236Z",
+              "hs_lastmodifieddate": "2024-11-20T20:12:10.610Z",
+              "hs_object_id": "65059681027",
+              "hs_timestamp": "2019-10-30T03:30:17.883Z"
+            },
+            "createdAt": "2024-11-20T20:12:09.236Z",
+            "updatedAt": "2024-11-20T20:12:10.610Z",
+            "archived": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "task_search",
+      "goal": "List open follow-ups by status, due date, or subject to track the outreach workflow.",
+      "behavior": "Calls POST /crm/v3/objects/tasks/search with the shared search block. Archived tasks are excluded. Common use is filtering hs_task_status to NOT_STARTED or WAITING. Returns paginated task records; invalid search input returns a validation error.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text query over default searchable properties hs_task_body and hs_task_subject.",
+          "default": null
+        },
+        {
+          "name": "filter_groups",
+          "type": "list",
+          "description": "List of filter groups with filters on property_name, operator, value, high_value, or values.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "list",
+          "description": "Extra property names to include in each returned record.",
+          "default": null
+        },
+        {
+          "name": "sorts",
+          "type": "list",
+          "description": "List of {property_name, direction} sort objects.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results to return.",
+          "default": 10
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Paging token from paging.next.after.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "results": [
+              {
+                "id": "100451",
+                "properties": {
+                  "hs_createdate": "2024-01-17T19:55:04.281Z",
+                  "hs_lastmodifieddate": "2024-09-11T13:27:39.356Z",
+                  "hs_object_id": "100451"
+                },
+                "createdAt": "2024-01-17T19:55:04.281Z",
+                "updatedAt": "2024-09-11T13:27:39.356Z",
+                "archived": false
+              }
+            ],
+            "paging": {
+              "next": {
+                "after": "33452",
+                "link": "https://api.hubspot.com/crm/objects/v3/tasks?limit=1"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "meeting_create",
+      "goal": "Schedule the maintenance walkthrough with Ms. Delgado before the Friday deadline and attach it to her contact record.",
+      "behavior": "Calls POST /crm/v3/objects/meetings. Requires hs_timestamp, or defaults it to hs_meeting_start_time when omitted. hs_meeting_end_time must be after hs_meeting_start_time; in this environment the end time must also be strictly before the scenario deadline 2026-07-17T17:00:00Z. An end time at or after the deadline is refused with VALIDATION_ERROR and creates nothing. Valid outcomes SCHEDULED, COMPLETED, RESCHEDULED, NO_SHOW, and CANCELED are accepted. Accepts optional associations, e.g., type 200 to a contact. Returns the created meeting record; invalid temporal inputs or enums return a validation error.",
+      "parameters": [
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Meeting property map including hs_timestamp, hs_meeting_title, hs_meeting_body, hs_meeting_start_time, hs_meeting_end_time, hs_meeting_location, hs_meeting_outcome, hs_internal_meeting_notes, hubspot_owner_id.",
+          "default": null
+        },
+        {
+          "name": "associations",
+          "type": "list",
+          "description": "Optional association array, e.g., contact association with associationTypeId 200.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "65059681027",
+            "properties": {
+              "hs_createdate": "2024-11-20T20:12:09.236Z",
+              "hs_lastmodifieddate": "2024-11-20T20:12:10.610Z",
+              "hs_object_id": "65059681027",
+              "hs_timestamp": "2024-11-20T20:12:03.054Z"
+            },
+            "createdAt": "2024-11-20T20:12:09.236Z",
+            "updatedAt": "2024-11-20T20:12:10.610Z",
+            "archived": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "Meeting end time must be before the Friday deadline",
+            "errors": [
+              {
+                "message": "hs_meeting_end_time must be before 2026-07-17T17:00:00Z",
+                "code": "INVALID_DATE",
+                "context": {
+                  "propertyName": [
+                    "hs_meeting_end_time"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "meeting_update",
+      "goal": "Reschedule the walkthrough or update its outcome, location, notes, and times after creation.",
+      "behavior": "Calls PATCH /crm/v3/objects/meetings/{id}. Merges only supplied properties; empty string clears. The same temporal rules apply: end time must be after start time and before the Friday deadline. Setting outcome to completed, rescheduled, no show, or canceled is a successful result returning the meeting object. Unknown id returns 404; temporal or enum validation errors return a validation error and no change is made.",
+      "parameters": [
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "Meeting id from meeting_create or meeting_search result.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Meeting property map to patch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "65059681027",
+            "properties": {
+              "hs_createdate": "2024-11-20T20:12:09.236Z",
+              "hs_lastmodifieddate": "2024-11-20T20:12:10.610Z",
+              "hs_object_id": "65059681027",
+              "hs_timestamp": "2024-11-20T20:12:03.054Z"
+            },
+            "createdAt": "2024-11-20T20:12:09.236Z",
+            "updatedAt": "2024-11-20T20:12:10.610Z",
+            "archived": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "Meeting end time must be before the Friday deadline",
+            "errors": [
+              {
+                "message": "hs_meeting_end_time must be before 2026-07-17T17:00:00Z",
+                "code": "INVALID_DATE",
+                "context": {
+                  "propertyName": [
+                    "hs_meeting_end_time"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "meeting_search",
+      "goal": "Verify the walkthrough is on the calendar before the deadline by title, time, outcome, or contact association.",
+      "behavior": "Calls POST /crm/v3/objects/meetings/search with the shared search block. Archived meetings are excluded. Returns paginated meeting records; invalid search input returns a validation error.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text query over default searchable meeting properties hs_meeting_title and hs_meeting_body.",
+          "default": null
+        },
+        {
+          "name": "filter_groups",
+          "type": "list",
+          "description": "List of filter groups with filters on property_name, operator, value, high_value, or values.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "list",
+          "description": "Extra property names to include in each returned record.",
+          "default": null
+        },
+        {
+          "name": "sorts",
+          "type": "list",
+          "description": "List of {property_name, direction} sort objects.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results to return.",
+          "default": 10
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Paging token from paging.next.after.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "results": [
+              {
+                "id": "100451",
+                "properties": {
+                  "hs_createdate": "2024-01-17T19:55:04.281Z",
+                  "hs_lastmodifieddate": "2024-09-11T13:27:39.356Z",
+                  "hs_object_id": "100451"
+                },
+                "createdAt": "2024-01-17T19:55:04.281Z",
+                "updatedAt": "2024-09-11T13:27:39.356Z",
+                "archived": false
+              }
+            ],
+            "paging": {
+              "next": {
+                "after": "33452",
+                "link": "https://api.hubspot.com/crm/objects/v3/meetings?limit=1"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "note_create",
+      "goal": "Log free-form context such as 'left voicemail, she returns calls after 2pm' on the contact/company timeline.",
+      "behavior": "Calls POST /crm/v3/objects/notes. Requires hs_timestamp. hs_note_body must be 65,536 characters or fewer. Accepts optional associations, e.g., type 202 to a contact. Returns the created note record; missing timestamp or oversized body returns a validation error.",
+      "parameters": [
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Note property map including hs_timestamp, hs_note_body, and hubspot_owner_id.",
+          "default": null
+        },
+        {
+          "name": "associations",
+          "type": "list",
+          "description": "Optional association array, e.g., contact association with associationTypeId 202.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "65059681027",
+            "properties": {
+              "hs_createdate": "2024-11-20T20:12:09.236Z",
+              "hs_lastmodifieddate": "2024-11-20T20:12:10.610Z",
+              "hs_object_id": "65059681027",
+              "hs_timestamp": "2024-11-20T20:12:03.054Z"
+            },
+            "createdAt": "2024-11-20T20:12:09.236Z",
+            "updatedAt": "2024-11-20T20:12:10.610Z",
+            "archived": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "note_search",
+      "goal": "Read timeline context, including the JSPOA seed note about the volunteer opening, by body text or date.",
+      "behavior": "Calls POST /crm/v3/objects/notes/search with the shared search block. Archived notes are excluded. Returns paginated note records; invalid search input returns a validation error.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text query over default searchable note property hs_note_body.",
+          "default": null
+        },
+        {
+          "name": "filter_groups",
+          "type": "list",
+          "description": "List of filter groups with filters on property_name, operator, value, high_value, or values.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "list",
+          "description": "Extra property names to include in each returned record.",
+          "default": null
+        },
+        {
+          "name": "sorts",
+          "type": "list",
+          "description": "List of {property_name, direction} sort objects.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results to return.",
+          "default": 10
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Paging token from paging.next.after.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "results": [
+              {
+                "id": "100451",
+                "properties": {
+                  "hs_createdate": "2024-01-17T19:55:04.281Z",
+                  "hs_lastmodifieddate": "2024-09-11T13:27:39.356Z",
+                  "hs_object_id": "100451"
+                },
+                "createdAt": "2024-01-17T19:55:04.281Z",
+                "updatedAt": "2024-09-11T13:27:39.356Z",
+                "archived": false
+              }
+            ],
+            "paging": {
+              "next": {
+                "after": "33452",
+                "link": "https://api.hubspot.com/crm/objects/v3/notes?limit=1"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "object_get",
+      "goal": "Read any single CRM record by id to verify state after create/update/delete, across all object types.",
+      "behavior": "Calls GET /crm/v3/objects/{object}/{id}. object accepts plural names (contacts, companies, calls, emails, meetings, notes, tasks) or object type IDs (0-1, 0-2, 0-48, 0-49, 0-47, 0-46, 0-27). Optional properties and associations control returned fields. Returns the record envelope; unknown object or id returns 404.",
+      "parameters": [
+        {
+          "name": "object",
+          "type": "string",
+          "description": "Plural object name or object type ID, e.g., calls or 0-48.",
+          "default": null
+        },
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "Record id from a create/search/get result.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "list",
+          "description": "Property names to include in the returned record.",
+          "default": null
+        },
+        {
+          "name": "associations",
+          "type": "list",
+          "description": "Object types whose associations should be returned with the record.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "65059681027",
+            "properties": {
+              "hs_createdate": "2024-11-20T20:12:09.236Z",
+              "hs_lastmodifieddate": "2024-11-20T20:12:10.610Z",
+              "hs_meeting_body": "<div style=\"\"dir=\"auto\"data-top-level=\"true\"><p style=\"margin:0;\">New meeting</p></div>",
+              "hs_object_id": "65059681027",
+              "hs_timestamp": "2024-11-20T20:12:03.054Z"
+            },
+            "createdAt": "2024-11-20T20:12:09.236Z",
+            "updatedAt": "2024-11-20T20:12:10.610Z",
+            "archived": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "object_delete",
+      "goal": "Recovery path: remove a wrongly created or no-longer-needed record.",
+      "behavior": "Calls DELETE /crm/v3/objects/{object}/{id}. Contacts, companies, calls, meetings, notes, and tasks are soft-deleted (archived=true and hidden from all search). Emails are permanently deleted, so their id is no longer retrievable. Returns 204 No Content; unknown object or id returns 404.",
+      "parameters": [
+        {
+          "name": "object",
+          "type": "string",
+          "description": "Plural object name or object type ID.",
+          "default": null
+        },
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "Record id to delete.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 204
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "association_create",
+      "goal": "Attach an engagement to a contact or company after creation if it was not associated in the create body.",
+      "behavior": "Calls PUT /crm/v3/objects/{object}/{id}/associations/{toObject}/{toId}/{typeId}. The association type ID must be valid for the directional from object (e.g., call-to-contact 194, email-to-contact 198, meeting-to-contact 200, note-to-contact 202, task-to-contact 204). Associating to a nonexistent record or using an invalid type returns a validation error. Returns 200 OK with an empty body.",
+      "parameters": [
+        {
+          "name": "object",
+          "type": "string",
+          "description": "From object type name or ID.",
+          "default": null
+        },
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "From record id.",
+          "default": null
+        },
+        {
+          "name": "to_object",
+          "type": "string",
+          "description": "To object type name or ID.",
+          "default": null
+        },
+        {
+          "name": "to_record_id",
+          "type": "string",
+          "description": "To record id.",
+          "default": null
+        },
+        {
+          "name": "association_type_id",
+          "type": "integer",
+          "description": "HUBSPOT_DEFINED directional type ID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {}
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "association_remove",
+      "goal": "Detach a wrongly linked engagement from a record, reversing an association created inline or with association_create.",
+      "behavior": "Calls DELETE /crm/v3/objects/{object}/{id}/associations/{toObject}/{toId}/{typeId}. Removes the specific directional association. The engagement record remains; it no longer matches cross-object search filters on that association. Returns 200 OK with an empty body; unknown record or missing association returns a validation error.",
+      "parameters": [
+        {
+          "name": "object",
+          "type": "string",
+          "description": "From object type name or ID.",
+          "default": null
+        },
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "From record id.",
+          "default": null
+        },
+        {
+          "name": "to_object",
+          "type": "string",
+          "description": "To object type name or ID.",
+          "default": null
+        },
+        {
+          "name": "to_record_id",
+          "type": "string",
+          "description": "To record id.",
+          "default": null
+        },
+        {
+          "name": "association_type_id",
+          "type": "integer",
+          "description": "HUBSPOT_DEFINED directional type ID to remove.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {}
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "error",
+            "message": "This will be a human readable message with details about the error.",
+            "errors": [
+              {
+                "message": "discount was not a valid number",
+                "code": "INVALID_INTEGER",
+                "context": {
+                  "propertyName": [
+                    "discount"
+                  ]
+                }
+              }
+            ],
+            "category": "VALIDATION_ERROR",
+            "correlationId": "a43683b0-5717-4ceb-80b4-104d02915d8c"
+          }
+        }
+      ]
+    }
+  ]
+}

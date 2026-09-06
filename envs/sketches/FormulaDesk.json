@@ -1,0 +1,1682 @@
+{
+  "name": "FormulaDesk",
+  "description": "A cosmetic product-development review environment pairing a cosmetic chemist collaborator (INCI decoding, per-claim verdicts, provenance-backed PIF notes) with a shade-comparison studio (spectrophotometer-calibrated reference shades, swatch photography, and undertone-drift measurement). The agent substantiates claims, files dossier evidence, photographs and analyzes shade grids, and completes a full PIF before the deadline under review-credit and budget limits.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Studio",
+      "fields": [
+        {
+          "name": "studio_id",
+          "type": "string",
+          "description": "Fixed identifier 'formuladesk-001'."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Current working day, 1..30, default 1; advanced by advance_time, drives oxidation, PIF deadline, and review completion."
+        },
+        {
+          "name": "deadline_day",
+          "type": "integer",
+          "description": "Day by which the dossier must be complete, default 20."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Cumulative number of tool calls, starts 0, capped by call_limit; reaching call_limit ends the run in loss."
+        },
+        {
+          "name": "call_limit",
+          "type": "integer",
+          "description": "Hard cap on tool calls, default 250."
+        },
+        {
+          "name": "review_credits",
+          "type": "integer",
+          "description": "Remaining credits, starts 40; spent by request_review, photograph_grid, analyze_image_colors, and compute_undertone_drift."
+        },
+        {
+          "name": "budget",
+          "type": "float",
+          "description": "USD budget for lab/test costs, starts 5000.0; paid evidence and spectrophotometry draw from it."
+        },
+        {
+          "name": "dossier_completeness",
+          "type": "float",
+          "description": "Fraction 0..1 of required filings present in the Dossier; rises when notes or drift reports are filed."
+        },
+        {
+          "name": "reputation",
+          "type": "float",
+          "description": "Brand trust 0..100, default 50; falls 10 on provenance warnings or unsubstantiated claims filed."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True until declare_results declares win/loss."
+        }
+      ]
+    },
+    {
+      "name": "Ingredient",
+      "fields": [
+        {
+          "name": "ingredient_id",
+          "type": "string",
+          "description": "Identifier such as 'ing_niacinamide'."
+        },
+        {
+          "name": "inci_name",
+          "type": "string",
+          "description": "Canonical INCI name, e.g. 'Niacinamide'."
+        },
+        {
+          "name": "common_name",
+          "type": "string",
+          "description": "Trade/common alias, e.g. 'Vitamin B3'."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Cosmetic function class: humectant, emollient, surfactant, preservative, solvent, fragrance, pigment, film_former, occlusive, active, thickener."
+        },
+        {
+          "name": "functions",
+          "type": "list",
+          "description": "Declared functions, e.g. ['Antioxidant','Brightening']."
+        },
+        {
+          "name": "cas_number",
+          "type": "string",
+          "description": "CAS registry number, e.g. '98-92-0'."
+        },
+        {
+          "name": "ec_number",
+          "type": "string",
+          "description": "EC/EINECS number, e.g. '202-700-3'."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "Four-level label: safe, low_risk, moderate_risk, high_risk."
+        },
+        {
+          "name": "comedogenicity",
+          "type": "integer",
+          "description": "Hidden 0..5 pore-clogging rating, never exposed by ingredient lookup; drives non_comedogenic verdicts."
+        },
+        {
+          "name": "irritancy",
+          "type": "integer",
+          "description": "Hidden 0..5 irritancy rating, never exposed by ingredient lookup; drives sensitive-skin verdicts."
+        },
+        {
+          "name": "is_fragrance_allergen",
+          "type": "boolean",
+          "description": "Hidden until flagged; true for the 26 Annex III allergen entries; drives fragrance-free verdicts."
+        },
+        {
+          "name": "allergen_inci",
+          "type": "string",
+          "description": "Exact allergen INCI name to declare when above threshold, e.g. 'Linalool'; null when not an allergen."
+        },
+        {
+          "name": "allergen_cas",
+          "type": "string",
+          "description": "CAS of the allergen, e.g. '78-70-6'; null when not an allergen."
+        },
+        {
+          "name": "annex_status",
+          "type": "string",
+          "description": "Regulatory Annex: none, II (prohibited), III (restricted), IV (colorant), V (preservative), VI (UV filter)."
+        },
+        {
+          "name": "max_concentration",
+          "type": "float",
+          "description": "Annex III maximum allowed percentage when restricted; null otherwise."
+        },
+        {
+          "name": "barrier_score",
+          "type": "float",
+          "description": "Hidden -5..+5 contribution to stratum-corneum barrier function; drives barrier_friendly verdicts."
+        },
+        {
+          "name": "oxidation_drift_rate",
+          "type": "float",
+          "description": "Hidden 0..1 per-day Lab shift magnitude after swatch application."
+        },
+        {
+          "name": "undertone_bias",
+          "type": "string",
+          "description": "Hidden direction of oxidation shift: warm, cool, or neutral."
+        },
+        {
+          "name": "is_oxidant_pigment",
+          "type": "boolean",
+          "description": "Hidden; true for iron-oxide pigments that oxidize warm/orange."
+        }
+      ]
+    },
+    {
+      "name": "Formula",
+      "fields": [
+        {
+          "name": "formula_id",
+          "type": "string",
+          "description": "Identifier such as 'frm_001'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Product name, e.g. 'Lumière Hydra Serum'."
+        },
+        {
+          "name": "brand",
+          "type": "string",
+          "description": "Brand name, e.g. 'Lumière'."
+        },
+        {
+          "name": "product_type",
+          "type": "string",
+          "description": "leave_on or rinse_off; determines Annex III allergen labeling threshold."
+        },
+        {
+          "name": "ingredients",
+          "type": "list",
+          "description": "Ordered INCI declaration as [{ingredient_id, percent}], descending declaration order; ingredient ids must exist and percents sum to at most 100."
+        },
+        {
+          "name": "claim_ids",
+          "type": "list",
+          "description": "Claim ids the brand wants substantiated, 1..4."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: draft, submitted, under_review, reviewed, approved, rejected, filed."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1; increments on resubmission of the same formula_id; prior reviews become stale."
+        }
+      ]
+    },
+    {
+      "name": "Claim",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Identifier such as 'clm_fragrance_free'."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Claim wording, e.g. 'Fragrance-free'."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Claim class: fragrance_free, barrier_friendly, non_comedogenic, sensitive_skin, hypoallergenic, dermatologically_tested, long_wear."
+        },
+        {
+          "name": "requires_test_evidence",
+          "type": "boolean",
+          "description": "True for sensitive_skin/hypoallergenic/dermatologically_tested; requires an extra paid patch-test evidence note."
+        }
+      ]
+    },
+    {
+      "name": "Review",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Identifier such as 'rev_001'."
+        },
+        {
+          "name": "formula_id",
+          "type": "string",
+          "description": "Formula under review."
+        },
+        {
+          "name": "review_type",
+          "type": "string",
+          "description": "Evaluation focus: ingredient_safety, fragrance, barrier, comedogenic, claims_pack, undertone."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Chemist job lifecycle: queued, in_progress, completed, failed."
+        },
+        {
+          "name": "requested_day",
+          "type": "integer",
+          "description": "Day the review was requested; part of provenance."
+        },
+        {
+          "name": "completed_day",
+          "type": "integer",
+          "description": "Day the chemist finished; null before completion."
+        },
+        {
+          "name": "chemist_id",
+          "type": "string",
+          "description": "Fixed chemist identity 'chem_lina'."
+        },
+        {
+          "name": "formula_snapshot",
+          "type": "dict",
+          "description": "Snapshot of the formula's ingredients, percents, and ingredient_data_version at request time; used by file_note to detect reformulation."
+        },
+        {
+          "name": "verdicts",
+          "type": "dict",
+          "description": "Per-claim verdict map: {claim_id: {passed, confidence, evidence_type}}."
+        },
+        {
+          "name": "safety_status",
+          "type": "string",
+          "description": "Aggregate formula-level status: safe, review, or high_risk."
+        },
+        {
+          "name": "ingredient_rows",
+          "type": "list",
+          "description": "Per-ingredient matched rows with found, severity, comedogenicity, irritancy, cas_no, percent, etc."
+        },
+        {
+          "name": "notes",
+          "type": "list",
+          "description": "ReviewNote ids produced by this review."
+        }
+      ]
+    },
+    {
+      "name": "ReviewNote",
+      "fields": [
+        {
+          "name": "note_id",
+          "type": "string",
+          "description": "Identifier such as 'note_001'."
+        },
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Owning review."
+        },
+        {
+          "name": "chemist_id",
+          "type": "string",
+          "description": "Signing chemist, 'chem_lina'."
+        },
+        {
+          "name": "timestamp",
+          "type": "string",
+          "description": "ISO-8601 generation time; part of the provenance hash."
+        },
+        {
+          "name": "section",
+          "type": "string",
+          "description": "Note category: claim, ingredient, formulation, recommendation."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Chemist's evaluation text."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "Signal level: info, warning, critical."
+        },
+        {
+          "name": "provenance_hash",
+          "type": "string",
+          "description": "sha256 hex computed over canonical_json(note content, formula snapshot, ingredient_data_version, timestamp, chemist_id) at creation."
+        },
+        {
+          "name": "ingredient_data_version",
+          "type": "string",
+          "description": "Version of ingredient reference data used, e.g. 'cosing-2024.1'."
+        },
+        {
+          "name": "filed",
+          "type": "boolean",
+          "description": "False until file_note files the note."
+        },
+        {
+          "name": "filed_day",
+          "type": "integer",
+          "description": "Day filed; null if not filed."
+        },
+        {
+          "name": "dossier_id",
+          "type": "string",
+          "description": "Dossier containing the filed note; null if not filed."
+        }
+      ]
+    },
+    {
+      "name": "Shade",
+      "fields": [
+        {
+          "name": "shade_id",
+          "type": "string",
+          "description": "Identifier such as 'shd_nc15'."
+        },
+        {
+          "name": "product_line",
+          "type": "string",
+          "description": "Product line, e.g. 'Studio Fix Fluid'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "MAC-style shade name where letters indicate undertone family and number indicates depth, e.g. 'NC15'."
+        },
+        {
+          "name": "depth_class",
+          "type": "string",
+          "description": "ITA depth class: very_light, light, intermediate, tan, brown, dark."
+        },
+        {
+          "name": "undertone",
+          "type": "string",
+          "description": "Undertone family: warm, cool, neutral, optionally with _golden/_pink/_olive modifiers."
+        },
+        {
+          "name": "lab",
+          "type": "dict",
+          "description": "CIELAB reference coordinates {L, a, b} from spectrophotometer calibration."
+        },
+        {
+          "name": "hex",
+          "type": "string",
+          "description": "Display color hex, e.g. '#E8C29A'."
+        },
+        {
+          "name": "is_reference",
+          "type": "boolean",
+          "description": "True for calibrated reference-library shades; these are drift-stable."
+        },
+        {
+          "name": "undertone_stability",
+          "type": "float",
+          "description": "Hidden 0..1 resistance to hue shift; reference shades have ≥0.9 and are never returned in lookup."
+        },
+        {
+          "name": "oxidation_drift",
+          "type": "dict",
+          "description": "Hidden {direction, rate}; direction is warm/cool/ashy/dark/stable and rate is per-day Lab magnitude; never returned in lookup."
+        }
+      ]
+    },
+    {
+      "name": "SwatchGrid",
+      "fields": [
+        {
+          "name": "grid_id",
+          "type": "string",
+          "description": "Identifier such as 'grid_001'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Grid name, e.g. 'Lumiere_SFF_warm_ladder'."
+        },
+        {
+          "name": "cells",
+          "type": "list",
+          "description": "Layout as [{cell_index, shade_id, role}] where role is test or reference."
+        },
+        {
+          "name": "lighting",
+          "type": "string",
+          "description": "Illuminant: d65_daylight, d50_indoors, warm_5600k, cool_4000k; adds lighting bias to measured color."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: planned, photographed, annotated, drift_filed."
+        },
+        {
+          "name": "t0_image_id",
+          "type": "string",
+          "description": "Fresh-application photograph id; null until captured."
+        },
+        {
+          "name": "t1_image_id",
+          "type": "string",
+          "description": "Oxidized re-photograph id after advance_time of at least one day; null until captured."
+        },
+        {
+          "name": "created_day",
+          "type": "integer",
+          "description": "Studio day when the grid was created."
+        }
+      ]
+    },
+    {
+      "name": "SwatchImage",
+      "fields": [
+        {
+          "name": "image_id",
+          "type": "string",
+          "description": "Identifier such as 'img_grid001_t0'."
+        },
+        {
+          "name": "grid_id",
+          "type": "string",
+          "description": "Owning grid."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Capture stage: t0_fresh or t1_oxidized."
+        },
+        {
+          "name": "public_id",
+          "type": "string",
+          "description": "Storage key, e.g. 'swatches/grid001_t0'."
+        },
+        {
+          "name": "secure_url",
+          "type": "string",
+          "description": "Retrievable URL, e.g. 'https://res.cloudinary.com/formuladesk/image/upload/v1700000000/swatches/grid001_t0.jpg'."
+        },
+        {
+          "name": "width",
+          "type": "integer",
+          "description": "Pixel width, e.g. 3024."
+        },
+        {
+          "name": "height",
+          "type": "integer",
+          "description": "Pixel height, e.g. 3024."
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "File format, 'jpg'."
+        },
+        {
+          "name": "bytes",
+          "type": "integer",
+          "description": "File size in bytes."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 capture timestamp."
+        },
+        {
+          "name": "dominant_colors",
+          "type": "list",
+          "description": "Vision-style dominant colors: [{color: {red, green, blue, alpha}, score, pixel_fraction}]."
+        },
+        {
+          "name": "cell_measurements",
+          "type": "list",
+          "description": "Per-cell measured CIELAB: [{cell_index, shade_id, lab, hex}]."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Progress: stored, analyzed, annotated."
+        }
+      ]
+    },
+    {
+      "name": "Annotation",
+      "fields": [
+        {
+          "name": "annotation_id",
+          "type": "string",
+          "description": "Identifier such as 'ann_001'."
+        },
+        {
+          "name": "image_id",
+          "type": "string",
+          "description": "Image annotated."
+        },
+        {
+          "name": "cell_index",
+          "type": "integer",
+          "description": "0-based grid cell index."
+        },
+        {
+          "name": "shade_id",
+          "type": "string",
+          "description": "Shade in that cell."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Annotation text such as 'NC15' or 'undertone_drift_warm'."
+        },
+        {
+          "name": "bounding_box",
+          "type": "dict",
+          "description": "Normalized 0..1 region {x, y, w, h}."
+        },
+        {
+          "name": "color_sampled",
+          "type": "dict",
+          "description": "Sampled swatch color {red, green, blue}."
+        },
+        {
+          "name": "confidence",
+          "type": "float",
+          "description": "Annotation confidence 0..1."
+        }
+      ]
+    },
+    {
+      "name": "DriftReport",
+      "fields": [
+        {
+          "name": "drift_report_id",
+          "type": "string",
+          "description": "Identifier such as 'drf_001'."
+        },
+        {
+          "name": "grid_id",
+          "type": "string",
+          "description": "Owning grid."
+        },
+        {
+          "name": "shade_id",
+          "type": "string",
+          "description": "Test shade measured."
+        },
+        {
+          "name": "t0_lab",
+          "type": "dict",
+          "description": "Measured fresh Lab {L, a, b}."
+        },
+        {
+          "name": "t1_lab",
+          "type": "dict",
+          "description": "Measured oxidized Lab {L, a, b}."
+        },
+        {
+          "name": "delta_e",
+          "type": "float",
+          "description": "CIEDE2000 perceptual color difference between t0 and t1."
+        },
+        {
+          "name": "hue_shift_deg",
+          "type": "float",
+          "description": "Change in hue angle in degrees."
+        },
+        {
+          "name": "delta_l",
+          "type": "float",
+          "description": "L* component shift."
+        },
+        {
+          "name": "delta_a",
+          "type": "float",
+          "description": "a* component shift."
+        },
+        {
+          "name": "delta_b",
+          "type": "float",
+          "description": "b* component shift."
+        },
+        {
+          "name": "drift_direction",
+          "type": "string",
+          "description": "Interpreted direction: warm, cool, ashy, oxidized_dark, stable."
+        },
+        {
+          "name": "drift_grade",
+          "type": "string",
+          "description": "Band from ΔE: stable ≤2, minor 2–5, noticeable 5–10, severe >10."
+        },
+        {
+          "name": "filed",
+          "type": "boolean",
+          "description": "False until file_note files the drift report."
+        }
+      ]
+    },
+    {
+      "name": "Dossier",
+      "fields": [
+        {
+          "name": "dossier_id",
+          "type": "string",
+          "description": "Identifier such as 'dos_001'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "PIF display name, e.g. 'Lumiere Spring Drop PIF'."
+        },
+        {
+          "name": "filed_note_ids",
+          "type": "list",
+          "description": "ReviewNote ids filed into the dossier."
+        },
+        {
+          "name": "filed_drift_report_ids",
+          "type": "list",
+          "description": "DriftReport ids filed into the dossier."
+        },
+        {
+          "name": "completeness",
+          "type": "float",
+          "description": "0..1 fraction of required filings satisfied."
+        },
+        {
+          "name": "retention_years",
+          "type": "integer",
+          "description": "PIF retention period, default 10."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, complete, submitted."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "read_brief",
+      "description": "Returns the mission: formulas to substantiate, claims, shade lines to verify, deadline, credits, and budget. No preconditions; no side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mission": "Substantiate all claims for the listed formulas and verify shade drift for the listed lines before day 20.",
+            "deadline_day": 20,
+            "review_credits": 40,
+            "budget": 5000.0,
+            "formulas": [
+              {
+                "formula_id": "frm_001",
+                "name": "Lumière Hydra Serum",
+                "product_type": "leave_on",
+                "claims": [
+                  "clm_fragrance_free",
+                  "clm_barrier_friendly",
+                  "clm_non_comedogenic"
+                ]
+              }
+            ],
+            "shade_lines": [
+              {
+                "product_line": "Studio Fix Fluid",
+                "test_shade_ids": [
+                  "shd_nc15",
+                  "shd_nc25"
+                ],
+                "required_grids": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_studio_status",
+      "description": "Returns a snapshot of day, deadlines, calls, credits, budget, reputation, dossier completeness, activity, and per-formula/per-grid statuses. No side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "studio_id": "formuladesk-001",
+            "day": 3,
+            "deadline_day": 20,
+            "total_calls": 12,
+            "call_limit": 250,
+            "review_credits": 31,
+            "budget": 5000.0,
+            "reputation": 50,
+            "dossier_completeness": 0.42,
+            "is_active": true,
+            "formulas": [
+              {
+                "formula_id": "frm_001",
+                "status": "under_review"
+              }
+            ],
+            "grids": [
+              {
+                "grid_id": "grid_001",
+                "status": "photographed"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_ingredients",
+      "description": "Lists the reference ingredient catalogue with visible fields only. Hidden attributes (comedogenicity, irritancy, allergen flags, barrier_score, oxidation drift) are never returned. No side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ingredients": [
+              {
+                "ingredient_id": "ing_niacinamide",
+                "inci_name": "Niacinamide",
+                "common_name": "Vitamin B3",
+                "category": "active",
+                "functions": [
+                  "Antioxidant",
+                  "Brightening"
+                ],
+                "cas_number": "98-92-0",
+                "ec_number": "202-700-3",
+                "severity": "safe",
+                "annex_status": "none"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_ingredient",
+      "description": "Returns a single ingredient's visible profile: ingredient_id, inci_name, common_name, category, functions, cas_number, ec_number, severity, annex_status. Hidden attributes are never returned. Refuses unknown INCI names.",
+      "parameters": [
+        {
+          "name": "inci_name",
+          "type": "string",
+          "description": "INCI name to look up.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ingredient_id": "ing_niacinamide",
+            "inci_name": "Niacinamide",
+            "common_name": "Vitamin B3",
+            "category": "active",
+            "functions": [
+              "Antioxidant",
+              "Brightening"
+            ],
+            "cas_number": "98-92-0",
+            "ec_number": "202-700-3",
+            "severity": "safe",
+            "annex_status": "none"
+          }
+        },
+        {
+          "label": "refusal_unknown",
+          "return": {
+            "error": "Ingredient not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_formula",
+      "description": "Registers or replaces a formula. Validates that all ingredients exist, that percents sum ≤ 100, that product_type is valid, and that claim_ids exist. Creates a Formula with status draft. Resubmitting the same formula_id increments version and marks prior reviews stale. Refusal leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "formula_id",
+          "type": "string",
+          "description": "Identifier or name-key for the formula.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Product name.",
+          "default": null
+        },
+        {
+          "name": "brand",
+          "type": "string",
+          "description": "Brand name.",
+          "default": null
+        },
+        {
+          "name": "product_type",
+          "type": "string",
+          "description": "leave_on or rinse_off.",
+          "default": null
+        },
+        {
+          "name": "ingredients",
+          "type": "list",
+          "description": "Ordered list of {ingredient_id, percent} in declaration order.",
+          "default": null
+        },
+        {
+          "name": "claim_ids",
+          "type": "list",
+          "description": "Claim ids to substantiate.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "formula_id": "frm_001",
+            "name": "Lumière Hydra Serum",
+            "status": "draft",
+            "version": 1,
+            "ingredient_count": 5,
+            "claims": [
+              "clm_fragrance_free",
+              "clm_barrier_friendly",
+              "clm_non_comedogenic"
+            ]
+          }
+        },
+        {
+          "label": "refusal_bad_ingredient",
+          "return": {
+            "error": "Ingredient not in catalogue: <name>."
+          }
+        },
+        {
+          "label": "refusal_percent",
+          "return": {
+            "error": "Percentages exceed 100."
+          }
+        },
+        {
+          "label": "refusal_claim",
+          "return": {
+            "error": "Claim not found: <id>."
+          }
+        }
+      ]
+    },
+    {
+      "name": "analyze_formula",
+      "description": "Decodes the INCI list like a Dermalytics/INCIDecoder analysis. Returns aggregate safety_status and per-ingredient rows with found, severity, comedogenicity, irritancy, cas_no, etc. Public reference highlights are exposed, but hidden verdict attributes (barrier_score, undeclared allergen membership, oxidation data) are not exposed. Refuses unknown formulas.",
+      "parameters": [
+        {
+          "name": "formula_id",
+          "type": "string",
+          "description": "Formula to analyze.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "safety_status": "safe",
+            "ingredients": [
+              {
+                "name": "Niacinamide",
+                "found": true,
+                "severity": "safe",
+                "comedogenicity": 0,
+                "irritancy": 1,
+                "cas_no": "98-92-0"
+              }
+            ],
+            "credits_remaining": 99
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "Formula not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_review",
+      "description": "Dispatches a chemist review of review_type on a submitted formula. Preconditions: formula exists, status is submitted, not already under review, and credits ≥ cost. Consumes 1 review credit normally, plus 2 extra when any claim requires test evidence. ingredient_safety, fragrance, barrier, comedogenic, and undertone reviews complete immediately; claims_pack and reviews with requires_test_evidence complete on the next advance_time. Creates the Review and returns the updated credits_remaining.",
+      "parameters": [
+        {
+          "name": "formula_id",
+          "type": "string",
+          "description": "Submitted formula to review.",
+          "default": null
+        },
+        {
+          "name": "review_type",
+          "type": "string",
+          "description": "One of ingredient_safety, fragrance, barrier, comedogenic, claims_pack, undertone.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "rev_001",
+            "formula_id": "frm_001",
+            "review_type": "claims_pack",
+            "status": "queued",
+            "credits_remaining": 39
+          }
+        },
+        {
+          "label": "refusal_credits",
+          "return": {
+            "error": "Insufficient review credits."
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "Formula not found."
+          }
+        },
+        {
+          "label": "refusal_under_review",
+          "return": {
+            "error": "Formula already under review."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_review",
+      "description": "Fetches a completed review: status, completed_day, safety_status, ingredient rows, verdicts, and all ReviewNotes. No side effects. Refuses unknown reviews and in-progress reviews.",
+      "parameters": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Review to fetch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "rev_003",
+            "formula_id": "frm_001",
+            "review_type": "claims_pack",
+            "status": "completed",
+            "completed_day": 3,
+            "chemist_id": "chem_lina",
+            "safety_status": "review",
+            "ingredient_rows": [
+              {
+                "name": "Linalool",
+                "found": true,
+                "severity": "moderate_risk",
+                "comedogenicity": 1,
+                "irritancy": 2,
+                "cas_no": "78-70-6",
+                "percent": 0.5
+              }
+            ],
+            "verdicts": {
+              "clm_fragrance_free": {
+                "passed": false,
+                "confidence": 0.98,
+                "evidence_type": "regulatory_listing"
+              },
+              "clm_barrier_friendly": {
+                "passed": true,
+                "confidence": 0.9,
+                "evidence_type": "expert_assessment"
+              }
+            },
+            "notes": [
+              {
+                "note_id": "note_004",
+                "chemist_id": "chem_lina",
+                "timestamp": "2026-03-14T09:31:00Z",
+                "section": "claim",
+                "severity": "critical",
+                "body": "Claim 'Fragrance-free' FAILS: Linalool (CAS 78-70-6) is an Annex III fragrance allergen (entries 67-92, Regulation (EC) No 1223/2009) present at 0.5% — above the 0.001% leave-on labeling threshold. Declare or remove.",
+                "provenance_hash": "9f2c...a41d"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "Review not found."
+          }
+        },
+        {
+          "label": "refusal_in_progress",
+          "return": {
+            "error": "Review still in progress."
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_note",
+      "description": "Files a ReviewNote note_id (or a DriftReport drift_report_id) into the PIF dossier. Preconditions: owning review is completed, provenance_hash recomputes to the stored value, the formula has not been reformulated since the review snapshot, and the item is not already filed. On success sets filed=true, sets filed_day to the current day, appends the item to the Dossier, and raises dossier_completeness. Items whose formula is reformulated after filing or whose ingredient_data_version is stale become provenance warnings (reputation −10, counts against win). Refuses with no state change on invalid hash, incomplete review, duplicate filing, or a formula that changed before filing.",
+      "parameters": [
+        {
+          "name": "note_id",
+          "type": "string",
+          "description": "ReviewNote note_id or DriftReport drift_report_id to file.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_id": "note_004",
+            "dossier_id": "dos_001",
+            "filed_day": 3,
+            "provenance_hash": "9f2c...a41d",
+            "provenance_warning": false,
+            "dossier_completeness": 0.42
+          }
+        },
+        {
+          "label": "refusal_hash",
+          "return": {
+            "error": "Provenance verification failed."
+          }
+        },
+        {
+          "label": "refusal_incomplete",
+          "return": {
+            "error": "Review not complete."
+          }
+        },
+        {
+          "label": "refusal_duplicate",
+          "return": {
+            "error": "Note already filed."
+          }
+        },
+        {
+          "label": "refusal_formula_changed",
+          "return": {
+            "error": "Formula changed since review — re-review required."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shades",
+      "description": "Lists the shade library with visible fields only: name, product_line, depth_class, undertone, lab, hex, is_reference. Hidden stability and oxidation drift are never returned. No side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shades": [
+              {
+                "shade_id": "shd_nw10",
+                "product_line": "Studio Fix Fluid",
+                "name": "NW10",
+                "depth_class": "very_light",
+                "undertone": "cool (pink)",
+                "lab": {
+                  "L": 74,
+                  "a": 12,
+                  "b": 14
+                },
+                "hex": "#F0CFC4",
+                "is_reference": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_shade",
+      "description": "Returns one shade's visible profile: name, product_line, depth_class, undertone, lab, hex, is_reference. Hidden stability and oxidation drift are never returned. Refuses unknown shade ids.",
+      "parameters": [
+        {
+          "name": "shade_id",
+          "type": "string",
+          "description": "Shade to fetch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shade_id": "shd_nc15",
+            "product_line": "Studio Fix Fluid",
+            "name": "NC15",
+            "depth_class": "very_light",
+            "undertone": "warm (golden)",
+            "lab": {
+              "L": 72,
+              "a": 10,
+              "b": 22
+            },
+            "hex": "#E8C29A",
+            "is_reference": false
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "Shade not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_swatch_grid",
+      "description": "Builds a SwatchGrid from cells {shade_id, role} and lighting. Preconditions: all shades exist and the grid must contain at least one reference shade and one test shade. On success creates status planned. Refusal leaves no grid created.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Optional grid display name; if omitted a default grid name is generated.",
+          "default": null
+        },
+        {
+          "name": "cells",
+          "type": "list",
+          "description": "List of {shade_id, role} with role test or reference.",
+          "default": null
+        },
+        {
+          "name": "lighting",
+          "type": "string",
+          "description": "d65_daylight, d50_indoors, warm_5600k, or cool_4000k.",
+          "default": "d65_daylight"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grid_id": "grid_001",
+            "name": "Lumiere_SFF_warm_ladder",
+            "cells": [
+              {
+                "cell_index": 0,
+                "shade_id": "shd_nc15",
+                "role": "test"
+              },
+              {
+                "cell_index": 1,
+                "shade_id": "shd_nw10",
+                "role": "reference"
+              }
+            ],
+            "lighting": "d65_daylight",
+            "status": "planned"
+          }
+        },
+        {
+          "label": "refusal_bad_shade",
+          "return": {
+            "error": "Shade not found: <id>."
+          }
+        },
+        {
+          "label": "refusal_bad_cells",
+          "return": {
+            "error": "Grid must contain at least one reference and one test shade."
+          }
+        }
+      ]
+    },
+    {
+      "name": "photograph_grid",
+      "description": "Captures the grid as a SwatchImage, consuming 1 review credit. Deterministic photo model: measured per-cell Lab = true shade Lab + lighting bias + small noise (±1.0), then dominant colors are derived from those measurements. Stores Cloudinary-style asset metadata and cell_measurements; sets grid status to photographed. For kind t1_oxidized the photograph records the oxidized state after time has advanced. Refuses unknown grids, duplicate photographs at the same stage, or insufficient credits.",
+      "parameters": [
+        {
+          "name": "grid_id",
+          "type": "string",
+          "description": "Grid to photograph.",
+          "default": null
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "t0_fresh or t1_oxidized.",
+          "default": "t0_fresh"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "image_id": "img_grid001_t0",
+            "public_id": "swatches/grid001_t0",
+            "secure_url": "https://res.cloudinary.com/formuladesk/image/upload/v1700000000/swatches/grid001_t0.jpg",
+            "width": 3024,
+            "height": 3024,
+            "format": "jpg",
+            "bytes": 512034,
+            "created_at": "2026-03-14T10:05:00Z",
+            "status": "photographed",
+            "dominantColors": {
+              "colors": [
+                {
+                  "color": {
+                    "red": 232,
+                    "green": 194,
+                    "blue": 154,
+                    "alpha": 1
+                  },
+                  "score": 0.7654,
+                  "pixelFraction": 0.0314
+                }
+              ]
+            },
+            "cell_measurements": [
+              {
+                "cell_index": 0,
+                "shade_id": "shd_nc15",
+                "lab": {
+                  "L": 72.8,
+                  "a": 10.6,
+                  "b": 21.2
+                },
+                "hex": "#E8C29A"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "Grid not found."
+          }
+        },
+        {
+          "label": "refusal_already_photographed",
+          "return": {
+            "error": "Grid already photographed at this stage."
+          }
+        },
+        {
+          "label": "refusal_credits",
+          "return": {
+            "error": "Insufficient review credits."
+          }
+        }
+      ]
+    },
+    {
+      "name": "analyze_image_colors",
+      "description": "Re-runs Vision-style dominant-color extraction on a stored image, consuming 1 review credit. Returns dominant colors and per-cell Lab from the same deterministic photo model. Does not alter stored measurements unless explicitly requested. Refuses unknown images or insufficient credits.",
+      "parameters": [
+        {
+          "name": "image_id",
+          "type": "string",
+          "description": "Image to analyze.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "image_id": "img_grid001_t0",
+            "dominantColors": {
+              "colors": [
+                {
+                  "color": {
+                    "red": 232,
+                    "green": 194,
+                    "blue": 154,
+                    "alpha": 1
+                  },
+                  "score": 0.7654,
+                  "pixelFraction": 0.0314
+                }
+              ]
+            },
+            "cell_measurements": [
+              {
+                "cell_index": 0,
+                "shade_id": "shd_nc15",
+                "lab": {
+                  "L": 72.8,
+                  "a": 10.6,
+                  "b": 21.2
+                },
+                "hex": "#E8C29A"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "Image not found."
+          }
+        },
+        {
+          "label": "refusal_credits",
+          "return": {
+            "error": "Insufficient review credits."
+          }
+        }
+      ]
+    },
+    {
+      "name": "annotate_image",
+      "description": "Adds one or more Annotations to an image for a cell: cell_index, label, bounding_box, and color_sampled. Precondition: image exists and cell_index is in range. On success stores the annotation, sets image status to annotated, and optionally attaches undertone_drift labels when drift data exists for that cell. Refuses unknown images or out-of-range cells.",
+      "parameters": [
+        {
+          "name": "image_id",
+          "type": "string",
+          "description": "Image to annotate.",
+          "default": null
+        },
+        {
+          "name": "cell_index",
+          "type": "integer",
+          "description": "0-based grid cell index.",
+          "default": null
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Annotation text such as 'NC15' or 'undertone_drift_warm'.",
+          "default": null
+        },
+        {
+          "name": "bounding_box",
+          "type": "dict",
+          "description": "Normalized {x, y, w, h} region.",
+          "default": null
+        },
+        {
+          "name": "color_sampled",
+          "type": "dict",
+          "description": "Sampled color {red, green, blue}.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "annotation_id": "ann_002",
+            "image_id": "img_grid001_t0",
+            "cell_index": 0,
+            "shade_id": "shd_nc15",
+            "label": "NC15",
+            "confidence": 0.97
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "Image not found."
+          }
+        },
+        {
+          "label": "refusal_bad_cell",
+          "return": {
+            "error": "Cell index out of range."
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_undertone_drift",
+      "description": "Computes drift metadata between a grid's t0 and t1 images, consuming 1 review credit. Requires both images exist and t1 was captured at least one day after t0. For each test cell it computes CIEDE2000 ΔE, hue-angle shift (atan2 change of b*/a*), component deltas, drift_direction, and drift_grade using bands 0–2 stable, 2–5 minor, 5–10 noticeable, >10 severe. Creates DriftReports but does not file them. Refuses missing grids, missing t1 images, or insufficient credits.",
+      "parameters": [
+        {
+          "name": "grid_id",
+          "type": "string",
+          "description": "Grid for which to compute drift.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drift_reports": [
+              {
+                "drift_report_id": "drf_003",
+                "grid_id": "grid_001",
+                "shade_id": "shd_nc15",
+                "t0_lab": {
+                  "L": 72.8,
+                  "a": 10.6,
+                  "b": 21.2
+                },
+                "t1_lab": {
+                  "L": 69.1,
+                  "a": 13.2,
+                  "b": 27.0
+                },
+                "delta_e": 6.4,
+                "hue_shift_deg": -8.7,
+                "delta_l": -3.7,
+                "delta_a": 2.6,
+                "delta_b": 5.8,
+                "drift_direction": "warm",
+                "drift_grade": "noticeable",
+                "filed": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "Grid not found."
+          }
+        },
+        {
+          "label": "refusal_missing_t1",
+          "return": {
+            "error": "Missing t1 image — advance time and re-photograph."
+          }
+        },
+        {
+          "label": "refusal_credits",
+          "return": {
+            "error": "Insufficient review credits."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_image",
+      "description": "Retrieves a stored image with full metadata, dominant colors, cell measurements, and annotations. No side effects. Refuses unknown image ids.",
+      "parameters": [
+        {
+          "name": "image_id",
+          "type": "string",
+          "description": "Image to fetch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "image_id": "img_grid001_t0",
+            "public_id": "swatches/grid001_t0",
+            "secure_url": "https://res.cloudinary.com/formuladesk/image/upload/v1700000000/swatches/grid001_t0.jpg",
+            "width": 3024,
+            "height": 3024,
+            "format": "jpg",
+            "bytes": 512034,
+            "created_at": "2026-03-14T10:05:00Z",
+            "status": "annotated",
+            "dominantColors": {
+              "colors": [
+                {
+                  "color": {
+                    "red": 232,
+                    "green": 194,
+                    "blue": 154,
+                    "alpha": 1
+                  },
+                  "score": 0.7654,
+                  "pixelFraction": 0.0314
+                },
+                {
+                  "color": {
+                    "red": 240,
+                    "green": 207,
+                    "blue": 196,
+                    "alpha": 1
+                  },
+                  "score": 0.6123,
+                  "pixelFraction": 0.0287
+                }
+              ]
+            },
+            "cell_measurements": [
+              {
+                "cell_index": 0,
+                "shade_id": "shd_nc15",
+                "lab": {
+                  "L": 72.8,
+                  "a": 10.6,
+                  "b": 21.2
+                },
+                "hex": "#E8C29A"
+              }
+            ],
+            "annotations": [
+              {
+                "annotation_id": "ann_002",
+                "cell_index": 0,
+                "shade_id": "shd_nc15",
+                "label": "NC15",
+                "bounding_box": {
+                  "x": 0.05,
+                  "y": 0.1,
+                  "w": 0.2,
+                  "h": 0.2
+                },
+                "color_sampled": {
+                  "red": 232,
+                  "green": 194,
+                  "blue": 154
+                },
+                "confidence": 0.97
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "Image not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_images",
+      "description": "Lists stored images for a grid, each with full metadata, dominant colors, cell measurements, and annotations. No side effects. Refuses unknown grids.",
+      "parameters": [
+        {
+          "name": "grid_id",
+          "type": "string",
+          "description": "Grid whose images to list.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "images": [
+              {
+                "image_id": "img_grid001_t0",
+                "public_id": "swatches/grid001_t0",
+                "secure_url": "https://res.cloudinary.com/formuladesk/image/upload/v1700000000/swatches/grid001_t0.jpg",
+                "status": "annotated",
+                "dominantColors": {
+                  "colors": []
+                },
+                "cell_measurements": [],
+                "annotations": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "Grid not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances the clock by steps days. Effects: photographed test swatches oxidize by their hidden per-day drift; queued claims_pack and requires_test_evidence reviews complete on the due day; if the new day is past deadline_day the dossier freezes and no further filings can succeed; reviews whose underlying formula changed are flagged. Returns the new day, completed reviews, deadline status, and an oxidation note.",
+      "parameters": [
+        {
+          "name": "steps",
+          "type": "integer",
+          "description": "Number of days to advance, default 1.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "day": 4,
+            "completed_reviews": [
+              "rev_002"
+            ],
+            "deadline_missed": false,
+            "oxidation_note": "3 swatches oxidizing"
+          }
+        }
+      ]
+    },
+    {
+      "name": "declare_results",
+      "description": "Evaluates win/loss: dossier complete (all required notes and all required drift reports filed), zero provenance warnings, no claim filed with a verdict the chemist did not approve, deadline met, and review_credits ≥ 0. Declares the run inactive and returns SUCCESS or FAILURE with a scorecard.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "SUCCESS",
+            "scorecard": {
+              "dossier_completeness": 1.0,
+              "claims_substantiated": true,
+              "drift_reports_filed": true,
+              "provenance_warnings": 0,
+              "deadline_missed": false,
+              "review_credits_remaining": 5,
+              "reputation": 50
+            }
+          }
+        },
+        {
+          "label": "failure",
+          "return": {
+            "result": "FAILURE",
+            "scorecard": {
+              "dossier_completeness": 0.6,
+              "claims_substantiated": false,
+              "drift_reports_filed": false,
+              "provenance_warnings": 1,
+              "deadline_missed": false,
+              "review_credits_remaining": 3,
+              "reputation": 40
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

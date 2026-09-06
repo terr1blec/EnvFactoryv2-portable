@@ -478,7 +478,7 @@ STATS_COLUMNS = [
     {'key': 'penalized_pct', 'label': 'Penalized %', 'fmt': 'pct',
      'tip': 'The share of trajectories carrying any penalty at all. Read it beside the average: a small mean spread over many samples is ordinary overshoot, while the same mean concentrated in a few is a handful of runaway episodes.'},
     {'key': 'success_pct', 'label': 'Success %', 'fmt': 'pct',
-     'tip': 'The share of trajectories the grade function marked successful: every constraint held and every subgoal, core and secondary, passed.'},
+     'tip': 'The share of trajectories the grade function marked successful: every constraint held and every core subgoal passed. Secondary subgoals affect reward only.'},
     {'key': 'zero_pct', 'label': 'Zero %', 'fmt': 'pct',
      'tip': 'The share scoring exactly zero. A zero conflates three cases — a violated constraint, no subgoal passed, or the grader itself erroring — so it is a rate to watch, not a diagnosis.'},
     {'key': 'group_std', 'label': 'Group std', 'fmt': 'avg',

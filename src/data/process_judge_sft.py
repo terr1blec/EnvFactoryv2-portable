@@ -10,10 +10,10 @@ Every row's meta_info carries "source": "EnvGen" | "QueryGen".
 
 import argparse
 import json
-import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
+from src.data.process_data import turns_with_phases, unlocked_envs
 from src.gen.env_gen.prompts import AGENT_JUDGE_PROMPT as ENVGEN_AGENT_JUDGE_PROMPT
 from src.gen.query_gen.prompts import AGENT_JUDGE_PROMPT as QUERYGEN_AGENT_JUDGE_PROMPT
 from src.tools.tool_manager import ToolManager
@@ -92,19 +92,6 @@ def trajectory_to_sft_messages(system_prompt: str, trajectory: List[dict]) -> Li
 # EnvGen (envs/judges/<env_name>.json)
 # =============================================================================
 
-_DECISION_RE = re.compile(r"<decision>\s*(true|false)\s*</decision>", re.IGNORECASE)
-_TARGET_RE = re.compile(r"<target>\s*(.*?)\s*</target>", re.IGNORECASE | re.DOTALL)
-
-
-def _extract_decision(content: str) -> Optional[bool]:
-    match = _DECISION_RE.search(content or "")
-    return match.group(1).lower() == "true" if match else None
-
-
-def _extract_target(content: str) -> Optional[str]:
-    match = _TARGET_RE.search(content or "")
-    return match.group(1).strip().lower() if match else None
-
 
 def build_envgen_tools(tool_manager: ToolManager, env_name: str) -> List[dict]:
     return tool_manager.filter_tools([env_name])
@@ -121,19 +108,22 @@ def convert_envgen_judge_file(
         return []
 
     judge_data = json.loads(judge_path.read_text(encoding="utf-8"))
+    if judge_data.get("registered") is not True:
+        return []
     tools = build_envgen_tools(tool_manager, env_name)
     # Rubric + guidelines now live in the recorded user turn; the system prompt is general
     system_prompt = ENVGEN_AGENT_JUDGE_PROMPT.strip()
 
     rows = []
     for scenario_index, scenario in enumerate(judge_data.get("scenarios") or []):
+        if not scenario.get("checklist_items") or not scenario.get("tool_ledger"):
+            continue
         trajectory = scenario.get("trajectory") or []
         if not trajectory or trajectory[-1].get("role") != "assistant":
             continue
 
-        final_content = trajectory[-1].get("content", "")
-        decision = _extract_decision(final_content)
-        if decision is None:
+        decision = scenario.get("decision")
+        if decision is not True:
             continue
 
         rows.append({
@@ -156,7 +146,7 @@ def collect_envgen_rows(environment_config_path: Path, judges_dir: Path) -> List
         return []
 
     env_config = json.loads(environment_config_path.read_text(encoding="utf-8"))
-    tool_manager = ToolManager(str(environment_config_path), check_behavior=False)
+    tool_manager = ToolManager(str(environment_config_path), check_determinism=False)
 
     rows = []
     for env_name, env_info in env_config.items():
@@ -246,19 +236,11 @@ def judge_attempt_status(attempt: dict) -> dict:
         if isinstance(decision, bool)
         else None
     )
-    mutated = bool(judge.get("mutated"))
-    if "mutated" not in judge:
-        mutated = judge.get("state_diff") not in (
-            None,
-            "",
-            "No environment state changed.",
-        )
     judge_error = judge.get("error") or ""
     retry_count = _judge_retry_count(attempt)
     verified = (
         complete
         and not judge_error
-        and not mutated
         and retry_count == 0
         and grade_agreement is True
     )
@@ -268,8 +250,6 @@ def judge_attempt_status(attempt: dict) -> dict:
         reasons.append("incomplete")
     if judge_error:
         reasons.append("judge_error")
-    if mutated:
-        reasons.append("mutation")
     if retry_count:
         reasons.append("retry")
     if grade_agreement is None:
@@ -281,7 +261,6 @@ def judge_attempt_status(attempt: dict) -> dict:
         "complete": complete,
         "verified": verified,
         "grade_agreement": grade_agreement,
-        "mutated": mutated,
         "retry_count": retry_count,
         "judge_error": judge_error,
         "rejection_reasons": reasons,
@@ -298,21 +277,31 @@ def convert_querygen_sample_to_rows(
     sample: dict,
     *,
     fallback_tools: Optional[List[dict]] = None,
+    tool_manager: Optional[ToolManager] = None,
 ) -> List[dict]:
     judge_config = sample.get("judge_config") or {}
     system_prompt = judge_config.get("system_prompt") or QUERYGEN_AGENT_JUDGE_PROMPT
-    tools = judge_config.get("tools") or fallback_tools or []
+    configured_tools = judge_config.get("tools")
 
     rows = []
-    turns = list(sample.get("turns") or [])
+    turns = turns_with_phases(sample)
     if isinstance(sample.get("current_turn"), dict):
-        turns.append(sample["current_turn"])
+        turns.append((sample["current_turn"], []))
 
-    for turn in turns:
+    for turn, phases in turns:
+        if configured_tools:
+            tools = configured_tools
+            envs = sample.get("envs") or []
+        elif tool_manager is not None:
+            envs = unlocked_envs(phases, turn, turn.get("init_state") or {})
+            tools = tool_manager.filter_tools(envs)
+        else:
+            envs = sample.get("envs") or []
+            tools = fallback_tools or []
         for task in turn.get("tasks") or []:
             for attempt in task.get("attempts") or []:
                 status = judge_attempt_status(attempt)
-                if not status["complete"]:
+                if not status["verified"]:
                     continue
 
                 judge = attempt.get("judge") or {}
@@ -321,7 +310,7 @@ def convert_querygen_sample_to_rows(
                     "tools": tools,
                     "meta_info": {
                         "source": "QueryGen",
-                        "envs": sample.get("envs") or [],
+                        "envs": envs,
                         "decision": judge["decision"],
                         "teacher": "DeepSeek-V4-Flash",
                     },
@@ -332,7 +321,7 @@ def convert_querygen_sample_to_rows(
 
 def collect_querygen_rows(data_dirs: List[str], environment_config_path: Optional[Path]) -> List[dict]:
     tool_manager = (
-        ToolManager(str(environment_config_path), check_behavior=False)
+        ToolManager(str(environment_config_path), check_determinism=False)
         if environment_config_path and environment_config_path.exists()
         else None
     )
@@ -347,7 +336,11 @@ def collect_querygen_rows(data_dirs: List[str], environment_config_path: Optiona
             fallback_tools = []
             if not (sample.get("judge_config") or {}).get("tools"):
                 fallback_tools = _fallback_tools(sample, tool_manager)
-            rows.extend(convert_querygen_sample_to_rows(sample, fallback_tools=fallback_tools))
+            rows.extend(convert_querygen_sample_to_rows(
+                sample,
+                fallback_tools=fallback_tools,
+                tool_manager=tool_manager,
+            ))
     return rows
 
 

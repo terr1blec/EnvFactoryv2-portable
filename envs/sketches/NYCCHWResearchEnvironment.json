@@ -1,0 +1,899 @@
+{
+  "name": "NYCCHWResearchEnvironment",
+  "description": "A web-research environment reproducing the public web corpus an NYC resident would use to compare two community health worker training programs: LaGuardia Community College's CHW Certificate Training Program and Columbia University's free 8-week hybrid InTOuCH program. The simulated current date is January 5, 2027; both programs have open application windows. The core workflow is search, open pages, compare requirements and schedules, register for a LaGuardia info session, submit an application, and check application status.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "Program",
+      "role": "Primary comparison object; carries each school's profile, eligibility facts, application steps, and outcomes.",
+      "visibility": "direct",
+      "lifecycle": "Static rows initialized from the corpus; produced by open_page, get_requirements, and compare_programs; never mutated.",
+      "fields": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Enum key: laguardia-chw-certificate or columbia-intouch."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full program title."
+        },
+        {
+          "name": "institution",
+          "type": "string",
+          "description": "Owning institution."
+        },
+        {
+          "name": "provider",
+          "type": "string",
+          "description": "Division or center that offers the program."
+        },
+        {
+          "name": "cost",
+          "type": "string",
+          "description": "Published cost/scholarship statement."
+        },
+        {
+          "name": "stipend",
+          "type": "string",
+          "description": "Stipend statement, or null when none is documented."
+        },
+        {
+          "name": "duration",
+          "type": "string",
+          "description": "Program length, e.g. 4 months or 8 weeks."
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "Delivery format, e.g. in-person evening/weekend or hybrid."
+        },
+        {
+          "name": "instruction_hours",
+          "type": "integer",
+          "description": "Published instruction hours, or null when unpublished."
+        },
+        {
+          "name": "internship",
+          "type": "string",
+          "description": "Internship statement, or null when none is documented."
+        },
+        {
+          "name": "credits",
+          "type": "string",
+          "description": "College credit statement, or null."
+        },
+        {
+          "name": "credential",
+          "type": "string",
+          "description": "Certificate of completion awarded."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Physical or virtual location description."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Public contact email."
+        },
+        {
+          "name": "contact_phone",
+          "type": "string",
+          "description": "Public contact phone."
+        },
+        {
+          "name": "eligibility",
+          "type": "list[string]",
+          "description": "Published eligibility requirements."
+        },
+        {
+          "name": "application_steps",
+          "type": "list[string]",
+          "description": "Published application process steps."
+        },
+        {
+          "name": "outcome_employers",
+          "type": "list[string]",
+          "description": "Named employers of LaGuardia graduates or regional top employers."
+        }
+      ]
+    },
+    {
+      "name": "Cohort",
+      "role": "Represents a scheduled program run, carrying the application window, meeting schedule, format phases, and lifecycle status that gates applications.",
+      "visibility": "direct",
+      "lifecycle": "Static schedule rows produced by view_schedule; status is consumed by submit_application and advances from open to full, in_progress, or completed by time/capacity.",
+      "fields": [
+        {
+          "name": "cohort_id",
+          "type": "string",
+          "description": "Unique cohort key, e.g. lag-spring-2027 or col-spring-2027."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Owning program."
+        },
+        {
+          "name": "term",
+          "type": "string",
+          "description": "Term label, e.g. Spring 2027."
+        },
+        {
+          "name": "application_deadline",
+          "type": "string",
+          "description": "ISO datetime deadline; documented deadlines are 5:00 PM ET."
+        },
+        {
+          "name": "training_start",
+          "type": "string",
+          "description": "ISO date training begins."
+        },
+        {
+          "name": "training_end",
+          "type": "string",
+          "description": "ISO date training ends."
+        },
+        {
+          "name": "days_of_week",
+          "type": "list[string]",
+          "description": "Recurring class days."
+        },
+        {
+          "name": "class_time",
+          "type": "string",
+          "description": "Daily class time range."
+        },
+        {
+          "name": "online_weeks",
+          "type": "integer",
+          "description": "Weeks delivered online; 0 when the program is fully in person."
+        },
+        {
+          "name": "inperson_weeks",
+          "type": "integer",
+          "description": "Weeks delivered in person; the whole program for fully in-person cohorts."
+        },
+        {
+          "name": "location_note",
+          "type": "string",
+          "description": "Location of in-person phases."
+        },
+        {
+          "name": "internship_note",
+          "type": "string",
+          "description": "Internship statement for the cohort, or null."
+        },
+        {
+          "name": "info_sessions",
+          "type": "list[string]",
+          "description": "Event IDs of LaGuardia info sessions tied to this cohort."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle state: open, full, in_progress, or completed."
+        }
+      ]
+    },
+    {
+      "name": "Event",
+      "role": "Public info-session and deadline-reminder events; LaGuardia info-session registration is the prerequisite that gates applications.",
+      "visibility": "direct",
+      "lifecycle": "Static event rows with mutable capacity/status; register_for_event decrements capacity and can move status open to full; time moves status to passed.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Unique event key, e.g. lag-isfeb1-10am-2027."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Owning program."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Event title."
+        },
+        {
+          "name": "datetime",
+          "type": "string",
+          "description": "ISO event datetime in Eastern time."
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "Virtual via Zoom or In-person."
+        },
+        {
+          "name": "rsvp_url",
+          "type": "string",
+          "description": "Simulated registration URL surfaced on the page."
+        },
+        {
+          "name": "capacity",
+          "type": "integer",
+          "description": "Registration capacity, or null for unlimited."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Event state: open, full, or passed."
+        }
+      ]
+    },
+    {
+      "name": "Applicant",
+      "role": "Person submitting an application; eligibility fields drive program-specific validation and later decisions.",
+      "visibility": "indirect",
+      "lifecycle": "Created or reused by submit_application from the application dict; not directly queryable; observed through application status.",
+      "fields": [
+        {
+          "name": "applicant_id",
+          "type": "string",
+          "description": "Generated unique applicant key."
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Applicant name."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email used for validation and RSVP matching."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Optional contact phone."
+        },
+        {
+          "name": "age_18_plus",
+          "type": "boolean",
+          "description": "Whether the applicant is at least 18."
+        },
+        {
+          "name": "nyc_resident",
+          "type": "boolean",
+          "description": "Whether the applicant is an NYC resident; required for LaGuardia."
+        },
+        {
+          "name": "work_authorization",
+          "type": "string",
+          "description": "citizen, permanent_resident, authorized, or none; required for LaGuardia."
+        },
+        {
+          "name": "education",
+          "type": "string",
+          "description": "high_school_diploma, ged, some_college, degree, or work_experience_only."
+        },
+        {
+          "name": "covid_vaccinated",
+          "type": "boolean",
+          "description": "Full COVID-19 vaccination status; required by both programs."
+        },
+        {
+          "name": "computer_access",
+          "type": "boolean",
+          "description": "Computer or laptop access; required for LaGuardia."
+        },
+        {
+          "name": "availability_evenings_weekends",
+          "type": "boolean",
+          "description": "Ability to study evenings/weekends at least 16 hours/week; required for LaGuardia."
+        },
+        {
+          "name": "community_ties",
+          "type": "string",
+          "description": "Columbia's 'strong ties to the community' narrative."
+        },
+        {
+          "name": "no_sensory_impairment",
+          "type": "boolean",
+          "description": "Columbia requirement of no hearing, visual, or memory impairment."
+        }
+      ]
+    },
+    {
+      "name": "Application",
+      "role": "Core mutable state created on submission and tracked through eligibility checks, assessment, interview, and decision.",
+      "visibility": "direct",
+      "lifecycle": "Created by submit_application; status advanced deterministically on check_application_status; observed by check_application_status.",
+      "fields": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Unique application key, e.g. APP-2027-0001."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Target program."
+        },
+        {
+          "name": "cohort_id",
+          "type": "string",
+          "description": "Target cohort, or null if not chosen."
+        },
+        {
+          "name": "applicant_id",
+          "type": "string",
+          "description": "Owner applicant."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "submitted, assessment_required, under_review, interview_scheduled, accepted, waitlisted, or rejected."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO submission timestamp."
+        },
+        {
+          "name": "materials",
+          "type": "dict",
+          "description": "Submitted materials: resume and essay, plus commitment_confirmation for Columbia."
+        },
+        {
+          "name": "assessment_result",
+          "type": "string",
+          "description": "passed, failed, or null for LaGuardia assessment."
+        },
+        {
+          "name": "interview_at",
+          "type": "string",
+          "description": "Scheduled LaGuardia interview datetime, or null."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "accepted, waitlisted, or rejected after final decision, else null."
+        },
+        {
+          "name": "decision_at",
+          "type": "string",
+          "description": "ISO decision timestamp, or null."
+        }
+      ]
+    },
+    {
+      "name": "WebPage",
+      "role": "Read-only browsable corpus that the search and open-page tools operate on.",
+      "visibility": "indirect",
+      "lifecycle": "Static corpus pages consumed by search_web and open_page; never mutated.",
+      "fields": [
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Real simulated URL of the page."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Page title."
+        },
+        {
+          "name": "page_type",
+          "type": "string",
+          "description": "program, event, news, context, career, or policy."
+        },
+        {
+          "name": "content_markdown",
+          "type": "string",
+          "description": "Verbatim or reconstructed page body."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program the page belongs to, or null."
+        },
+        {
+          "name": "events",
+          "type": "list[dict]",
+          "description": "Embedded event objects when the page lists events, otherwise null."
+        },
+        {
+          "name": "related_links",
+          "type": "list[string]",
+          "description": "Related page URLs."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "search_web",
+      "goal": "Discover program pages, event pages, and related URLs from the simulated corpus; returned URLs feed open_page and returned IDs feed later registration/application tools.",
+      "behavior": "Runs a ranked search over the static corpus of about 16 pages. Returns result_count and up to max_results results with rank, title, url, snippet, source_domain, and date. Shows program and event pages relevant to the query. No state is changed. Empty query returns EMPTY_QUERY.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text search query.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of ranked results to return; default 10.",
+          "default": 10
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query": "community health worker certificate program NYC free",
+            "result_count": 2,
+            "results": [
+              {
+                "rank": 1,
+                "title": "Community Health Worker Certificate Training Program - LaGuardia Community College",
+                "url": "https://www.laguardia.edu/ce/career-skills-training/community-health-worker-certificate-training-program/",
+                "snippet": "The Community Health Worker Certificate Training Program offers up to 9 credits towards a degree in Human Services at LaGuardia.",
+                "source_domain": "laguardia.edu",
+                "date": null
+              },
+              {
+                "rank": 2,
+                "title": "Become a Community Health Worker",
+                "url": "https://communityhealth.columbia.edu/content/become-community-health-worker-0",
+                "snippet": "The training is free. The eight-week program follows a hybrid model.",
+                "source_domain": "communityhealth.columbia.edu",
+                "date": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "EMPTY_QUERY",
+            "message": "Query must not be empty."
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_page",
+      "goal": "Read a page from the simulated corpus to obtain program details, eligibility/schedule information, related event IDs, and related_links; these outputs feed get_requirements, view_schedule, compare_programs, and register_for_event.",
+      "behavior": "Resolves a URL from search_web or a page's related_links. Returns title, page_type, url, content_markdown, structured program data when the page belongs to a program, embedded events when the page lists events, and related_links. Event pages expose event_id objects that register_for_event accepts. Unknown URLs return UNKNOWN_URL and change no state.",
+      "parameters": [
+        {
+          "name": "url",
+          "type": "string",
+          "description": "URL of the page to open.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "title": "Community Health Worker Certificate Training Program",
+            "page_type": "program",
+            "url": "https://www.laguardia.edu/ce/career-skills-training/community-health-worker-certificate-training-program/",
+            "content_markdown": "The Community Health Worker Certificate Training Program offers up to 9 credits towards a degree in Human Services at LaGuardia. 125-hour internship. To apply, contact LAG.CHWTraining@lagcc.cuny.edu or (718) 730-7708.",
+            "program": {
+              "program_id": "laguardia-chw-certificate",
+              "name": "Community Health Worker Certificate Training Program",
+              "institution": "LaGuardia Community College (CUNY)",
+              "provider": "Division of Adult and Continuing Education",
+              "cost": "Free - full-tuition scholarship (HRSA-funded)",
+              "stipend": "Up to $2,500 in total stipends",
+              "duration": "4 months",
+              "format": "In-person evening & weekend classes",
+              "instruction_hours": 176,
+              "internship": "125-hour paid internship at a healthcare agency",
+              "credits": "Up to 9 credits toward Human Services AS degree",
+              "credential": "LaGuardia certificate of completion",
+              "location": "LaGuardia Community College, Long Island City, Queens",
+              "contact_email": "LAG.CHWTraining@lagcc.cuny.edu",
+              "contact_phone": "(718) 730-7708",
+              "eligibility": [
+                "Be 18 years or older",
+                "Be a NYC resident and legally authorized to work in the United States",
+                "Have a High School Diploma or equivalent",
+                "Be available min 16 hours/week evenings and weekends",
+                "Be COVID-19 vaccinated",
+                "Have access to a computer or laptop"
+              ],
+              "application_steps": [
+                "Attend a virtual info session",
+                "Complete the online application",
+                "Pass reading, writing, and computer assessment",
+                "Interview with program staff",
+                "Start classes"
+              ],
+              "outcome_employers": [
+                "Bronx Lebanon Hospital Center",
+                "Mount Sinai Hospital",
+                "City Health Works",
+                "Iora Health"
+              ]
+            },
+            "events": [
+              {
+                "event_id": "lag-isfeb1-10am-2027",
+                "program_id": "laguardia-chw-certificate",
+                "title": "LaGuardia HRSA-CHW Info Session",
+                "datetime": "2027-02-01T10:00:00-05:00",
+                "format": "Virtual via Zoom",
+                "rsvp_url": "https://registration.xenegrade.com/laguardia/courseDisplay.cfm?schID=...",
+                "capacity": null,
+                "status": "open"
+              }
+            ],
+            "related_links": [
+              "https://opportunitynycha.org/events/laguardia-hrsa-chw-info-session/"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_URL",
+            "message": "No page exists at that URL in the simulated corpus."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_requirements",
+      "goal": "Let the user check the eligibility checklist, materials, and application steps for a selected program; answers the 'checking application requirements' step.",
+      "behavior": "Returns the program's structured eligibility checklist, required materials, application steps, and a deadline note. The verified flag is true when the source corpus confirms the requirement. Unknown program_id returns INVALID_PROGRAM. No state is changed.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Target program: laguardia-chw-certificate or columbia-intouch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "program_id": "laguardia-chw-certificate",
+            "eligibility": [
+              {
+                "requirement": "Be 18 years or older",
+                "verified": true
+              },
+              {
+                "requirement": "Be a New York City resident and legally authorized to work in the United States",
+                "verified": true
+              },
+              {
+                "requirement": "Have a High School Diploma or equivalent",
+                "verified": true
+              },
+              {
+                "requirement": "Be available to study a minimum of 16 hours per week evenings and weekends",
+                "verified": true
+              },
+              {
+                "requirement": "Be COVID-19 vaccinated",
+                "verified": true
+              },
+              {
+                "requirement": "Have access to a computer or laptop",
+                "verified": true
+              }
+            ],
+            "materials": [
+              "Online application",
+              "Reading, writing, and computer assessment (passing score)",
+              "Staff interview"
+            ],
+            "application_steps": [
+              "Attend a virtual information session (required before applying)",
+              "Complete the online application",
+              "Pass the assessment",
+              "Interview with program staff",
+              "Start classes"
+            ],
+            "deadline_note": "Applications close after the final info session and before classes begin (Spring 2027 cohort: classes begin March 1, 2027)."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "INVALID_PROGRAM",
+            "message": "Unknown program_id."
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_schedule",
+      "goal": "Answer the 'checking schedules' step by returning the active or requested cohort's key dates, weekly schedule, learning format, location, and internship note; cohort_id returned here is used by submit_application.",
+      "behavior": "For a given program, resolves the 'next' cohort or an explicit cohort_id. Returns cohort, weekly_schedule, format phases, internship, and key_dates. 'next' means the next open/active cohort as of the simulated current date. Unknown program or cohort returns INVALID_PROGRAM or UNKNOWN_COHORT. No state is changed.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Target program: laguardia-chw-certificate or columbia-intouch.",
+          "default": null
+        },
+        {
+          "name": "cohort_id",
+          "type": "string",
+          "description": "Explicit cohort_id, or 'next' for the next open cohort.",
+          "default": "next"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "program_id": "columbia-intouch",
+            "cohort": {
+              "cohort_id": "col-spring-2027",
+              "term": "Spring 2027",
+              "application_deadline": "2027-01-15T17:00:00-05:00",
+              "training_start": "2027-04-06",
+              "training_end": "2027-05-27"
+            },
+            "weekly_schedule": {
+              "days": [
+                "Tue",
+                "Wed",
+                "Thu"
+              ],
+              "time": "10:00 am - 1:00 pm"
+            },
+            "format": {
+              "online_weeks": 6,
+              "inperson_weeks": 2,
+              "note": "First six weeks via Zoom; last two weeks in person at Columbia's Center for Community Health, New York, NY 10027 (Manhattanville)"
+            },
+            "internship": null,
+            "key_dates": [
+              "Application deadline: January 15, 2027 at 5:00 PM",
+              "Training: April 6 - May 27, 2027 (Tue/Wed/Thu)"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_COHORT",
+            "message": "No cohort matches the requested cohort_id for this program."
+          }
+        }
+      ]
+    },
+    {
+      "name": "compare_programs",
+      "goal": "Support the compare-and-decide step by presenting a side-by-side table of the two programs plus a written summary.",
+      "behavior": "Builds a comparison across cost, duration, format, schedule, internship, credits, and application process for two program_ids. The second argument defaults to columbia-intouch. Returns the compared IDs, dimensions, and a one-paragraph summary. Unknown program_id returns INVALID_PROGRAM. No state is changed.",
+      "parameters": [
+        {
+          "name": "program_a",
+          "type": "string",
+          "description": "First program to compare.",
+          "default": null
+        },
+        {
+          "name": "program_b",
+          "type": "string",
+          "description": "Second program to compare.",
+          "default": "columbia-intouch"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "compared": [
+              "laguardia-chw-certificate",
+              "columbia-intouch"
+            ],
+            "dimensions": [
+              {
+                "dimension": "Cost",
+                "a": "Free (HRSA-funded; up to $2,500 in stipends)",
+                "b": "Free"
+              },
+              {
+                "dimension": "Duration",
+                "a": "4 months",
+                "b": "8 weeks"
+              },
+              {
+                "dimension": "Format",
+                "a": "In-person evening/weekend",
+                "b": "Hybrid: 6 weeks Zoom, 2 weeks in person"
+              },
+              {
+                "dimension": "Schedule",
+                "a": "3-4 weekday evenings + Saturdays (min 16 hrs/wk)",
+                "b": "Tue-Wed-Thu, 10:00 am - 1:00 pm"
+              },
+              {
+                "dimension": "Internship",
+                "a": "125-hour paid internship",
+                "b": "None documented (2 weeks in-person clinical skills training)"
+              },
+              {
+                "dimension": "College credits",
+                "a": "Up to 9 credits toward Human Services AS",
+                "b": "Not documented"
+              },
+              {
+                "dimension": "Application",
+                "a": "Info session + assessment + interview",
+                "b": "Online application (fall & spring cycles)"
+              }
+            ],
+            "summary": "LaGuardia is longer, in-person, and includes a paid internship and college credits, but requires info-session attendance, an assessment, and an interview. Columbia is shorter and hybrid with a daytime schedule, but requires a firm 8-week Tue-Thu 10-1 commitment and strong community ties."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "INVALID_PROGRAM",
+            "message": "One or both program_ids are unknown."
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_for_event",
+      "goal": "Create a confirmed RSVP for a public info session, which is the LaGuardia prerequisite gate that submit_application later checks.",
+      "behavior": "Validates that the event exists, is not passed, and has capacity. Creates an RSVP keyed by the email address and returns a registration_id, confirmation_message, and next steps. If the event has a finite capacity, capacity is decremented; an event reaching zero capacity becomes full. After the event datetime registration returns EVENT_PASSED; a full event returns EVENT_FULL. These refusals leave state unchanged.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Event ID from an open_page event object or event listing.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Attendee full name.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Attendee email; must match the email later used in submit_application for LaGuardia.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_id": "lag-isfeb1-10am-2027",
+            "registration_id": "REG-2027-0001",
+            "status": "confirmed",
+            "confirmation_message": "You are registered for LaGuardia HRSA-CHW Info Session on February 1, 2027 at 10:00 am (Virtual via Zoom).",
+            "next_steps": [
+              "Attend the info session",
+              "Complete the online application (link provided at the end of the session)",
+              "Schedule your reading/writing/computer assessment"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "EVENT_FULL",
+            "message": "This info session is at capacity; no registration was created."
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_application",
+      "goal": "Create the core application state after validating program eligibility, cohort window, program-specific prerequisites, and duplicate-application rules.",
+      "behavior": "Takes a program_id and an application dict containing applicant fields, materials, and an optional cohort_id. Resolves the cohort to 'next' if omitted. Validates that the program exists, the applicant fields are present and well-formed, the cohort belongs to the program, the cohort is open and before the deadline, there is no active prior application for that program, program eligibility rules pass, and program prerequisites are met. LaGuardia prerequisite: the applicant email must have a confirmed RSVP for an info session in the target cohort. Columbia prerequisite: the materials must include schedule-commitment confirmation. On success, creates an applicant if no applicant exists for the email, creates an application with status submitted, and returns application_id, program_id, cohort_id, status, submitted_at, next_steps, and validation. Refusals create no application and leave state unchanged.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Target program: laguardia-chw-certificate or columbia-intouch.",
+          "default": null
+        },
+        {
+          "name": "application",
+          "type": "dict",
+          "description": "Applicant fields (full_name, email, phone, age_18_plus, nyc_resident, work_authorization, education, covid_vaccinated, computer_access, availability_evenings_weekends, community_ties, no_sensory_impairment), materials (resume, essay, and commitment_confirmation for Columbia), and optional cohort_id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "APP-2027-0001",
+            "program_id": "laguardia-chw-certificate",
+            "cohort_id": "lag-spring-2027",
+            "status": "submitted",
+            "submitted_at": "2027-01-05T14:22:00-05:00",
+            "next_steps": [
+              "Complete the reading, writing, and computer assessment",
+              "Await interview invitation"
+            ],
+            "validation": {
+              "passed": true,
+              "prerequisite": {
+                "info_session_rsvp": "REG-2027-0001",
+                "satisfied": true
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "MISSING_PREREQUISITE",
+            "message": "A confirmed info-session RSVP for this cohort is required before applying to LaGuardia."
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_application_status",
+      "goal": "Verify the effect of submission, track deterministic assessment/interview/decision transitions, and provide next-step or re-application guidance.",
+      "behavior": "Reads an existing application by application_id. If the simulated calendar has reached the application's next milestone, applies that deterministic transition and reports the resulting status. LaGuardia milestones: submitted → assessment_required with passed assessment → interview_scheduled → accepted/waitlisted/rejected. Columbia milestones: submitted → under_review after the January 15 deadline → accepted/waitlisted/rejected before training starts. Returns application_id, program_id, applicant_name, current status, a timeline of all applied transitions with dates and notes, and next_steps. Final rejected/waitlisted applications note that the applicant may reapply in a future cycle. Unknown application_id returns INVALID_APPLICATION_ID and changes no state.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application ID returned by submit_application, e.g. APP-2027-0001.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "APP-2027-0001",
+            "program_id": "laguardia-chw-certificate",
+            "applicant_name": "Maria Rivera",
+            "status": "interview_scheduled",
+            "timeline": [
+              {
+                "date": "2027-01-05",
+                "status": "submitted",
+                "note": "Application received"
+              },
+              {
+                "date": "2027-01-12",
+                "status": "assessment_required",
+                "note": "Reading, writing, and computer assessment - passed"
+              },
+              {
+                "date": "2027-01-19",
+                "status": "interview_scheduled",
+                "note": "Interview with program staff on 2027-01-26"
+              }
+            ],
+            "next_steps": [
+              "Attend interview on January 26, 2027",
+              "Decision expected before classes begin March 1, 2027"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "INVALID_APPLICATION_ID",
+            "message": "No application matches that ID."
+          }
+        }
+      ]
+    }
+  ]
+}

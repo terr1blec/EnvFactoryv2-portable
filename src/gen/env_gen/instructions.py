@@ -15,11 +15,12 @@ def get_research_agent_instructions(context: RunContextWrapper, agent: Agent) ->
     ctx = context.context
     mode = ctx.config.mode.value
     if mode == "real":
-        return RESEARCH_AGENT_PROMPT_REAL
+        prompt = RESEARCH_AGENT_PROMPT_REAL
     elif mode == "complex":
-        return RESEARCH_AGENT_PROMPT_COMPLEX
+        prompt = RESEARCH_AGENT_PROMPT_COMPLEX
     else:
         raise ValueError(f"Unknown mode: {mode}")
+    return prompt.replace("{max_tools}", str(ctx.config.max_tools))
 
 
 def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:

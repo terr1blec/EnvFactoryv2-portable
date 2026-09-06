@@ -1,0 +1,2289 @@
+{
+  "name": "KubeDeck",
+  "description": "A faithful reproduction of the Kubernetes API and kubectl for the 5-node acme-prod cluster running the Acme 'Checkout' stack. The agent plays on-call platform engineer: discover pre-seeded faults with kubectl-style inspection (get/describe/events/logs/top), fix them with authentic mutations (patch, set image, scale, taint, create Secret, rollout), and keep the stack available over 120 simulated ticks. Core resources mirror real K8s objects with authentic state machines: scheduling, image pulls, container restarts, rollouts, evictions, quota enforcement, HPA scaling.",
+  "domain": "resource",
+  "entities": [
+    {
+      "name": "Cluster",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Fixed cluster name \"acme-prod\"."
+        },
+        {
+          "name": "kubernetes_version",
+          "type": "string",
+          "description": "Fixed \"v1.31.0\"."
+        },
+        {
+          "name": "dns_domain",
+          "type": "string",
+          "description": "Fixed \"cluster.local\"; Services resolve as <svc>.<ns>.svc.cluster.local."
+        },
+        {
+          "name": "service_cluster_ip_range",
+          "type": "string",
+          "description": "CIDR \"10.96.0.0/12\"; Service clusterIPs are auto-allocated from this range."
+        },
+        {
+          "name": "node_port_range",
+          "type": "string",
+          "description": "Overall NodePort range \"30000-32767\"."
+        },
+        {
+          "name": "node_port_static_band",
+          "type": "string",
+          "description": "Band \"30000-30085\" used for user-specified NodePort values."
+        },
+        {
+          "name": "node_port_dynamic_band",
+          "type": "string",
+          "description": "Band \"30086-32767\" used first for auto-allocation of NodePorts."
+        },
+        {
+          "name": "current_tick",
+          "type": "integer",
+          "description": "Simulated clock, 0..120; advances only via advance_time, each tick = 5 simulated minutes."
+        },
+        {
+          "name": "total_ticks",
+          "type": "integer",
+          "description": "120; the final tick where the win condition is evaluated."
+        },
+        {
+          "name": "budget_used_this_shift",
+          "type": "integer",
+          "description": "Tool calls consumed in the current 10-tick shift, 0..60; every tool call counts."
+        },
+        {
+          "name": "budget_limit_shift",
+          "type": "integer",
+          "description": "60; maximum tool calls allowed per shift."
+        }
+      ]
+    },
+    {
+      "name": "Namespace",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "DNS label, unique cluster-wide; scopes all namespaced resources."
+        },
+        {
+          "name": "uid",
+          "type": "string",
+          "description": "Auto-assigned unique identifier."
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "Active or Terminating; Terminating while deletion is in progress."
+        },
+        {
+          "name": "labels",
+          "type": "dict",
+          "description": "Metadata labels, e.g. {\"kubernetes.io/metadata.name\": \"default\"}."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC3339 UTC creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Node",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "DNS subdomain, unique; one of node-1..node-5 in acme-prod."
+        },
+        {
+          "name": "labels",
+          "type": "dict",
+          "description": "Includes kubernetes.io/hostname, node-role.kubernetes.io/worker, topology.kubernetes.io/zone (zone-a/zone-b/zone-c)."
+        },
+        {
+          "name": "spec_unschedulable",
+          "type": "boolean",
+          "description": "Set true by cordon_node; blocks new Pod scheduling only; existing Pods remain. Reversed by uncordon_node."
+        },
+        {
+          "name": "spec_taints",
+          "type": "list",
+          "description": "List of Taint {key, value, effect}; effect ∈ NoSchedule | PreferNoSchedule | NoExecute."
+        },
+        {
+          "name": "status_phase",
+          "type": "string",
+          "description": "Pending | Running | Terminated."
+        },
+        {
+          "name": "status_conditions",
+          "type": "list",
+          "description": "Conditions of types Ready, DiskPressure, MemoryPressure, PIDPressure, NetworkUnavailable; each {type, status True|False|Unknown, reason, message, lastHeartbeatTime, lastTransitionTime}. Ready goes False/Unknown during the maintenance window and back True at re-registration."
+        },
+        {
+          "name": "status_addresses",
+          "type": "list",
+          "description": "Addresses typed Hostname, InternalIP, ExternalIP."
+        },
+        {
+          "name": "status_capacity",
+          "type": "dict",
+          "description": "Capacity in cpu (millicores), memory (Mi), ephemeral-storage (Mi), pods (integer)."
+        },
+        {
+          "name": "status_allocatable",
+          "type": "dict",
+          "description": "Capacity minus reserved amounts; the scheduler fits container requests against this."
+        },
+        {
+          "name": "status_node_info",
+          "type": "dict",
+          "description": "Kubelet/OS version strings."
+        }
+      ]
+    },
+    {
+      "name": "Pod",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "DNS label; for controller-owned Pods derived from owner name plus hash or ordinal."
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Owning namespace."
+        },
+        {
+          "name": "uid",
+          "type": "string",
+          "description": "Auto-assigned; replacement Pods get new UIDs (Pods are never rescheduled)."
+        },
+        {
+          "name": "labels",
+          "type": "dict",
+          "description": "Pod labels; match Services and Deployment selectors; includes pod-template-hash for ReplicaSet-owned Pods."
+        },
+        {
+          "name": "annotations",
+          "type": "dict",
+          "description": "Annotation map; rollout_restart touches a template annotation to force a new ReplicaSet."
+        },
+        {
+          "name": "owner_references",
+          "type": "list",
+          "description": "Controller refs (e.g. ReplicaSet); drives cascading delete."
+        },
+        {
+          "name": "containers",
+          "type": "list",
+          "description": "At least one Container; cannot be added or removed after creation."
+        },
+        {
+          "name": "init_containers",
+          "type": "list",
+          "description": "Containers run in order before main containers; an init failure fails the Pod."
+        },
+        {
+          "name": "restart_policy",
+          "type": "string",
+          "description": "Always (default) | OnFailure | Never."
+        },
+        {
+          "name": "node_name",
+          "type": "string",
+          "description": "Node the Pod is bound to; empty while Pending; set exactly once at scheduling and never changed."
+        },
+        {
+          "name": "node_selector",
+          "type": "dict",
+          "description": "Labels the target node must match for scheduling."
+        },
+        {
+          "name": "tolerations",
+          "type": "list",
+          "description": "List of Toleration {key, operator Equal|Exists, value, effect, tolerationSeconds}; default operator Equal."
+        },
+        {
+          "name": "termination_grace_period_seconds",
+          "type": "integer",
+          "description": "Default 30; kubelet sends TERM then KILL after this period."
+        },
+        {
+          "name": "active_deadline_seconds",
+          "type": "integer",
+          "description": "Optional hard deadline for the Pod."
+        },
+        {
+          "name": "scheduler_name",
+          "type": "string",
+          "description": "Default default-scheduler."
+        },
+        {
+          "name": "image_pull_secrets",
+          "type": "list",
+          "description": "Secret references for private images."
+        },
+        {
+          "name": "volumes",
+          "type": "list",
+          "description": "Volume sources: configMap, secret, emptyDir, persistentVolumeClaim."
+        },
+        {
+          "name": "status_phase",
+          "type": "string",
+          "description": "Pending | Running | Succeeded | Failed | Unknown."
+        },
+        {
+          "name": "status_conditions",
+          "type": "list",
+          "description": "PodScheduled → PodReadyToStartContainers → Initialized → ContainersReady → Ready (plus DisruptionTarget); each {type, status, reason, message, lastProbeTime, lastTransitionTime}. Ready iff all containers ready AND all readinessGates True."
+        },
+        {
+          "name": "container_statuses",
+          "type": "list",
+          "description": "Per-container ContainerStatus; init_container_statuses mirrors for init containers."
+        },
+        {
+          "name": "host_ip",
+          "type": "string",
+          "description": "Node IP once scheduled."
+        },
+        {
+          "name": "pod_ip",
+          "type": "string",
+          "description": "Empty until allocated; appears in EndpointSlices when the Pod is Ready."
+        },
+        {
+          "name": "qos_class",
+          "type": "string",
+          "description": "Guaranteed | Burstable | BestEffort, derived from requests/limits."
+        },
+        {
+          "name": "status_reason",
+          "type": "string",
+          "description": "e.g. Evicted when the Pod was evicted."
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "RFC3339 UTC start time."
+        }
+      ]
+    },
+    {
+      "name": "Container",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "DNS label, unique per Pod."
+        },
+        {
+          "name": "image",
+          "type": "string",
+          "description": "Image reference, e.g. nginx:1.25 or registry.acme.local/api:v2.2."
+        },
+        {
+          "name": "image_pull_policy",
+          "type": "string",
+          "description": "Always | IfNotPresent | Never; defaults to Always for :latest else IfNotPresent."
+        },
+        {
+          "name": "command",
+          "type": "list",
+          "description": "Entrypoint override (string list)."
+        },
+        {
+          "name": "args",
+          "type": "list",
+          "description": "Argument list passed to the entrypoint."
+        },
+        {
+          "name": "env",
+          "type": "list",
+          "description": "Env vars as {name, value} or {name, valueFrom:{configMapKeyRef|secretKeyRef}}."
+        },
+        {
+          "name": "env_from",
+          "type": "list",
+          "description": "Sources (ConfigMap/Secret) whose entries populate the environment."
+        },
+        {
+          "name": "ports",
+          "type": "list",
+          "description": "List of {containerPort, name, protocol}."
+        },
+        {
+          "name": "resources",
+          "type": "dict",
+          "description": "requests/limits with cpu in millicores and memory in Mi; used by scheduler, QoS class, quota, and HPA."
+        },
+        {
+          "name": "liveness_probe",
+          "type": "dict",
+          "description": "Probe spec {exec|httpGet|tcpSocket, initialDelaySeconds, periodSeconds, failureThreshold, successThreshold, timeoutSeconds}; failure restarts the container."
+        },
+        {
+          "name": "readiness_probe",
+          "type": "dict",
+          "description": "Same probe spec; failure flips ContainersReady/Ready False and removes the Pod from endpoints."
+        },
+        {
+          "name": "startup_probe",
+          "type": "dict",
+          "description": "Same probe spec; gates liveness/readiness until first success."
+        },
+        {
+          "name": "volume_mounts",
+          "type": "list",
+          "description": "List of {name, mountPath, readOnly, subPath}."
+        }
+      ]
+    },
+    {
+      "name": "ContainerStatus",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Container name."
+        },
+        {
+          "name": "ready",
+          "type": "boolean",
+          "description": "Whether the container passes readiness; contributes to Pod Ready."
+        },
+        {
+          "name": "restart_count",
+          "type": "integer",
+          "description": "Number of container restarts."
+        },
+        {
+          "name": "image",
+          "type": "string",
+          "description": "Image reference."
+        },
+        {
+          "name": "image_id",
+          "type": "string",
+          "description": "Resolved image identifier."
+        },
+        {
+          "name": "started",
+          "type": "boolean",
+          "description": "True once the container's startup probe has succeeded (or none configured)."
+        },
+        {
+          "name": "state",
+          "type": "dict",
+          "description": "Exactly one of: waiting {reason: ContainerCreating|CrashLoopBackOff|ErrImagePull|ImagePullBackOff|CreateContainerConfigError|InvalidImageName|CreateContainerError, message}; running {startedAt}; terminated {exitCode, reason: Completed|Error|OOMKilled|ContainerCannotRun|DeadlineExceeded, message, startedAt, finishedAt, signal, containerID}."
+        },
+        {
+          "name": "last_state",
+          "type": "dict",
+          "description": "Previous ContainerState before the current one."
+        }
+      ]
+    },
+    {
+      "name": "Deployment",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Deployment name; basis for ReplicaSet/Pod names."
+        },
+        {
+          "name": "spec_replicas",
+          "type": "integer",
+          "description": "Desired replica count, default 1; changed by scale and HPA; scaling does not create a new revision."
+        },
+        {
+          "name": "spec_selector",
+          "type": "dict",
+          "description": "LabelSelector; immutable after creation and must match template labels."
+        },
+        {
+          "name": "spec_template",
+          "type": "dict",
+          "description": "PodTemplateSpec; only restartPolicy Always allowed; a template change creates a new ReplicaSet."
+        },
+        {
+          "name": "strategy_type",
+          "type": "string",
+          "description": "RollingUpdate (default) | Recreate."
+        },
+        {
+          "name": "max_surge",
+          "type": "string",
+          "description": "IntOrString, default 25%; max extra Pods above spec.replicas during rollout."
+        },
+        {
+          "name": "max_unavailable",
+          "type": "string",
+          "description": "IntOrString, default 25%; max unavailable Pods during rollout."
+        },
+        {
+          "name": "min_ready_seconds",
+          "type": "integer",
+          "description": "Default 0; seconds a Pod must be ready before counted available."
+        },
+        {
+          "name": "revision_history_limit",
+          "type": "integer",
+          "description": "Default 10; number of old ReplicaSets retained for rollback."
+        },
+        {
+          "name": "progress_deadline_seconds",
+          "type": "integer",
+          "description": "Default 600; if a rollout stalls past this, Progressing=False with reason ProgressDeadlineExceeded."
+        },
+        {
+          "name": "paused",
+          "type": "boolean",
+          "description": "When true, template edits do not roll out and progress-deadline checks are skipped; rollback refused while paused."
+        },
+        {
+          "name": "status_replicas",
+          "type": "integer",
+          "description": "Total Pods created by this Deployment's ReplicaSets."
+        },
+        {
+          "name": "status_updated_replicas",
+          "type": "integer",
+          "description": "Pods with the current template revision."
+        },
+        {
+          "name": "status_ready_replicas",
+          "type": "integer",
+          "description": "Ready Pods."
+        },
+        {
+          "name": "status_available_replicas",
+          "type": "integer",
+          "description": "Available Pods (ready and min_ready_seconds elapsed)."
+        },
+        {
+          "name": "status_unavailable_replicas",
+          "type": "integer",
+          "description": "Unavailable Pods."
+        },
+        {
+          "name": "status_conditions",
+          "type": "list",
+          "description": "Available (reason MinimumReplicasAvailable), Progressing (NewReplicaSetCreated/FoundNewReplicaSet/ReplicaSetUpdated/NewReplicaSetAvailable, or False with ProgressDeadlineExceeded), ReplicaFailure (reason FailedCreate when quota blocks Pod creation)."
+        }
+      ]
+    },
+    {
+      "name": "ReplicaSet",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Format [deployment-name]-[pod-template-hash]."
+        },
+        {
+          "name": "owner_references",
+          "type": "list",
+          "description": "Reference to owning Deployment UID."
+        },
+        {
+          "name": "spec_replicas",
+          "type": "integer",
+          "description": "Desired replica count."
+        },
+        {
+          "name": "spec_selector",
+          "type": "dict",
+          "description": "LabelSelector, includes pod-template-hash."
+        },
+        {
+          "name": "spec_template",
+          "type": "dict",
+          "description": "PodTemplateSpec snapshot of the Deployment template at revision creation."
+        },
+        {
+          "name": "status_replicas",
+          "type": "integer",
+          "description": "Pods created by this ReplicaSet."
+        },
+        {
+          "name": "status_ready_replicas",
+          "type": "integer",
+          "description": "Ready Pods."
+        },
+        {
+          "name": "status_available_replicas",
+          "type": "integer",
+          "description": "Available Pods."
+        },
+        {
+          "name": "status_fully_labeled_replicas",
+          "type": "integer",
+          "description": "Pods whose labels fully match the selector."
+        },
+        {
+          "name": "status_observed_generation",
+          "type": "integer",
+          "description": "Generation the controller has observed."
+        }
+      ]
+    },
+    {
+      "name": "Service",
+      "fields": [
+        {
+          "name": "spec_type",
+          "type": "string",
+          "description": "ClusterIP (default) | NodePort | LoadBalancer | ExternalName."
+        },
+        {
+          "name": "spec_selector",
+          "type": "dict",
+          "description": "Matches Pod labels to pick endpoints; wrong/missing selector yields zero endpoints."
+        },
+        {
+          "name": "spec_ports",
+          "type": "list",
+          "description": "List of {name, protocol (default TCP), port, targetPort (default = port), nodePort}."
+        },
+        {
+          "name": "cluster_ip",
+          "type": "string",
+          "description": "Auto-allocated from 10.96.0.0/12; \"None\" means headless (no VIP)."
+        },
+        {
+          "name": "cluster_ips",
+          "type": "list",
+          "description": "All allocated IPs for the Service."
+        },
+        {
+          "name": "external_name",
+          "type": "string",
+          "description": "CNAME target for ExternalName Services."
+        },
+        {
+          "name": "external_traffic_policy",
+          "type": "string",
+          "description": "Cluster | Local."
+        },
+        {
+          "name": "internal_traffic_policy",
+          "type": "string",
+          "description": "Cluster | Local."
+        },
+        {
+          "name": "allocate_load_balancer_node_ports",
+          "type": "boolean",
+          "description": "Default true for LoadBalancer Services."
+        },
+        {
+          "name": "load_balancer_ingress",
+          "type": "list",
+          "description": "Status entries {ip | hostname} provisioned asynchronously for LoadBalancer Services."
+        }
+      ]
+    },
+    {
+      "name": "EndpointSlice",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Slice name for a Service."
+        },
+        {
+          "name": "labels",
+          "type": "dict",
+          "description": "Includes kubernetes.io/service-name."
+        },
+        {
+          "name": "address_type",
+          "type": "string",
+          "description": "IPv4 in this environment."
+        },
+        {
+          "name": "endpoints",
+          "type": "list",
+          "description": "List of {addresses[], conditions:{ready, serving, terminating}, nodeName}; contains exactly the Ready Pods matching the Service selector."
+        },
+        {
+          "name": "ports",
+          "type": "list",
+          "description": "List of {name, port, protocol} mirroring the Service ports."
+        }
+      ]
+    },
+    {
+      "name": "ConfigMap",
+      "fields": [
+        {
+          "name": "data",
+          "type": "dict",
+          "description": "UTF-8 string values keyed by [A-Za-z0-9-_.]."
+        },
+        {
+          "name": "binary_data",
+          "type": "dict",
+          "description": "Binary values; keys must not overlap data."
+        },
+        {
+          "name": "immutable",
+          "type": "boolean",
+          "description": "When true, data cannot be updated after creation."
+        }
+      ]
+    },
+    {
+      "name": "Secret",
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Opaque (default) | kubernetes.io/tls | kubernetes.io/dockerconfigjson | kubernetes.io/service-account-token."
+        },
+        {
+          "name": "data",
+          "type": "dict",
+          "description": "Values stored base64-encoded; read back in this form."
+        },
+        {
+          "name": "string_data",
+          "type": "dict",
+          "description": "Write-only plaintext values; merged into data on write and never returned on reads."
+        },
+        {
+          "name": "immutable",
+          "type": "boolean",
+          "description": "When true, data cannot be updated after creation."
+        }
+      ]
+    },
+    {
+      "name": "PersistentVolume",
+      "fields": [
+        {
+          "name": "spec_capacity",
+          "type": "dict",
+          "description": "Capacity, e.g. {\"storage\": \"1Gi\"}."
+        },
+        {
+          "name": "spec_access_modes",
+          "type": "list",
+          "description": "ReadWriteOnce | ReadOnlyMany | ReadWriteMany."
+        },
+        {
+          "name": "persistent_volume_reclaim_policy",
+          "type": "string",
+          "description": "Retain | Recycle | Delete."
+        },
+        {
+          "name": "storage_class_name",
+          "type": "string",
+          "description": "Binding must match the PVC's storage class."
+        },
+        {
+          "name": "claim_ref",
+          "type": "dict",
+          "description": "Reference to the bound PVC."
+        },
+        {
+          "name": "status_phase",
+          "type": "string",
+          "description": "Available → Bound → Released (after PVC delete) → Failed (reclaim failure)."
+        }
+      ]
+    },
+    {
+      "name": "PersistentVolumeClaim",
+      "fields": [
+        {
+          "name": "spec_access_modes",
+          "type": "list",
+          "description": "Access modes requested; must match the bound PV."
+        },
+        {
+          "name": "resources_requests_storage",
+          "type": "string",
+          "description": "Requested size, e.g. \"1Gi\"."
+        },
+        {
+          "name": "storage_class_name",
+          "type": "string",
+          "description": "Storage class used for static matching or dynamic provisioning."
+        },
+        {
+          "name": "volume_name",
+          "type": "string",
+          "description": "Manual PV binding target."
+        },
+        {
+          "name": "status_phase",
+          "type": "string",
+          "description": "Pending until bound to a matching PV, then Bound."
+        },
+        {
+          "name": "status_capacity",
+          "type": "dict",
+          "description": "Capacity once bound."
+        }
+      ]
+    },
+    {
+      "name": "StorageClass",
+      "fields": [
+        {
+          "name": "provisioner",
+          "type": "string",
+          "description": "e.g. kubernetes.io/no-provisioner or rancher.io/local-path."
+        },
+        {
+          "name": "reclaim_policy",
+          "type": "string",
+          "description": "Retain | Delete."
+        },
+        {
+          "name": "volume_binding_mode",
+          "type": "string",
+          "description": "Immediate | WaitForFirstConsumer."
+        },
+        {
+          "name": "allow_volume_expansion",
+          "type": "boolean",
+          "description": "Whether PVCs may be expanded."
+        }
+      ]
+    },
+    {
+      "name": "StatefulSet",
+      "fields": [
+        {
+          "name": "service_name",
+          "type": "string",
+          "description": "Governing Service that must exist."
+        },
+        {
+          "name": "spec_replicas",
+          "type": "integer",
+          "description": "Desired replica count, default 1."
+        },
+        {
+          "name": "spec_selector",
+          "type": "dict",
+          "description": "LabelSelector matching template."
+        },
+        {
+          "name": "spec_template",
+          "type": "dict",
+          "description": "PodTemplateSpec; only restartPolicy Always."
+        },
+        {
+          "name": "pod_management_policy",
+          "type": "string",
+          "description": "OrderedReady (default) | Parallel."
+        },
+        {
+          "name": "update_strategy_type",
+          "type": "string",
+          "description": "RollingUpdate (default) | OnDelete."
+        },
+        {
+          "name": "update_partition",
+          "type": "integer",
+          "description": "Default 0; replicas at or above partition are updated."
+        },
+        {
+          "name": "volume_claim_templates",
+          "type": "list",
+          "description": "PVC templates; Pods are named <name>-<ordinal> with stable PVCs."
+        },
+        {
+          "name": "status_replicas",
+          "type": "integer",
+          "description": "Pods created."
+        },
+        {
+          "name": "status_ready_replicas",
+          "type": "integer",
+          "description": "Ready Pods."
+        },
+        {
+          "name": "status_available_replicas",
+          "type": "integer",
+          "description": "Available Pods."
+        },
+        {
+          "name": "status_current_replicas",
+          "type": "integer",
+          "description": "Pods at current revision."
+        },
+        {
+          "name": "status_updated_replicas",
+          "type": "integer",
+          "description": "Pods at update revision."
+        },
+        {
+          "name": "status_current_revision",
+          "type": "string",
+          "description": "Current revision identifier."
+        },
+        {
+          "name": "status_update_revision",
+          "type": "string",
+          "description": "Update revision identifier."
+        }
+      ]
+    },
+    {
+      "name": "Job",
+      "fields": [
+        {
+          "name": "spec_completions",
+          "type": "integer",
+          "description": "Number of successful Pod completions required."
+        },
+        {
+          "name": "spec_parallelism",
+          "type": "integer",
+          "description": "Number of Pods run in parallel."
+        },
+        {
+          "name": "backoff_limit",
+          "type": "integer",
+          "description": "Default 6; Job fails when status.failed exceeds this."
+        },
+        {
+          "name": "suspend",
+          "type": "boolean",
+          "description": "Default false; suspending deletes active Pods, resets startTime, and adds Suspended condition."
+        },
+        {
+          "name": "ttl_seconds_after_finished",
+          "type": "integer",
+          "description": "Optional cleanup delay after completion."
+        },
+        {
+          "name": "spec_template",
+          "type": "dict",
+          "description": "PodTemplateSpec; only restartPolicy Never or OnFailure allowed."
+        },
+        {
+          "name": "completion_mode",
+          "type": "string",
+          "description": "NonIndexed (default) | Indexed."
+        },
+        {
+          "name": "status_active",
+          "type": "integer",
+          "description": "Currently running Pods."
+        },
+        {
+          "name": "status_succeeded",
+          "type": "integer",
+          "description": "Completed Pods; Job completes when this equals spec.completions."
+        },
+        {
+          "name": "status_failed",
+          "type": "integer",
+          "description": "Failed Pods; exceeding backoff_limit fails the Job."
+        },
+        {
+          "name": "status_ready",
+          "type": "integer",
+          "description": "Ready Pods."
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "RFC3339; reset when a suspended Job resumes."
+        },
+        {
+          "name": "completion_time",
+          "type": "string",
+          "description": "RFC3339 set when the Job completes."
+        },
+        {
+          "name": "status_conditions",
+          "type": "list",
+          "description": "Complete (reason CompletionsReached) when succeeded; Failed (reason BackoffLimitExceeded) when failed > backoff_limit; Suspended for suspend state. Complete and Failed are mutually exclusive; a terminal condition ends the Job."
+        }
+      ]
+    },
+    {
+      "name": "ResourceQuota",
+      "fields": [
+        {
+          "name": "spec_hard",
+          "type": "dict",
+          "description": "Hard limits by resource name: pods, requests.cpu, requests.memory, limits.cpu, limits.memory, count/deployments.apps, count/pods, etc."
+        },
+        {
+          "name": "spec_scopes",
+          "type": "list",
+          "description": "Optional filters restricting which objects the quota applies to."
+        },
+        {
+          "name": "spec_scope_selector",
+          "type": "dict",
+          "description": "Optional selector form of scopes."
+        },
+        {
+          "name": "status_hard",
+          "type": "dict",
+          "description": "Current hard limits in effect."
+        },
+        {
+          "name": "status_used",
+          "type": "dict",
+          "description": "Current namespace usage; recomputed as objects are created/deleted; counts requests for requests.cpu/requests.memory and counts Pods for pods."
+        }
+      ]
+    },
+    {
+      "name": "HorizontalPodAutoscaler",
+      "fields": [
+        {
+          "name": "scale_target_ref",
+          "type": "dict",
+          "description": "{apiVersion, kind, name} of the scaled workload (Deployment/StatefulSet/ReplicaSet)."
+        },
+        {
+          "name": "min_replicas",
+          "type": "integer",
+          "description": "Lower bound on desired replicas."
+        },
+        {
+          "name": "max_replicas",
+          "type": "integer",
+          "description": "Upper bound on desired replicas."
+        },
+        {
+          "name": "spec_metrics",
+          "type": "list",
+          "description": "Metrics like {type: Resource|Pods|Object, resource: {name: cpu|memory, target: {type: Utilization|AverageValue, averageUtilization}}}."
+        },
+        {
+          "name": "spec_behavior",
+          "type": "dict",
+          "description": "Optional scaleUp/scaleDown stabilization policies."
+        },
+        {
+          "name": "status_current_replicas",
+          "type": "integer",
+          "description": "Current replica count of the target."
+        },
+        {
+          "name": "status_desired_replicas",
+          "type": "integer",
+          "description": "Computed desired count = ceil(currentReplicas × currentMetric/target), clamped to min/max."
+        },
+        {
+          "name": "last_scale_time",
+          "type": "string",
+          "description": "When the last scale action occurred; enforces 15s scale-up and 5min scale-down intervals."
+        },
+        {
+          "name": "status_current_metrics",
+          "type": "list",
+          "description": "Observed metric values used for scaling."
+        },
+        {
+          "name": "status_conditions",
+          "type": "list",
+          "description": "AbleToScale (ReadyForNewScale), ScalingActive (ValidMetricFound / FailedGetResourceMetric when CPU requests missing), ScalingLimited (DesiredWithinRange / TooManyReplicas / TooFewReplicas)."
+        }
+      ]
+    },
+    {
+      "name": "Ingress",
+      "fields": [
+        {
+          "name": "ingress_class_name",
+          "type": "string",
+          "description": "Ingress class reference."
+        },
+        {
+          "name": "spec_rules",
+          "type": "list",
+          "description": "Rules {host, http:{paths:[{path, pathType Prefix|Exact|ImplementationSpecific, backend:{service:{name, port:{number|name}}}}]}}."
+        },
+        {
+          "name": "spec_tls",
+          "type": "list",
+          "description": "TLS config {hosts[], secretName}."
+        },
+        {
+          "name": "load_balancer_ingress",
+          "type": "list",
+          "description": "Status ingress addresses."
+        }
+      ]
+    },
+    {
+      "name": "Event",
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Normal | Warning."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Authentic reasons: Scheduled, Pulled, Pulling, Created, Started, Killing, FailedScheduling, FailedMount, FailedAttachVolume, FailedCreate, ScalingReplicaSet, DeploymentRollback, Evicted, NodeNotReady, NodeReady, Unhealthy, BackOff, FailedToCreatePodSandBox, etc."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Human-readable event detail."
+        },
+        {
+          "name": "source_component",
+          "type": "string",
+          "description": "Emitting controller/kubelet component."
+        },
+        {
+          "name": "involved_object",
+          "type": "dict",
+          "description": "{kind, name} of the object the event concerns."
+        },
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "Number of times the event occurred."
+        },
+        {
+          "name": "first_timestamp",
+          "type": "string",
+          "description": "RFC3339 first occurrence."
+        },
+        {
+          "name": "last_timestamp",
+          "type": "string",
+          "description": "RFC3339 most recent occurrence; used to sort events newest-first. Events retained ~1 simulated hour."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get",
+      "description": "Lists or reads resources of the given kind, mirroring kubectl get. With name set it returns that single object; without name it lists objects in namespace (or all namespaces with all_namespaces=True), filtered by label_selector and field_selector. output='wide' adds kubectl table columns (READY/STATUS/RESTARTS/AGE for pods, READY/UP-TO-DATE/AVAILABLE/AGE for deployments, NODE/IP/ZONE for pods/nodes); 'yaml' and 'json' return full object representations preserving camelCase (e.g. status.availableReplicas). Consumes 1 budget unit. An unknown name is refused with NotFound 'Error from server (NotFound): {resource_type} \"{name}\" not found' and no state changes.",
+      "parameters": [
+        {
+          "name": "resource_type",
+          "type": "string",
+          "description": "Kind of resource: deployments, pods, services, nodes, namespaces, endpointslices, configmaps, secrets, pvcs, pvs, storageclasses, statefulsets, jobs, resourcequotas, horizontalpodautoscalers, ingresses, events, replicasets.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Optional object name; when omitted lists all matching objects.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace scope for namespaced resources.",
+          "default": null
+        },
+        {
+          "name": "all_namespaces",
+          "type": "boolean",
+          "description": "When true, lists objects across all namespaces.",
+          "default": false
+        },
+        {
+          "name": "label_selector",
+          "type": "string",
+          "description": "Label selector, e.g. \"app=frontend\" (kubectl -l).",
+          "default": null
+        },
+        {
+          "name": "field_selector",
+          "type": "string",
+          "description": "Field selector, e.g. \"metadata.name=foo\".",
+          "default": null
+        },
+        {
+          "name": "output",
+          "type": "string",
+          "description": "One of wide | yaml | json.",
+          "default": "wide"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_deployments",
+          "return": {
+            "table": "NAME               READY   UP-TO-DATE   AVAILABLE   AGE\nnginx-deployment   0/3     0            0           1s"
+          }
+        },
+        {
+          "label": "success_deployments_ready",
+          "return": {
+            "table": "NAME               READY   UP-TO-DATE   AVAILABLE   AGE\nnginx-deployment   3/3     3            3           18s"
+          }
+        },
+        {
+          "label": "success_pods_stuck_rollout",
+          "return": {
+            "table": "NAME                                READY     STATUS             RESTARTS   AGE\nnginx-deployment-1564180365-70iae   1/1       Running            0          25s\nnginx-deployment-1564180365-jbqqo   1/1       Running            0          25s\nnginx-deployment-1564180365-hysrc   1/1       Running            0          25s\nnginx-deployment-3066724191-08mng   0/1       ImagePullBackOff   0          6s"
+          }
+        },
+        {
+          "label": "success_pods_crashloop",
+          "return": {
+            "table": "NAMESPACE               NAME               READY     STATUS             RESTARTS   AGE\nalessandras-namespace   alessandras-pod    0/1       CrashLoopBackOff   200        2d9h"
+          }
+        },
+        {
+          "label": "success_deployment_status_yaml",
+          "return": {
+            "status": {
+              "availableReplicas": 2,
+              "conditions": [
+                {
+                  "lastTransitionTime": "2016-10-04T12:25:39Z",
+                  "lastUpdateTime": "2016-10-04T12:25:39Z",
+                  "message": "Replica set \"nginx-deployment-4262182780\" is progressing.",
+                  "reason": "ReplicaSetUpdated",
+                  "status": "True",
+                  "type": "Progressing"
+                },
+                {
+                  "lastTransitionTime": "2016-10-04T12:25:42Z",
+                  "lastUpdateTime": "2016-10-04T12:25:42Z",
+                  "message": "Deployment has minimum availability.",
+                  "reason": "MinimumReplicasAvailable",
+                  "status": "True",
+                  "type": "Available"
+                },
+                {
+                  "lastTransitionTime": "2016-10-04T12:25:39Z",
+                  "lastUpdateTime": "2016-10-04T12:25:39Z",
+                  "message": "Error creating: pods \"nginx-deployment-4262182780-\" is forbidden: exceeded quota: object-counts, requested: pods=1, used: pods=3, limited: pods=2",
+                  "reason": "FailedCreate",
+                  "status": "True",
+                  "type": "ReplicaFailure"
+                }
+              ],
+              "observedGeneration": 3,
+              "replicas": 2,
+              "unavailableReplicas": 2
+            }
+          }
+        },
+        {
+          "label": "success_job_status_json",
+          "return": {
+            "status": {
+              "active": 0,
+              "succeeded": 3,
+              "failed": 0,
+              "startTime": "2026-06-01T09:00:00Z",
+              "completionTime": "2026-06-01T09:04:30Z",
+              "conditions": [
+                {
+                  "type": "Complete",
+                  "status": "True",
+                  "reason": "CompletionsReached",
+                  "lastTransitionTime": "2026-06-01T09:04:30Z"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "message": "Error from server (NotFound): deployments \"foo\" not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "describe",
+      "description": "Returns full object detail like kubectl describe, including Events: section, container states, conditions, probes, taints, quota used/hard, and HPA metrics. Consumes 1 budget unit. Unknown name is refused with NotFound and no state changes.",
+      "parameters": [
+        {
+          "name": "resource_type",
+          "type": "string",
+          "description": "Kind of resource.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Object name.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace scope.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_describe_hpa",
+          "return": {
+            "text": "Reference: Deployment/nginx\nMetrics: ( current / target )\n  resource cpu on pods (as a percentage of request): 0% (0) / 50%\nMin replicas: 1\nMax replicas: 10\nDeployment pods: 1 current / 1 desired\nConditions:\n  Type           Status  Reason            Message\n  ----           ------  ------            -------\n  AbleToScale    True    ReadyForNewScale  recommended size matches current size\n  ScalingActive  True    ValidMetricFound  the HPA was able to successfully calculate a replica count from resource cpu\n  ScalingLimited False   DesiredWithinRange the desired count is within the acceptable range"
+          }
+        },
+        {
+          "label": "success_describe_deployment_events",
+          "return": {
+            "events": "Events:\n  Type    Reason             Age   From                   Message\n  ----    ------             ----  ----                   -------\n  Normal  ScalingReplicaSet  2m    deployment-controller  Scaled up replica set nginx-deployment-2035384211 to 3\n  Normal  ScalingReplicaSet  24s   deployment-controller  Scaled up replica set nginx-deployment-1564180365 to 1\n  Normal  ScalingReplicaSet  22s   deployment-controller  Scaled down replica set nginx-deployment-2035384211 to 2\n  Normal  ScalingReplicaSet  22s   deployment-controller  Scaled up replica set nginx-deployment-1564180365 to 2\n  Normal  ScalingReplicaSet  14s   deployment-controller  Scaled down replica set nginx-deployment-2035384211 to 0"
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "message": "Error from server (NotFound): deployments \"foo\" not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_events",
+      "description": "Returns the Event list newest-first (sorted by lastTimestamp), optionally filtered by namespace or field_selector. Each event carries type, reason, message, source.component, involvedObject, count, firstTimestamp, lastTimestamp. Consumes 1 budget unit. Events are retained about 1 simulated hour.",
+      "parameters": [
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace scope.",
+          "default": null
+        },
+        {
+          "name": "field_selector",
+          "type": "string",
+          "description": "Field selector over event fields.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "type": "Normal",
+                "reason": "Scheduled",
+                "message": "Successfully assigned default/my-pod to node-3",
+                "source_component": "default-scheduler",
+                "count": 1
+              },
+              {
+                "type": "Normal",
+                "reason": "Pulling",
+                "message": "Pulling image \"registry.internal/my-app:2.4.1\"",
+                "source_component": "kubelet",
+                "count": 1
+              },
+              {
+                "type": "Normal",
+                "reason": "Pulled",
+                "message": "Successfully pulled image",
+                "source_component": "kubelet",
+                "count": 1
+              },
+              {
+                "type": "Normal",
+                "reason": "Created",
+                "message": "Created container my-app",
+                "source_component": "kubelet",
+                "count": 1
+              },
+              {
+                "type": "Normal",
+                "reason": "Started",
+                "message": "Started container my-app",
+                "source_component": "kubelet",
+                "count": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "logs",
+      "description": "Returns simulated container stdout for a Pod. With previous=True returns the last terminated instance's logs (used to diagnose CrashLoopBackOff). tail limits the number of lines. Consumes 1 budget unit. Refused with NotFound if the Pod does not exist, and ContainerNotRunning if the container is not running.",
+      "parameters": [
+        {
+          "name": "pod",
+          "type": "string",
+          "description": "Pod name.",
+          "default": null
+        },
+        {
+          "name": "container",
+          "type": "string",
+          "description": "Container name; required only for multi-container Pods.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace scope.",
+          "default": null
+        },
+        {
+          "name": "previous",
+          "type": "boolean",
+          "description": "When true, return logs of the previous terminated container.",
+          "default": false
+        },
+        {
+          "name": "tail",
+          "type": "integer",
+          "description": "Maximum number of lines to return.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lines": [
+              "2026-06-01T08:00:01.000Z ERROR DB connection failed: unknown host redis-db",
+              "2026-06-01T08:00:02.000Z ERROR retrying..."
+            ],
+            "container": "nginx"
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "message": "Error from server (NotFound): pods \"frontend-xxx\" not found"
+          }
+        },
+        {
+          "label": "refusal_container_not_running",
+          "return": {
+            "message": "container \"nginx\" in pod \"frontend-xxx\" is waiting to start: CrashLoopBackOff"
+          }
+        }
+      ]
+    },
+    {
+      "name": "exec",
+      "description": "Runs a command inside a container and returns simulated stdout plus an exit code. Consumes 1 budget unit. Refused with NotFound if the Pod is missing, and PodInitializing if the container has not started.",
+      "parameters": [
+        {
+          "name": "pod",
+          "type": "string",
+          "description": "Pod name.",
+          "default": null
+        },
+        {
+          "name": "container",
+          "type": "string",
+          "description": "Container name; required only for multi-container Pods.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace scope.",
+          "default": null
+        },
+        {
+          "name": "command",
+          "type": "list",
+          "description": "Command and arguments, e.g. [\"ps\", \"aux\"].",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "stdout": "PID 1 nginx\n",
+            "exit_code": 0
+          }
+        },
+        {
+          "label": "refusal_pod_initializing",
+          "return": {
+            "message": "error: unable to upgrade connection: container not found (\"nginx\")"
+          }
+        }
+      ]
+    },
+    {
+      "name": "top_nodes",
+      "description": "Returns CPU and memory usage per node like kubectl top nodes, feeding capacity and HPA reasoning. Consumes 1 budget unit.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "NAME     CPU(cores)   CPU%   MEMORY(bytes)   MEMORY%\nnode-1   850m         21%    2048Mi          25%\nnode-2   1200m        60%    3072Mi          90%"
+          }
+        }
+      ]
+    },
+    {
+      "name": "top_pods",
+      "description": "Returns CPU and memory usage per Pod, optionally filtered by namespace or label_selector. Consumes 1 budget unit.",
+      "parameters": [
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace scope.",
+          "default": null
+        },
+        {
+          "name": "label_selector",
+          "type": "string",
+          "description": "Label selector, e.g. \"app=frontend\".",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "NAME                       CPU(cores)   MEMORY(bytes)\nfrontend-6b9d5f4d5f-abcde   75m          48Mi"
+          }
+        }
+      ]
+    },
+    {
+      "name": "apply",
+      "description": "Creates or updates any kind from a manifest dict with apiVersion/kind/metadata/spec, validating against entity rules (schema, immutability, quota). If the object exists it performs the update; otherwise it creates the object. A template change on a Deployment triggers a new ReplicaSet; other changes apply in place. Consumes 1 budget unit. Refused with Invalid for schema/immutability violations, InvalidValue for bad field values, AlreadyExists on a create that would overwrite an existing object when apply semantics disallow it, and Forbidden when a ResourceQuota would be exceeded, leaving state unchanged.",
+      "parameters": [
+        {
+          "name": "manifest",
+          "type": "dict",
+          "description": "Full manifest: {apiVersion, kind, metadata, spec}.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "deployment.apps/frontend configured"
+          }
+        },
+        {
+          "label": "refusal_forbidden_quota",
+          "return": {
+            "message": "Error from server (Forbidden): error when creating \"/manifest.yaml\": pods \"invoice-worker-6b9d5f4d5f-abcde\" is forbidden: exceeded quota: billing-quota, requested: pods=1, used: pods=2, limited: pods=2"
+          }
+        },
+        {
+          "label": "refusal_invalid",
+          "return": {
+            "message": "Error from server (Invalid): spec.selector is immutable"
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete",
+      "description": "Deletes a resource by type/name. Deleting a Deployment also deletes its ReplicaSets and owned Pods. cascade controls dependents: Background (default) deletes dependents asynchronously, Foreground waits for dependents before deleting the parent, Orphan leaves dependents behind. The object receives a deletionTimestamp and its Pods terminate honoring terminationGracePeriodSeconds. Consumes 1 budget unit. Unknown object is refused with NotFound and state unchanged.",
+      "parameters": [
+        {
+          "name": "resource_type",
+          "type": "string",
+          "description": "Kind of resource.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Object name.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace scope.",
+          "default": null
+        },
+        {
+          "name": "cascade",
+          "type": "string",
+          "description": "Background | Foreground | Orphan.",
+          "default": "Background"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "deployment.apps \"frontend\" deleted"
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "message": "Error from server (NotFound): deployments \"frontend\" not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "scale",
+      "description": "Sets spec.replicas on a Deployment, StatefulSet, or ReplicaSet. Scaling does NOT create a new ReplicaSet or revision (it is not a template change). Consumes 1 budget unit. Refused with NotFound for unknown objects and InvalidValue for negative replicas, leaving state unchanged.",
+      "parameters": [
+        {
+          "name": "resource_type",
+          "type": "string",
+          "description": "deployments | statefulsets | replicasets.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Object name.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace scope.",
+          "default": null
+        },
+        {
+          "name": "replicas",
+          "type": "integer",
+          "description": "New desired replica count (must be >= 0).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "deployment.apps/frontend scaled to 3"
+          }
+        },
+        {
+          "label": "refusal_invalid_value",
+          "return": {
+            "message": "Error from server (InvalidValue): spec.replicas: Invalid value: -1: must be greater than or equal to 0"
+          }
+        }
+      ]
+    },
+    {
+      "name": "patch",
+      "description": "Applies a strategic-merge patch to the object's spec, e.g. changing env, selector, resources, probes, or storageClassName. Patching spec fields that feed the Pod template triggers a new ReplicaSet for Deployments. Cannot patch status — a status patch is refused with Invalid and state unchanged. Consumes 1 budget unit. Refused with NotFound for unknown objects.",
+      "parameters": [
+        {
+          "name": "resource_type",
+          "type": "string",
+          "description": "Kind of resource.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Object name.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace scope.",
+          "default": null
+        },
+        {
+          "name": "patch",
+          "type": "dict",
+          "description": "Strategic merge patch, e.g. {\"spec\": {\"template\": {\"spec\": {\"containers\": [{\"name\": \"nginx\", \"env\": [{\"name\": \"DB_HOST\", \"value\": \"redis\"}]}]}}}}.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "deployment.apps/frontend patched"
+          }
+        },
+        {
+          "label": "refusal_status_patch",
+          "return": {
+            "message": "Error from server (Invalid): status: Invalid value: cannot patch status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_image",
+      "description": "Updates the image of one or more containers, e.g. container_image={\"nginx\": \"nginx:1.16.1\"}. Triggers a rollout only when the template actually changes; setting the same image as current is a no-op. Consumes 1 budget unit. Refused with NotFound for unknown objects.",
+      "parameters": [
+        {
+          "name": "resource_type",
+          "type": "string",
+          "description": "deployments | statefulsets | replicasets.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Object name.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace scope.",
+          "default": null
+        },
+        {
+          "name": "container_image",
+          "type": "dict",
+          "description": "Map of container name to new image tag.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "deployment.apps/backend image updated"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rollout_status",
+      "description": "Reports rollout progress for a workload. While a rollout is moving returns 'Waiting for rollout to finish: N out of M new replicas have been updated...'; on completion returns 'deployment \"X\" successfully rolled out'; if the rollout stalled past progressDeadlineSeconds returns 'error: deployment \"X\" exceeded its progress deadline'. Consumes 1 budget unit. Refused with NotFound for unknown objects and RolloutNotStarted when no new ReplicaSet exists yet.",
+      "parameters": [
+        {
+          "name": "resource_type",
+          "type": "string",
+          "description": "deployments | statefulsets.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Object name.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace scope.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_waiting",
+          "return": {
+            "message": "Waiting for rollout to finish: 1 out of 3 new replicas have been updated..."
+          }
+        },
+        {
+          "label": "success_done",
+          "return": {
+            "message": "deployment \"frontend\" successfully rolled out"
+          }
+        },
+        {
+          "label": "refusal_progress_deadline",
+          "return": {
+            "message": "error: deployment \"backend\" exceeded its progress deadline"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rollout_undo",
+      "description": "Rolls back the Pod template to the previous revision (or the given to_revision) and creates a new ReplicaSet for the workload. Consumes 1 budget unit. Refused with NotFound for unknown objects and PausedDeploymentCannotRollback when the Deployment is paused, leaving state unchanged.",
+      "parameters": [
+        {
+          "name": "resource_type",
+          "type": "string",
+          "description": "deployments | statefulsets.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Object name.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace scope.",
+          "default": null
+        },
+        {
+          "name": "to_revision",
+          "type": "integer",
+          "description": "Explicit revision to roll back to; null means previous revision.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "deployment.apps/backend rolled back"
+          }
+        },
+        {
+          "label": "refusal_paused",
+          "return": {
+            "message": "error: deployment \"frontend\" is paused: cannot rollback"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rollout_pause",
+      "description": "Deployment only. Sets spec.paused=true. While paused, template edits are accepted but do not roll out, and progress-deadline checks are skipped. Consumes 1 budget unit. Refused with NotFound for unknown objects and StateError when the object is not a Deployment or is already paused.",
+      "parameters": [
+        {
+          "name": "resource_type",
+          "type": "string",
+          "description": "deployments.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Deployment name.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace scope.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "deployment.apps/frontend paused"
+          }
+        },
+        {
+          "label": "refusal_state_error",
+          "return": {
+            "message": "error: no deployment found for statefulsets \"redis\""
+          }
+        }
+      ]
+    },
+    {
+      "name": "rollout_resume",
+      "description": "Deployment only. Sets spec.paused=false, re-enabling rollouts for the Deployment. Consumes 1 budget unit. Refused with NotFound for unknown objects and StateError when the Deployment is not paused.",
+      "parameters": [
+        {
+          "name": "resource_type",
+          "type": "string",
+          "description": "deployments.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Deployment name.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace scope.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "deployment.apps/frontend resumed"
+          }
+        },
+        {
+          "label": "refusal_state_error",
+          "return": {
+            "message": "error: deployment \"frontend\" is not paused"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rollout_restart",
+      "description": "Touches a template annotation to force a new ReplicaSet even when template content is otherwise unchanged. Consumes 1 budget unit. Refused with NotFound for unknown objects.",
+      "parameters": [
+        {
+          "name": "resource_type",
+          "type": "string",
+          "description": "deployments | statefulsets.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Object name.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace scope.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "deployment.apps/frontend restarted"
+          }
+        }
+      ]
+    },
+    {
+      "name": "cordon_node",
+      "description": "Sets the node's spec.unschedulable=true, preventing new Pods from being scheduled onto it while leaving existing Pods running. Consumes 1 budget unit. Refused with NotFound for unknown nodes.",
+      "parameters": [
+        {
+          "name": "node",
+          "type": "string",
+          "description": "Node name.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "node/node-1 cordoned"
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "message": "Error from server (NotFound): nodes \"node-99\" not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "uncordon_node",
+      "description": "Sets the node's spec.unschedulable=false, allowing new Pods to be scheduled onto it again. Consumes 1 budget unit. Refused with NotFound for unknown nodes.",
+      "parameters": [
+        {
+          "name": "node",
+          "type": "string",
+          "description": "Node name.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "node/node-1 uncordoned"
+          }
+        }
+      ]
+    },
+    {
+      "name": "drain_node",
+      "description": "Cordons the node then evicts/gracefully deletes its non-DaemonSet Pods, honoring terminationGracePeriodSeconds. DaemonSet Pods are left by default (ignore_daemonsets=True); Pods using emptyDir volumes are refused unless delete_emptydir_data=True; force=True overrides remaining eviction refusals. Consumes 1 budget unit. Refused with NotFound for unknown nodes.",
+      "parameters": [
+        {
+          "name": "node",
+          "type": "string",
+          "description": "Node name.",
+          "default": null
+        },
+        {
+          "name": "ignore_daemonsets",
+          "type": "boolean",
+          "description": "Leave DaemonSet-managed Pods in place.",
+          "default": true
+        },
+        {
+          "name": "delete_emptydir_data",
+          "type": "boolean",
+          "description": "Allow eviction of Pods using emptyDir volumes.",
+          "default": false
+        },
+        {
+          "name": "force",
+          "type": "boolean",
+          "description": "Continue despite Pods not managed by a controller.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "node/node-1 drained"
+          }
+        },
+        {
+          "label": "refusal_emptydir",
+          "return": {
+            "message": "error: unable to drain node \"node-1\", aborting command...\nThere are pending nodes to be drained: node-1\ncannot delete Pods with local storage (use --delete-emptydir-data to override)"
+          }
+        }
+      ]
+    },
+    {
+      "name": "taint_node",
+      "description": "Adds a taint given as key=value:Effect, or removes one given as key=value:Effect- (value optional). Effect must be NoSchedule, PreferNoSchedule, or NoExecute. Adding a NoSchedule taint stops new untolerated Pods from scheduling; NoExecute also evicts running untolerated Pods. Consumes 1 budget unit. Refused with NotFound for unknown nodes and InvalidTaint for malformed specs, leaving state unchanged.",
+      "parameters": [
+        {
+          "name": "node",
+          "type": "string",
+          "description": "Node name.",
+          "default": null
+        },
+        {
+          "name": "taint_spec",
+          "type": "string",
+          "description": "Taint spec, e.g. \"spot=true:NoSchedule\" to add or \"spot=true:NoSchedule-\" to remove.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "node/node-3 tainted"
+          }
+        },
+        {
+          "label": "refusal_invalid_taint",
+          "return": {
+            "message": "Error from server (InvalidTaint): invalid taint spec: bad"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_namespace",
+      "description": "Creates a Namespace in phase Active. Consumes 1 budget unit. Refused with AlreadyExists for a duplicate name and InvalidValue for a non-DNS-label name, leaving state unchanged.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Namespace name (DNS label).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "namespace/billing created"
+          }
+        },
+        {
+          "label": "refusal_already_exists",
+          "return": {
+            "message": "Error from server (AlreadyExists): namespaces \"default\" already exists"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_secret",
+      "description": "Creates a Secret of the given type. Values in data are base64-encoded for storage; string_data is plaintext, merged into data on write, and never returned on reads. Consumes 1 budget unit. Refused with AlreadyExists for a duplicate, InvalidValue for bad keys or overlapping data/string_data keys, and Forbidden when a namespace quota would be exceeded.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Secret name.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Opaque | kubernetes.io/tls | kubernetes.io/dockerconfigjson | kubernetes.io/service-account-token.",
+          "default": "Opaque"
+        },
+        {
+          "name": "data",
+          "type": "dict",
+          "description": "Plain key/value pairs; the environment base64-encodes values for storage.",
+          "default": null
+        },
+        {
+          "name": "string_data",
+          "type": "dict",
+          "description": "Plaintext values merged into data on write.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "secret/db-creds created"
+          }
+        },
+        {
+          "label": "refusal_invalid_value",
+          "return": {
+            "message": "Error from server (InvalidValue): stringData keys cannot also appear in data"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_configmap",
+      "description": "Creates a ConfigMap with the given data. Consumes 1 budget unit. Refused with AlreadyExists for a duplicate and InvalidValue when data and binary_data share a key, leaving state unchanged.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "ConfigMap name.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace.",
+          "default": null
+        },
+        {
+          "name": "data",
+          "type": "dict",
+          "description": "UTF-8 string values.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "configmap/app-config created"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_pvc",
+      "description": "Creates a PersistentVolumeClaim with the requested storage size and access modes. It stays Pending until bound to a PV with matching storageClassName, accessModes, and capacity (static) or provisioned dynamically (local-path is WaitForFirstConsumer). Consumes 1 budget unit. Refused with AlreadyExists, InvalidValue for bad modes or size, or Forbidden on quota, leaving state unchanged.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "PVC name.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace.",
+          "default": null
+        },
+        {
+          "name": "storage",
+          "type": "string",
+          "description": "Requested size, e.g. \"1Gi\".",
+          "default": null
+        },
+        {
+          "name": "storage_class_name",
+          "type": "string",
+          "description": "Storage class to match or provision from; null leaves class unset.",
+          "default": null
+        },
+        {
+          "name": "access_modes",
+          "type": "list",
+          "description": "Access modes, e.g. [\"ReadWriteOnce\"].",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "persistentvolumeclaim/redis-data created"
+          }
+        },
+        {
+          "label": "refusal_invalid_value",
+          "return": {
+            "message": "Error from server (InvalidValue): spec.resources.requests.storage: Invalid value: \"0\": must be positive"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_resourcequota",
+      "description": "Creates a ResourceQuota with the given hard limits; status.used begins at the namespace's current usage and is recomputed as objects are created/deleted. Any later create exceeding the quota is refused with Forbidden. Consumes 1 budget unit. Refused with AlreadyExists or InvalidValue for bad resource names.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Quota name.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace to enforce the quota in.",
+          "default": null
+        },
+        {
+          "name": "hard",
+          "type": "dict",
+          "description": "Hard limits dict, e.g. {\"pods\": 2, \"requests.cpu\": \"500m\", \"requests.memory\": \"512Mi\"}.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "resourcequota/billing-quota created"
+          }
+        },
+        {
+          "label": "refusal_invalid_value",
+          "return": {
+            "message": "Error from server (InvalidValue): spec.hard[unknown-resource]: Invalid value: unsupported resource name"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_hpa",
+      "description": "Creates a HorizontalPodAutoscaler targeting a workload with min/max replica bounds and a target CPU utilization percentage. The HPA scales the target only when its Pods have CPU requests. Consumes 1 budget unit. Refused with AlreadyExists or InvalidValue when min_replicas > max_replicas or values are < 1.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "HPA name.",
+          "default": null
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "description": "Namespace.",
+          "default": null
+        },
+        {
+          "name": "scale_target_ref",
+          "type": "dict",
+          "description": "{apiVersion, kind, name} of the scaled workload.",
+          "default": null
+        },
+        {
+          "name": "min_replicas",
+          "type": "integer",
+          "description": "Minimum replicas (>= 1).",
+          "default": null
+        },
+        {
+          "name": "max_replicas",
+          "type": "integer",
+          "description": "Maximum replicas (>= min_replicas).",
+          "default": null
+        },
+        {
+          "name": "target_cpu_utilization_percentage",
+          "type": "integer",
+          "description": "Target average CPU utilization as a percentage of requests.cpu.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "horizontalpodautoscaler.autoscaling/frontend-hpa created"
+          }
+        },
+        {
+          "label": "refusal_invalid_value",
+          "return": {
+            "message": "Error from server (InvalidValue): spec.maxReplicas: Invalid value: 1: must be greater than or equal to spec.minReplicas (2)"
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances the cluster clock by ticks (each tick = 5 simulated minutes, max 5 per call) and runs the full controller reconciliation loop: scheduling pending Pods, image pulls, container restarts/backoff, readiness/liveness probes, Deployment rollouts, HPA scaling, Node evictions, the node-1 maintenance window (t=40-56), and the load generator (t=64-96). Updates current_tick and shift/budget accounting. Returns a digest of notable Events emitted during the interval and the per-tick availability score. This is the only way time moves. Consumes 1 budget unit.",
+      "parameters": [
+        {
+          "name": "ticks",
+          "type": "integer",
+          "description": "Number of ticks to advance, 1..5.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "advanced_ticks": 3,
+            "current_tick": 3,
+            "events_emitted": [
+              {
+                "tick": 1,
+                "type": "Warning",
+                "reason": "FailedScheduling",
+                "involved_object": {
+                  "kind": "Pod",
+                  "name": "backend-xxx"
+                },
+                "message": "0/5 nodes are available: 1 node(s) had untolerated taint {spot=true: NoSchedule}. preemption: 0/5 nodes available."
+              },
+              {
+                "tick": 2,
+                "type": "Warning",
+                "reason": "FailedMount",
+                "involved_object": {
+                  "kind": "Pod",
+                  "name": "redis-0"
+                },
+                "message": "Unable to attach or mount volumes: unmounted volumes=[redis-data], unattached volumes=[]: failed to mount volume, storageclass standard not found"
+              }
+            ],
+            "availability": {
+              "per_tick": [
+                0.8333,
+                0.8333,
+                0.8333
+              ],
+              "cumulative": 0.8333
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

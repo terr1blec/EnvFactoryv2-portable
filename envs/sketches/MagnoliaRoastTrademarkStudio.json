@@ -1,0 +1,1909 @@
+{
+  "name": "MagnoliaRoastTrademarkStudio",
+  "description": "A single-applicant USPTO trademark clearance, filing, prosecution, and registration environment for the word mark MAGNOLIA ROAST. It reproduces the Trademark Search register, TSDR case status and prosecution-history views, and the Trademark Center / TEAS filing forms, with a simulated clock driving USPTO-style 6-month, 30-day, and 36-month deadlines.",
+  "domain": "ip",
+  "entities": [
+    {
+      "name": "Applicant",
+      "role": "The owner and correspondence party for the application. Created from the create_application fields and shown as owner on receipts, registrations, and register summaries.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_application; updated by update_application while the application is draft; observed through get_application, list_applications, pay_and_submit_application, and get_registration.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Internal applicant identifier, e.g. appl_mvega."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Legal name, e.g. Marisol Vega."
+        },
+        {
+          "name": "legal_entity_type",
+          "type": "string",
+          "description": "USPTO entity type: individual, sole proprietorship, corporation, limited liability company, partnership, joint venture, trust, or other."
+        },
+        {
+          "name": "citizenship",
+          "type": "string",
+          "description": "Citizenship or jurisdiction, e.g. United States of America."
+        },
+        {
+          "name": "domicile_street",
+          "type": "string",
+          "description": "Domicile street address required by Trademark Center."
+        },
+        {
+          "name": "domicile_city",
+          "type": "string",
+          "description": "Domicile city."
+        },
+        {
+          "name": "domicile_state",
+          "type": "string",
+          "description": "Domicile state or province."
+        },
+        {
+          "name": "domicile_zip",
+          "type": "string",
+          "description": "Domicile postal code."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Correspondence email where USPTO communications are sent."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Optional contact phone."
+        }
+      ]
+    },
+    {
+      "name": "Mark",
+      "role": "The literal and metadata of the mark being registered. Stored with the draft application and used in filing, clearance, and registration outputs.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_application; amended by update_application while the application is draft; observed through get_application, pay_and_submit_application receipts, and get_registration.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Internal mark identifier, e.g. mk_magnolia_roast."
+        },
+        {
+          "name": "mark_text",
+          "type": "string",
+          "description": "The mark literal, up to 80 characters, e.g. MAGNOLIA ROAST."
+        },
+        {
+          "name": "mark_type",
+          "type": "string",
+          "description": "TRADEMARK, SERVICE MARK, or TRADEMARK AND SERVICE MARK."
+        },
+        {
+          "name": "standard_character_mark",
+          "type": "boolean",
+          "description": "True for standard characters; design marks are outside this environment."
+        },
+        {
+          "name": "color_claim",
+          "type": "string",
+          "description": "Optional color claim statement, or null."
+        },
+        {
+          "name": "translation",
+          "type": "string",
+          "description": "Non-English translation if claimed, or null."
+        },
+        {
+          "name": "disclaimer",
+          "type": "string",
+          "description": "Disclaimed matter, e.g. ROAST, or null."
+        }
+      ]
+    },
+    {
+      "name": "TrademarkApplication",
+      "role": "The central case record whose official status line, phases, deadlines, fees, and events reproduce the USPTO prosecution lifecycle.",
+      "visibility": "direct",
+      "lifecycle": "Created as a draft by create_application; modified by update_application, add_goods_services, set_filing_basis, and upload_specimen; submitted by pay_and_submit_application; observed by get_application, list_applications, and get_office_action; prosecuted by respond_office_action, file_statement_of_use, request_extension_sou, and petition_to_revive; terminated by withdraw_application; read as a registration by get_registration.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Internal case identifier, e.g. app_0001."
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "8-digit USPTO serial number, 97-prefixed, assigned by pay_and_submit_application; null while draft."
+        },
+        {
+          "name": "applicant_id",
+          "type": "string",
+          "description": "Foreign key to Applicant."
+        },
+        {
+          "name": "mark_id",
+          "type": "string",
+          "description": "Foreign key to Mark."
+        },
+        {
+          "name": "filing_basis",
+          "type": "list",
+          "description": "Filing bases used, subset of 1(a) and 1(b). Per-class basis lives on GoodsServiceClass."
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "Environment-internal progress marker: draft, awaiting_examination, under_examination, office_action_pending, published, notice_of_allowance, statement_of_use_pending, registered, or dead."
+        },
+        {
+          "name": "status_code",
+          "type": "integer",
+          "description": "Official USPTO status code, e.g. 630, 638, 641, 645, 661, 680, 686, 688, 718-734, 744, 807, 818, 700, 601, 602, 606, 612, 616."
+        },
+        {
+          "name": "status_text",
+          "type": "string",
+          "description": "Official status line text mirroring status_code, e.g. Non-final action-Mailed."
+        },
+        {
+          "name": "tm5_status",
+          "type": "string",
+          "description": "TM5 Common Status Descriptor, e.g. APPLICATION/Awaiting Examination, APPLICATION/Under Examination, APPLICATION/Published for Opposition, REGISTRATION/Issued and Active, or APPLICATION/Withdrawn/Abandoned."
+        },
+        {
+          "name": "live_dead",
+          "type": "string",
+          "description": "LIVE or DEAD indicator."
+        },
+        {
+          "name": "filing_date",
+          "type": "string",
+          "description": "YYYY-MM-DD filing date, set on submission."
+        },
+        {
+          "name": "status_date",
+          "type": "string",
+          "description": "YYYY-MM-DD date of the current status."
+        },
+        {
+          "name": "publication_date",
+          "type": "string",
+          "description": "YYYY-MM-DD Official Gazette publication date, or null."
+        },
+        {
+          "name": "notice_of_allowance_date",
+          "type": "string",
+          "description": "YYYY-MM-DD Notice of Allowance date for 1(b), or null."
+        },
+        {
+          "name": "registration_number",
+          "type": "string",
+          "description": "7-digit registration number assigned at registration, or null."
+        },
+        {
+          "name": "registration_date",
+          "type": "string",
+          "description": "YYYY-MM-DD registration issue date, or null."
+        },
+        {
+          "name": "attorney_name",
+          "type": "string",
+          "description": "Attorney of record, default Pro se."
+        },
+        {
+          "name": "classes",
+          "type": "list",
+          "description": "GoodsServiceClass records for the application; at least one class is required to submit."
+        },
+        {
+          "name": "total_fees_paid",
+          "type": "number",
+          "description": "Cumulative fees charged to the application, starting at 0."
+        },
+        {
+          "name": "events",
+          "type": "list",
+          "description": "Append-only ProsecutionEvent history."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO timestamp of draft creation."
+        }
+      ]
+    },
+    {
+      "name": "GoodsServiceClass",
+      "role": "Per-class goods/services identification, filing basis, use dates, and per-class fees that determine the application fee total and prosecution outcome.",
+      "visibility": "direct",
+      "lifecycle": "Created by add_goods_services; basis changed by set_filing_basis; fees updated by add_goods_services; used by get_filing_fee_quote and pay_and_submit_application; status is set by prosecution; observed in get_application and filing receipts.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Internal class identifier, e.g. gsc_0001."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Foreign key to TrademarkApplication."
+        },
+        {
+          "name": "class_number",
+          "type": "integer",
+          "description": "Nice international class 1-45."
+        },
+        {
+          "name": "identification",
+          "type": "string",
+          "description": "Goods/services identification text."
+        },
+        {
+          "name": "identification_source",
+          "type": "string",
+          "description": "id_manual or custom; custom triggers the $200/class free-form fee."
+        },
+        {
+          "name": "custom_fee_charged",
+          "type": "number",
+          "description": "$200 when identification_source is custom, else 0."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "1(a) use in commerce or 1(b) intent to use for this class."
+        },
+        {
+          "name": "first_use_anywhere_date",
+          "type": "string",
+          "description": "YYYY-MM-DD, required for 1(a)."
+        },
+        {
+          "name": "first_use_in_commerce_date",
+          "type": "string",
+          "description": "YYYY-MM-DD, required for 1(a)."
+        },
+        {
+          "name": "specimen_id",
+          "type": "string",
+          "description": "Foreign key to Specimen, required for 1(a) and for the Statement of Use."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending, accepted, or deleted class-level prosecution status."
+        }
+      ]
+    },
+    {
+      "name": "Specimen",
+      "role": "The proof of use submitted for a 1(a) class or for the Statement of Use; its kind must match whether the class is goods or services.",
+      "visibility": "direct",
+      "lifecycle": "Created by upload_specimen; required before pay_and_submit_application for 1(a) classes and before file_statement_of_use for 1(b) classes; accepted status is set during prosecution; observed in get_application.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Internal specimen identifier, e.g. spec_0001."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Foreign key to TrademarkApplication."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "label, tag, packaging, photograph, webpage, advertisement, menu, or sign; goods and services have separate allowed kinds."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Uploaded file name, e.g. magnolia-roast-bag-label.jpg."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human description of what the specimen shows."
+        },
+        {
+          "name": "submitted_for",
+          "type": "string",
+          "description": "basis_1a or statement_of_use."
+        },
+        {
+          "name": "accepted",
+          "type": "boolean",
+          "description": "Examiner acceptance, set by prosecution; nullable before examination."
+        },
+        {
+          "name": "accepted_at",
+          "type": "string",
+          "description": "YYYY-MM-DD acceptance date, or null."
+        }
+      ]
+    },
+    {
+      "name": "OfficeAction",
+      "role": "Examining attorney correspondence that presents §2(d) refusals and requirements and starts the 6-month response clock.",
+      "visibility": "direct",
+      "lifecycle": "Issued deterministically by the first get_office_action call after filing; read by get_office_action; responded by respond_office_action; status changes from pending to responded or maintained_final.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Internal office action identifier, e.g. oa_0001."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Foreign key to TrademarkApplication."
+        },
+        {
+          "name": "action_number",
+          "type": "integer",
+          "description": "1, 2, ...; first action is nonfinal, maintained refusal becomes final."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "nonfinal or final."
+        },
+        {
+          "name": "issue_date",
+          "type": "string",
+          "description": "YYYY-MM-DD issue date."
+        },
+        {
+          "name": "response_deadline",
+          "type": "string",
+          "description": "issue_date plus six months, the statutory response period."
+        },
+        {
+          "name": "refusals",
+          "type": "list",
+          "description": "List of refusal dicts with section, citation, and grounds, e.g. 15 U.S.C. §1052(d) likelihood of confusion."
+        },
+        {
+          "name": "requirements",
+          "type": "list",
+          "description": "Optional examiner requirements, e.g. type identification and detail."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending, responded, maintained_final, or deadline_passed."
+        },
+        {
+          "name": "response_text",
+          "type": "string",
+          "description": "Applicant's response arguments, set by respond_office_action, or null."
+        },
+        {
+          "name": "responded_at",
+          "type": "string",
+          "description": "YYYY-MM-DD when the TEAS response was filed, or null."
+        }
+      ]
+    },
+    {
+      "name": "ProsecutionEvent",
+      "role": "Append-only docket entries recording each status transition and office action milestone on the case.",
+      "visibility": "indirect",
+      "lifecycle": "Created by every status-changing tool (pay_and_submit_application, get_office_action, respond_office_action, file_statement_of_use, request_extension_sou, petition_to_revive, withdraw_application, and abandonment transitions); read through get_application for own cases and get_mark_events for register records; never directly mutated.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Internal event identifier, e.g. evt_0001."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Foreign key to TrademarkApplication."
+        },
+        {
+          "name": "event_date",
+          "type": "string",
+          "description": "YYYY-MM-DD event date."
+        },
+        {
+          "name": "status_code",
+          "type": "integer",
+          "description": "TRAM status code at the time of the event."
+        },
+        {
+          "name": "status_text",
+          "type": "string",
+          "description": "Official status text at the time of the event."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable description of the event."
+        }
+      ]
+    },
+    {
+      "name": "RegisterMark",
+      "role": "Seeded, read-only records in the simulated federal register, returned by Trademark Search and TSDR reads and used for clearance conflict classification.",
+      "visibility": "direct",
+      "lifecycle": "Static seed data; read by search_marks, get_mark, get_mark_events, get_mark_documents, and check_clearance; never created, updated, or deleted by the applicant's tools.",
+      "fields": [
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "8-digit USPTO serial number."
+        },
+        {
+          "name": "registration_number",
+          "type": "string",
+          "description": "7-digit registration number, or null if pending."
+        },
+        {
+          "name": "wordmark",
+          "type": "string",
+          "description": "Mark literal."
+        },
+        {
+          "name": "mark_type",
+          "type": "list",
+          "description": "TRADEMARK and/or SERVICE MARK."
+        },
+        {
+          "name": "live_dead",
+          "type": "string",
+          "description": "LIVE or DEAD."
+        },
+        {
+          "name": "tm5_status",
+          "type": "string",
+          "description": "TM5 Common Status Descriptor, e.g. REGISTRATION/Issued and Active."
+        },
+        {
+          "name": "status_code",
+          "type": "integer",
+          "description": "TRAM status code."
+        },
+        {
+          "name": "status_text",
+          "type": "string",
+          "description": "Status line text, e.g. Registered."
+        },
+        {
+          "name": "filing_date",
+          "type": "string",
+          "description": "YYYY-MM-DD filing date."
+        },
+        {
+          "name": "registration_date",
+          "type": "string",
+          "description": "YYYY-MM-DD registration date, or null."
+        },
+        {
+          "name": "owner_name",
+          "type": "string",
+          "description": "Owner name from the register, e.g. Starbucks Corporation."
+        },
+        {
+          "name": "owner_entity_type",
+          "type": "string",
+          "description": "Optional owner entity type, e.g. CORPORATION."
+        },
+        {
+          "name": "classes",
+          "type": "list",
+          "description": "International class numbers for the mark."
+        },
+        {
+          "name": "goods_and_services",
+          "type": "list",
+          "description": "Per-class identification strings."
+        }
+      ]
+    },
+    {
+      "name": "IDManualEntry",
+      "role": "Reference rows from the USPTO Trademark ID Manual used to choose pre-approved identifications and avoid the custom-identification fee.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data; read by get_id_manual; consumed conceptually by add_goods_services when identification_source is id_manual.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Internal entry identifier, e.g. idm_coffee."
+        },
+        {
+          "name": "class_number",
+          "type": "integer",
+          "description": "Nice international class 1-45."
+        },
+        {
+          "name": "identification",
+          "type": "string",
+          "description": "Pre-approved identification text, e.g. Roasted coffee beans."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Fixed value Trademark ID Manual."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "search_marks",
+      "goal": "Reproduce USPTO Trademark Search full-text search so the applicant can run knockout and clearance searches and obtain serial/registration numbers for later status lookups.",
+      "behavior": "Queries the seeded federal register. An exact serial-number query matches one record; wordmark queries match the mark literal and pseudo-mark. Filters by owner, class, and live/dead state. Returns paginated results; a valid query with no matches returns total 0 and an empty marks list. A malformed query is refused with InvalidQueryError.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Wordmark text or serial number to search.",
+          "default": null
+        },
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "Optional owner filter.",
+          "default": null
+        },
+        {
+          "name": "class_number",
+          "type": "integer",
+          "description": "Optional international class filter.",
+          "default": null
+        },
+        {
+          "name": "live_dead",
+          "type": "string",
+          "description": "live, dead, or all; default all.",
+          "default": "all"
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Zero-based page number.",
+          "default": 0
+        },
+        {
+          "name": "size",
+          "type": "integer",
+          "description": "Page size, default 10, maximum 50.",
+          "default": 10
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query": "MAGNOLIA",
+            "total": 4,
+            "page": 0,
+            "size": 10,
+            "marks": [
+              {
+                "serial_number": "86221012",
+                "registration_number": "4623456",
+                "wordmark": "MAGNOLIA ROAST",
+                "mark_type": [
+                  "SERVICE MARK"
+                ],
+                "live_dead": "LIVE",
+                "tm5_status": "REGISTRATION/Issued and Active",
+                "status_code": 700,
+                "status_text": "Registered",
+                "filing_date": "2013-02-05",
+                "registration_date": "2013-07-09",
+                "owner_name": "Crescent City Roasters LLC",
+                "classes": [
+                  43
+                ],
+                "goods_and_services": [
+                  "(REGISTERED) IC 043: Café services."
+                ]
+              },
+              {
+                "serial_number": "85701234",
+                "registration_number": null,
+                "wordmark": "MAGNOLIA ROASTING CO.",
+                "mark_type": [
+                  "TRADEMARK"
+                ],
+                "live_dead": "DEAD",
+                "tm5_status": "APPLICATION/Withdrawn/Abandoned",
+                "status_code": 602,
+                "status_text": "Abandoned-Failure to Respond",
+                "filing_date": "2012-08-14",
+                "registration_date": null,
+                "owner_name": "Gulf Coast Coffee Company",
+                "classes": [
+                  30
+                ],
+                "goods_and_services": [
+                  "(ABANDONED) IC 030: Coffee."
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "InvalidQueryError",
+              "message": "malformed query",
+              "details": "query cannot be parsed"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_mark",
+      "goal": "Reproduce the TSDR case-status view for a seeded register mark so the applicant can verify a mark's live/dead status, classes, and bases before relying on clearance or filing.",
+      "behavior": "Requires exactly one of serial_number or registration_number. Unknown register numbers are refused with NotFoundError; supplying neither or both is refused with IdentifierRequiredError. Returns the full register record plus status_date, attorney, correspondent_email, and filing_bases.",
+      "parameters": [
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "8-digit serial number of a register mark.",
+          "default": null
+        },
+        {
+          "name": "registration_number",
+          "type": "string",
+          "description": "7-digit registration number of a register mark.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "serial_number": "86221012",
+            "registration_number": "4623456",
+            "mark": {
+              "wordmark": "MAGNOLIA ROAST",
+              "standard_character_mark": true
+            },
+            "live_dead": "LIVE",
+            "tm5_status": "REGISTRATION/Issued and Active",
+            "status_code": 700,
+            "status_text": "Registered",
+            "status_date": "2013-07-09",
+            "filing_date": "2013-02-05",
+            "registration_date": "2013-07-09",
+            "owner_name": "Crescent City Roasters LLC",
+            "owner_entity_type": "LIMITED LIABILITY COMPANY",
+            "attorney": "Perkins, G. (Reg. No. 52,341)",
+            "correspondent_email": "gperkins@examplelaw.com",
+            "filing_bases": [
+              "1(a)"
+            ],
+            "classes": [
+              {
+                "class_number": 43,
+                "identification": "Café services",
+                "status": "registered"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NotFoundError",
+              "message": "mark not found",
+              "details": "no register record for the supplied number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_mark_events",
+      "goal": "Reproduce the TSDR prosecution-history branch so the applicant can inspect the docket history of a seeded register mark.",
+      "behavior": "Requires an existing serial_number; unknown serials are refused with NotFoundError. Returns events newest first; the optional latest parameter limits the returned count.",
+      "parameters": [
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "8-digit serial number of a register mark.",
+          "default": null
+        },
+        {
+          "name": "latest",
+          "type": "integer",
+          "description": "Return only the N most recent events.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "serial_number": "86221012",
+            "events": [
+              {
+                "event_date": "2013-07-09",
+                "status_code": 700,
+                "status_text": "Registered",
+                "description": "Registered."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NotFoundError",
+              "message": "mark not found",
+              "details": "serial number not in the register"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_mark_documents",
+      "goal": "Reproduce TSDR document-metadata reads so the applicant can list office actions, specimens, NOAs, and registration certificates for a seeded register mark.",
+      "behavior": "Requires an existing serial_number; unknown serials are refused with NotFoundError. Optional type_code filters the documents returned.",
+      "parameters": [
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "8-digit serial number of a register mark.",
+          "default": null
+        },
+        {
+          "name": "type_code",
+          "type": "string",
+          "description": "Optional document type code, e.g. SPE, OA, NOA, REG.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "serial_number": "86221012",
+            "documents": [
+              {
+                "document_id": "doc_001",
+                "document_type_code": "REG",
+                "document_type_description": "Registration certificate",
+                "category_description": "Registration",
+                "mail_room_date": "2013-07-09",
+                "total_pages": 2,
+                "url": "https://tsdrapi.uspto.gov/ts/cd/casedocs/sn86221012/doc_001"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NotFoundError",
+              "message": "mark not found",
+              "details": "serial number not in the register"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_id_manual",
+      "goal": "Reproduce the USPTO Trademark ID Manual search so the applicant can choose pre-approved identifications and avoid custom-identification fees.",
+      "behavior": "Accepts an optional class filter and keyword query. A class_number outside 1-45 is refused with InvalidClassError. Returns matching reference entries.",
+      "parameters": [
+        {
+          "name": "class_number",
+          "type": "integer",
+          "description": "Optional international class filter 1-45.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Optional keyword within the identification.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "entries": [
+              {
+                "id": "idm_cafe_services",
+                "class_number": 43,
+                "identification": "Café services",
+                "source": "Trademark ID Manual"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "InvalidClassError",
+              "message": "invalid class",
+              "details": "class_number must be between 1 and 45"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_fee_schedule",
+      "goal": "Provide fee transparency by returning the current USPTO trademark fee table, which drives all fee calculations in the environment.",
+      "behavior": "Read-only; returns the fee table verbatim. Never charges fees and never changes state.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fees": [
+              {
+                "item": "Base application, per class",
+                "fee": 350
+              },
+              {
+                "item": "Insufficient information, per class",
+                "fee": 100
+              },
+              {
+                "item": "Free-form ID instead of ID Manual, per class",
+                "fee": 200
+              },
+              {
+                "item": "Statement of Use, per class",
+                "fee": 150
+              },
+              {
+                "item": "Extension of time to file Statement of Use, per class",
+                "fee": 125
+              },
+              {
+                "item": "Petition to revive abandoned application",
+                "fee": 250
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_clearance",
+      "goal": "Provide a deterministic clearance advisory before filing by classifying register hits into green, yellow, and red verdicts.",
+      "behavior": "Internally applies the same search semantics as search_marks. A LIVE mark with an identical wordmark in an overlapping class is red; a LIVE mark that contains the whole query or shares a distinctive word in an overlapping class is yellow; DEAD marks are noted but do not bar registration. Returns the harshest verdict among matched marks. Read-only.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "The wordmark being cleared, e.g. MAGNOLIA ROAST.",
+          "default": null
+        },
+        {
+          "name": "class_numbers",
+          "type": "list",
+          "description": "International classes to clear, e.g. [30, 43].",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query": "MAGNOLIA ROAST",
+            "class_numbers": [
+              30,
+              43
+            ],
+            "verdict": "yellow",
+            "conflicting_marks": [
+              {
+                "serial_number": "86221012",
+                "wordmark": "MAGNOLIA ROAST",
+                "live_dead": "LIVE",
+                "tm5_status": "REGISTRATION/Issued and Active",
+                "classes": [
+                  43
+                ],
+                "match": "identical wordmark, overlapping class 43",
+                "severity": "red"
+              },
+              {
+                "serial_number": "86234567",
+                "wordmark": "MAGNOLIA BAKERY",
+                "live_dead": "LIVE",
+                "tm5_status": "REGISTRATION/Issued and Active",
+                "classes": [
+                  30
+                ],
+                "match": "shares distinctive word MAGNOLIA, overlapping class 30",
+                "severity": "yellow"
+              }
+            ],
+            "notes": [
+              "MAGNOLIA ROASTING CO. is DEAD (602) and is not a bar to registration (TMEP 1504).",
+              "A clearance search is advisory only and does not bind the USPTO."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_application",
+      "goal": "Start a new trademark application in draft form from applicant and mark fields, matching the Trademark Center new-application flow.",
+      "behavior": "Validates required fields and that mark_text is at most 80 characters. On ValidationError no application is created. On success creates a draft TrademarkApplication with phase draft and returns it.",
+      "parameters": [
+        {
+          "name": "applicant_name",
+          "type": "string",
+          "description": "Applicant legal name.",
+          "default": null
+        },
+        {
+          "name": "legal_entity_type",
+          "type": "string",
+          "description": "One of the USPTO applicant entity types.",
+          "default": null
+        },
+        {
+          "name": "citizenship",
+          "type": "string",
+          "description": "Applicant citizenship or jurisdiction.",
+          "default": null
+        },
+        {
+          "name": "domicile",
+          "type": "dict",
+          "description": "Domicile address with street, city, state, and zip.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Correspondence email.",
+          "default": null
+        },
+        {
+          "name": "mark_text",
+          "type": "string",
+          "description": "The mark literal, up to 80 characters.",
+          "default": null
+        },
+        {
+          "name": "mark_type",
+          "type": "string",
+          "description": "TRADEMARK, SERVICE MARK, or TRADEMARK AND SERVICE MARK.",
+          "default": "TRADEMARK"
+        },
+        {
+          "name": "filing_basis",
+          "type": "list",
+          "description": "Application-level filing basis, default 1(b).",
+          "default": [
+            "1(b)"
+          ]
+        },
+        {
+          "name": "attorney_name",
+          "type": "string",
+          "description": "Attorney of record.",
+          "default": "Pro se"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application": {
+              "application_id": "app_0001",
+              "phase": "draft",
+              "status_code": null,
+              "status_text": "Draft",
+              "tm5_status": null,
+              "live_dead": null,
+              "attorney_name": "Pro se",
+              "classes": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ValidationError",
+              "message": "missing required fields",
+              "details": "mark_text cannot exceed 80 characters"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_application",
+      "goal": "Edit applicant or mark fields of a draft application before filing.",
+      "behavior": "Requires an existing application id. Refuses unknown ids with NotFoundError and any non-draft application with InvalidStateError. On success returns the updated application unchanged if no edit fields are supplied.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Draft application id.",
+          "default": null
+        },
+        {
+          "name": "applicant_name",
+          "type": "string",
+          "description": "Updated applicant name.",
+          "default": null
+        },
+        {
+          "name": "legal_entity_type",
+          "type": "string",
+          "description": "Updated entity type.",
+          "default": null
+        },
+        {
+          "name": "citizenship",
+          "type": "string",
+          "description": "Updated citizenship.",
+          "default": null
+        },
+        {
+          "name": "domicile",
+          "type": "dict",
+          "description": "Updated domicile address.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Updated correspondence email.",
+          "default": null
+        },
+        {
+          "name": "mark_text",
+          "type": "string",
+          "description": "Updated mark literal.",
+          "default": null
+        },
+        {
+          "name": "mark_type",
+          "type": "string",
+          "description": "Updated mark type.",
+          "default": null
+        },
+        {
+          "name": "attorney_name",
+          "type": "string",
+          "description": "Updated attorney of record.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0001",
+            "phase": "draft",
+            "mark_text": "MAGNOLIA ROAST",
+            "applicant_name": "Marisol Vega"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "InvalidStateError",
+              "message": "only draft applications can be edited",
+              "details": "current status: APPLICATION/Awaiting Examination"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_goods_services",
+      "goal": "Add a goods/services class to a draft application and apply the correct per-class fees based on identification source.",
+      "behavior": "Adds one class to the draft. Refuses invalid class numbers, duplicate classes, missing 1(a) first-use dates, and non-draft applications. Custom identifications trigger a $200/class fee; a one-word generic custom identification additionally triggers a $100/class insufficient-information fee. Returns the updated class list.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Draft application id.",
+          "default": null
+        },
+        {
+          "name": "class_number",
+          "type": "integer",
+          "description": "Nice international class 1-45.",
+          "default": null
+        },
+        {
+          "name": "identification",
+          "type": "string",
+          "description": "Goods/services identification text.",
+          "default": null
+        },
+        {
+          "name": "identification_source",
+          "type": "string",
+          "description": "id_manual or custom.",
+          "default": "id_manual"
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "1(a) or 1(b); defaults to the application basis.",
+          "default": null
+        },
+        {
+          "name": "first_use_anywhere_date",
+          "type": "string",
+          "description": "YYYY-MM-DD, required when basis is 1(a).",
+          "default": null
+        },
+        {
+          "name": "first_use_in_commerce_date",
+          "type": "string",
+          "description": "YYYY-MM-DD, required when basis is 1(a).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "classes": [
+              {
+                "class_number": 30,
+                "identification": "Roasted coffee beans",
+                "identification_source": "id_manual",
+                "basis": "1(b)",
+                "custom_fee_charged": 0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DuplicateClassError",
+              "message": "class already added",
+              "details": "class 30 already exists on application app_0001"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_filing_basis",
+      "goal": "Change the filing basis of one class between 1(a) and 1(b) in a draft application.",
+      "behavior": "Changing a class to 1(a) requires first-use-anywhere and first-use-in-commerce dates and a species of specimen; otherwise the tool refuses with ValidationError or SpecimenRequiredError. Returns the updated class.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Draft application id.",
+          "default": null
+        },
+        {
+          "name": "class_number",
+          "type": "integer",
+          "description": "Class whose basis is changing.",
+          "default": null
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "1(a) or 1(b).",
+          "default": null
+        },
+        {
+          "name": "first_use_anywhere_date",
+          "type": "string",
+          "description": "YYYY-MM-DD, required when switching to 1(a).",
+          "default": null
+        },
+        {
+          "name": "first_use_in_commerce_date",
+          "type": "string",
+          "description": "YYYY-MM-DD, required when switching to 1(a).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "class_number": 30,
+            "basis": "1(a)",
+            "first_use_anywhere_date": "2025-01-01",
+            "first_use_in_commerce_date": "2025-06-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SpecimenRequiredError",
+              "message": "specimen required",
+              "details": "a specimen is required for basis 1(a)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "upload_specimen",
+      "goal": "Attach a specimen to support a 1(a) class or the Statement of Use.",
+      "behavior": "Creates a specimen for the application and class. Goods classes accept label, tag, packaging, or photograph; services classes accept webpage, advertisement, menu, or sign. Mismatched kinds are refused with InvalidSpecimenKindError. Returns the new Specimen.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Draft or pending application id.",
+          "default": null
+        },
+        {
+          "name": "class_number",
+          "type": "integer",
+          "description": "Class the specimen supports.",
+          "default": null
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "label, tag, packaging, photograph, webpage, advertisement, menu, or sign.",
+          "default": null
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Uploaded file name.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "What the specimen shows.",
+          "default": null
+        },
+        {
+          "name": "submitted_for",
+          "type": "string",
+          "description": "basis_1a or statement_of_use.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "specimen": {
+              "specimen_id": "spec_0001",
+              "kind": "label",
+              "file_name": "magnolia-roast-bag-label.jpg",
+              "description": "Bag label showing MAGNOLIA ROAST coffee beans",
+              "submitted_for": "basis_1a",
+              "accepted": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "InvalidSpecimenKindError",
+              "message": "invalid specimen kind",
+              "details": "label is not valid for a services class"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_filing_fee_quote",
+      "goal": "Show the current fee total for a draft application before payment, broken down by class.",
+      "behavior": "Read-only. Computes each class line as base $350 plus $200 for custom identifications plus $100 for one-word generic custom identifications, and returns the total.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Draft application id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lines": [
+              {
+                "class_number": 30,
+                "base_fee": 350,
+                "custom_fee": 0,
+                "insufficient_info_fee": 0,
+                "subtotal": 350
+              },
+              {
+                "class_number": 43,
+                "base_fee": 350,
+                "custom_fee": 0,
+                "insufficient_info_fee": 0,
+                "subtotal": 350
+              }
+            ],
+            "total": 700
+          }
+        }
+      ]
+    },
+    {
+      "name": "pay_and_submit_application",
+      "goal": "File the completed draft application with Trademark Center, assigning a serial number and starting the official prosecution record.",
+      "behavior": "Requires at least one class, every 1(a) class to have specimen and first-use dates, and a fee total greater than zero. On success assigns a 97-prefixed 8-digit serial number, sets filing_date, status_code 630 New Application-Record initialized, tm5_status APPLICATION/Awaiting Examination, live_dead LIVE, records the 630 event, and charges the quoted fees. IncompleteApplicationError or PaymentDeclinedError leaves all state unchanged.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Draft application id.",
+          "default": null
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "Masked payment method string, e.g. Visa ••• 4242.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "confirmation_number": "TC-2026-7712345",
+            "serial_number": "97412345",
+            "filing_date": "2026-07-20",
+            "mark_text": "MAGNOLIA ROAST",
+            "mark_type": "TRADEMARK AND SERVICE MARK",
+            "owner_name": "Marisol Vega",
+            "legal_entity_type": "sole proprietorship",
+            "classes": [
+              {
+                "class_number": 30,
+                "identification": "Roasted coffee beans",
+                "basis": "1(b)",
+                "fee": 350
+              },
+              {
+                "class_number": 43,
+                "identification": "Café services",
+                "basis": "1(b)",
+                "fee": 350
+              }
+            ],
+            "fee_total": 700,
+            "payment_method": "Visa ••• 4242",
+            "status_code": 630,
+            "status_text": "New Application-Record initialized",
+            "tm5_status": "APPLICATION/Awaiting Examination",
+            "live_dead": "LIVE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "IncompleteApplicationError",
+              "message": "application is incomplete",
+              "details": "missing specimen for class 30"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_application",
+      "goal": "Provide the applicant's workspace view of the case: official status, events, documents, classes, fees, and upcoming deadlines.",
+      "behavior": "Re-evaluates the simulated clock before returning. If today is at or after a pending office-action response deadline, transitions the case to 602 Abandoned-Failure to Respond and DEAD. If today is beyond the Notice of Allowance plus the current extension deadline, transitions to 606 Abandoned-No Statement of Use filed and DEAD. Returns the full TrademarkApplication with deadline summaries. Unknown application ids are refused with NotFoundError.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application": {
+              "application_id": "app_0001",
+              "serial_number": "97412345",
+              "phase": "office_action_pending",
+              "status_code": 641,
+              "status_text": "Non-final action-Mailed",
+              "tm5_status": "APPLICATION/Under Examination",
+              "live_dead": "LIVE",
+              "filing_date": "2026-07-20",
+              "status_date": "2026-08-03",
+              "classes": [
+                {
+                  "class_number": 30,
+                  "basis": "1(b)",
+                  "status": "pending"
+                },
+                {
+                  "class_number": 43,
+                  "basis": "1(b)",
+                  "status": "pending"
+                }
+              ],
+              "total_fees_paid": 700
+            },
+            "deadlines": [
+              {
+                "type": "office_action_response",
+                "due_date": "2027-02-03"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NotFoundError",
+              "message": "application not found",
+              "details": "no application with this id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_applications",
+      "goal": "List all of the applicant's applications with their current status for quick orientation.",
+      "behavior": "No parameters. Returns a list of application summaries with status, live/dead, serial/registration numbers, and classes.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "applications": [
+              {
+                "application_id": "app_0001",
+                "serial_number": "97412345",
+                "status_code": 630,
+                "status_text": "New Application-Record initialized",
+                "live_dead": "LIVE",
+                "classes": [
+                  30,
+                  43
+                ],
+                "registration_number": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_application",
+      "goal": "Voluntarily abandon an application as the exit/recovery path before registration.",
+      "behavior": "Requires a stated reason. Refuses with InvalidStateError if the case is already registered and with MissingReasonError if reason is absent. On success sets status 601 Abandoned-Express, DEAD, tm5_status APPLICATION/Withdrawn/Abandoned, and records the event.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Required reason for voluntary abandonment.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0001",
+            "status_code": 601,
+            "status_text": "Abandoned-Express",
+            "live_dead": "DEAD",
+            "tm5_status": "APPLICATION/Withdrawn/Abandoned"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "InvalidStateError",
+              "message": "cannot withdraw a registered mark",
+              "details": "status: REGISTRATION/Issued and Active"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_office_action",
+      "goal": "Retrieve the pending examining attorney office action, issuing the nonfinal likelihood-of-confusion action deterministically when the case first reaches examination.",
+      "behavior": "On the first call after filing, advances the case to examination and issues the nonfinal office action: status_code 641 Non-final action-Mailed, phase office_action_pending, response_deadline = issue_date plus six months, and a recorded event. Returns the OfficeAction with refusals, requirements, and deadline. Refuses with NotFoundError when no action is pending and InvalidStateError when the case is not under examination.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "office_action_id": "oa_0001",
+            "action_number": 1,
+            "kind": "nonfinal",
+            "issue_date": "2026-08-03",
+            "response_deadline": "2027-02-03",
+            "refusals": [
+              {
+                "section": "15 U.S.C. §1052(d)",
+                "citation": "U.S. Reg. No. 4623456 (MAGNOLIA ROAST, IC 043)",
+                "grounds": "Applicant's mark is likely to be confused with the registered mark MAGNOLIA ROAST for café services, which are related to applicant's coffee goods and café services; the marks are identical and the goods/services travel in the same trade channels."
+              }
+            ],
+            "requirements": [
+              {
+                "type": "identification",
+                "detail": "Amend identification to specify the goods, e.g., 'Roasted coffee beans' for IC 030."
+              }
+            ],
+            "status": "pending"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "InvalidStateError",
+              "message": "no pending office action",
+              "details": "case is not under examination"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "respond_office_action",
+      "goal": "File a TEAS response to the pending nonfinal office action, deciding whether to amend the identification or delete the conflicting class to overcome the §2(d) refusal.",
+      "behavior": "Requires a pending nonfinal action and arguments of at least 200 characters. Narrows the class-30 identification to a specified narrower set or deletes the conflicting class: accepted, status becomes 661 Response after non-Final action-Entered, then after a short delay 680 Approved for publication. Arguments alone are not accepted: status becomes 645 Final refusal-Mailed and the action kind becomes final. A final refusal cannot be responded again in this environment. Refuses with InvalidStateError, ValidationError, or FinalRefusalError as appropriate.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id.",
+          "default": null
+        },
+        {
+          "name": "office_action_id",
+          "type": "string",
+          "description": "Id of the pending office action being responded to.",
+          "default": null
+        },
+        {
+          "name": "arguments",
+          "type": "string",
+          "description": "Response arguments, at least 200 characters.",
+          "default": null
+        },
+        {
+          "name": "amendment_kind",
+          "type": "string",
+          "description": "none, narrow_identification, or delete_class.",
+          "default": "none"
+        },
+        {
+          "name": "amended_identification",
+          "type": "string",
+          "description": "Narrowed identification, required when amendment_kind is narrow_identification.",
+          "default": null
+        },
+        {
+          "name": "class_number",
+          "type": "integer",
+          "description": "Class to delete, required when amendment_kind is delete_class.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "office_action": {
+              "office_action_id": "oa_0001",
+              "status": "responded",
+              "kind": "nonfinal",
+              "amendment_kind": "narrow_identification"
+            },
+            "application_status": {
+              "status_code": 661,
+              "status_text": "Response after non-Final action-Entered",
+              "phase": "under_examination"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FinalRefusalError",
+              "message": "final refusal cannot be re-responded",
+              "details": "appeal to TTAB is outside this environment"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_statement_of_use",
+      "goal": "File the Statement of Use after the Notice of Allowance for 1(b) classes, proving use and moving the case to registration.",
+      "behavior": "Allowed only in the Notice of Allowance phase. Validates each 1(b) class has a specimen and first-use dates. Charges $150 per class, sets status 744 Statement of Use-Filed, then after a short delay 818 Statement of Use accepted-Approved for Registration, then 700 Registered, assigning registration_number and registration_date. Refuses with InvalidStateError, SpecimenRequiredError, ValidationError, or DeadlinePassedError when the SOU deadline has passed.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id.",
+          "default": null
+        },
+        {
+          "name": "specimen_id",
+          "type": "dict",
+          "description": "Mapping of class_number to specimen_id for each 1(b) class.",
+          "default": null
+        },
+        {
+          "name": "first_use_anywhere_date",
+          "type": "dict",
+          "description": "Mapping of class_number to first-use-anywhere date.",
+          "default": null
+        },
+        {
+          "name": "first_use_in_commerce_date",
+          "type": "dict",
+          "description": "Mapping of class_number to first-use-in-commerce date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0001",
+            "serial_number": "97412345",
+            "status_code": 818,
+            "status_text": "Statement of Use accepted-Approved for Registration",
+            "tm5_status": "REGISTRATION/Issued and Active",
+            "live_dead": "LIVE",
+            "registration_number": "6500123",
+            "registration_date": "2028-03-14",
+            "fees_charged": 300,
+            "classes": [
+              {
+                "class_number": 30,
+                "specimen": "spec_0003",
+                "specimen_accepted": true,
+                "first_use_in_commerce_date": "2027-09-01"
+              },
+              {
+                "class_number": 43,
+                "specimen": "spec_0004",
+                "specimen_accepted": true,
+                "first_use_in_commerce_date": "2027-11-15"
+              }
+            ],
+            "message": "Your Statement of Use was accepted. Your mark is now registered."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DeadlinePassedError",
+              "message": "SOU deadline passed",
+              "details": "mark was abandoned under 606; petition to revive is required"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_extension_sou",
+      "goal": "File a six-month extension to file the Statement of Use so the applicant can keep a 1(b) application alive after the Notice of Allowance.",
+      "behavior": "Allowed after a Notice of Allowance. Charges $125 per 1(b) class, records the extension request (status 718-722) and grant (730-734), increments extension_count, and returns the new SOU deadline. Refuses beyond the fifth extension or 36 months from the NOA with MaxExtensionError, and refuses with InvalidStateError when not in the NOA phase.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0001",
+            "status_code": 730,
+            "status_text": "First Extension-Granted",
+            "extension_count": 1,
+            "sou_deadline": "2027-08-02",
+            "months_used_from_noa": 12,
+            "fees_charged": 250,
+            "message": "Your request for a 6-month extension to file the Statement of Use is granted. Deadline: 2027-08-02. You may request up to 5 extensions and no more than 36 months from the Notice of Allowance."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MaxExtensionError",
+              "message": "maximum extensions reached",
+              "details": "no more than 5 extensions and 36 months from the Notice of Allowance"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "petition_to_revive",
+      "goal": "Revive a DEAD application by filing a petition to revive, the only recovery path after abandonment.",
+      "behavior": "Accepts only DEAD applications. Requires petition_text and delay_reason of unintentional or unavoidable. Charges $250, sets status 612 Petition to Revive-received then 616 Revived-Awaiting Further Action, restores LIVE, and returns the case to under_examination (failure to respond) or statement_of_use_pending (no SOU) with a fresh deadline. Refuses with InvalidStateError if not DEAD and MissingReasonError if the reason is missing.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id.",
+          "default": null
+        },
+        {
+          "name": "petition_text",
+          "type": "string",
+          "description": "Required petition explanation.",
+          "default": null
+        },
+        {
+          "name": "delay_reason",
+          "type": "string",
+          "description": "unintentional or unavoidable.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0001",
+            "serial_number": "97412345",
+            "status_code": 616,
+            "status_text": "Revived-Awaiting Further Action",
+            "live_dead": "LIVE",
+            "tm5_status": "APPLICATION/Under Examination",
+            "delay_reason": "unintentional",
+            "fees_charged": 250,
+            "new_response_deadline": "2026-10-01",
+            "decision": "GRANTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "InvalidStateError",
+              "message": "application is not dead",
+              "details": "only DEAD applications can be revived"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_registration",
+      "goal": "Return registration details and maintenance information once a mark is registered.",
+      "behavior": "Requires exactly one of application_id or registration_number. Refuses with NotRegisteredError when the case is not registered and NotFoundError when the supplied number is unknown. Returns registration number, dates, mark, owner, classes, and the Section 8 due year.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id, exactly one of application_id or registration_number required.",
+          "default": null
+        },
+        {
+          "name": "registration_number",
+          "type": "string",
+          "description": "Registration number, exactly one of application_id or registration_number required.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_number": "6500123",
+            "registration_date": "2028-03-14",
+            "mark_text": "MAGNOLIA ROAST",
+            "owner_name": "Marisol Vega",
+            "classes": [
+              30,
+              43
+            ],
+            "tm5_status": "REGISTRATION/Issued and Active",
+            "maintenance_due": {
+              "section_8_due_year": 2034,
+              "note": "A Section 8 declaration of continued use is due in the 6th year after registration ($325/class)."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NotRegisteredError",
+              "message": "not registered",
+              "details": "the case has no registration number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "goal": "Advance the simulated USPTO calendar so month-long statutory deadlines can be tested and expired deadlines become enforceable.",
+      "behavior": "Advances the environment's today value by the given number of days, from 1 to 365. Returns the new today value and any deadline changes. Abandonment transitions are enforced on subsequent get_application or get_office_action calls.",
+      "parameters": [
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Number of calendar days to advance, 1-365.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "today": "2027-02-04",
+            "deadline_changes": [
+              {
+                "application_id": "app_0001",
+                "deadline": "office_action_response",
+                "status_code": 602
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,2892 @@
+{
+  "name": "CaseFlow",
+  "description": "CaseFlow reproduces the Salesforce Service Cloud help-desk object model and REST APIs over 14 simulated days of 1-hour ticks. Agents triage cases, assign owners and queues, publish comments and email, manage entitlements and entitlement processes with SLA milestones, activate service contracts, respect business hours, and search the knowledge base. Success depends on milestone compliance, case closure, CSAT, and avoiding unhandled escalations.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "User",
+      "fields": [
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Primary key, prefix usr_. Seeded support personnel: manager, Tier-1 agents, Tier-2 agents, Knowledge Admin."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the user."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address; used as the ToAddress that triggers First Response completion on outbound email."
+        },
+        {
+          "name": "manager_id",
+          "type": "string",
+          "description": "FK to User; nullable. The Support Manager has null manager_id."
+        }
+      ]
+    },
+    {
+      "name": "Account",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Primary key, prefix acc_. Reused from DealFlow; represents the customer account."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Account name, e.g. Acme Corp, Globex, Initech, Umbrella Corp, Stark Industries, Wayne Enterprises."
+        }
+      ]
+    },
+    {
+      "name": "Contact",
+      "fields": [
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Primary key, prefix con_. Reused from DealFlow."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "FK to Account. A case contact must belong to the case account."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email; outbound email to this address completes the First Response milestone."
+        }
+      ]
+    },
+    {
+      "name": "Product2",
+      "fields": [
+        {
+          "name": "product2_id",
+          "type": "string",
+          "description": "Primary key, prefix prd_. Reused from DealFlow; products used in ContractLineItems."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Product name."
+        }
+      ]
+    },
+    {
+      "name": "Pricebook2",
+      "fields": [
+        {
+          "name": "pricebook2_id",
+          "type": "string",
+          "description": "Primary key, prefix pb_. Reused from DealFlow; optional on ServiceContract."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Pricebook name."
+        }
+      ]
+    },
+    {
+      "name": "Case",
+      "fields": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Primary key, prefix cas_."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Read-only, auto-assigned as 0000NNNN; never set or modified after creation."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "FK to Account; nullable."
+        },
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "FK to Contact; nullable; must belong to account_id."
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "FK to User or Queue; defaults to the unassigned queue when omitted."
+        },
+        {
+          "name": "entitlement_id",
+          "type": "string",
+          "description": "FK to Entitlement; nullable; the support entitlement attached to the case. Setting on existing case runs the same checks as create; clearing frees a per-incident slot."
+        },
+        {
+          "name": "business_hours_id",
+          "type": "string",
+          "description": "FK to BusinessHours; nullable; business hours associated with the case."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Brief title of the issue, 1-255 characters."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Detailed issue description, max 32,000 characters."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Picklist: New (default), Working, Escalated, Closed."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "Picklist: High, Medium, Low; default Medium."
+        },
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "Picklist: Web, Phone, Email, Chat, Social, In Person; default Web."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Picklist: Question, Problem, Feature Request, Other; default Question."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason the case was created; nullable."
+        },
+        {
+          "name": "is_escalated",
+          "type": "boolean",
+          "description": "Whether the case has been escalated; default false."
+        },
+        {
+          "name": "is_closed",
+          "type": "boolean",
+          "description": "Read-only, derived from status: true iff status is Closed."
+        },
+        {
+          "name": "sla_start_date",
+          "type": "string",
+          "description": "ISO 8601 datetime; set when an entitlement process starts on the case."
+        },
+        {
+          "name": "sla_exit_date",
+          "type": "string",
+          "description": "ISO 8601 datetime; set when an entitlement process exits."
+        },
+        {
+          "name": "stopped",
+          "type": "boolean",
+          "description": "Default false; true pauses the entitlement process and all milestone timers."
+        },
+        {
+          "name": "stopped_since",
+          "type": "string",
+          "description": "ISO 8601 datetime when the process was stopped; null when not stopped."
+        },
+        {
+          "name": "csat_score",
+          "type": "integer",
+          "description": "1-5 customer satisfaction score; nullable; collected by the simulation when the case is closed."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 CreatedDate; immutable."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "ISO 8601 ClosedDate; set when first closed; cleared by reopening."
+        }
+      ]
+    },
+    {
+      "name": "CaseComment",
+      "fields": [
+        {
+          "name": "case_comment_id",
+          "type": "string",
+          "description": "Primary key, prefix ccm_."
+        },
+        {
+          "name": "parent_id",
+          "type": "string",
+          "description": "Required FK to Case."
+        },
+        {
+          "name": "comment_body",
+          "type": "string",
+          "description": "Text of the comment."
+        },
+        {
+          "name": "is_published",
+          "type": "boolean",
+          "description": "Default false; true makes the comment visible on the self-service portal. The first published comment completes the First Response milestone."
+        },
+        {
+          "name": "created_by_id",
+          "type": "string",
+          "description": "Read-only FK to User who created the comment."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 CreatedDate; immutable."
+        }
+      ]
+    },
+    {
+      "name": "EmailMessage",
+      "fields": [
+        {
+          "name": "email_message_id",
+          "type": "string",
+          "description": "Primary key, prefix eml_."
+        },
+        {
+          "name": "parent_id",
+          "type": "string",
+          "description": "Required FK to Case."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Subject of the activity."
+        },
+        {
+          "name": "text_body",
+          "type": "string",
+          "description": "Body text of the email."
+        },
+        {
+          "name": "incoming",
+          "type": "boolean",
+          "description": "Default false; true for inbound email."
+        },
+        {
+          "name": "from_address",
+          "type": "string",
+          "description": "Email address of the sender."
+        },
+        {
+          "name": "to_address",
+          "type": "string",
+          "description": "Email address of the recipient; outbound mail to the contact email completes First Response."
+        },
+        {
+          "name": "message_date",
+          "type": "string",
+          "description": "ISO 8601; defaults to now."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 CreatedDate; immutable."
+        }
+      ]
+    },
+    {
+      "name": "Queue",
+      "fields": [
+        {
+          "name": "queue_id",
+          "type": "string",
+          "description": "Primary key, prefix que_."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, unique, 1-80 characters."
+        },
+        {
+          "name": "developer_name",
+          "type": "string",
+          "description": "Unique API name, e.g. Triage_Queue."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Fixed value Queue."
+        },
+        {
+          "name": "member_ids",
+          "type": "list",
+          "description": "List of member User IDs."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 CreatedDate; immutable."
+        }
+      ]
+    },
+    {
+      "name": "BusinessHours",
+      "fields": [
+        {
+          "name": "business_hours_id",
+          "type": "string",
+          "description": "Primary key, prefix bh_."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Required name, e.g. 24x7, Standard Business Hours, Extended Support Hours."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Default true."
+        },
+        {
+          "name": "is_default",
+          "type": "boolean",
+          "description": "Default false; true for the org default business hours."
+        },
+        {
+          "name": "time_zone_sid_key",
+          "type": "string",
+          "description": "Timezone, e.g. America/New_York."
+        },
+        {
+          "name": "monday_start",
+          "type": "string",
+          "description": "HH:MM open time."
+        },
+        {
+          "name": "monday_end",
+          "type": "string",
+          "description": "HH:MM close time."
+        },
+        {
+          "name": "tuesday_start",
+          "type": "string",
+          "description": "HH:MM open time."
+        },
+        {
+          "name": "tuesday_end",
+          "type": "string",
+          "description": "HH:MM close time."
+        },
+        {
+          "name": "wednesday_start",
+          "type": "string",
+          "description": "HH:MM open time."
+        },
+        {
+          "name": "wednesday_end",
+          "type": "string",
+          "description": "HH:MM close time."
+        },
+        {
+          "name": "thursday_start",
+          "type": "string",
+          "description": "HH:MM open time."
+        },
+        {
+          "name": "thursday_end",
+          "type": "string",
+          "description": "HH:MM close time."
+        },
+        {
+          "name": "friday_start",
+          "type": "string",
+          "description": "HH:MM open time."
+        },
+        {
+          "name": "friday_end",
+          "type": "string",
+          "description": "HH:MM close time."
+        },
+        {
+          "name": "saturday_start",
+          "type": "string",
+          "description": "HH:MM open time; null/00:00-00:00 means closed that day."
+        },
+        {
+          "name": "saturday_end",
+          "type": "string",
+          "description": "HH:MM close time; null/00:00-00:00 means closed that day."
+        },
+        {
+          "name": "sunday_start",
+          "type": "string",
+          "description": "HH:MM open time; null/00:00-00:00 means closed that day."
+        },
+        {
+          "name": "sunday_end",
+          "type": "string",
+          "description": "HH:MM close time; null/00:00-00:00 means closed that day."
+        }
+      ]
+    },
+    {
+      "name": "MilestoneType",
+      "fields": [
+        {
+          "name": "milestone_type_id",
+          "type": "string",
+          "description": "Primary key, prefix mty_."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Unique name, 1-80 characters; seeded: First Response, Resolution, Agent Assignment, Escalation Response."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Max 255 characters."
+        },
+        {
+          "name": "recurrence_type",
+          "type": "string",
+          "description": "Picklist: None, Independent, Sequential; default None."
+        }
+      ]
+    },
+    {
+      "name": "EntitlementProcess",
+      "fields": [
+        {
+          "name": "entitlement_process_id",
+          "type": "string",
+          "description": "Primary key, prefix sla_; the API-visible SlaProcess record."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Required name, e.g. Platinum Support Process."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Max 32,000 characters."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Default false until activation; only active processes run on cases."
+        },
+        {
+          "name": "sobject_type",
+          "type": "string",
+          "description": "Fixed to Case in this environment."
+        },
+        {
+          "name": "business_hours_id",
+          "type": "string",
+          "description": "FK to BusinessHours; default business hours for milestone target-date calculations."
+        },
+        {
+          "name": "entry_criteria",
+          "type": "dict",
+          "description": "Hidden criteria a case must match to enter the process, e.g. {\"origin_in\":[\"Web\",\"Email\",\"Chat\"]}."
+        },
+        {
+          "name": "exit_criteria",
+          "type": "dict",
+          "description": "Hidden criteria for process exit, e.g. {\"status\":\"Closed\"}."
+        },
+        {
+          "name": "milestones",
+          "type": "list",
+          "description": "Ordered related list of EntitlementProcessMilestone rows on the process."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 CreatedDate; immutable."
+        }
+      ]
+    },
+    {
+      "name": "EntitlementProcessMilestone",
+      "fields": [
+        {
+          "name": "entitlement_process_milestone_id",
+          "type": "string",
+          "description": "Primary key, prefix epm_."
+        },
+        {
+          "name": "milestone_type_id",
+          "type": "string",
+          "description": "FK to MilestoneType."
+        },
+        {
+          "name": "target_response_in_mins",
+          "type": "integer",
+          "description": "Number of business minutes allowed to complete the milestone."
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "Picklist: Record Created or Entitlement Process Start."
+        },
+        {
+          "name": "order",
+          "type": "integer",
+          "description": "Order of the milestone within the process."
+        },
+        {
+          "name": "business_hours_id",
+          "type": "string",
+          "description": "Nullable FK to BusinessHours; overrides process hours for this milestone's target date."
+        },
+        {
+          "name": "criteria",
+          "type": "dict",
+          "description": "Record criteria that must match for the milestone to apply, e.g. {\"priority\":\"High\"}."
+        },
+        {
+          "name": "warning_trigger_mins",
+          "type": "integer",
+          "description": "Business minutes before expiry at which a warning event fires."
+        },
+        {
+          "name": "violation_trigger_mins",
+          "type": "integer",
+          "description": "Default 0; minutes past target after which the violation is recorded."
+        }
+      ]
+    },
+    {
+      "name": "Entitlement",
+      "fields": [
+        {
+          "name": "entitlement_id",
+          "type": "string",
+          "description": "Primary key, prefix ent_."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Required name."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Required FK to Account; every entitlement must be associated with an account."
+        },
+        {
+          "name": "service_contract_id",
+          "type": "string",
+          "description": "Nullable FK to ServiceContract; must reference an Activated contract."
+        },
+        {
+          "name": "contract_line_item_id",
+          "type": "string",
+          "description": "Nullable FK to ContractLineItem; must belong to the service contract."
+        },
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Nullable asset identifier."
+        },
+        {
+          "name": "entitlement_process_id",
+          "type": "string",
+          "description": "Nullable FK to EntitlementProcess; must have sobject_type Case."
+        },
+        {
+          "name": "business_hours_id",
+          "type": "string",
+          "description": "Nullable FK to BusinessHours."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Nullable type or account classification."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Required date when entitlement is in effect."
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Required date; must be >= start_date."
+        },
+        {
+          "name": "is_per_incident",
+          "type": "boolean",
+          "description": "Default false; true limits the entitlement to a specific number of cases."
+        },
+        {
+          "name": "cases_per_entitlement",
+          "type": "integer",
+          "description": "Required when is_per_incident is true; total cases the entitlement supports."
+        },
+        {
+          "name": "remaining_cases",
+          "type": "integer",
+          "description": "Read-only computed value = cases_per_entitlement minus non-deleted cases using this entitlement."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Read-only: Active, Inactive, or Expired; recomputed from dates at midnight ticks."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 CreatedDate; immutable."
+        }
+      ]
+    },
+    {
+      "name": "ServiceContract",
+      "fields": [
+        {
+          "name": "service_contract_id",
+          "type": "string",
+          "description": "Primary key, prefix sco_."
+        },
+        {
+          "name": "contract_number",
+          "type": "string",
+          "description": "Read-only, auto-assigned SC-0001 style; frozen after activation."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Required name."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Required FK to Account."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Picklist: Draft (default), In Approval Process, Activated; auto-expires to Expired after end_date at midnight."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Required start date."
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Required end date; computed as start_date + term months when omitted."
+        },
+        {
+          "name": "term",
+          "type": "integer",
+          "description": "Length in months, e.g. 12."
+        },
+        {
+          "name": "activation_date",
+          "type": "string",
+          "description": "ISO 8601 datetime; set when the contract is activated."
+        },
+        {
+          "name": "pricebook2_id",
+          "type": "string",
+          "description": "Nullable FK to Pricebook2."
+        },
+        {
+          "name": "special_terms",
+          "type": "string",
+          "description": "Max 32,000 characters."
+        },
+        {
+          "name": "parent_service_contract_id",
+          "type": "string",
+          "description": "Nullable FK to ServiceContract."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Max 32,000 characters."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 CreatedDate; immutable."
+        }
+      ]
+    },
+    {
+      "name": "ContractLineItem",
+      "fields": [
+        {
+          "name": "contract_line_item_id",
+          "type": "string",
+          "description": "Primary key, prefix cli_."
+        },
+        {
+          "name": "service_contract_id",
+          "type": "string",
+          "description": "FK to ServiceContract."
+        },
+        {
+          "name": "product2_id",
+          "type": "string",
+          "description": "FK to Product2."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity covered."
+        },
+        {
+          "name": "unit_price",
+          "type": "float",
+          "description": "Price per unit."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Optional line item description."
+        }
+      ]
+    },
+    {
+      "name": "CaseMilestone",
+      "fields": [
+        {
+          "name": "case_milestone_id",
+          "type": "string",
+          "description": "Primary key, prefix cms_."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Required FK to Case."
+        },
+        {
+          "name": "milestone_type_id",
+          "type": "string",
+          "description": "FK to MilestoneType."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "ISO 8601 start datetime; one of the few writable milestone fields."
+        },
+        {
+          "name": "target_date",
+          "type": "string",
+          "description": "ISO 8601 target datetime; read-only, computed in business hours."
+        },
+        {
+          "name": "completion_date",
+          "type": "string",
+          "description": "ISO 8601 completion datetime; nullable; writable."
+        },
+        {
+          "name": "is_completed",
+          "type": "boolean",
+          "description": "Read-only; true when completion_date is set."
+        },
+        {
+          "name": "is_violated",
+          "type": "boolean",
+          "description": "Read-only; true when now passes target without completion; set once."
+        },
+        {
+          "name": "target_response_in_mins",
+          "type": "integer",
+          "description": "Read-only; target duration in business minutes."
+        },
+        {
+          "name": "time_remaining_in_mins",
+          "type": "integer",
+          "description": "Read-only; business minutes remaining; recomputed on each tick."
+        },
+        {
+          "name": "elapsed_time_in_mins",
+          "type": "integer",
+          "description": "Read-only; elapsed business minutes since start."
+        },
+        {
+          "name": "business_hours_id",
+          "type": "string",
+          "description": "FK to BusinessHours used for the milestone timer."
+        }
+      ]
+    },
+    {
+      "name": "KnowledgeArticle",
+      "fields": [
+        {
+          "name": "knowledge_article_id",
+          "type": "string",
+          "description": "Primary key, prefix ka_; parent KnowledgeArticle record."
+        },
+        {
+          "name": "article_number",
+          "type": "string",
+          "description": "Read-only, auto-assigned article number."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Required title."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Required summary."
+        },
+        {
+          "name": "url_name",
+          "type": "string",
+          "description": "Required unique URL slug."
+        },
+        {
+          "name": "publish_status",
+          "type": "string",
+          "description": "Draft (default) -> Online -> Archived -> Draft."
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "Default en_US."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Auto-incremented each time the article is published."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Article content, max 32,000 characters."
+        },
+        {
+          "name": "is_visible_in_agent_desk",
+          "type": "boolean",
+          "description": "Derived; true only when publish_status is Online."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_case",
+      "description": "Creates a case. Preconditions: contact_id must belong to account_id; entitlement_id, if provided, must be Active and, if per-incident, must have remaining_cases > 0. If the entitlement's process is active and the case matches the process entry_criteria, sets sla_start_date to now, spawns CaseMilestones for matching process milestones (start_date=now; target_date=start + target_response_in_mins counted in business hours), and decrements remaining_cases. Returns the 201 Created envelope. Refused with InvalidAccountId, InvalidContactId, EntitlementInactive, NoEntitlementAvailable, or NoCaseAccess.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "FK to Account; optional.",
+          "default": null
+        },
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "FK to Contact; must belong to account_id.",
+          "default": null
+        },
+        {
+          "name": "entitlement_id",
+          "type": "string",
+          "description": "FK to Entitlement; optional, must be Active.",
+          "default": null
+        },
+        {
+          "name": "business_hours_id",
+          "type": "string",
+          "description": "FK to BusinessHours; optional.",
+          "default": null
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Case subject; required.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Case description; optional.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "New, Working, Escalated, or Closed.",
+          "default": "New"
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "High, Medium, or Low.",
+          "default": "Medium"
+        },
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "Web, Phone, Email, Chat, Social, or In Person.",
+          "default": "Web"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Question, Problem, Feature Request, or Other.",
+          "default": "Question"
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Optional reason.",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "FK to User or Queue; defaults to the unassigned queue.",
+          "default": null
+        },
+        {
+          "name": "is_published_comment",
+          "type": "boolean",
+          "description": "When true, also creates an initial published comment on the new case.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "a002800000PA0AzAAL",
+            "success": true,
+            "errors": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "errors": [
+              {
+                "message": "NoEntitlementAvailable"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_case",
+      "description": "Gets a case by ID. Includes computed is_closed, is_escalated, and, when an entitlement is attached, remaining_cases. Optionally includes the case_milestones list.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case ID.",
+          "default": null
+        },
+        {
+          "name": "include_milestones",
+          "type": "boolean",
+          "description": "When true, include case_milestones[] in the response.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attributes": {
+              "type": "Case",
+              "url": "/services/data/v59.0/sobjects/Case/5001x000003GYkJAAW"
+            },
+            "Id": "5001x000003GYkJAAW",
+            "CaseNumber": "00001234",
+            "Subject": "Cannot log in to account",
+            "Status": "New",
+            "Priority": "High",
+            "Origin": "Web",
+            "Type": "Problem",
+            "AccountId": "001xx000003GYkJAAW",
+            "ContactId": "003xx000003GYkJAAW",
+            "OwnerId": "005xx000001gN1aAAE",
+            "EntitlementId": "ent_0001",
+            "IsEscalated": false,
+            "IsClosed": false,
+            "SlaStartDate": "2026-06-01T09:00:00.000Z",
+            "CreatedDate": "2026-06-01T09:00:00.000Z",
+            "ClosedDate": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_case",
+      "description": "Updates case fields. Enforces the status picklist lifecycle; closed cases are locked except the reopen path to New or Working, which clears closed_at and is_closed. Setting entitlement_id runs the same entitlement checks as create; clearing it increments remaining_cases. Setting stopped=true pauses milestone timers and sets stopped_since. Refused with CaseNotFound, InvalidTransition, EntitlementInactive, NoEntitlementAvailable, or RecordLocked.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case ID.",
+          "default": null
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "New subject.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "New description.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "New status; reopen only to New or Working.",
+          "default": null
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "New priority.",
+          "default": null
+        },
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "New origin.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "New type.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "New reason.",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "New owner; User or Queue.",
+          "default": null
+        },
+        {
+          "name": "entitlement_id",
+          "type": "string",
+          "description": "Set or clear entitlement_id; null clears the entitlement.",
+          "default": null
+        },
+        {
+          "name": "stopped",
+          "type": "boolean",
+          "description": "True pauses the entitlement process; false resumes.",
+          "default": null
+        },
+        {
+          "name": "stopped_since",
+          "type": "string",
+          "description": "Optional stop timestamp; usually set by stopped=true.",
+          "default": null
+        },
+        {
+          "name": "csat_score",
+          "type": "integer",
+          "description": "1-5 survey score; simulation may set on close.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attributes": {
+              "type": "Case",
+              "url": "/services/data/v59.0/sobjects/Case/5001x000003GYkJAAW"
+            },
+            "Id": "5001x000003GYkJAAW",
+            "CaseNumber": "00001234",
+            "Status": "Working",
+            "Priority": "High",
+            "IsClosed": false,
+            "ClosedDate": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "errors": [
+              {
+                "message": "InvalidTransition"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_case",
+      "description": "Deletes a non-closed case and frees its per-incident entitlement slot. Deleting a closed case is refused until the case is reopened.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case ID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "errors": [
+              {
+                "message": "CaseClosed"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cases",
+      "description": "Queries cases with optional filters and pagination. Returns the Salesforce query envelope {totalSize, done, records}.",
+      "parameters": [
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Records per page.",
+          "default": 20
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status.",
+          "default": null
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "Filter by priority.",
+          "default": null
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Filter by account.",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "Filter by owner.",
+          "default": null
+        },
+        {
+          "name": "entitlement_id",
+          "type": "string",
+          "description": "Filter by entitlement.",
+          "default": null
+        },
+        {
+          "name": "is_escalated",
+          "type": "boolean",
+          "description": "Filter by escalation flag.",
+          "default": null
+        },
+        {
+          "name": "is_closed",
+          "type": "boolean",
+          "description": "Filter by closed flag.",
+          "default": null
+        },
+        {
+          "name": "date_from",
+          "type": "string",
+          "description": "Created-on-or-after ISO datetime.",
+          "default": null
+        },
+        {
+          "name": "date_to",
+          "type": "string",
+          "description": "Created-before-or-on ISO datetime.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalSize": 2,
+            "done": true,
+            "records": [
+              {
+                "attributes": {
+                  "type": "Case",
+                  "url": "/services/data/v59.0/sobjects/Case/5001x000003GYkJAAW"
+                },
+                "Id": "5001x000003GYkJAAW",
+                "CaseNumber": "00001234",
+                "Status": "Working",
+                "Priority": "High"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_cases",
+      "description": "Full-text search over case subject, case_number, and description. Refused with InvalidSearchQuery for malformed queries.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Search text.",
+          "default": null
+        },
+        {
+          "name": "in_fields",
+          "type": "list",
+          "description": "Fields to search; default subject, case_number, description.",
+          "default": [
+            "subject",
+            "case_number",
+            "description"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "attributes": {
+                  "type": "Case",
+                  "url": "/services/data/v59.0/sobjects/Case/5001x000003GYkJAAW"
+                },
+                "Id": "5001x000003GYkJAAW",
+                "CaseNumber": "00001234",
+                "Subject": "Cannot log in to account"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_case_comment",
+      "description": "Adds a comment to a case. If is_published is true and this is the first published comment on the case, the environment auto-completes the First Response milestone at now. Refused on closed cases and when the case does not exist.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case ID.",
+          "default": null
+        },
+        {
+          "name": "comment_body",
+          "type": "string",
+          "description": "Comment text; required.",
+          "default": null
+        },
+        {
+          "name": "is_published",
+          "type": "boolean",
+          "description": "Whether the comment is visible to customers; first published comment completes First Response.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "02p5e00000224tfAAA",
+            "success": true,
+            "errors": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "errors": [
+              {
+                "message": "CaseClosed"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_case_comments",
+      "description": "Lists comments for a case, optionally filtered by is_published, paginated.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case ID.",
+          "default": null
+        },
+        {
+          "name": "is_published",
+          "type": "boolean",
+          "description": "Filter by published flag.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Records per page.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "case_comment_id": "ccm_0001",
+                "parent_id": "cas_0001",
+                "comment_body": "Investigating",
+                "is_published": true,
+                "created_at": "2026-06-01T09:00:00.000Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_email_message",
+      "description": "Adds an email message to a case. If incoming=false and to_address equals the case contact's email, the environment auto-completes the First Response milestone. Refused when the case does not exist or the contact has no email.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case ID.",
+          "default": null
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Email subject; required.",
+          "default": null
+        },
+        {
+          "name": "text_body",
+          "type": "string",
+          "description": "Email body; required.",
+          "default": null
+        },
+        {
+          "name": "incoming",
+          "type": "boolean",
+          "description": "False for outbound email.",
+          "default": false
+        },
+        {
+          "name": "from_address",
+          "type": "string",
+          "description": "Sender address.",
+          "default": null
+        },
+        {
+          "name": "to_address",
+          "type": "string",
+          "description": "Recipient address.",
+          "default": null
+        },
+        {
+          "name": "message_date",
+          "type": "string",
+          "description": "ISO 8601 message datetime; defaults to now.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "eml_0001",
+            "success": true,
+            "errors": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "errors": [
+              {
+                "message": "ContactEmailMissing"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_email_messages",
+      "description": "Lists email messages for a case, optionally filtered by incoming, paginated.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case ID.",
+          "default": null
+        },
+        {
+          "name": "incoming",
+          "type": "boolean",
+          "description": "Filter by inbound flag.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Records per page.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "email_message_id": "eml_0001",
+                "parent_id": "cas_0001",
+                "subject": "Re: Cannot log in",
+                "incoming": false,
+                "message_date": "2026-06-01T09:30:00.000Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_queue",
+      "description": "Creates a Queue group. Refused on duplicate name or invalid member user id.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Unique display name.",
+          "default": null
+        },
+        {
+          "name": "developer_name",
+          "type": "string",
+          "description": "Unique API name.",
+          "default": null
+        },
+        {
+          "name": "member_ids",
+          "type": "list",
+          "description": "List of User IDs to add as members.",
+          "default": []
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "queue_id": "que_0001",
+            "name": "Triage",
+            "developer_name": "Triage_Queue",
+            "type": "Queue",
+            "member_ids": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_queues",
+      "description": "Lists all queues.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "queue_id": "que_0001",
+                "name": "Triage",
+                "developer_name": "Triage_Queue",
+                "type": "Queue"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_business_hours",
+      "description": "Creates BusinessHours. Refused when an end time is <= its start time or the name is duplicate.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Required name.",
+          "default": null
+        },
+        {
+          "name": "time_zone_sid_key",
+          "type": "string",
+          "description": "Timezone.",
+          "default": "America/New_York"
+        },
+        {
+          "name": "is_default",
+          "type": "boolean",
+          "description": "Default false.",
+          "default": false
+        },
+        {
+          "name": "monday_start",
+          "type": "string",
+          "description": "HH:MM open.",
+          "default": "09:00"
+        },
+        {
+          "name": "monday_end",
+          "type": "string",
+          "description": "HH:MM close.",
+          "default": "17:00"
+        },
+        {
+          "name": "tuesday_start",
+          "type": "string",
+          "description": "HH:MM open.",
+          "default": "09:00"
+        },
+        {
+          "name": "tuesday_end",
+          "type": "string",
+          "description": "HH:MM close.",
+          "default": "17:00"
+        },
+        {
+          "name": "wednesday_start",
+          "type": "string",
+          "description": "HH:MM open.",
+          "default": "09:00"
+        },
+        {
+          "name": "wednesday_end",
+          "type": "string",
+          "description": "HH:MM close.",
+          "default": "17:00"
+        },
+        {
+          "name": "thursday_start",
+          "type": "string",
+          "description": "HH:MM open.",
+          "default": "09:00"
+        },
+        {
+          "name": "thursday_end",
+          "type": "string",
+          "description": "HH:MM close.",
+          "default": "17:00"
+        },
+        {
+          "name": "friday_start",
+          "type": "string",
+          "description": "HH:MM open.",
+          "default": "09:00"
+        },
+        {
+          "name": "friday_end",
+          "type": "string",
+          "description": "HH:MM close.",
+          "default": "17:00"
+        },
+        {
+          "name": "saturday_start",
+          "type": "string",
+          "description": "HH:MM open; null means closed.",
+          "default": null
+        },
+        {
+          "name": "saturday_end",
+          "type": "string",
+          "description": "HH:MM close; null means closed.",
+          "default": null
+        },
+        {
+          "name": "sunday_start",
+          "type": "string",
+          "description": "HH:MM open; null means closed.",
+          "default": null
+        },
+        {
+          "name": "sunday_end",
+          "type": "string",
+          "description": "HH:MM close; null means closed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "business_hours_id": "bh_0001",
+            "name": "Standard Business Hours",
+            "is_active": true,
+            "is_default": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_business_hours",
+      "description": "Lists BusinessHours; by default excludes inactive records.",
+      "parameters": [
+        {
+          "name": "include_inactive",
+          "type": "boolean",
+          "description": "When true include inactive records.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "business_hours_id": "bh_0001",
+                "name": "Standard Business Hours",
+                "is_active": true,
+                "is_default": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_milestone_type",
+      "description": "Creates a MilestoneType. Refused on duplicate name.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Unique name.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Max 255 characters.",
+          "default": ""
+        },
+        {
+          "name": "recurrence_type",
+          "type": "string",
+          "description": "None, Independent, or Sequential.",
+          "default": "None"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "milestone_type_id": "mty_0001",
+            "name": "First Response",
+            "recurrence_type": "None"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_milestone_types",
+      "description": "Lists all milestone types.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "milestone_type_id": "mty_0001",
+                "name": "First Response",
+                "recurrence_type": "None"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_entitlement_process",
+      "description": "Creates an EntitlementProcess in Draft (is_active=false). Refused on duplicate name or invalid business hours id.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Required name.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Max 32,000 characters.",
+          "default": ""
+        },
+        {
+          "name": "sobject_type",
+          "type": "string",
+          "description": "Fixed to Case.",
+          "default": "Case"
+        },
+        {
+          "name": "business_hours_id",
+          "type": "string",
+          "description": "FK to BusinessHours; optional.",
+          "default": null
+        },
+        {
+          "name": "entry_criteria",
+          "type": "dict",
+          "description": "Hidden criteria for case entry.",
+          "default": {}
+        },
+        {
+          "name": "exit_criteria",
+          "type": "dict",
+          "description": "Hidden criteria for process exit.",
+          "default": {
+            "status": "Closed"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entitlement_process_id": "sla_0001",
+            "name": "Platinum Support Process",
+            "is_active": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_milestone_to_process",
+      "description": "Adds a milestone row to an entitlement process. Refused if the process does not exist, milestone type does not exist, or the process is already active (configuration is locked after activation).",
+      "parameters": [
+        {
+          "name": "entitlement_process_id",
+          "type": "string",
+          "description": "FK to EntitlementProcess.",
+          "default": null
+        },
+        {
+          "name": "milestone_type_id",
+          "type": "string",
+          "description": "FK to MilestoneType.",
+          "default": null
+        },
+        {
+          "name": "target_response_in_mins",
+          "type": "integer",
+          "description": "Business minutes allowed.",
+          "default": null
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "Record Created or Entitlement Process Start.",
+          "default": "Record Created"
+        },
+        {
+          "name": "order",
+          "type": "integer",
+          "description": "Milestone order.",
+          "default": null
+        },
+        {
+          "name": "criteria",
+          "type": "dict",
+          "description": "Record criteria for the milestone to apply.",
+          "default": {}
+        },
+        {
+          "name": "business_hours_id",
+          "type": "string",
+          "description": "Nullable FK to BusinessHours; overrides process hours.",
+          "default": null
+        },
+        {
+          "name": "warning_trigger_mins",
+          "type": "integer",
+          "description": "Business minutes before expiry at which a warning fires.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entitlement_process_milestone_id": "epm_0001",
+            "milestone_type_id": "mty_0001",
+            "target_response_in_mins": 120,
+            "order": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "errors": [
+              {
+                "message": "ProcessAlreadyActive"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "activate_entitlement_process",
+      "description": "Activates an entitlement process by setting is_active=true and locking milestone configuration. Refused if the process does not exist, has no milestones, or is already active.",
+      "parameters": [
+        {
+          "name": "entitlement_process_id",
+          "type": "string",
+          "description": "EntitlementProcess ID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entitlement_process_id": "sla_0001",
+            "name": "Platinum Support Process",
+            "is_active": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "errors": [
+              {
+                "message": "NoMilestones"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_entitlement_processes",
+      "description": "Lists entitlement processes; by default includes inactive processes.",
+      "parameters": [
+        {
+          "name": "include_inactive",
+          "type": "boolean",
+          "description": "When true include inactive processes.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "entitlement_process_id": "sla_0001",
+                "name": "Platinum Support Process",
+                "is_active": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_entitlement",
+      "description": "Creates an Entitlement. Preconditions: account_id required; if is_per_incident, cases_per_entitlement required; service_contract_id must reference an Activated contract; contract_line_item_id must belong to that service contract; the entitlement process must have sobject_type Case. Refused with InvalidAccountId, InvalidProcessId, InvalidServiceContract, ContractNotActivated, ContractLineItemMismatch, InvalidDateRange, or CasesPerEntitlementRequired.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Required name.",
+          "default": null
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Required FK to Account.",
+          "default": null
+        },
+        {
+          "name": "entitlement_process_id",
+          "type": "string",
+          "description": "Nullable FK to EntitlementProcess.",
+          "default": null
+        },
+        {
+          "name": "business_hours_id",
+          "type": "string",
+          "description": "Nullable FK to BusinessHours.",
+          "default": null
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Required start date.",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Required end date; must be >= start_date.",
+          "default": null
+        },
+        {
+          "name": "is_per_incident",
+          "type": "boolean",
+          "description": "True for per-incident caps.",
+          "default": false
+        },
+        {
+          "name": "cases_per_entitlement",
+          "type": "integer",
+          "description": "Required if is_per_incident.",
+          "default": null
+        },
+        {
+          "name": "service_contract_id",
+          "type": "string",
+          "description": "Nullable FK to ServiceContract; must be Activated.",
+          "default": null
+        },
+        {
+          "name": "contract_line_item_id",
+          "type": "string",
+          "description": "Nullable FK to ContractLineItem; must belong to the service contract.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Optional type/classification.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entitlement_id": "ent_0001",
+            "name": "Acme Platinum",
+            "status": "Active",
+            "remaining_cases": 20
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "errors": [
+              {
+                "message": "ContractNotActivated"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_entitlement",
+      "description": "Gets an entitlement by ID, including computed remaining_cases and status.",
+      "parameters": [
+        {
+          "name": "entitlement_id",
+          "type": "string",
+          "description": "Entitlement ID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entitlement_id": "ent_0001",
+            "name": "Acme Platinum",
+            "account_id": "acc_0001",
+            "status": "Active",
+            "remaining_cases": 20,
+            "is_per_incident": true,
+            "cases_per_entitlement": 20
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_entitlement",
+      "description": "Updates allowable entitlement fields. Status and lifecycle fields are read-only; attempts to change them are refused with StatusReadOnly.",
+      "parameters": [
+        {
+          "name": "entitlement_id",
+          "type": "string",
+          "description": "Entitlement ID.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "New name.",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "New end date; must be >= start_date.",
+          "default": null
+        },
+        {
+          "name": "is_per_incident",
+          "type": "boolean",
+          "description": "New per-incident flag.",
+          "default": null
+        },
+        {
+          "name": "cases_per_entitlement",
+          "type": "integer",
+          "description": "New per-incident cap.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "New type.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entitlement_id": "ent_0001",
+            "name": "Acme Platinum Renewed",
+            "status": "Active",
+            "remaining_cases": 20
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "errors": [
+              {
+                "message": "StatusReadOnly"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_entitlements",
+      "description": "Queries entitlements with filters and pagination; returns the envelope {totalSize, done, records}.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Filter by account.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by Active/Inactive/Expired.",
+          "default": null
+        },
+        {
+          "name": "service_contract_id",
+          "type": "string",
+          "description": "Filter by service contract.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Records per page.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalSize": 1,
+            "done": true,
+            "records": [
+              {
+                "entitlement_id": "ent_0001",
+                "name": "Acme Platinum",
+                "status": "Active",
+                "remaining_cases": 20
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_service_contract",
+      "description": "Creates a ServiceContract with status Draft, auto-assigns contract_number, and computes end_date as start_date + term months when omitted.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Required name.",
+          "default": null
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Required FK to Account.",
+          "default": null
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Required start date.",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Optional end date; computed if omitted.",
+          "default": null
+        },
+        {
+          "name": "term",
+          "type": "integer",
+          "description": "Months of coverage.",
+          "default": 12
+        },
+        {
+          "name": "pricebook2_id",
+          "type": "string",
+          "description": "Nullable FK to Pricebook2.",
+          "default": null
+        },
+        {
+          "name": "special_terms",
+          "type": "string",
+          "description": "Max 32,000 characters.",
+          "default": ""
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Max 32,000 characters.",
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_contract_id": "sco_0001",
+            "contract_number": "SC-0001",
+            "name": "Acme Support",
+            "status": "Draft"
+          }
+        }
+      ]
+    },
+    {
+      "name": "activate_service_contract",
+      "description": "Activates a service contract by stepping Draft -> In Approval Process -> Activated in one action, setting activation_date to now and locking most fields. Refused if not found or already activated.",
+      "parameters": [
+        {
+          "name": "service_contract_id",
+          "type": "string",
+          "description": "ServiceContract ID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_contract_id": "sco_0001",
+            "contract_number": "SC-0001",
+            "name": "Acme Support",
+            "status": "Activated",
+            "activation_date": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "errors": [
+              {
+                "message": "ContractAlreadyActivated"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_service_contract",
+      "description": "Gets a service contract by ID.",
+      "parameters": [
+        {
+          "name": "service_contract_id",
+          "type": "string",
+          "description": "ServiceContract ID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_contract_id": "sco_0001",
+            "contract_number": "SC-0001",
+            "name": "Acme Support",
+            "status": "Activated",
+            "activation_date": "2026-06-01T09:00:00.000Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_service_contracts",
+      "description": "Queries service contracts with optional filters and pagination.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Filter by account.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Records per page.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalSize": 1,
+            "done": true,
+            "records": [
+              {
+                "service_contract_id": "sco_0001",
+                "contract_number": "SC-0001",
+                "name": "Acme Support",
+                "status": "Activated"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_contract_line_item",
+      "description": "Adds a ContractLineItem to a service contract. Allowed while the contract is Draft or In Approval Process; refused after activation.",
+      "parameters": [
+        {
+          "name": "service_contract_id",
+          "type": "string",
+          "description": "ServiceContract ID.",
+          "default": null
+        },
+        {
+          "name": "product2_id",
+          "type": "string",
+          "description": "Product2 ID.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity covered.",
+          "default": null
+        },
+        {
+          "name": "unit_price",
+          "type": "float",
+          "description": "Unit price.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contract_line_item_id": "cli_0001",
+            "service_contract_id": "sco_0001",
+            "product2_id": "prd_0001",
+            "quantity": 10,
+            "unit_price": 99.0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "errors": [
+              {
+                "message": "ContractActivated"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_case_milestones",
+      "description": "Lists CaseMilestone rows for a case, optionally filtered by completion and violation state.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case ID.",
+          "default": null
+        },
+        {
+          "name": "is_completed",
+          "type": "boolean",
+          "description": "Filter by completed flag.",
+          "default": null
+        },
+        {
+          "name": "is_violated",
+          "type": "boolean",
+          "description": "Filter by violated flag.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "Id": "02e5e00000224tfAAA",
+              "CaseId": "5001x000003GYkJAAW",
+              "MilestoneTypeId": "mty_first_response",
+              "MilestoneType": {
+                "Name": "First Response"
+              },
+              "StartDate": "2026-06-01T09:00:00.000Z",
+              "TargetDate": "2026-06-01T13:00:00.000Z",
+              "CompletionDate": null,
+              "IsCompleted": false,
+              "IsViolated": false,
+              "TargetResponseInMins": 240,
+              "TimeRemainingInMins": 135,
+              "ElapsedTimeInMins": 105
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "complete_case_milestone",
+      "description": "Completes a milestone by setting completion_date (defaults to simulation now when omitted), marking is_completed=true and computing elapsed_time_in_mins = completion_date - start_date. Refused when milestone is not found, already completed, or its case is closed.",
+      "parameters": [
+        {
+          "name": "case_milestone_id",
+          "type": "string",
+          "description": "CaseMilestone ID.",
+          "default": null
+        },
+        {
+          "name": "completion_date",
+          "type": "string",
+          "description": "ISO 8601 completion datetime; current time when omitted.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_milestone_id": "cms_0001",
+            "case_id": "cas_0001",
+            "is_completed": true,
+            "is_violated": false,
+            "completion_date": "2026-06-01T10:00:00.000Z",
+            "elapsed_time_in_mins": 60
+          }
+        }
+      ]
+    },
+    {
+      "name": "stop_entitlement_process",
+      "description": "Convenience for update_case(stopped=true/false). Stops the entitlement process on a case, pausing milestone timers and setting stopped_since; stopped=false resumes timers.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case ID.",
+          "default": null
+        },
+        {
+          "name": "stopped",
+          "type": "boolean",
+          "description": "True stops, false resumes; default true.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_id": "cas_0001",
+            "stopped": true,
+            "stopped_since": "2026-06-01T10:00:00.000Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "escalate_case",
+      "description": "Escalates a case: sets status=Escalated, is_escalated=true, and creates a published comment marker. Refused if the case is closed.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case ID.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Escalation reason.",
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_id": "cas_0001",
+            "status": "Escalated",
+            "is_escalated": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_sla_report",
+      "description": "Simulation-only report. Aggregates milestones and CSAT in the requested window, counting total/completed/violated/open milestones, breach rate, compliance percentage, CSAT average, and escalations.",
+      "parameters": [
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "ISO 8601 start of report window.",
+          "default": null
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "ISO 8601 end of report window.",
+          "default": null
+        },
+        {
+          "name": "entitlement_id",
+          "type": "string",
+          "description": "Optional entitlement filter.",
+          "default": null
+        },
+        {
+          "name": "queue_id",
+          "type": "string",
+          "description": "Optional queue filter.",
+          "default": null
+        },
+        {
+          "name": "group_by",
+          "type": "string",
+          "description": "Grouping dimension; default milestone_type.",
+          "default": "milestone_type"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "period": {
+              "start": "2026-06-01T00:00:00Z",
+              "end": "2026-06-15T00:00:00Z"
+            },
+            "totals": {
+              "milestones": 64,
+              "completed": 58,
+              "violated": 2,
+              "open": 4
+            },
+            "compliance_rate": 0.906,
+            "by_type": [
+              {
+                "milestone_type": "First Response",
+                "total": 32,
+                "violated": 1
+              },
+              {
+                "milestone_type": "Resolution",
+                "total": 28,
+                "violated": 1
+              }
+            ],
+            "csat": {
+              "cases_closed": 30,
+              "average": 4.3
+            },
+            "escalations": {
+              "escalated": 3,
+              "unresolved": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_system_time",
+      "description": "Returns the current simulation clock time, day number, and hour.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "now": "2026-06-05T16:00:00.000Z",
+            "day": 5,
+            "hour": "16:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances the simulation clock by the given number of 1-hour ticks. Each tick runs the hidden arrival feed, recomputes milestone times and violations/warnings, applies auto-escalation rules, and at midnight recomputes entitlement and service-contract statuses. Returns the tick's events: new cases, milestone warnings, violations, and auto-escalations.",
+      "parameters": [
+        {
+          "name": "hours",
+          "type": "integer",
+          "description": "Number of 1-hour ticks to advance; default 1.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "now": "2026-06-05T16:00:00.000Z",
+            "day": 5,
+            "new_cases": [
+              {
+                "Id": "5001x000003GYkZAAW",
+                "CaseNumber": "00001299",
+                "Priority": "High",
+                "Status": "New",
+                "Origin": "Phone"
+              }
+            ],
+            "milestone_events": [
+              {
+                "type": "warning",
+                "case_id": "5001x000003GYkJAAW",
+                "milestone_type": "Resolution",
+                "time_remaining_in_mins": 60
+              },
+              {
+                "type": "violation",
+                "case_id": "5001x000003GYkYAAW",
+                "milestone_type": "First Response"
+              },
+              {
+                "type": "auto_escalation",
+                "case_id": "5001x000003GYkXAAW",
+                "reason": "no_activity_8h"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_knowledge_article",
+      "description": "Creates a Knowledge article. Articles are only created in Draft status. Refused on duplicate url_name or missing required fields.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Required title.",
+          "default": null
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Required summary.",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Article body.",
+          "default": null
+        },
+        {
+          "name": "url_name",
+          "type": "string",
+          "description": "Required unique URL slug.",
+          "default": null
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "Article language.",
+          "default": "en_US"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ka15e0000011oBdAAI",
+            "success": true,
+            "errors": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_knowledge_article",
+      "description": "Publishes a Draft knowledge article: Draft -> Online and version_number increments. Refused when the article does not exist or is not Draft.",
+      "parameters": [
+        {
+          "name": "knowledge_article_id",
+          "type": "string",
+          "description": "KnowledgeArticle ID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "actionName": "publishKnowledgeArticles",
+              "errors": null,
+              "isSuccess": true,
+              "outputValues": {
+                "ka15e0000011oBi": "Success"
+              }
+            }
+          ]
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "errors": [
+              {
+                "message": "NotDraft"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "archive_knowledge_article",
+      "description": "Archives an Online knowledge article: Online -> Archived. Refused when the article does not exist or is not Online.",
+      "parameters": [
+        {
+          "name": "knowledge_article_id",
+          "type": "string",
+          "description": "KnowledgeArticle ID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "knowledge_article_id": "ka_0001",
+            "publish_status": "Archived",
+            "version_number": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_knowledge_articles",
+      "description": "Searches the knowledge base. By default returns only Online articles. Refused with InvalidSearchQuery for malformed queries.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Search text.",
+          "default": null
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "Channel visibility; default App.",
+          "default": "App"
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Records per page.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalSize": 1,
+            "done": true,
+            "records": [
+              {
+                "attributes": {
+                  "type": "Knowledge__kav",
+                  "url": "/services/data/v59.0/sobjects/Knowledge__kav/ka15e0000011oBdAAI"
+                },
+                "Id": "ka15e0000011oBdAAI",
+                "Title": "Reset Account Password",
+                "Summary": "Steps to reset a forgotten password via self-service.",
+                "ArticleNumber": "000001260",
+                "PublishStatus": "Online",
+                "Language": "en_US"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_knowledge_articles",
+      "description": "Lists knowledge articles with optional publish_status filter and pagination.",
+      "parameters": [
+        {
+          "name": "publish_status",
+          "type": "string",
+          "description": "Draft, Online, or Archived.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Records per page.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalSize": 1,
+            "done": true,
+            "records": [
+              {
+                "Id": "ka15e0000011oBdAAI",
+                "Title": "Reset Account Password",
+                "PublishStatus": "Online",
+                "Language": "en_US"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

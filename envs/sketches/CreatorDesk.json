@@ -1,0 +1,1501 @@
+{
+  "name": "CreatorDesk",
+  "description": "Creator-side social media management environment that reproduces the Instagram Graph API and TikTok Content Posting/Business APIs for one creator's connected IG and TT accounts. The agent publishes posts through authentic multi-step pipelines, manages comments (reply, hide, delete, pin), and posts follow-up content that references viewer questions, all while quotas, hidden viewer-question mechanics, and community health constrain the episode.",
+  "domain": "social_media",
+  "entities": [
+    {
+      "name": "SocialAccount",
+      "fields": [
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "instagram or tiktok; primary key; determines which real API family and quotas apply."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Platform account id: IG numeric media account id or TT open_id/business_id."
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "description": "IG username or TT creator_username."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "IG name or TT creator_nickname."
+        },
+        {
+          "name": "avatar_url",
+          "type": "string",
+          "description": "IG profile_picture_url or TT creator_avatar_url; nullable."
+        },
+        {
+          "name": "followers_count",
+          "type": "integer",
+          "description": "Current follower count, always >= 0."
+        },
+        {
+          "name": "follows_count",
+          "type": "integer",
+          "description": "IG follows_count; omitted for TikTok because TT has no follows count."
+        },
+        {
+          "name": "media_count",
+          "type": "integer",
+          "description": "IG media_count or TT video_count, always >= 0."
+        },
+        {
+          "name": "daily_publish_quota_total",
+          "type": "integer",
+          "description": "Publish cap in the current window: IG 50 per 86400s, TT 15 per day."
+        },
+        {
+          "name": "daily_publish_quota_used",
+          "type": "integer",
+          "description": "Successful publishes in the rolling/day window; rolls over during advance_day."
+        },
+        {
+          "name": "containers_created_last_24h",
+          "type": "integer",
+          "description": "IG only; containers created in the rolling 24h window, 0..400; unused for TT."
+        },
+        {
+          "name": "is_unaudited",
+          "type": "boolean",
+          "description": "TT only; true at start; until the creator passes audit, all TT posts are forced SELF_ONLY."
+        }
+      ]
+    },
+    {
+      "name": "Post",
+      "fields": [
+        {
+          "name": "post_id",
+          "type": "string",
+          "description": "IG media id or TT video_id/item_id; primary key."
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "instagram or tiktok; owning account platform."
+        },
+        {
+          "name": "media_type",
+          "type": "string",
+          "description": "IG: IMAGE, VIDEO, REEL, CAROUSEL_ALBUM, STORY; TT: VIDEO or PHOTO."
+        },
+        {
+          "name": "caption",
+          "type": "string",
+          "description": "IG caption or TT title/video_description; max 2200 chars/runes."
+        },
+        {
+          "name": "permalink",
+          "type": "string",
+          "description": "IG permalink or TT share_url; nullable until published publicly."
+        },
+        {
+          "name": "media_url",
+          "type": "string",
+          "description": "IG media_url for image/video or TT cover/video URL; nullable."
+        },
+        {
+          "name": "thumbnail_url",
+          "type": "string",
+          "description": "IG thumbnail_url for video, TT thumbnail_url/cover_image_url; nullable."
+        },
+        {
+          "name": "timestamp",
+          "type": "string",
+          "description": "ISO 8601 IG timestamp or TT create_time."
+        },
+        {
+          "name": "like_count",
+          "type": "integer",
+          "description": "Total likes, >= 0; accrues during advance_day."
+        },
+        {
+          "name": "comments_count",
+          "type": "integer",
+          "description": "Total comments, >= 0; accrues during advance_day."
+        },
+        {
+          "name": "view_count",
+          "type": "integer",
+          "description": "IG Reels view_count or TT video_views; nullable."
+        },
+        {
+          "name": "saved_count",
+          "type": "integer",
+          "description": "IG saved_count; TT has none; nullable."
+        },
+        {
+          "name": "share_count",
+          "type": "integer",
+          "description": "IG shares_count or TT shares; nullable."
+        },
+        {
+          "name": "reach",
+          "type": "integer",
+          "description": "TT business reach or IG insights reach; nullable."
+        },
+        {
+          "name": "is_comment_enabled",
+          "type": "boolean",
+          "description": "True by default; false stops new comments from arriving during advance_day."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "IG: PUBLISHED or DELETED; TT: PUBLISH_COMPLETE, FAILED, or SEND_TO_USER_INBOX; lifecycle from the publishing pipeline."
+        },
+        {
+          "name": "answered_question",
+          "type": "string",
+          "description": "Set when this post is a follow-up whose caption/title references a viewer question text; nullable otherwise."
+        }
+      ]
+    },
+    {
+      "name": "IGContainer",
+      "fields": [
+        {
+          "name": "container_id",
+          "type": "string",
+          "description": "IG container id; primary key."
+        },
+        {
+          "name": "status_code",
+          "type": "string",
+          "description": "IN_PROGRESS, FINISHED, PUBLISHED, EXPIRED, or ERROR; transitions through the publish pipeline; EXPIRED after 24h."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation time; used to enforce 24h expiry."
+        },
+        {
+          "name": "published_post_id",
+          "type": "string",
+          "description": "Set to the created media id when media_publish succeeds; nullable before publish."
+        }
+      ]
+    },
+    {
+      "name": "TikTokPublishJob",
+      "fields": [
+        {
+          "name": "publish_id",
+          "type": "string",
+          "description": "Id from video/init; max 64 chars; primary key."
+        },
+        {
+          "name": "upload_url",
+          "type": "string",
+          "description": "Present only when source is FILE_UPLOAD; valid for 1 hour; nullable."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PROCESSING_UPLOAD, PROCESSING_DOWNLOAD, SEND_TO_USER_INBOX, PUBLISH_COMPLETE, or FAILED; polled through status/fetch."
+        },
+        {
+          "name": "fail_reason",
+          "type": "string",
+          "description": "Set when status is FAILED; nullable otherwise."
+        },
+        {
+          "name": "privacy_level",
+          "type": "string",
+          "description": "Effective privacy after publish; nullable before completion."
+        },
+        {
+          "name": "share_url",
+          "type": "string",
+          "description": "Public share URL once PUBLISH_COMPLETE; nullable otherwise."
+        },
+        {
+          "name": "video_id",
+          "type": "string",
+          "description": "TT video id once PUBLISH_COMPLETE; nullable otherwise."
+        }
+      ]
+    },
+    {
+      "name": "Comment",
+      "fields": [
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "IG comment id or TT comment_id; primary key."
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "instagram or tiktok."
+        },
+        {
+          "name": "post_id",
+          "type": "string",
+          "description": "Foreign key to the Post this comment belongs to."
+        },
+        {
+          "name": "parent_id",
+          "type": "string",
+          "description": "Set for replies; null for top-level comments."
+        },
+        {
+          "name": "from_user_id",
+          "type": "string",
+          "description": "IG from.id or TT user_id; nullable."
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "description": "Commenter username; readable on IG because the account has manage_comments permission."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "TT display_name; nullable."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Comment body; required."
+        },
+        {
+          "name": "timestamp",
+          "type": "string",
+          "description": "ISO 8601 IG timestamp or TT create_time."
+        },
+        {
+          "name": "like_count",
+          "type": "integer",
+          "description": "IG like_count or TT likes, >= 0."
+        },
+        {
+          "name": "reply_count",
+          "type": "integer",
+          "description": "TT replies count, TT only; zero or absent for IG."
+        },
+        {
+          "name": "hidden",
+          "type": "boolean",
+          "description": "True after hide; default false."
+        },
+        {
+          "name": "pinned",
+          "type": "boolean",
+          "description": "True when the creator pinned the comment; default false."
+        },
+        {
+          "name": "is_owner",
+          "type": "boolean",
+          "description": "TT owner flag; true when the comment was posted by the account itself."
+        },
+        {
+          "name": "is_question",
+          "type": "boolean",
+          "description": "Latent viewer-question flag; hidden from the agent; true when text asks a question."
+        },
+        {
+          "name": "replied_at",
+          "type": "string",
+          "description": "Set when the creator replies to a viewer question; drives the 24h reply window; nullable."
+        },
+        {
+          "name": "is_spam",
+          "type": "boolean",
+          "description": "Latent spam flag; hidden from the agent; true for gibberish/link/profanity spam."
+        }
+      ]
+    },
+    {
+      "name": "CreatorState",
+      "fields": [
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Current simulated day, 1..14; advanced by advance_day."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Tool-call budget counter, 0..250."
+        },
+        {
+          "name": "community_health",
+          "type": "float",
+          "description": "Composite score 0..100, starts at 70; recomputed each advance_day; win requires >= 70, loss below 40."
+        },
+        {
+          "name": "questions_received",
+          "type": "integer",
+          "description": "Total viewer questions seen so far."
+        },
+        {
+          "name": "questions_replied_within_24h",
+          "type": "integer",
+          "description": "Viewer questions answered while still inside the 24h window; drives the 80% win condition."
+        },
+        {
+          "name": "unreplied_questions",
+          "type": "dict",
+          "description": "Hidden detail; maps post_id to a list of comment_ids for still-open viewer questions."
+        },
+        {
+          "name": "top_post_ids",
+          "type": "list",
+          "description": "Posts whose engagement crossed the hidden top threshold; top posts double comment effects."
+        },
+        {
+          "name": "last_summary",
+          "type": "dict",
+          "description": "Output of the previous advance_day call; null before any advance."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "ig_create_media_container",
+      "description": "Creates an IG container through POST /{ig-user-id}/media, the first step of IG publishing. Preconditions: fewer than 400 containers created in the rolling 24h; the source URL required by the media type is present (image_url for IMAGE, video_url for VIDEO/REEL, is_carousel_item for CAROUSEL_ALBUM). Effect: creates an IGContainer with status IN_PROGRESS and increments containers_created_last_24h. Returns the new container id. Invalid or edge input: if the 400/24h cap is reached or the required URL is missing, the call is refused and no container is created.",
+      "parameters": [
+        {
+          "name": "media_type",
+          "type": "string",
+          "description": "IMAGE, VIDEO, REEL, or CAROUSEL_ALBUM.",
+          "default": null
+        },
+        {
+          "name": "image_url",
+          "type": "string",
+          "description": "Public image URL; required for IMAGE.",
+          "default": null
+        },
+        {
+          "name": "video_url",
+          "type": "string",
+          "description": "Public video URL; required for VIDEO/REEL.",
+          "default": null
+        },
+        {
+          "name": "caption",
+          "type": "string",
+          "description": "Post caption.",
+          "default": null
+        },
+        {
+          "name": "is_carousel_item",
+          "type": "boolean",
+          "description": "True for carousel item containers.",
+          "default": false
+        },
+        {
+          "name": "alt_text",
+          "type": "string",
+          "description": "Alt text for IMAGE only.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "17889455560051444"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ig_check_container_status",
+      "description": "Reads a container's status_code through GET /{ig-container-id}?fields=status_code. Preconditions: the container exists. Side effect: a container older than 24h becomes EXPIRED. Returns {status_code, id}. Invalid or edge input: unknown container_id is refused and state is unchanged.",
+      "parameters": [
+        {
+          "name": "container_id",
+          "type": "string",
+          "description": "IG container id to inspect.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status_code": "FINISHED",
+            "id": "17889615691921648"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ig_publish_container",
+      "description": "Publishes a FINISHED IG container through POST /{ig-user-id}/media_publish?creation_id=..., the second IG publishing step. Preconditions: container status_code equals FINISHED, the container is not EXPIRED, and the IG rolling 24h publish quota (quota_total 50 per 86400s) is not exhausted. Effect: creates a Post with status PUBLISHED, sets the container status to PUBLISHED and its published_post_id, and increments IG daily_publish_quota_used. If the caption is a follow-up referencing a viewer question, sets Post.answered_question. Returns the new media id. Invalid or edge input: if the container is IN_PROGRESS/ERROR/EXPIRED or the publish quota is exhausted, the call is refused and no Post is created.",
+      "parameters": [
+        {
+          "name": "container_id",
+          "type": "string",
+          "description": "FINISHED container id to publish.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "17920238422030506"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "(#100) ...",
+              "type": "OAuthException",
+              "code": 100,
+              "error_subcode": 33,
+              "fbtrace_id": "..."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "ig_get_content_publishing_limit",
+      "description": "Reads the IG rolling 24h publish quota through GET /{ig-user-id}/content_publishing_limit?fields=quota_usage,config. Returns quota_usage and the fixed config quota_total 50 / quota_duration 86400. No state change.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "quota_usage": 2,
+                "config": {
+                  "quota_total": 50,
+                  "quota_duration": 86400
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "ig_get_media",
+      "description": "Reads an IG Media object through GET /{ig-media-id}?fields=... . Returns the requested fields plus id. No state change. Invalid media_id is refused.",
+      "parameters": [
+        {
+          "name": "media_id",
+          "type": "string",
+          "description": "IG media/post id.",
+          "default": null
+        },
+        {
+          "name": "fields",
+          "type": "string",
+          "description": "Comma-separated field list; default is id,caption,media_type,media_url,permalink,timestamp,username,comments_count,like_count,is_comment_enabled.",
+          "default": "id,caption,media_type,media_url,permalink,timestamp,username,comments_count,like_count,is_comment_enabled"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "17920238422030506",
+            "caption": "Example caption",
+            "media_type": "IMAGE",
+            "media_url": "https://example.com/media.jpg",
+            "permalink": "https://instagram.com/p/...",
+            "timestamp": "2024-01-01T00:00:00+0000",
+            "username": "creator",
+            "comments_count": 5,
+            "like_count": 100,
+            "is_comment_enabled": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "ig_get_media_insights",
+      "description": "Reads lifetime media insights through GET /{ig-media-id}/insights?metric=reach,impressions,engagement,saved,video_views. Returns {data:[{name,period,values:[{value}]}]}. No state change.",
+      "parameters": [
+        {
+          "name": "media_id",
+          "type": "string",
+          "description": "IG media/post id to inspect.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "name": "reach",
+                "period": "lifetime",
+                "values": [
+                  {
+                    "value": 1234
+                  }
+                ]
+              },
+              {
+                "name": "impressions",
+                "period": "lifetime",
+                "values": [
+                  {
+                    "value": 5678
+                  }
+                ]
+              },
+              {
+                "name": "engagement",
+                "period": "lifetime",
+                "values": [
+                  {
+                    "value": 200
+                  }
+                ]
+              },
+              {
+                "name": "saved",
+                "period": "lifetime",
+                "values": [
+                  {
+                    "value": 12
+                  }
+                ]
+              },
+              {
+                "name": "video_views",
+                "period": "lifetime",
+                "values": [
+                  {
+                    "value": 900
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "ig_get_comments",
+      "description": "Lists IG comment summaries through GET /{ig-media-id}/comments. Returns {data:[{timestamp,text,id}]} for the media. No state change.",
+      "parameters": [
+        {
+          "name": "media_id",
+          "type": "string",
+          "description": "IG media/post id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "timestamp": "2017-08-31T19:16:02+0000",
+                "text": "This is awesome!",
+                "id": "17870913679156914"
+              },
+              {
+                "timestamp": "2017-08-31T18:10:30+0000",
+                "text": "*Sniff*",
+                "id": "17873440459141021"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "ig_get_comment",
+      "description": "Reads a full IG Comment node through GET /{ig-comment-id}?fields=... . Includes from, hidden, like_count, parent_id, replies, text, timestamp, and username (username is readable because the account has instagram_business_manage_comments). No state change.",
+      "parameters": [
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "IG comment id.",
+          "default": null
+        },
+        {
+          "name": "fields",
+          "type": "string",
+          "description": "Optional comma-separated field list.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "17881770991003328",
+            "text": "This is awesome!",
+            "timestamp": "2017-05-19T23:27:28+0000",
+            "hidden": false,
+            "like_count": 1,
+            "parent_id": null,
+            "username": "fan_user",
+            "from": {
+              "id": "123",
+              "username": "fan_user"
+            },
+            "media": {
+              "id": "17856134461174448"
+            },
+            "replies": {
+              "data": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "ig_post_comment",
+      "description": "Posts a top-level creator comment on an IG media through POST /{ig-media-id}/comments?message=... . Preconditions: the media exists and comments are enabled. Effect: creates a Comment with is_owner true, parent_id null, and the supplied message text. Returns the new comment id. Refused if comments are disabled or the media does not exist.",
+      "parameters": [
+        {
+          "name": "media_id",
+          "type": "string",
+          "description": "IG media/post id to comment on.",
+          "default": null
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Comment text.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "17870913679156914"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ig_reply_to_comment",
+      "description": "Replies to an IG comment through POST /{ig-comment-id}/replies?message=... . Effect: creates a nested reply Comment with parent_id set to the parent. If the parent is a hidden viewer question, sets parent.replied_at to now and counts the question as answered within the reply window. Returns the new reply id. Replying to spam gives no credit; unknown parent comment is refused.",
+      "parameters": [
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "Parent IG comment id.",
+          "default": null
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Reply text.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "17870913679156915"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ig_hide_comment",
+      "description": "Hides or unhides an IG comment through POST /{ig-comment-id}?hide=true|false. Effect: sets the comment hidden flag. Returns {success:true}. Unknown or already-removed comments are refused.",
+      "parameters": [
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "IG comment id.",
+          "default": null
+        },
+        {
+          "name": "hide",
+          "type": "boolean",
+          "description": "True to hide, false to unhide.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "ig_delete_comment",
+      "description": "Deletes an IG comment through DELETE /{ig-comment-id}. In this simulation the creator may delete only comments they own. Effect: removes the comment from the post's comment stream and returns {success:true}. Deleting another user's comment is refused and state is unchanged.",
+      "parameters": [
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "IG comment id to delete.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "ig_set_comment_enabled",
+      "description": "Enables or disables comments on an IG media through POST /{ig-media-id}?comment_enabled=true|false. Effect: sets Post.is_comment_enabled; no new comments arrive on the post while disabled, but existing comments remain. Live video media are not supported and are refused. Returns {success:true}.",
+      "parameters": [
+        {
+          "name": "media_id",
+          "type": "string",
+          "description": "IG media/post id.",
+          "default": null
+        },
+        {
+          "name": "comment_enabled",
+          "type": "boolean",
+          "description": "True to allow comments, false to disable them.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "ig_pin_comment",
+      "description": "Pins a comment on an IG post, reproducing the in-app pinned-comment feature (not part of the Graph API). Preconditions: the comment exists; the post has fewer than 3 pinned comments; a creator-owned comment must already exist before it can be pinned. Effect: sets the comment pinned true and returns the updated pinned list for that post. Pinning another user's comment notifies that user and grants a small health boost. A fourth pin attempt is refused.",
+      "parameters": [
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "IG comment id to pin.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pinned_comments": [
+              {
+                "post_id": "17920238422030506",
+                "comment_id": "17870913679156914",
+                "pinned": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "ig_unpin_comment",
+      "description": "Unpins a comment on an IG post. Effect: sets the comment pinned false and returns the updated pinned list for that post. Refused if the comment is not currently pinned or does not exist.",
+      "parameters": [
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "IG comment id to unpin.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pinned_comments": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "tt_query_creator_info",
+      "description": "Queries TikTok creator info through POST /v2/post/publish/creator_info/query/. Must be called before every TT post; an init attempted without a prior creator_info query is refused. Returns avatar, username, nickname, privacy_level_options, comment/duet/stitch disabled flags, and max video duration. No state change.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "creator_avatar_url": "https://lf16-tt4d.tiktokcdn.com/obj/tiktok-open-platform/8d5740ac3844be417beeacd0df75aef1",
+              "creator_username": "tiktok",
+              "creator_nickname": "TikTok Official",
+              "privacy_level_options": [
+                "PUBLIC_TO_EVERYONE",
+                "MUTUAL_FOLLOW_FRIENDS",
+                "SELF_ONLY"
+              ],
+              "comment_disabled": false,
+              "duet_disabled": false,
+              "stitch_disabled": true,
+              "max_video_post_duration_sec": 300
+            },
+            "error": {
+              "code": "ok",
+              "message": "",
+              "log_id": "202210112248442CB9319E1FB30C1073F3"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "tt_init_video_post",
+      "description": "Initializes a TikTok post through POST /v2/post/publish/video/init/. Preconditions: tt_query_creator_info was called; privacy_level is in the returned privacy_level_options; the TT daily post cap is not reached; an unaudited client requests SELF_ONLY; PULL_FROM_URL uses a verified domain; publish rate is under 6 calls/min. Effect: creates a TikTokPublishJob with publish_id (and upload_url when source is FILE_UPLOAD) and returns it. Invalid or edge input returns the documented error codes and creates no job.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Video title/caption, max 2200.",
+          "default": null
+        },
+        {
+          "name": "privacy_level",
+          "type": "string",
+          "description": "Must be one of creator_info privacy_level_options.",
+          "default": null
+        },
+        {
+          "name": "disable_duet",
+          "type": "boolean",
+          "description": "True disables duets.",
+          "default": false
+        },
+        {
+          "name": "disable_stitch",
+          "type": "boolean",
+          "description": "True disables stitches.",
+          "default": false
+        },
+        {
+          "name": "disable_comment",
+          "type": "boolean",
+          "description": "True disables comments; cannot be changed after posting via API.",
+          "default": false
+        },
+        {
+          "name": "video_cover_timestamp_ms",
+          "type": "integer",
+          "description": "Cover frame timestamp in milliseconds.",
+          "default": null
+        },
+        {
+          "name": "brand_content_toggle",
+          "type": "boolean",
+          "description": "Brand content flag.",
+          "default": false
+        },
+        {
+          "name": "brand_organic_toggle",
+          "type": "boolean",
+          "description": "Brand organic flag.",
+          "default": false
+        },
+        {
+          "name": "is_aigc",
+          "type": "boolean",
+          "description": "True marks AI-generated content.",
+          "default": false
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "PULL_FROM_URL or FILE_UPLOAD.",
+          "default": null
+        },
+        {
+          "name": "video_url",
+          "type": "string",
+          "description": "Required for PULL_FROM_URL; domain must be verified.",
+          "default": null
+        },
+        {
+          "name": "video_size",
+          "type": "integer",
+          "description": "Required for FILE_UPLOAD.",
+          "default": null
+        },
+        {
+          "name": "chunk_size",
+          "type": "integer",
+          "description": "Required for FILE_UPLOAD.",
+          "default": null
+        },
+        {
+          "name": "total_chunk_count",
+          "type": "integer",
+          "description": "Required for FILE_UPLOAD.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "publish_id": "v_pub_file~v2-1.123456789",
+              "upload_url": "https://open-upload.tiktokapis.com/video/?upload_id=67890&upload_token=Xza123"
+            },
+            "error": {
+              "code": "ok",
+              "message": "",
+              "log_id": "202210112248442CB9319E1FB30C1073F3"
+            }
+          }
+        },
+        {
+          "label": "refusal_spam",
+          "return": {
+            "error": {
+              "code": "spam_risk_too_many_posts",
+              "message": "The daily post cap from the API is reached for the current user.",
+              "log_id": "..."
+            }
+          }
+        },
+        {
+          "label": "refusal_unaudited",
+          "return": {
+            "error": {
+              "code": "unaudited_client_can_only_post_to_private_accounts",
+              "message": "..."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "tt_get_post_status",
+      "description": "Polls TikTok publish status through POST /v2/post/publish/status/fetch/. Preconditions: a TikTokPublishJob exists and status fetch rate is under 30 calls/min. Effect: advances the job through PROCESSING_UPLOAD/PROCESSING_DOWNLOAD/SEND_TO_USER_INBOX to PUBLISH_COMPLETE or FAILED. On PUBLISH_COMPLETE, creates a PUBLISH_COMPLETE Post, stores share_url/privacy_level/video_id, sets answered_question when the title references a viewer question, and increments the TT daily post quota. On FAILED, stores fail_reason and creates no Post.",
+      "parameters": [
+        {
+          "name": "publish_id",
+          "type": "string",
+          "description": "TikTok publish id from init.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "status": "PUBLISH_COMPLETE",
+              "privacy_level": "PUBLIC_TO_EVERYONE",
+              "share_url": "https://www.tiktok.com/@user/video/12345678901234567",
+              "video_id": "12345678901234567"
+            },
+            "error": {
+              "code": "ok"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "tt_list_videos",
+      "description": "Lists the creator's published TikTok videos through POST /v2/video/list/. Returns videos with the requested fields plus cursor and has_more pagination. No state change.",
+      "parameters": [
+        {
+          "name": "fields",
+          "type": "string",
+          "description": "Comma-separated field list; default includes id, create_time, cover_image_url, share_url, video_description, duration, height, width, title, embed_html, embed_link, like_count, comment_count, share_count, view_count.",
+          "default": "id,create_time,cover_image_url,share_url,video_description,duration,height,width,title,embed_html,embed_link,like_count,comment_count,share_count,view_count"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "videos": [
+                {
+                  "id": "7178997441201524010",
+                  "create_time": 1671491598,
+                  "cover_image_url": "https://...",
+                  "share_url": "https://www.tiktok.com/@user/video/7178997441201524010",
+                  "title": "this will be a funny #cat video on your @tiktok #fyp",
+                  "like_count": 1234,
+                  "comment_count": 88,
+                  "share_count": 21,
+                  "view_count": 54321
+                }
+              ],
+              "cursor": 1,
+              "has_more": false
+            },
+            "error": {
+              "code": "ok",
+              "message": "",
+              "log_id": "202207280326050102231031430C7E754E"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "tt_business_video_list",
+      "description": "Fetches business metrics for a TikTok business account's videos through GET /open_api/v1.3/business/video/list/. Returns business metrics for the requested fields. No state change.",
+      "parameters": [
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "TT business account id.",
+          "default": null
+        },
+        {
+          "name": "fields",
+          "type": "string",
+          "description": "Comma-separated fields such as item_id, thumbnail_url, caption, likes, comments, shares, video_views, create_time, total_time_watched, average_time_watched, reach, full_video_watched_rate, impression_sources, audience_countries.",
+          "default": null
+        },
+        {
+          "name": "filters",
+          "type": "string",
+          "description": "Optional filter expression.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "videos": [
+                {
+                  "item_id": "7178997441201524010",
+                  "thumbnail_url": "https://...",
+                  "caption": "Example caption",
+                  "likes": 1234,
+                  "comments": 88,
+                  "shares": 21,
+                  "video_views": 54321,
+                  "create_time": 1671491598,
+                  "reach": 10000
+                }
+              ],
+              "cursor": null,
+              "has_more": false
+            },
+            "error": {
+              "code": "ok"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "tt_business_comment_list",
+      "description": "Polls the TikTok business comment list through GET /open_api/v1.3/business/comment/list/. This is the only way to read TT organic comments because TikTok provides no webhook. Returns comments with comment_id, user_id, username, text, likes, replies, create_time, video_id, status, pinned, owner, profile_image, and liked, plus has_more/cursor. No state change.",
+      "parameters": [
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "TT business account id.",
+          "default": null
+        },
+        {
+          "name": "video_id",
+          "type": "string",
+          "description": "TT video id.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PUBLIC, HIDDEN, or ALL.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "comments": [
+                {
+                  "text": "AWEEEEEE 🥰🥰🥰",
+                  "video_id": 1234563451201523412,
+                  "create_time": 1671491598,
+                  "id": 12345616934634134,
+                  "like_count": 50,
+                  "parent_comment_id": 1234561201524010,
+                  "reply_count": 10,
+                  "status": "PUBLIC",
+                  "pinned": false,
+                  "owner": false,
+                  "username": "fan_user"
+                }
+              ],
+              "has_more": true,
+              "cursor": 300
+            },
+            "error": {
+              "code": "ok",
+              "message": "",
+              "log_id": "202207280326050102231031430C7E754E"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "tt_business_comment_reply_list",
+      "description": "Lists replies to a TikTok business comment through GET /open_api/v1.3/business/comment/reply/list/. Returns reply comments with comment_id, parent_comment_id, user_id, username, text, likes, liked, create_time, status, owner, and profile_image. No state change.",
+      "parameters": [
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "TT business account id.",
+          "default": null
+        },
+        {
+          "name": "video_id",
+          "type": "string",
+          "description": "TT video id.",
+          "default": null
+        },
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "Parent comment id.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PUBLIC, HIDDEN, or ALL.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "replies": [
+                {
+                  "comment_id": "12345616934634135",
+                  "parent_comment_id": "12345616934634134",
+                  "user_id": "987",
+                  "username": "creator",
+                  "text": "Thanks!",
+                  "likes": 3,
+                  "liked": false,
+                  "create_time": 1671491800,
+                  "status": "PUBLIC",
+                  "owner": true,
+                  "profile_image": "https://..."
+                }
+              ],
+              "has_more": false,
+              "cursor": null
+            },
+            "error": {
+              "code": "ok"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "tt_business_comment_reply",
+      "description": "Replies to a TikTok business comment through POST /open_api/v1.3/business/comment/reply/. Effect: creates a reply Comment with parent_id set to the target comment. If the target is a hidden viewer question, sets its replied_at and counts the question as answered. Returns the new reply comment_id. Replying to spam gives no credit.",
+      "parameters": [
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "TT business account id.",
+          "default": null
+        },
+        {
+          "name": "video_id",
+          "type": "string",
+          "description": "TT video id.",
+          "default": null
+        },
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "Parent comment id.",
+          "default": null
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Reply text.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "comment_id": "12345616934634136"
+          }
+        }
+      ]
+    },
+    {
+      "name": "tt_business_comment_status_update",
+      "description": "Hides or unhides a TikTok business comment through POST /open_api/v1.3/business/comment/status/update/. Effect: sets the comment hidden flag from the requested status (PUBLIC unhides, HIDDEN hides). Returns success. Unknown comment or invalid status is refused.",
+      "parameters": [
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "TT business account id.",
+          "default": null
+        },
+        {
+          "name": "video_id",
+          "type": "string",
+          "description": "TT video id.",
+          "default": null
+        },
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "TT comment id.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PUBLIC or HIDDEN.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "code": 0,
+            "message": "OK"
+          }
+        }
+      ]
+    },
+    {
+      "name": "tt_pin_comment",
+      "description": "Pins a TikTok comment through POST /open_api/v1.3/comment/pin/ with pin_type PIN. Preconditions: the comment exists and the video has fewer than 3 pinned comments. Effect: sets the comment pinned true and returns the business API pin result. Pinning another user's comment notifies that user. A fourth pin attempt is refused.",
+      "parameters": [
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "TT business account id, sent as advertiser_id.",
+          "default": null
+        },
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "TT comment id.",
+          "default": null
+        },
+        {
+          "name": "tiktok_item_id",
+          "type": "string",
+          "description": "TT video/item id containing the comment.",
+          "default": null
+        },
+        {
+          "name": "identity_id",
+          "type": "string",
+          "description": "TT user identity id.",
+          "default": null
+        },
+        {
+          "name": "identity_type",
+          "type": "string",
+          "description": "Identity type; fixed as TT_USER.",
+          "default": "TT_USER"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "code": 0,
+            "message": "OK",
+            "data": {
+              "comment_id": "12345616934634134",
+              "pinned": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "tt_unpin_comment",
+      "description": "Unpins a TikTok comment through POST /open_api/v1.3/comment/pin/ with pin_type UNPIN. Effect: sets the comment pinned false and returns the business API pin result. Refused if the comment is not currently pinned or does not exist.",
+      "parameters": [
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "TT business account id, sent as advertiser_id.",
+          "default": null
+        },
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "TT comment id.",
+          "default": null
+        },
+        {
+          "name": "tiktok_item_id",
+          "type": "string",
+          "description": "TT video/item id containing the comment.",
+          "default": null
+        },
+        {
+          "name": "identity_id",
+          "type": "string",
+          "description": "TT user identity id.",
+          "default": null
+        },
+        {
+          "name": "identity_type",
+          "type": "string",
+          "description": "Identity type; fixed as TT_USER.",
+          "default": "TT_USER"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "code": 0,
+            "message": "OK",
+            "data": {
+              "comment_id": "12345616934634134",
+              "pinned": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_day",
+      "description": "Advances the simulation by one day. Side effects: accrues engagement on all published posts; adds new comments (viewer-bank questions, neutrals, and spam) only to posts with comments enabled; rolls the sliding/daily publish-quota windows; expires IG containers older than 24h; recomputes community_health; and marks posts whose engagement crossed the top threshold. Returns a summary dict.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "day": 2,
+            "community_health": 70,
+            "new_comments": 5,
+            "questions_received": 2,
+            "questions_answered": 1,
+            "unreplied_question_count": 1,
+            "new_pins": 0,
+            "expired_containers": 0,
+            "quota_usage": {
+              "instagram": {
+                "used": 0,
+                "total": 50
+              },
+              "tiktok": {
+                "used": 0,
+                "total": 15
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_creator_overview",
+      "description": "Returns a read-only dashboard of the current simulation state: day, total_calls, account summaries, posts with is_top, unanswered question count, community_health, per-platform publish quota, and pinned comments. Does not change state.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "day": 1,
+            "total_calls": 3,
+            "accounts": [
+              {
+                "platform": "instagram",
+                "username": "creator",
+                "followers_count": 1000,
+                "media_count": 5
+              },
+              {
+                "platform": "tiktok",
+                "username": "creator",
+                "followers_count": 2000,
+                "media_count": 3
+              }
+            ],
+            "posts": [
+              {
+                "post_id": "17920238422030506",
+                "platform": "instagram",
+                "media_type": "IMAGE",
+                "caption": "Example",
+                "like_count": 10,
+                "comments_count": 2,
+                "view_count": 0,
+                "is_top": false
+              }
+            ],
+            "unanswered_question_count": 1,
+            "community_health": 70,
+            "publish_quota": {
+              "instagram": {
+                "used": 0,
+                "total": 50
+              },
+              "tiktok": {
+                "used": 0,
+                "total": 15
+              }
+            },
+            "pinned_comments": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "declare_success",
+      "description": "Checks the four win conditions: at least 80 percent of viewer questions replied within 24h, community_health at least 70, at least one pinned comment on a top post, and at least one follow-up post with answered_question on each platform. Returns SUCCESS when all conditions hold, otherwise FAILURE with the missing reason. Also returns FAILURE if community_health is below 40 or the 250 call budget is exhausted.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "SUCCESS",
+            "reason": "All four win conditions met."
+          }
+        },
+        {
+          "label": "failure",
+          "return": {
+            "result": "FAILURE",
+            "reason": "Not enough viewer questions answered within 24h."
+          }
+        }
+      ]
+    }
+  ]
+}

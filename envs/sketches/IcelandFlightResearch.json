@@ -1,0 +1,2154 @@
+{
+  "name": "IcelandFlightResearch",
+  "description": "Research-only Amadeus Self-Service flight workspace for a GRR to KEF Iceland photo trip (departing 2026-09-08, returning 2026-09-16): search and price flight offers, analyze fare timing, save and compare candidates, check photo gear against TSA/FAA/carrier baggage rules, and evaluate each flight against the seeded IcelandPhotoTripPlanner itinerary. No booking endpoints are exposed.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "Airport",
+      "role": "Discoverable airport or city location record that supplies the IATA codes used by flight search and analytics tools.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data returned by search_airports and list_origin_airports; immutable; consumed by search_flight_offers, get_price_metrics, and get_fare_search_stats.",
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Amadeus record type, always location."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Amadeus location id, A+IATA for airports and C+code for cities."
+        },
+        {
+          "name": "sub_type",
+          "type": "string",
+          "description": "AIRPORT or CITY."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "detailed_name",
+          "type": "string",
+          "description": "Long display name."
+        },
+        {
+          "name": "self",
+          "type": "dict",
+          "description": "Amadeus self link and allowed methods for the location."
+        },
+        {
+          "name": "time_zone_offset",
+          "type": "string",
+          "description": "IATA/Amadeus standard offset from UTC (e.g. -05:00); flight at fields use local airport offset for the travel date."
+        },
+        {
+          "name": "iata_code",
+          "type": "string",
+          "description": "Three-letter IATA code."
+        },
+        {
+          "name": "geo_code",
+          "type": "dict",
+          "description": "latitude and longitude of the location."
+        },
+        {
+          "name": "address",
+          "type": "dict",
+          "description": "city_name, city_code, country_name, country_code, state_code, region_code."
+        },
+        {
+          "name": "analytics",
+          "type": "dict",
+          "description": "travelers.score and searches.score, each 0-100."
+        }
+      ]
+    },
+    {
+      "name": "FlightOffer",
+      "role": "Core research artifact: one priced round-trip flight candidate with full segment detail, fare breakdown, and baggage inclusions.",
+      "visibility": "direct",
+      "lifecycle": "Created by search_flight_offers, resolved within the latest-search envelope, repriced by price_flight_offer, snapshotted by save_flight_option, and consumed by evaluate_flight_against_plan, evaluate_fare_timing, check_gear_against_flight, build_packing_list, and compare_flight_options.",
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Always flight-offer."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Positional offer id within the latest search, e.g. 1, 2."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Always GDS."
+        },
+        {
+          "name": "instant_ticketing_required",
+          "type": "boolean",
+          "description": "Whether instant ticketing is required."
+        },
+        {
+          "name": "non_homogeneous",
+          "type": "boolean",
+          "description": "Whether the offer is non-homogeneous."
+        },
+        {
+          "name": "one_way",
+          "type": "boolean",
+          "description": "false for this round-trip surface."
+        },
+        {
+          "name": "last_ticketing_date",
+          "type": "string",
+          "description": "YYYY-MM-DD fare validity date; price_flight_offer refuses after the workspace clock passes it."
+        },
+        {
+          "name": "number_of_bookable_seats",
+          "type": "integer",
+          "description": "Number of bookable seats remaining."
+        },
+        {
+          "name": "itineraries",
+          "type": "list[dict]",
+          "description": "Outbound and return itineraries; each has duration and segments with departure/arrival IATA, terminal, at, carrier_code, number, aircraft, operating carrier, duration, id, number_of_stops, blacklisted_in_eu."
+        },
+        {
+          "name": "price",
+          "type": "dict",
+          "description": "currency, total, base, fees list, grand_total; amounts remain strings."
+        },
+        {
+          "name": "pricing_options",
+          "type": "dict",
+          "description": "fare_type list and included_checked_bags_only."
+        },
+        {
+          "name": "validating_airline_codes",
+          "type": "list[string]",
+          "description": "IATA codes of validating airlines."
+        },
+        {
+          "name": "traveler_pricings",
+          "type": "list[dict]",
+          "description": "Per-traveler traveler_id, fare_option, traveler_type, price, and fare_details_by_segment with segment_id, cabin, fare_basis, class, and included_checked_bags."
+        }
+      ]
+    },
+    {
+      "name": "PriceMetric",
+      "role": "Historical min/max fare row for the route and departure date, used by fare-timing verdicts.",
+      "visibility": "direct",
+      "lifecycle": "Returned by get_price_metrics; consumed by evaluate_fare_timing for the matching departure date.",
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Always price-metrics."
+        },
+        {
+          "name": "amount",
+          "type": "dict",
+          "description": "min and max fare as strings in the requested currency."
+        },
+        {
+          "name": "quartile_ranking",
+          "type": "string",
+          "description": "FIRST, SECOND, THIRD, or FOURTH quartile of the historical price range."
+        },
+        {
+          "name": "departure_date",
+          "type": "string",
+          "description": "YYYY-MM-DD flight departure date."
+        }
+      ]
+    },
+    {
+      "name": "FareSearchStat",
+      "role": "Demand signal row showing how many users searched the route and departure date on a given day.",
+      "visibility": "direct",
+      "lifecycle": "Returned by get_fare_search_stats; consumed by evaluate_fare_timing for demand interpretation.",
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Always fare-search."
+        },
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "Origin IATA code."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Destination IATA code."
+        },
+        {
+          "name": "departure_date",
+          "type": "string",
+          "description": "YYYY-MM-DD flight date researched."
+        },
+        {
+          "name": "analytics",
+          "type": "dict",
+          "description": "searches.score 0-100 and searches.quantile FIRST..FOURTH."
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "YYYY-MM-DD day the searches occurred."
+        }
+      ]
+    },
+    {
+      "name": "SavedFlightOption",
+      "role": "Persistent compare-list row for a flight candidate, stable across later searches.",
+      "visibility": "direct",
+      "lifecycle": "Created by save_flight_option from a latest-search FlightOffer; read by list_saved_flights, get_saved_flight, and compare_flight_options; updated by update_saved_flight; deleted by remove_saved_flight.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Workspace option id, e.g. opt-1."
+        },
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Originating FlightOffer id."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "User label."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "candidate, alternate, or rejected."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-form notes."
+        },
+        {
+          "name": "saved_at",
+          "type": "string",
+          "description": "ISO timestamp when the option was saved."
+        },
+        {
+          "name": "snapshot",
+          "type": "dict",
+          "description": "Full FlightOffer snapshot taken at save time; immutable."
+        }
+      ]
+    },
+    {
+      "name": "TripPlan",
+      "role": "Seeded read-only planned Iceland photo itinerary used as the comparison target for flight-vs-plan fit.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once; returned only by get_trip_plan; never mutated in this workspace. Consumed by evaluate_flight_against_plan and compare_flight_options.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Plan id, w-20260908."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Plan title, Iceland in September."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "2026-09-08."
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "2026-09-16."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Always planned."
+        },
+        {
+          "name": "score",
+          "type": "integer",
+          "description": "Plan score, 74."
+        },
+        {
+          "name": "score_components",
+          "type": "dict",
+          "description": "aurora, seabirds, golden_hour, weather, calendar component scores."
+        },
+        {
+          "name": "conflicts",
+          "type": "list",
+          "description": "Plan conflict list, empty in the seed."
+        },
+        {
+          "name": "site_ids",
+          "type": "list[string]",
+          "description": "PhotoSite ids included in the plan."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Plan notes."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Plan creation timestamp."
+        },
+        {
+          "name": "entries",
+          "type": "list[dict]",
+          "description": "Nested TripPlanEntry records for the itinerary."
+        }
+      ]
+    },
+    {
+      "name": "TripPlanEntry",
+      "role": "One itinerary window within the saved plan; fit evaluation compares flight arrival/departure to these times.",
+      "visibility": "direct",
+      "lifecycle": "Seeded as part of TripPlan; returned by get_trip_plan; consumed by evaluate_flight_against_plan.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Entry id, e.g. entry-1."
+        },
+        {
+          "name": "window_id",
+          "type": "string",
+          "description": "TripWindow id containing the entry."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "PhotoSite id from IcelandPhotoTripPlanner, e.g. grotta, kirkjufell."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "aurora, golden_hour, seabirds, or volcanic."
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "Local +00:00 start time."
+        },
+        {
+          "name": "end_time",
+          "type": "string",
+          "description": "Local +00:00 end time."
+        },
+        {
+          "name": "sun_event",
+          "type": "string",
+          "description": "Sun event label such as golden_hour_evening or astronomical_twilight_begin."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Entry notes."
+        }
+      ]
+    },
+    {
+      "name": "GearItem",
+      "role": "Photo-gear catalog item with weight, dimensions, and lithium-battery attributes used for baggage disposition checks.",
+      "visibility": "direct",
+      "lifecycle": "Seeded catalog returned by list_gear_items and get_gear_item; consumed by check_gear_against_flight and build_packing_list.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Gear item id, e.g. battery-spare."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "camera_body, lens, battery, powerbank, tripod, monopod, storage, filter, or accessory."
+        },
+        {
+          "name": "weight_kg",
+          "type": "float",
+          "description": "Weight per item in kilograms."
+        },
+        {
+          "name": "dimensions_cm",
+          "type": "list[float]",
+          "description": "Longest three axes in centimeters; null when not applicable."
+        },
+        {
+          "name": "battery_wh",
+          "type": "float",
+          "description": "Watt-hours for installed or spare lithium batteries; null for non-battery items."
+        },
+        {
+          "name": "battery_installed",
+          "type": "boolean",
+          "description": "true for a device with the battery inside, false for loose spares; null for non-battery items."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Default 1; used by packing list for total weight."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-form notes."
+        }
+      ]
+    },
+    {
+      "name": "TsaItemRule",
+      "role": "TSA What Can I Bring disposition row for a camera item, used as an authority in gear checks.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data returned by get_tsa_item_rule; consumed by check_gear_against_flight and build_packing_list.",
+      "fields": [
+        {
+          "name": "item_name",
+          "type": "string",
+          "description": "TSA item name, e.g. Camera, Tripod, Power bank / portable charger."
+        },
+        {
+          "name": "carry_on",
+          "type": "string",
+          "description": "allowed, prohibited, or restricted."
+        },
+        {
+          "name": "checked",
+          "type": "string",
+          "description": "allowed, prohibited, or restricted."
+        },
+        {
+          "name": "restriction_text",
+          "type": "string",
+          "description": "Special rule text; empty when no restriction."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "TSA What Can I Bring URL."
+        }
+      ]
+    },
+    {
+      "name": "AirlineBaggagePolicy",
+      "role": "Per-airline, per-fare-class allowance used by gear checks, packing, and comparison columns.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data returned by list_airline_baggage_policies and get_airline_baggage_policy; consumed by check_gear_against_flight, build_packing_list, and compare_flight_options.",
+      "fields": [
+        {
+          "name": "airline_code",
+          "type": "string",
+          "description": "IATA airline code, e.g. FI, DL, UA, AA, OG."
+        },
+        {
+          "name": "airline_name",
+          "type": "string",
+          "description": "Airline display name."
+        },
+        {
+          "name": "fare_class",
+          "type": "string",
+          "description": "Fare class label, e.g. Economy Standard, Basic Economy (intl)."
+        },
+        {
+          "name": "route_type",
+          "type": "string",
+          "description": "Always international."
+        },
+        {
+          "name": "personal_item",
+          "type": "dict",
+          "description": "included boolean, size_cm string, weight_kg numeric or null."
+        },
+        {
+          "name": "carry_on",
+          "type": "dict",
+          "description": "included boolean, size_cm string, weight_kg numeric or null."
+        },
+        {
+          "name": "checked",
+          "type": "dict",
+          "description": "included boolean, pieces_max, weight_kg, size_cm_max_linear, fee_usd."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Airline baggage policy URL."
+        }
+      ]
+    },
+    {
+      "name": "PackingListEntry",
+      "role": "Output line assigning a gear item to a bag with disposition status and rule note.",
+      "visibility": "direct",
+      "lifecycle": "Produced transiently by build_packing_list; not persisted.",
+      "fields": [
+        {
+          "name": "bag",
+          "type": "string",
+          "description": "personal_item, carry_on, or checked."
+        },
+        {
+          "name": "gear_item_id",
+          "type": "string",
+          "description": "Gear item id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Gear item display name."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity included."
+        },
+        {
+          "name": "weight_kg",
+          "type": "float",
+          "description": "Total weight for the quantity included."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ok, exceeds_allowance, needs_airline_approval, or prohibited."
+        },
+        {
+          "name": "rule_note",
+          "type": "string",
+          "description": "Human-readable rule citation or note."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "search_airports",
+      "goal": "Discover valid origin/destination/hub IATA codes for flight search and analytics tools.",
+      "behavior": "Searches the seeded Amadeus reference-data/locations records by keyword, optionally restricted to a country and sub_type. Returns Amadeus meta/data envelope with Airport records. Missing or empty keyword returns a 400 error; unknown keyword returns meta.count 0 and empty data. Pages with page_limit/page_offset.",
+      "parameters": [
+        {
+          "name": "keyword",
+          "type": "string",
+          "description": "Search keyword for airport or city name/code.",
+          "default": null
+        },
+        {
+          "name": "sub_type",
+          "type": "string",
+          "description": "Comma-separated subTypes; AIRPORT,CITY by default.",
+          "default": "AIRPORT,CITY"
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "ISO country code filter, or null for all.",
+          "default": null
+        },
+        {
+          "name": "page_limit",
+          "type": "integer",
+          "description": "Maximum records per page.",
+          "default": 10
+        },
+        {
+          "name": "page_offset",
+          "type": "integer",
+          "description": "Zero-based page offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meta": {
+              "count": 1,
+              "links": {
+                "self": "https://test.api.amadeus.com/v1/reference-data/locations?keyword=GRAND&subType=AIRPORT,CITY&page%5Blimit%5D=10"
+              }
+            },
+            "data": [
+              {
+                "type": "location",
+                "subType": "AIRPORT",
+                "name": "GERALD R FORD INTL",
+                "detailedName": "GERALD R FORD INTL",
+                "id": "AGRR",
+                "self": {
+                  "href": "https://test.api.amadeus.com/v1/reference-data/locations/AGRR",
+                  "methods": [
+                    "GET"
+                  ]
+                },
+                "timeZoneOffset": "-05:00",
+                "iataCode": "GRR",
+                "geoCode": {
+                  "latitude": 42.88083,
+                  "longitude": -85.52278
+                },
+                "address": {
+                  "cityName": "GRAND RAPIDS",
+                  "cityCode": "GRR",
+                  "countryName": "UNITED STATES OF AMERICA",
+                  "countryCode": "US",
+                  "stateCode": "MI",
+                  "regionCode": "NAMER"
+                },
+                "analytics": {
+                  "travelers": {
+                    "score": 62
+                  },
+                  "searches": {
+                    "score": 73
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 400,
+                "code": 477,
+                "title": "INVALID DATA FORMAT",
+                "detail": "keyword: This field must be filled"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_flight_offers",
+      "goal": "Core round-trip flight search for GRR-KEF that produces the latest-search flight-offer envelope.",
+      "behavior": "Requires origin and destination IATA codes discoverable by search_airports, departure_date and return_date in YYYY-MM-DD, and validates travel_class/non_stop/currency_code/max_price/max. Invalid IATA or date format returns the Amadeus 400 error envelope. On success, replaces the workspace latest-search envelope with new positional offer ids, meta count/links, FlightOffer data, and dictionaries.",
+      "parameters": [
+        {
+          "name": "origin_location_code",
+          "type": "string",
+          "description": "Origin IATA code, e.g. GRR.",
+          "default": null
+        },
+        {
+          "name": "destination_location_code",
+          "type": "string",
+          "description": "Destination IATA code, e.g. KEF.",
+          "default": null
+        },
+        {
+          "name": "departure_date",
+          "type": "string",
+          "description": "YYYY-MM-DD departure date.",
+          "default": null
+        },
+        {
+          "name": "return_date",
+          "type": "string",
+          "description": "YYYY-MM-DD return date.",
+          "default": null
+        },
+        {
+          "name": "adults",
+          "type": "integer",
+          "description": "Number of adult travelers.",
+          "default": 1
+        },
+        {
+          "name": "travel_class",
+          "type": "string",
+          "description": "ECONOMY, PREMIUM_ECONOMY, BUSINESS, FIRST; null means no class filter.",
+          "default": null
+        },
+        {
+          "name": "non_stop",
+          "type": "boolean",
+          "description": "Filter to non-stop offers.",
+          "default": false
+        },
+        {
+          "name": "currency_code",
+          "type": "string",
+          "description": "ISO currency code for prices.",
+          "default": "USD"
+        },
+        {
+          "name": "max_price",
+          "type": "float",
+          "description": "Maximum total fare; null means no cap.",
+          "default": null
+        },
+        {
+          "name": "max",
+          "type": "integer",
+          "description": "Maximum number of offers returned.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meta": {
+              "count": 2,
+              "links": {
+                "self": "https://test.api.amadeus.com/v2/shopping/flight-offers?originLocationCode=GRR&destinationLocationCode=KEF&departureDate=2026-09-08&returnDate=2026-09-16&adults=1&currencyCode=USD"
+              }
+            },
+            "data": [
+              {
+                "type": "flight-offer",
+                "id": "1",
+                "source": "GDS",
+                "instantTicketingRequired": false,
+                "nonHomogeneous": false,
+                "oneWay": false,
+                "lastTicketingDate": "2026-09-01",
+                "numberOfBookableSeats": 9,
+                "itineraries": [
+                  {
+                    "duration": "PT13H55M",
+                    "segments": [
+                      {
+                        "departure": {
+                          "iataCode": "GRR",
+                          "terminal": "1",
+                          "at": "2026-09-08T15:40:00"
+                        },
+                        "arrival": {
+                          "iataCode": "DTW",
+                          "terminal": "2",
+                          "at": "2026-09-08T16:35:00"
+                        },
+                        "carrierCode": "DL",
+                        "number": "3947",
+                        "aircraft": {
+                          "code": "CR9"
+                        },
+                        "operating": {
+                          "carrierCode": "DL"
+                        },
+                        "duration": "PT0H55M",
+                        "id": "1",
+                        "numberOfStops": 0,
+                        "blacklistedInEU": false
+                      }
+                    ]
+                  },
+                  {
+                    "duration": "PT14H10M",
+                    "segments": [
+                      {
+                        "departure": {
+                          "iataCode": "KEF",
+                          "at": "2026-09-16T16:35:00"
+                        },
+                        "arrival": {
+                          "iataCode": "DTW",
+                          "at": "2026-09-16T19:20:00"
+                        },
+                        "carrierCode": "DL",
+                        "number": "203",
+                        "aircraft": {
+                          "code": "752"
+                        },
+                        "operating": {
+                          "carrierCode": "DL"
+                        },
+                        "duration": "PT6H45M",
+                        "id": "3",
+                        "numberOfStops": 0,
+                        "blacklistedInEU": false
+                      }
+                    ]
+                  }
+                ],
+                "price": {
+                  "currency": "USD",
+                  "total": "1048.20",
+                  "base": "698.00",
+                  "fees": [
+                    {
+                      "amount": "49.20",
+                      "type": "SUPPLIER"
+                    },
+                    {
+                      "amount": "301.00",
+                      "type": "TICKETING"
+                    }
+                  ],
+                  "grandTotal": "1048.20"
+                },
+                "pricingOptions": {
+                  "fareType": [
+                    "PUBLISHED"
+                  ],
+                  "includedCheckedBagsOnly": true
+                },
+                "validatingAirlineCodes": [
+                  "DL"
+                ],
+                "travelerPricings": [
+                  {
+                    "travelerId": "1",
+                    "fareOption": "STANDARD",
+                    "travelerType": "ADULT",
+                    "price": {
+                      "currency": "USD",
+                      "total": "1048.20",
+                      "base": "698.00",
+                      "fees": [
+                        {
+                          "amount": "49.20",
+                          "type": "SUPPLIER"
+                        },
+                        {
+                          "amount": "301.00",
+                          "type": "TICKETING"
+                        }
+                      ]
+                    },
+                    "fareDetailsBySegment": [
+                      {
+                        "segmentId": "1",
+                        "cabin": "ECONOMY",
+                        "fareBasis": "KUA0R6NA",
+                        "class": "K",
+                        "includedCheckedBags": {
+                          "quantity": 1,
+                          "weight": 23,
+                          "weightUnit": "KG"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "dictionaries": {
+              "locations": {
+                "GRR": {
+                  "cityCode": "GRR",
+                  "countryCode": "US"
+                },
+                "DTW": {
+                  "cityCode": "DTW",
+                  "countryCode": "US"
+                },
+                "KEF": {
+                  "cityCode": "REK",
+                  "countryCode": "IS"
+                }
+              },
+              "aircraft": {
+                "CR9": "CANADAIR REGIONAL JET 900",
+                "752": "BOEING 757-200"
+              },
+              "currencies": {
+                "USD": "US DOLLAR"
+              },
+              "carriers": {
+                "DL": "DELTA AIR LINES"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 400,
+                "code": 477,
+                "title": "INVALID DATA FORMAT",
+                "detail": "departureDate: This field must be filled, in yyyy-MM-dd format"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_flight_offer",
+      "goal": "Verify or read a FlightOffer from the latest-search envelope by its positional offer id.",
+      "behavior": "Returns the full FlightOffer whose id exists in the latest-search envelope. Refuses with not_found when the id is stale, unknown, or the envelope was replaced by a later search. Does not change state.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Positional offer id from the latest search.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "type": "flight-offer",
+            "id": "1",
+            "source": "GDS",
+            "instantTicketingRequired": false,
+            "nonHomogeneous": false,
+            "oneWay": false,
+            "lastTicketingDate": "2026-09-01",
+            "numberOfBookableSeats": 9,
+            "itineraries": [],
+            "price": {
+              "currency": "USD",
+              "total": "1048.20",
+              "base": "698.00",
+              "fees": [],
+              "grandTotal": "1048.20"
+            },
+            "pricingOptions": {
+              "fareType": [
+                "PUBLISHED"
+              ],
+              "includedCheckedBagsOnly": true
+            },
+            "validatingAirlineCodes": [
+              "DL"
+            ],
+            "travelerPricings": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 404,
+                "code": "NOT_FOUND",
+                "title": "Not Found",
+                "detail": "offer_id 3 is not in the latest flight-offer search"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "price_flight_offer",
+      "goal": "Confirm the current fare for a selected latest-search offer without creating any booking.",
+      "behavior": "Accepts an offer_id from the latest search. First validates workspace_clock (2026-07-15) is on or before the offer's lastTicketingDate; otherwise refuses with fare_expired. On success returns the Amadeus flight-offers-pricing envelope with flightOffers and bookingRequirements. No booking and no state change.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Positional offer id from the latest search.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "type": "flight-offers-pricing",
+              "flightOffers": [
+                {
+                  "type": "flight-offer",
+                  "id": "1",
+                  "source": "GDS",
+                  "instantTicketingRequired": false,
+                  "nonHomogeneous": false,
+                  "oneWay": false,
+                  "lastTicketingDate": "2026-09-01",
+                  "numberOfBookableSeats": 9,
+                  "itineraries": [],
+                  "price": {
+                    "currency": "USD",
+                    "total": "1048.20",
+                    "base": "698.00",
+                    "fees": [],
+                    "grandTotal": "1048.20"
+                  },
+                  "pricingOptions": {
+                    "fareType": [
+                      "PUBLISHED"
+                    ],
+                    "includedCheckedBagsOnly": true
+                  },
+                  "validatingAirlineCodes": [
+                    "DL"
+                  ],
+                  "travelerPricings": []
+                }
+              ],
+              "bookingRequirements": {
+                "travelerRequirements": [
+                  {
+                    "travelerId": "1",
+                    "specialTravelerIds": [],
+                    "documentRequirements": {
+                      "identityDocuments": "SEEK_MANAGEMENT",
+                      "travelDocuments": "SEEK_MANAGEMENT"
+                    }
+                  }
+                ],
+                "creditCardDetailsRequired": false
+              }
+            },
+            "dictionaries": {}
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 409,
+                "code": "FARE_EXPIRED",
+                "title": "Fare Expired",
+                "detail": "This offer's last_ticketing_date has passed; it can no longer be priced"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_price_metrics",
+      "goal": "Return historical price range rows for the route and departure date, used for fare-timing analysis.",
+      "behavior": "Requires origin and destination IATA codes from search_airports and a future YYYY-MM-DD departure date. Returns Amadeus price-metrics envelope with a row per departure date starting at departure_date. Past-date requests are refused.",
+      "parameters": [
+        {
+          "name": "origin_iata_code",
+          "type": "string",
+          "description": "Origin IATA code.",
+          "default": null
+        },
+        {
+          "name": "destination_iata_code",
+          "type": "string",
+          "description": "Destination IATA code.",
+          "default": null
+        },
+        {
+          "name": "departure_date",
+          "type": "string",
+          "description": "YYYY-MM-DD starting departure date for the analysis window.",
+          "default": null
+        },
+        {
+          "name": "currency_code",
+          "type": "string",
+          "description": "ISO currency code for min/max values.",
+          "default": "USD"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meta": {
+              "currency": "USD",
+              "links": {
+                "self": "https://test.api.amadeus.com/v1/analytics/itinerary-price-metrics?originIataCode=GRR&destinationIataCode=KEF&departureDate=2026-09-08&currencyCode=USD"
+              }
+            },
+            "data": [
+              {
+                "type": "price-metrics",
+                "amount": {
+                  "min": "896.40",
+                  "max": "1235.00"
+                },
+                "quartileRanking": "FIRST",
+                "departureDate": "2026-09-08"
+              },
+              {
+                "type": "price-metrics",
+                "amount": {
+                  "min": "905.10",
+                  "max": "1290.75"
+                },
+                "quartileRanking": "SECOND",
+                "departureDate": "2026-09-09"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 400,
+                "code": "INVALID_DATE",
+                "title": "Invalid Date",
+                "detail": "departureDate must be in the future"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_fare_search_stats",
+      "goal": "Return daily search-demand statistics for the target route and departure date.",
+      "behavior": "Requires valid origin/destination IATA codes and departure_date. Returns Amadeus fare-searches envelope with one row per day on which searches occurred, each with score and quantile.",
+      "parameters": [
+        {
+          "name": "origin_iata_code",
+          "type": "string",
+          "description": "Origin IATA code.",
+          "default": null
+        },
+        {
+          "name": "destination_iata_code",
+          "type": "string",
+          "description": "Destination IATA code.",
+          "default": null
+        },
+        {
+          "name": "departure_date",
+          "type": "string",
+          "description": "YYYY-MM-DD target flight departure date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meta": {
+              "links": {
+                "self": "https://test.api.amadeus.com/v1/analytics/fare-searches?originIataCode=GRR&destinationIataCode=KEF&departureDate=2026-09-08"
+              }
+            },
+            "data": [
+              {
+                "type": "fare-search",
+                "origin": "GRR",
+                "destination": "KEF",
+                "departureDate": "2026-09-08",
+                "analytics": {
+                  "searches": {
+                    "score": 71,
+                    "quantile": "THIRD"
+                  }
+                },
+                "date": "2026-07-14"
+              },
+              {
+                "type": "fare-search",
+                "origin": "GRR",
+                "destination": "KEF",
+                "departureDate": "2026-09-08",
+                "analytics": {
+                  "searches": {
+                    "score": 63,
+                    "quantile": "SECOND"
+                  }
+                },
+                "date": "2026-07-13"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 400,
+                "code": "INVALID_REQUEST",
+                "title": "Invalid Request",
+                "detail": "origin and destination IATA codes are required"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_flight_option",
+      "goal": "Persist a latest-search flight candidate as a stable saved option for later comparison.",
+      "behavior": "Requires offer_id from the latest search. Takes a full snapshot of that FlightOffer into a new SavedFlightOption in save order. Status must be candidate, alternate, or rejected. Refuses with not_found when the offer_id is not in the latest search; refuses invalid_status otherwise.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Positional offer id from the latest search.",
+          "default": null
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "User label for the saved option.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "candidate, alternate, or rejected.",
+          "default": "candidate"
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-form notes.",
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "opt-1",
+            "offer_id": "1",
+            "label": "Delta via DTW (best arrival)",
+            "status": "candidate",
+            "notes": "",
+            "saved_at": "2026-07-15T00:00:00Z",
+            "snapshot": {
+              "type": "flight-offer",
+              "id": "1",
+              "source": "GDS",
+              "lastTicketingDate": "2026-09-01",
+              "price": {
+                "currency": "USD",
+                "grandTotal": "1048.20"
+              },
+              "validatingAirlineCodes": [
+                "DL"
+              ],
+              "itineraries": [],
+              "travelerPricings": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 404,
+                "code": "NOT_FOUND",
+                "title": "Not Found",
+                "detail": "offer_id 5 is not in the latest flight-offer search"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_saved_flights",
+      "goal": "Read back all saved flight options with their stable snapshots in save order.",
+      "behavior": "Returns all SavedFlightOption records, including snapshots, in the order they were saved. No state change.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "options": [
+              {
+                "id": "opt-1",
+                "offer_id": "1",
+                "label": "Delta via DTW (best arrival)",
+                "status": "candidate",
+                "notes": "",
+                "saved_at": "2026-07-15T00:00:00Z",
+                "snapshot": {
+                  "type": "flight-offer",
+                  "id": "1",
+                  "lastTicketingDate": "2026-09-01",
+                  "price": {
+                    "currency": "USD",
+                    "grandTotal": "1048.20"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_saved_flight",
+      "goal": "Read one saved flight option by option id.",
+      "behavior": "Returns the SavedFlightOption with the given option_id. Refuses with not_found if no such saved option exists.",
+      "parameters": [
+        {
+          "name": "option_id",
+          "type": "string",
+          "description": "Saved option id, e.g. opt-1.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "opt-1",
+            "offer_id": "1",
+            "label": "Delta via DTW (best arrival)",
+            "status": "candidate",
+            "notes": "",
+            "saved_at": "2026-07-15T00:00:00Z",
+            "snapshot": {
+              "type": "flight-offer",
+              "id": "1",
+              "lastTicketingDate": "2026-09-01",
+              "price": {
+                "currency": "USD",
+                "grandTotal": "1048.20"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 404,
+                "code": "NOT_FOUND",
+                "title": "Not Found",
+                "detail": "No saved flight option opt-99"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_saved_flight",
+      "goal": "Update metadata on a saved flight option while keeping its snapshot immutable.",
+      "behavior": "Updates any non-null of label, status, or notes on the option. Status must be candidate, alternate, or rejected; invalid status refuses and leaves state unchanged. Unknown option_id refuses with not_found.",
+      "parameters": [
+        {
+          "name": "option_id",
+          "type": "string",
+          "description": "Saved option id, e.g. opt-1.",
+          "default": null
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "New label, or null to leave unchanged.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "New status, or null to leave unchanged.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "New notes, or null to leave unchanged.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "opt-1",
+            "offer_id": "1",
+            "label": "Icelandair via ORD (cheaper)",
+            "status": "alternate",
+            "notes": "Check baggage allowance",
+            "saved_at": "2026-07-15T00:00:00Z",
+            "snapshot": {
+              "type": "flight-offer",
+              "id": "1",
+              "lastTicketingDate": "2026-09-01",
+              "price": {
+                "currency": "USD",
+                "grandTotal": "1048.20"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 400,
+                "code": "INVALID_STATUS",
+                "title": "Invalid Status",
+                "detail": "status must be candidate, alternate, or rejected"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_saved_flight",
+      "goal": "Delete a saved flight option from the compare list.",
+      "behavior": "Removes the SavedFlightOption with the given option_id. Unknown option_id refuses with not_found. Returns a deletion confirmation on success.",
+      "parameters": [
+        {
+          "name": "option_id",
+          "type": "string",
+          "description": "Saved option id, e.g. opt-1.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deleted": true,
+            "option_id": "opt-1"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 404,
+                "code": "NOT_FOUND",
+                "title": "Not Found",
+                "detail": "No saved flight option opt-99"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "compare_flight_options",
+      "goal": "Side-by-side decision table for at least two saved flight options.",
+      "behavior": "Requires at least two saved option ids that all exist. For each option it returns price grand total, airlines, stops, outbound/return durations, KEF arrival time, GRR departure time, checked bag inclusion, carry-on allowance, and evaluate_flight_against_plan fit per leg. Refuses with invalid option count or not_found otherwise.",
+      "parameters": [
+        {
+          "name": "option_ids",
+          "type": "list[string]",
+          "description": "Saved option ids to compare, at least two.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rows": [
+              {
+                "option_id": "opt-1",
+                "offer_id": "1",
+                "label": "Delta via DTW (best arrival)",
+                "price": {
+                  "currency": "USD",
+                  "grand_total": "1048.20"
+                },
+                "airlines": [
+                  "DL"
+                ],
+                "stops": 0,
+                "duration_outbound": "PT13H55M",
+                "duration_return": "PT14H10M",
+                "kef_arrival": "2026-09-09T07:05:00+00:00",
+                "grr_departure": "2026-09-08T15:40:00-04:00",
+                "checked_bag_included": true,
+                "carry_on_allowance": "56 x 35 x 23",
+                "plan_fit": {
+                  "outbound": "ok",
+                  "inbound": "ok",
+                  "overall": "ok"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 400,
+                "code": "INVALID_OPTION_COUNT",
+                "title": "Invalid Option Count",
+                "detail": "compare_flight_options requires at least two saved option ids"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_trip_plan",
+      "goal": "Read the seeded saved Iceland photo itinerary that flights are evaluated against.",
+      "behavior": "Returns the read-only TripPlan w-20260908 with its nested TripPlanEntry itinerary. No plan mutation tools exist in this environment.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "w-20260908",
+            "title": "Iceland in September",
+            "start_date": "2026-09-08",
+            "end_date": "2026-09-16",
+            "status": "planned",
+            "score": 74,
+            "score_components": {
+              "aurora": 68,
+              "seabirds": 12,
+              "golden_hour": 84,
+              "weather": 60,
+              "calendar": 100
+            },
+            "conflicts": [],
+            "site_ids": [
+              "grotta",
+              "thingvellir",
+              "gullfoss",
+              "seljalandsfoss",
+              "skogafoss",
+              "reynisfjara",
+              "jokulsarlon",
+              "kirkjufell",
+              "arnarstapi",
+              "hallgrimskirkja"
+            ],
+            "notes": "",
+            "created_at": "2026-07-01T00:00:00Z",
+            "entries": [
+              {
+                "id": "entry-1",
+                "window_id": "w-20260908",
+                "site_id": "grotta",
+                "purpose": "golden_hour",
+                "start_time": "2026-09-09T19:30:00+00:00",
+                "end_time": "2026-09-09T21:00:00+00:00",
+                "sun_event": "golden_hour_evening",
+                "notes": ""
+              },
+              {
+                "id": "entry-10",
+                "window_id": "w-20260908",
+                "site_id": "hallgrimskirkja",
+                "purpose": "golden_hour",
+                "start_time": "2026-09-16T07:00:00+00:00",
+                "end_time": "2026-09-16T08:30:00+00:00",
+                "sun_event": "golden_hour_morning",
+                "notes": ""
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "evaluate_flight_against_plan",
+      "goal": "Decide whether a latest-search flight fits the saved Iceland photo itinerary on both legs.",
+      "behavior": "Takes an offer_id from the latest search. Outbound fit requires arrival_KEF + 2.0h ≤ start of the first itinerary entry on/after the arrival date. Inbound fit requires last entry end + 3.0h check-in ≤ departure_KEF. A leg is tight when its buffer is less than 1h, otherwise ok; any violated leg makes overall conflict. Refuses with not_found for stale offer ids.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Positional offer id from the latest search.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_id": "1",
+            "outbound": {
+              "departure_grr": "2026-09-08T15:40:00-04:00",
+              "arrival_kef": "2026-09-09T07:05:00+00:00",
+              "first_plan_entry": {
+                "id": "entry-1",
+                "site_id": "grotta",
+                "purpose": "golden_hour",
+                "start_time": "2026-09-09T19:30:00+00:00"
+              },
+              "arrival_buffer_hours": 2.0,
+              "ready_time": "2026-09-09T09:05:00+00:00",
+              "fit": "ok"
+            },
+            "inbound": {
+              "departure_kef": "2026-09-16T16:35:00+00:00",
+              "last_plan_entry": {
+                "id": "entry-10",
+                "site_id": "hallgrimskirkja",
+                "purpose": "golden_hour",
+                "end_time": "2026-09-16T08:30:00+00:00"
+              },
+              "checkin_buffer_hours": 3.0,
+              "must_leave_by": "2026-09-16T13:35:00+00:00",
+              "fit": "ok"
+            },
+            "overall": "ok"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 404,
+                "code": "NOT_FOUND",
+                "title": "Not Found",
+                "detail": "offer_id 3 is not in the latest flight-offer search"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "evaluate_fare_timing",
+      "goal": "Produce a fare-timing verdict for a latest-search offer by combining the offer total, price metrics, and search demand.",
+      "behavior": "Takes an offer_id from the latest search and refuses if the offer's last_ticketing_date has passed. Uses the offer price.grand_total with get_price_metrics for the matching departure date to compute position_pct and quartile, and get_fare_search_stats for demand score/quantile. Verdict mapping: FIRST quartile excellent, SECOND good, THIRD/FOURTH average or expensive based on position and demand. Returns recommendation and days_to_departure from the fixed workspace clock.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Positional offer id from the latest search.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_id": "1",
+            "current_total": "1126.65",
+            "departure_date": "2026-09-08",
+            "days_to_departure": 55,
+            "price_metrics": {
+              "min": "896.40",
+              "max": "1235.00",
+              "quartile_ranking": "THIRD",
+              "position_pct": 68
+            },
+            "demand": {
+              "score": 71,
+              "quantile": "THIRD",
+              "signal": "high demand — prices likely rising"
+            },
+            "verdict": "average",
+            "recommendation": "Current fare sits in the third quartile of the historical range with high search demand; historical metrics for GRR-KEF show the cheapest fares in the 6-8 weeks before departure, so watch for a price drop or compare the Icelandair via-ORD option before committing."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 409,
+                "code": "FARE_EXPIRED",
+                "title": "Fare Expired",
+                "detail": "This offer's last_ticketing_date has passed and it can no longer be evaluated"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_gear_items",
+      "goal": "Discover the seeded photo-gear catalog, optionally filtered by category.",
+      "behavior": "Returns all GearItem records, optionally filtered by category. Does not change state.",
+      "parameters": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Filter by gear category; null returns all.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "id": "camera-a7iv",
+                "name": "Sony α7 IV body",
+                "category": "camera_body",
+                "weight_kg": 0.7,
+                "dimensions_cm": [
+                  13,
+                  10,
+                  8
+                ],
+                "battery_wh": 16.4,
+                "battery_installed": true,
+                "quantity": 1,
+                "notes": ""
+              },
+              {
+                "id": "battery-spare",
+                "name": "Spare NP-FZ100 battery",
+                "category": "battery",
+                "weight_kg": 0.08,
+                "dimensions_cm": null,
+                "battery_wh": 16.4,
+                "battery_installed": false,
+                "quantity": 3,
+                "notes": ""
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_gear_item",
+      "goal": "Read a single gear catalog item by id.",
+      "behavior": "Returns the GearItem with the given id. Refuses with not_found if the id is unknown.",
+      "parameters": [
+        {
+          "name": "gear_item_id",
+          "type": "string",
+          "description": "Gear item id, e.g. tripod-carbon.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "tripod-carbon",
+            "name": "Carbon-fiber tripod (collapsed)",
+            "category": "tripod",
+            "weight_kg": 1.4,
+            "dimensions_cm": [
+              55,
+              10,
+              10
+            ],
+            "battery_wh": null,
+            "battery_installed": null,
+            "quantity": 1,
+            "notes": ""
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 404,
+                "code": "NOT_FOUND",
+                "title": "Not Found",
+                "detail": "No gear item with id gimbal-pro"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_tsa_item_rule",
+      "goal": "Look up the TSA What Can I Bring disposition for a camera item.",
+      "behavior": "Matches item_name against the seeded TSA rule table and returns carry_on/checked disposition and restriction text. Unknown item_name refuses with not_found.",
+      "parameters": [
+        {
+          "name": "item_name",
+          "type": "string",
+          "description": "TSA item name, e.g. Camera, Tripod, Power bank / portable charger.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "item_name": "Camera batteries (spare, lithium)",
+            "carry_on": "restricted",
+            "checked": "prohibited",
+            "restriction_text": "Spare lithium batteries must be in carry-on; ≤100 Wh typical limit",
+            "source": "https://www.tsa.gov/travel/security-screening/whatcanibring"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 404,
+                "code": "NOT_FOUND",
+                "title": "Not Found",
+                "detail": "No TSA rule for item Laptop"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_lithium_battery_rules",
+      "goal": "Return the FAA Pack Safe lithium-battery rule set used by gear checks and packing.",
+      "behavior": "Returns the immutable FAA Pack Safe battery rules table. No parameters.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source": "FAA Pack Safe: Batteries Carried by Airline Passengers",
+            "rules": [
+              {
+                "rule": "spare_batteries_carry_on_only",
+                "text": "Spare (uninstalled) lithium-ion and lithium-metal batteries, including power banks, must be carried in carry-on baggage only."
+              },
+              {
+                "rule": "wh_up_to_100",
+                "text": "Lithium-ion batteries 100 Wh or less may be carried in carry-on in a quantity reasonable for personal use."
+              },
+              {
+                "rule": "wh_101_to_160",
+                "text": "Lithium-ion batteries 101-160 Wh: up to two spares per passenger in carry-on with airline approval; never in checked baggage."
+              },
+              {
+                "rule": "wh_over_160",
+                "text": "Lithium-ion batteries over 160 Wh are forbidden in passenger carry-on and checked baggage."
+              },
+              {
+                "rule": "terminal_protection",
+                "text": "Spare batteries must be protected from short circuit: keep in original packaging, tape terminals, or use separate bags."
+              },
+              {
+                "rule": "installed_devices",
+                "text": "Devices with installed batteries may go in checked baggage only if completely powered off and protected from accidental activation; damaged or recalled batteries are forbidden."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_airline_baggage_policies",
+      "goal": "List seeded airline baggage policies, optionally filtered by airline IATA codes.",
+      "behavior": "Returns all AirlineBaggagePolicy rows, or only those with airline_code in airline_codes when provided. Unknown airline filters simply produce an empty list. No state change.",
+      "parameters": [
+        {
+          "name": "airline_codes",
+          "type": "list[string]",
+          "description": "Filter by airline IATA codes; null returns all.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policies": [
+              {
+                "airline_code": "FI",
+                "airline_name": "Icelandair",
+                "fare_class": "Economy Standard",
+                "route_type": "international",
+                "personal_item": {
+                  "included": true,
+                  "size_cm": "40 x 30 x 15",
+                  "weight_kg": null
+                },
+                "carry_on": {
+                  "included": true,
+                  "size_cm": "55 x 40 x 20",
+                  "weight_kg": 10
+                },
+                "checked": {
+                  "included": true,
+                  "pieces_max": 1,
+                  "weight_kg": 23,
+                  "size_cm_max_linear": 158,
+                  "fee_usd": 0
+                },
+                "source": "https://www.icelandair.com/help/baggage/"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_airline_baggage_policy",
+      "goal": "Return one airline baggage policy, optionally for a specific fare class.",
+      "behavior": "Returns the AirlineBaggagePolicy for the given airline_code. When fare_class is null, returns the airline's default standard fare policy. Unknown airline or unknown fare_class refuses with not_found.",
+      "parameters": [
+        {
+          "name": "airline_code",
+          "type": "string",
+          "description": "Airline IATA code, e.g. FI, DL.",
+          "default": null
+        },
+        {
+          "name": "fare_class",
+          "type": "string",
+          "description": "Fare class label; null means the airline's default standard fare.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "airline_code": "FI",
+            "airline_name": "Icelandair",
+            "fare_class": "Economy Standard",
+            "route_type": "international",
+            "personal_item": {
+              "included": true,
+              "size_cm": "40 x 30 x 15",
+              "weight_kg": null
+            },
+            "carry_on": {
+              "included": true,
+              "size_cm": "55 x 40 x 20",
+              "weight_kg": 10
+            },
+            "checked": {
+              "included": true,
+              "pieces_max": 1,
+              "weight_kg": 23,
+              "size_cm_max_linear": 158,
+              "fee_usd": 0
+            },
+            "source": "https://www.icelandair.com/help/baggage/"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 404,
+                "code": "NOT_FOUND",
+                "title": "Not Found",
+                "detail": "No baggage policy for airline ZZ or fare_class Basic Economy"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_gear_against_flight",
+      "goal": "Decide each requested gear item's disposition against the binding carry-on limit, TSA rules, and FAA battery rules.",
+      "behavior": "Requires a latest-search offer_id and existing gear_item_ids. Computes the binding carry-on as the strictest size/weight among the offer's carriers. For each item returns carry_on_ok, must_check, needs_airline_approval, prohibited, or exceeds_allowance with a reason and rule_source. Spare lithium ≤100 Wh are carry-on only, 101-160 Wh require airline approval, >160 Wh prohibited; items over carry-on dimensions must be checked. Refuses not_found for unknown offer or gear items.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Positional offer id from the latest search.",
+          "default": null
+        },
+        {
+          "name": "gear_item_ids",
+          "type": "list[string]",
+          "description": "Gear item ids to check.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_id": "1",
+            "carriers": [
+              "DL"
+            ],
+            "binding_carry_on": {
+              "airline_code": "DL",
+              "size_cm": "56 x 35 x 23",
+              "weight_kg": null
+            },
+            "items": [
+              {
+                "gear_item_id": "battery-spare",
+                "name": "Spare NP-FZ100 battery",
+                "disposition": "carry_on_ok",
+                "reason": "Spare lithium-ion battery at 16.4 Wh is under 100 Wh; FAA requires spare batteries in carry-on and prohibits them in checked baggage.",
+                "rule_source": "FAA Pack Safe / TSA What Can I Bring"
+              },
+              {
+                "gear_item_id": "tripod-carbon",
+                "name": "Carbon-fiber tripod (55 cm collapsed)",
+                "disposition": "must_check",
+                "reason": "Collapsed length 55 cm exceeds the binding carry-on dimension of 35 cm; tripods are permitted in checked baggage.",
+                "rule_source": "TSA What Can I Bring / carrier carry-on size"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 404,
+                "code": "NOT_FOUND",
+                "title": "Not Found",
+                "detail": "offer_id 3 or gear item gimbal-pro was not found"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "build_packing_list",
+      "goal": "Distribute requested gear into personal_item, carry_on, and checked bags honoring the binding allowances, TSA rules, and battery rules.",
+      "behavior": "Requires a latest-search offer_id and existing gear_item_ids. Uses the same binding carry-on limit as check_gear_against_flight, assigns every item to exactly one bag, computes bag weights from item quantities, and reports flags for over-limit or prohibited items. Spare lithium and power banks are never placed in checked; oversized items are checked only when TSA/FAA permits. Refuses not_found for unknown offer or gear items.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Positional offer id from the latest search.",
+          "default": null
+        },
+        {
+          "name": "gear_item_ids",
+          "type": "list[string]",
+          "description": "Gear item ids to pack.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_id": "1",
+            "bags": [
+              {
+                "bag": "carry_on",
+                "weight_kg": 1.99,
+                "limit_kg": null,
+                "items": [
+                  {
+                    "gear_item_id": "camera-a7iv",
+                    "name": "Sony α7 IV body",
+                    "quantity": 1,
+                    "weight_kg": 0.7,
+                    "status": "ok",
+                    "rule_note": "Installed 16.4 Wh battery; carry-on"
+                  },
+                  {
+                    "gear_item_id": "lens-24-70",
+                    "name": "Sony FE 24-70mm f/2.8 GM II",
+                    "quantity": 1,
+                    "weight_kg": 0.7,
+                    "status": "ok",
+                    "rule_note": ""
+                  },
+                  {
+                    "gear_item_id": "battery-spare",
+                    "name": "Spare NP-FZ100 battery",
+                    "quantity": 3,
+                    "weight_kg": 0.24,
+                    "status": "ok",
+                    "rule_note": "FAA: spare lithium carry-on only"
+                  },
+                  {
+                    "gear_item_id": "powerbank-20k",
+                    "name": "Anker PowerCore 20000 mAh",
+                    "quantity": 1,
+                    "weight_kg": 0.35,
+                    "status": "ok",
+                    "rule_note": "74 Wh; carry-on only"
+                  }
+                ]
+              },
+              {
+                "bag": "checked",
+                "weight_kg": 1.4,
+                "limit_kg": 23,
+                "items": [
+                  {
+                    "gear_item_id": "tripod-carbon",
+                    "name": "Carbon-fiber tripod",
+                    "quantity": 1,
+                    "weight_kg": 1.4,
+                    "status": "ok",
+                    "rule_note": "Exceeds carry-on length; checked"
+                  }
+                ]
+              }
+            ],
+            "flags": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 404,
+                "code": "NOT_FOUND",
+                "title": "Not Found",
+                "detail": "offer_id 3 or gear item gimbal-pro was not found"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_origin_airports",
+      "goal": "Discover the West Michigan airport options that define the origin surface for GRR-KEF research.",
+      "behavior": "Returns the seeded origin airport list with drive time from Grand Rapids and service notes. No parameters and no state change.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "airports": [
+              {
+                "iata_code": "GRR",
+                "name": "Gerald R. Ford International",
+                "drive_minutes": 25,
+                "note": "primary; daily ORD/DTW/EWR feed"
+              },
+              {
+                "iata_code": "MKG",
+                "name": "Muskegon County",
+                "drive_minutes": 50,
+                "note": "limited service"
+              },
+              {
+                "iata_code": "AZO",
+                "name": "Kalamazoo/Battle Creek Intl",
+                "drive_minutes": 55,
+                "note": "limited service"
+              },
+              {
+                "iata_code": "LAN",
+                "name": "Capital Region Intl (Lansing)",
+                "drive_minutes": 70,
+                "note": "limited service"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

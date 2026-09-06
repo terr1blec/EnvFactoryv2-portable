@@ -1,0 +1,2066 @@
+{
+  "name": "SignatureFlow",
+  "description": "Reproduction of the DocuSign eSignature REST API v2.1 and DocuSign Agreement Manager API for the post-negotiation contract execution and post-signature lifecycle: envelopes progress from created to sent/delivered/signed/completed (or declined/voided), recipients act in routing order, anchored tabs can fail placement, templates supply roles and tabs, embedded signing URLs expire, notification/expiration defaults are hidden, and completed envelopes ingest AI-extracted agreements with renewal deadlines.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Envelope",
+      "fields": [
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Immutable GUID identifying the envelope."
+        },
+        {
+          "name": "envelope_uri",
+          "type": "string",
+          "description": "Read-only URI to retrieve this envelope, e.g. /envelopes/{id}."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle status: created, sent, delivered, signed, completed, declined, voided, deleted, timedout, processing, template, or correct. Moves forward from created through sent/delivered/signed to completed, or branches to declined/voided. Terminal states completed, declined, and voided cannot be changed."
+        },
+        {
+          "name": "status_changed_datetime",
+          "type": "string",
+          "description": "ISO 8601 timestamp of the last status change."
+        },
+        {
+          "name": "email_subject",
+          "type": "string",
+          "description": "Subject of the notification email, required at send time."
+        },
+        {
+          "name": "email_blurb",
+          "type": "string",
+          "description": "Body of the notification email."
+        },
+        {
+          "name": "created_datetime",
+          "type": "string",
+          "description": "ISO 8601 timestamp when the envelope was created, read-only."
+        },
+        {
+          "name": "sent_datetime",
+          "type": "string",
+          "description": "ISO 8601 timestamp when the envelope was sent, read-only."
+        },
+        {
+          "name": "delivered_datetime",
+          "type": "string",
+          "description": "ISO 8601 timestamp when all recipients viewed the documents, read-only."
+        },
+        {
+          "name": "completed_datetime",
+          "type": "string",
+          "description": "ISO 8601 timestamp when all recipients completed, read-only. Sets the agreement effective_date."
+        },
+        {
+          "name": "voided_datetime",
+          "type": "string",
+          "description": "ISO 8601 timestamp when the envelope was voided, read-only."
+        },
+        {
+          "name": "voided_reason",
+          "type": "string",
+          "description": "Reason supplied when voiding, or literally Expired when expiration causes the void, read-only."
+        },
+        {
+          "name": "declined_datetime",
+          "type": "string",
+          "description": "ISO 8601 timestamp when a recipient declined, read-only."
+        },
+        {
+          "name": "sender",
+          "type": "dict",
+          "description": "UserInfo object with user_name, email, user_id, and account_id for the sender."
+        },
+        {
+          "name": "recipients",
+          "type": "dict",
+          "description": "Recipient collections grouped by type: signers, carbon_copies, certified_deliveries, in_person_signers, agents, editors, intermediaries, witnesses, seals."
+        },
+        {
+          "name": "documents",
+          "type": "list",
+          "description": "Documents attached to the envelope."
+        },
+        {
+          "name": "custom_fields",
+          "type": "dict",
+          "description": "Envelope-level text and list custom fields."
+        },
+        {
+          "name": "notification",
+          "type": "dict",
+          "description": "Reminder and expiration settings; may reflect account defaults when use_account_defaults is true."
+        },
+        {
+          "name": "purge_state",
+          "type": "string",
+          "description": "One of unpurged, documents_queued, documents_dequeued, documents_purged, documents_and_metadata_queued, documents_and_metadata_purged. Starts unpurged and only moves forward; purge is one-way."
+        },
+        {
+          "name": "brand_id",
+          "type": "string",
+          "description": "Brand applied to the envelope, nullable."
+        },
+        {
+          "name": "certificate_uri",
+          "type": "string",
+          "description": "Read-only URI for the Certificate of Completion, available after completion."
+        },
+        {
+          "name": "signing_location",
+          "type": "string",
+          "description": "inPerson or online; defaults to online. Where signing occurs."
+        },
+        {
+          "name": "expire_enabled",
+          "type": "string",
+          "description": "true/false; whether expiration is enabled; account default is true for this account."
+        },
+        {
+          "name": "expire_datetime",
+          "type": "string",
+          "description": "ISO 8601 timestamp when the envelope expires, read-only."
+        },
+        {
+          "name": "expire_after",
+          "type": "string",
+          "description": "Integer-string days the envelope is active; mirrors notification.expirations; account default is 30 sim days."
+        },
+        {
+          "name": "auto_navigation",
+          "type": "string",
+          "description": "true/false; auto-navigate recipients through tabs."
+        },
+        {
+          "name": "envelope_id_stamping",
+          "type": "string",
+          "description": "true/false; whether the envelope ID is stamped in margins."
+        },
+        {
+          "name": "allow_markup",
+          "type": "string",
+          "description": "true/false feature toggle."
+        },
+        {
+          "name": "allow_reassign",
+          "type": "string",
+          "description": "true/false feature toggle."
+        },
+        {
+          "name": "message_lock",
+          "type": "string",
+          "description": "true/false feature toggle."
+        },
+        {
+          "name": "recipients_lock",
+          "type": "string",
+          "description": "true/false feature toggle."
+        },
+        {
+          "name": "enforce_signer_visibility",
+          "type": "string",
+          "description": "true/false feature toggle."
+        },
+        {
+          "name": "enable_wet_sign",
+          "type": "string",
+          "description": "true/false feature toggle."
+        },
+        {
+          "name": "is21_cfr_part11",
+          "type": "string",
+          "description": "true/false feature toggle."
+        },
+        {
+          "name": "is_signature_provider_envelope",
+          "type": "string",
+          "description": "true/false feature toggle."
+        },
+        {
+          "name": "initial_sent_datetime",
+          "type": "string",
+          "description": "ISO 8601 timestamp of the initial send, read-only."
+        },
+        {
+          "name": "last_modified_datetime",
+          "type": "string",
+          "description": "ISO 8601 timestamp of the last modification, read-only."
+        },
+        {
+          "name": "transaction_id",
+          "type": "string",
+          "description": "Sender-generated idempotency id, valid 7 days."
+        }
+      ]
+    },
+    {
+      "name": "Document",
+      "fields": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Required, unique within the envelope; referenced by tabs."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Document name."
+        },
+        {
+          "name": "file_extension",
+          "type": "string",
+          "description": "pdf, docx, html, etc.; non-PDF files are converted to PDF."
+        },
+        {
+          "name": "document_base64",
+          "type": "string",
+          "description": "Base64 document bytes for inline content."
+        },
+        {
+          "name": "remote_url",
+          "type": "string",
+          "description": "Alternative content source, nullable."
+        },
+        {
+          "name": "order",
+          "type": "string",
+          "description": "Display order, default 1."
+        },
+        {
+          "name": "pages",
+          "type": "string",
+          "description": "Page count, read-only."
+        },
+        {
+          "name": "display",
+          "type": "string",
+          "description": "inline, modal, or download; default inline."
+        },
+        {
+          "name": "include_in_download",
+          "type": "string",
+          "description": "true/false; default true; whether included in combined download."
+        },
+        {
+          "name": "transform_pdf_fields",
+          "type": "string",
+          "description": "true/false; convert PDF form fields into tabs."
+        },
+        {
+          "name": "document_fields",
+          "type": "list",
+          "description": "Custom document metadata as name/value pairs."
+        },
+        {
+          "name": "signer_must_acknowledge",
+          "type": "string",
+          "description": "no_interaction, view, accept, or view_accept; supplemental-document requirement."
+        },
+        {
+          "name": "authoritative_copy",
+          "type": "boolean",
+          "description": "true/false; authoritative copy flag. Authoritative-copy documents cannot be purged."
+        }
+      ]
+    },
+    {
+      "name": "Recipient",
+      "fields": [
+        {
+          "name": "recipient_id",
+          "type": "string",
+          "description": "Required, unique within the envelope; local reference for tabs."
+        },
+        {
+          "name": "recipient_id_guid",
+          "type": "string",
+          "description": "Globally unique GUID per envelope, read-only."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full legal name, required, up to 100 characters."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Notification email, required, up to 100 characters."
+        },
+        {
+          "name": "routing_order",
+          "type": "string",
+          "description": "Signing order as integer-string; same value means parallel, lower numbers act first."
+        },
+        {
+          "name": "role_name",
+          "type": "string",
+          "description": "Template role this recipient fills; required when using templates."
+        },
+        {
+          "name": "client_user_id",
+          "type": "string",
+          "description": "Nullable; non-null makes the recipient an embedded/captive signer, so the app handles authentication."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "created, sent, delivered, signed, completed, declined, autoresponded, authenticationFailed, or faxpending. Progresses through the signing workflow; a declined or authenticationFailed recipient blocks completion until corrected or replaced."
+        },
+        {
+          "name": "signed_datetime",
+          "type": "string",
+          "description": "ISO 8601 timestamp when the recipient signed, read-only."
+        },
+        {
+          "name": "delivered_datetime",
+          "type": "string",
+          "description": "ISO 8601 timestamp when the recipient viewed the documents, read-only."
+        },
+        {
+          "name": "declined_datetime",
+          "type": "string",
+          "description": "ISO 8601 timestamp when the recipient declined, read-only."
+        },
+        {
+          "name": "declined_reason",
+          "type": "string",
+          "description": "Why the recipient declined, read-only."
+        },
+        {
+          "name": "access_code",
+          "type": "string",
+          "description": "Up to 50 characters; code required to open the envelope."
+        },
+        {
+          "name": "require_id_lookup",
+          "type": "string",
+          "description": "true/false; whether ID check is required."
+        },
+        {
+          "name": "id_check_configuration_name",
+          "type": "string",
+          "description": "Which auth type is used, e.g. Phone Auth $, SMS Auth $, or ID Check $."
+        },
+        {
+          "name": "phone_authentication",
+          "type": "dict",
+          "description": "Phone auth object with sender_provided_numbers."
+        },
+        {
+          "name": "sms_authentication",
+          "type": "dict",
+          "description": "SMS auth object with sender_provided_numbers."
+        },
+        {
+          "name": "id_check_information_input",
+          "type": "dict",
+          "description": "Pre-populated ID-check answers: address, dob, ssn4, ssn9. ssn9 is never returned."
+        },
+        {
+          "name": "recipient_authentication_status",
+          "type": "dict",
+          "description": "Read-only authentication results, e.g. id_lookup_result.status."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Per-recipient note shown in the signing email, up to 1000 characters."
+        },
+        {
+          "name": "email_notification",
+          "type": "dict",
+          "description": "Per-recipient email overrides: email_subject, email_body, supported_language."
+        },
+        {
+          "name": "tabs",
+          "type": "dict",
+          "description": "The recipient's tabs grouped by tab type in an EnvelopeRecipientTabs structure."
+        },
+        {
+          "name": "template_locked",
+          "type": "string",
+          "description": "true/false; template governance flag."
+        },
+        {
+          "name": "template_required",
+          "type": "string",
+          "description": "true/false; template governance flag."
+        },
+        {
+          "name": "total_tab_count",
+          "type": "string",
+          "description": "Number of tabs assigned, read-only."
+        }
+      ]
+    },
+    {
+      "name": "Tab",
+      "fields": [
+        {
+          "name": "tab_id",
+          "type": "string",
+          "description": "Unique tab identifier, read-only after placement; absent when placement fails."
+        },
+        {
+          "name": "tab_label",
+          "type": "string",
+          "description": "Label used to reference the tab and to pre-fill senderRequired values; defaults to the tab type."
+        },
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Document the tab is on, required."
+        },
+        {
+          "name": "page_number",
+          "type": "string",
+          "description": "Required for coordinate placement; page where the tab is placed."
+        },
+        {
+          "name": "recipient_id",
+          "type": "string",
+          "description": "Owning recipient, required."
+        },
+        {
+          "name": "x_position",
+          "type": "string",
+          "description": "Integer-string x coordinate at 72 DPI document resolution."
+        },
+        {
+          "name": "y_position",
+          "type": "string",
+          "description": "Integer-string y coordinate at 72 DPI document resolution."
+        },
+        {
+          "name": "anchor_string",
+          "type": "string",
+          "description": "Text in the document to anchor the tab to; nullable."
+        },
+        {
+          "name": "anchor_x_offset",
+          "type": "string",
+          "description": "Integer-string horizontal offset from the anchor."
+        },
+        {
+          "name": "anchor_y_offset",
+          "type": "string",
+          "description": "Integer-string vertical offset from the anchor."
+        },
+        {
+          "name": "anchor_units",
+          "type": "string",
+          "description": "pixels, inches, mms, or cms; units for anchor offsets."
+        },
+        {
+          "name": "anchor_ignore_if_not_present",
+          "type": "string",
+          "description": "true/false; if true, the tab is ignored when the anchor is not found; if false, missing anchors leave the tab unplaced with an error."
+        },
+        {
+          "name": "required",
+          "type": "string",
+          "description": "true/false; signer must complete the tab before signing."
+        },
+        {
+          "name": "locked",
+          "type": "string",
+          "description": "true/false; signer cannot change the value."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "Pre-filled or captured value, nullable."
+        },
+        {
+          "name": "optional",
+          "type": "string",
+          "description": "true/false for signHere/initialHere; optional signature/initial."
+        },
+        {
+          "name": "scale_value",
+          "type": "string",
+          "description": "Signature size; 0.5-1.0 for initialHere, numeric for signHere."
+        },
+        {
+          "name": "tab_order",
+          "type": "string",
+          "description": "Positive integer navigation order."
+        },
+        {
+          "name": "conditional_parent_label",
+          "type": "string",
+          "description": "Nullable; parent tab label that controls visibility."
+        },
+        {
+          "name": "conditional_parent_value",
+          "type": "string",
+          "description": "Nullable; parent value that makes the tab appear; checkbox/radio parents use \"on\"."
+        },
+        {
+          "name": "font",
+          "type": "string",
+          "description": "Font name per API enum."
+        },
+        {
+          "name": "font_size",
+          "type": "string",
+          "description": "Font size per API enum, e.g. Size12."
+        },
+        {
+          "name": "font_color",
+          "type": "string",
+          "description": "Font color per API enum."
+        },
+        {
+          "name": "bold",
+          "type": "string",
+          "description": "true/false typography flag."
+        },
+        {
+          "name": "italic",
+          "type": "string",
+          "description": "true/false typography flag."
+        },
+        {
+          "name": "underline",
+          "type": "string",
+          "description": "true/false typography flag."
+        },
+        {
+          "name": "template_locked",
+          "type": "string",
+          "description": "true/false template governance."
+        },
+        {
+          "name": "template_required",
+          "type": "string",
+          "description": "true/false template governance."
+        },
+        {
+          "name": "error_details",
+          "type": "dict",
+          "description": "ErrorDetails object present when the tab was not placed, e.g. ANCHOR_TAB_NOT_FOUND; this is how mis-placed tabs are detected."
+        }
+      ]
+    },
+    {
+      "name": "EnvelopeCustomField",
+      "fields": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Unique field identifier."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Custom field name, e.g. agreement_id."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "Field value, up to 100 characters."
+        },
+        {
+          "name": "required",
+          "type": "string",
+          "description": "true/false; whether the field is required."
+        },
+        {
+          "name": "show",
+          "type": "string",
+          "description": "true/false; if true, displays the value on the certificate of completion."
+        },
+        {
+          "name": "list_items",
+          "type": "list",
+          "description": "Allowed values for list custom fields."
+        }
+      ]
+    },
+    {
+      "name": "Notification",
+      "fields": [
+        {
+          "name": "use_account_defaults",
+          "type": "string",
+          "description": "true/false; when true or notification is omitted, the account default settings apply to the envelope."
+        },
+        {
+          "name": "reminder_enabled",
+          "type": "string",
+          "description": "true/false; whether reminders are sent."
+        },
+        {
+          "name": "reminder_delay",
+          "type": "integer",
+          "description": "Days after receipt before the first reminder is sent."
+        },
+        {
+          "name": "reminder_frequency",
+          "type": "integer",
+          "description": "Days between reminders."
+        },
+        {
+          "name": "expire_enabled",
+          "type": "string",
+          "description": "true/false; whether the envelope expires."
+        },
+        {
+          "name": "expire_after",
+          "type": "integer",
+          "description": "Days the envelope is active before expiry."
+        },
+        {
+          "name": "expire_warn",
+          "type": "integer",
+          "description": "Days before expiry to send a warning; 0 means no warning."
+        }
+      ]
+    },
+    {
+      "name": "EnvelopeAuditEvent",
+      "fields": [
+        {
+          "name": "audit_events",
+          "type": "list",
+          "description": "Chronological audit events; each event contains event_fields, an array of name/value/original_value pairs such as Sent, Viewed, Signed, Declined, Voided, Corrected, with actor and timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Template",
+      "fields": [
+        {
+          "name": "template_id",
+          "type": "string",
+          "description": "GUID identifying the template."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Template name."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Template description."
+        },
+        {
+          "name": "shared",
+          "type": "string",
+          "description": "true/false sharing flag."
+        },
+        {
+          "name": "folder_id",
+          "type": "string",
+          "description": "Folder containing the template."
+        },
+        {
+          "name": "documents",
+          "type": "list",
+          "description": "Documents embedded in the template."
+        },
+        {
+          "name": "recipients",
+          "type": "list",
+          "description": "Recipients with role_name values that must be filled by template_roles."
+        },
+        {
+          "name": "envelope",
+          "type": "dict",
+          "description": "Embedded envelope definition including pre-placed tabs."
+        },
+        {
+          "name": "created",
+          "type": "string",
+          "description": "Creation timestamp."
+        },
+        {
+          "name": "last_modified",
+          "type": "string",
+          "description": "Last modification timestamp."
+        }
+      ]
+    },
+    {
+      "name": "TemplateRole",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Recipient name filling the role."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Recipient email filling the role."
+        },
+        {
+          "name": "role_name",
+          "type": "string",
+          "description": "Template role being filled; must match exactly or creation refuses."
+        },
+        {
+          "name": "client_user_id",
+          "type": "string",
+          "description": "Nullable; non-null makes the role an embedded signer."
+        },
+        {
+          "name": "default_recipient",
+          "type": "string",
+          "description": "true/false; whether this is the default recipient for the role."
+        },
+        {
+          "name": "routing_order",
+          "type": "string",
+          "description": "Overrides routing order for the role."
+        },
+        {
+          "name": "access_code",
+          "type": "string",
+          "description": "Code required to open the envelope."
+        },
+        {
+          "name": "tabs",
+          "type": "dict",
+          "description": "Per-role tabs added when filling the role."
+        },
+        {
+          "name": "email_notification",
+          "type": "dict",
+          "description": "Per-role email overrides."
+        }
+      ]
+    },
+    {
+      "name": "Agreement",
+      "fields": [
+        {
+          "name": "agreement_id",
+          "type": "string",
+          "description": "ID used in GET/DELETE /agreements/{agreement_id}."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Agreement title, e.g. MSA CloudServe Inc. – Acme Corp. (CS-2025-001)."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "AI-extracted agreement type, e.g. MSA."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Agreement repository status, e.g. COMPLETE."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "AI-extracted effective date; equals the source envelope completed_datetime."
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "AI-extracted expiration date."
+        },
+        {
+          "name": "renewal_date",
+          "type": "string",
+          "description": "AI-extracted renewal date, equal to effective_date plus 12 months for the MSA; driving renewal deadline."
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "Document language, e.g. en."
+        },
+        {
+          "name": "parties",
+          "type": "list",
+          "description": "Contracting parties, e.g. [CloudServe Inc., Acme Corp.]."
+        },
+        {
+          "name": "provisions",
+          "type": "list",
+          "description": "AI-extracted key provisions, e.g. auto_renewal, notice_period_days, liability_cap, governing_law."
+        },
+        {
+          "name": "source_envelope_id",
+          "type": "string",
+          "description": "The eSignature envelope that produced this agreement on completion."
+        }
+      ]
+    },
+    {
+      "name": "SignatureFlowState",
+      "fields": [
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether the episode is still winnable; becomes false on loss conditions or after win."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Running count of API/simulation tool calls; capped at 150."
+        },
+        {
+          "name": "current_datetime",
+          "type": "string",
+          "description": "Current simulated clock time, ISO 8601."
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "execute while the MSA envelope is being signed; post_signature after MSA completion."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "GUID account id, seeded as 3f3a5f6e-8d1c-4b2a-9e77-5c1f8d2a7b44."
+        },
+        {
+          "name": "account_defaults",
+          "type": "dict",
+          "description": "Hidden account notification defaults: expire_enabled=true, expire_after=30, expire_warn=5, reminder_enabled=true, reminder_delay=3, reminder_frequency=7."
+        },
+        {
+          "name": "correction_count",
+          "type": "integer",
+          "description": "Number of corrections performed; more than 4 is allowed but incurs a quality penalty."
+        },
+        {
+          "name": "completed_envelopes",
+          "type": "list",
+          "description": "Envelope IDs that have completed."
+        },
+        {
+          "name": "renewal_deadline",
+          "type": "string",
+          "description": "ISO 8601 timestamp by which the renewal envelope must complete."
+        },
+        {
+          "name": "episode_events",
+          "type": "list",
+          "description": "Connect-style event log of envelope and recipient events fired so far."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_envelope",
+      "description": "Creates a new envelope. With status='created' it creates a draft; with status='sent' it sends immediately, validating that email_subject, documents, and recipients are present, that every template role is filled by an exact role_name match, and that each signer has at least one required tab or is a pure sign recipient. When a template_id is given, template_roles must fill the template's roles or creation is refused. Returns an EnvelopeSummary on success. On validation failure it refuses with an ErrorDetails body and creates no envelope.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "created or sent; sent starts the signing workflow immediately.",
+          "default": "created"
+        },
+        {
+          "name": "email_subject",
+          "type": "string",
+          "description": "Subject of the notification email; required when status=sent.",
+          "default": null
+        },
+        {
+          "name": "email_blurb",
+          "type": "string",
+          "description": "Body of the notification email.",
+          "default": null
+        },
+        {
+          "name": "documents",
+          "type": "list",
+          "description": "Array of Document objects.",
+          "default": null
+        },
+        {
+          "name": "recipients",
+          "type": "dict",
+          "description": "Recipients object with signers, carbon_copies, certified_deliveries, etc.",
+          "default": null
+        },
+        {
+          "name": "template_id",
+          "type": "string",
+          "description": "Template to base the envelope on.",
+          "default": null
+        },
+        {
+          "name": "template_roles",
+          "type": "list",
+          "description": "Array of TemplateRole objects that fill the template's roles.",
+          "default": null
+        },
+        {
+          "name": "notification",
+          "type": "dict",
+          "description": "Notification settings; if omitted or use_account_defaults=true, account defaults apply.",
+          "default": null
+        },
+        {
+          "name": "custom_fields",
+          "type": "dict",
+          "description": "Envelope-level custom fields.",
+          "default": null
+        },
+        {
+          "name": "brand_id",
+          "type": "string",
+          "description": "Brand to apply.",
+          "default": null
+        },
+        {
+          "name": "envelope_id_stamping",
+          "type": "string",
+          "description": "true/false; stamp envelope ID in margins.",
+          "default": null
+        },
+        {
+          "name": "event_notification",
+          "type": "dict",
+          "description": "Connect event notification configuration.",
+          "default": null
+        },
+        {
+          "name": "transaction_id",
+          "type": "string",
+          "description": "Sender-generated idempotency id.",
+          "default": null
+        },
+        {
+          "name": "signing_location",
+          "type": "string",
+          "description": "inPerson or online.",
+          "default": "online"
+        },
+        {
+          "name": "message_lock",
+          "type": "string",
+          "description": "true/false; lock the email message.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "envelopeId": "63e05468-6432-41d2-b01c-8b48f7dbeb80",
+            "status": "sent",
+            "statusDateTime": "2016-05-29 17:11:56.180000+00:00",
+            "uri": "/envelopes/63e05468-6432-41d2-b01c-8b48f7dbeb80"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errorCode": "INVALID_ROLE_NAME",
+            "message": "The role name 'Client_SignerX' does not match any role in the template."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_envelope",
+      "description": "Returns the full Envelope for an existing envelope_id. The include parameter can request custom_fields, documents, recipients, tabs, etc. Unknown envelope_ids are refused with an ErrorDetails body and no state changes.",
+      "parameters": [
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Envelope GUID to fetch.",
+          "default": null
+        },
+        {
+          "name": "include",
+          "type": "string",
+          "description": "Comma-separated list of subresources to embed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "allowMarkup": "false",
+            "autoNavigation": "true",
+            "brandId": "56502fe1-3245-4cf5-8d74-97cb5c43176a",
+            "certificateUri": "/envelopes/4b728be4-4417-45c6-b7e8-d63e23f822b6/documents/certificate",
+            "createdDateTime": "2016-10-05 01:04:58.183000+00:00",
+            "customFieldsUri": "/envelopes/4b728be4-4417-45c6-b7e8-d63e23f822b6/custom_fields",
+            "documentsCombinedUri": "/envelopes/4b728be4-4417-45c6-b7e8-d63e23f822b6/documents/combined",
+            "documentsUri": "/envelopes/4b728be4-4417-45c6-b7e8-d63e23f822b6/documents",
+            "emailSubject": "Please sign the NDA",
+            "enableWetSign": "true",
+            "envelopeId": "4b728be4-4417-45c6-b7e8-d63e23f822b6",
+            "envelopeIdStamping": "true",
+            "envelopeUri": "/envelopes/4b728be4-4417-45c6-b7e8-d63e23f822b6",
+            "initialSentDateTime": "2016-10-05 01:04:58.777000+00:00",
+            "is21CFRPart11": "false",
+            "isSignatureProviderEnvelope": "false",
+            "lastModifiedDateTime": "2016-10-05 01:04:58.183000+00:00",
+            "notificationUri": "/envelopes/4b728be4-4417-45c6-b7e8-d63e23f822b6/notification",
+            "purgeState": "unpurged",
+            "recipientsUri": "/envelopes/4b728be4-4417-45c6-b7e8-d63e23f822b6/recipients",
+            "sentDateTime": "2016-10-05 01:04:58.777000+00:00",
+            "status": "sent",
+            "statusChangedDateTime": "2016-10-05 01:04:58.777000+00:00",
+            "templatesUri": "/envelopes/4b728be4-4417-45c6-b7e8-d63e23f822b6/templates"
+          }
+        },
+        {
+          "label": "not_found",
+          "return": {
+            "errorCode": "ENVELOPE_DOES_NOT_EXIST",
+            "message": "The specified envelope does not exist."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_status_changes",
+      "description": "Lists envelopes whose status changed on or after from_date, optionally filtered by status, from_to_status, envelope_ids, transaction_ids, custom_field, email, or user_name. from_date is required unless envelope_ids or transaction_ids are supplied. Returns EnvelopesInformation with pagination fields. If the from_to_status and status filters are incompatible for a zero-size response (e.g. from_to_status='delivered' with status='created,sent'), returns an empty result_set without evaluating any envelopes.",
+      "parameters": [
+        {
+          "name": "from_date",
+          "type": "string",
+          "description": "Earliest status-change date; required unless envelope_ids/transaction_ids given.",
+          "default": null
+        },
+        {
+          "name": "to_date",
+          "type": "string",
+          "description": "Latest status-change date.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Comma-separated envelope statuses to include.",
+          "default": null
+        },
+        {
+          "name": "from_to_status",
+          "type": "string",
+          "description": "Filter on the status transition: Voided, Changed, Created, Deleted, Sent, Delivered, Signed, Completed, Declined, TimedOut, or Processing.",
+          "default": "Changed"
+        },
+        {
+          "name": "envelope_ids",
+          "type": "string",
+          "description": "Comma-separated envelope GUIDs to fetch.",
+          "default": null
+        },
+        {
+          "name": "transaction_ids",
+          "type": "string",
+          "description": "Comma-separated transaction ids to fetch.",
+          "default": null
+        },
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "Maximum number of results.",
+          "default": null
+        },
+        {
+          "name": "start_position",
+          "type": "integer",
+          "description": "Zero-based start position.",
+          "default": null
+        },
+        {
+          "name": "custom_field",
+          "type": "string",
+          "description": "name=value custom field filter.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Filter by sender or recipient email.",
+          "default": null
+        },
+        {
+          "name": "user_name",
+          "type": "string",
+          "description": "Filter by user name.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "endPosition": "1",
+            "envelopes": [
+              {
+                "certificateUri": "/envelopes/379497bb-cc85-4654-bab9-a8e397f538d0/documents/certificate",
+                "customFieldsUri": "/envelopes/379497bb-cc85-4654-bab9-a8e397f538d0/custom_fields",
+                "documentsCombinedUri": "/envelopes/379497bb-cc85-4654-bab9-a8e397f538d0/documents/combined",
+                "documentsUri": "/envelopes/379497bb-cc85-4654-bab9-a8e397f538d0/documents",
+                "envelopeId": "379497bb-cc85-4654-bab9-a8e397f538d0",
+                "envelopeUri": "/envelopes/379497bb-cc85-4654-bab9-a8e397f538d0",
+                "notificationUri": "/envelopes/379497bb-cc85-4654-bab9-a8e397f538d0/notification",
+                "recipientsUri": "/envelopes/379497bb-cc85-4654-bab9-a8e397f538d0/recipients",
+                "status": "completed",
+                "statusChangedDateTime": "2016-10-04 15:26:28.283000+00:00",
+                "templatesUri": "/envelopes/379497bb-cc85-4654-bab9-a8e397f538d0/templates"
+              },
+              {
+                "certificateUri": "/envelopes/4b728be4-4417-45c6-b7e8-d63e23f822b6/documents/certificate",
+                "customFieldsUri": "/envelopes/4b728be4-4417-45c6-b7e8-d63e23f822b6/custom_fields",
+                "documentsCombinedUri": "/envelopes/4b728be4-4417-45c6-b7e8-d63e23f822b6/documents/combined",
+                "documentsUri": "/envelopes/4b728be4-4417-45c6-b7e8-d63e23f822b6/documents",
+                "envelopeId": "4b728be4-4417-45c6-b7e8-d63e23f822b6",
+                "envelopeUri": "/envelopes/4b728be4-4417-45c6-b7e8-d63e23f822b6",
+                "notificationUri": "/envelopes/4b728be4-4417-45c6-b7e8-d63e23f822b6/notification",
+                "recipientsUri": "/envelopes/4b728be4-4417-45c6-b7e8-d63e23f822b6/recipients",
+                "status": "sent",
+                "statusChangedDateTime": "2016-10-05 01:04:58.777000+00:00",
+                "templatesUri": "/envelopes/4b728be4-4417-45c6-b7e8-d63e23f822b6/templates"
+              }
+            ],
+            "nextUri": "",
+            "previousUri": "",
+            "resultSetSize": "2",
+            "startPosition": "0",
+            "totalSetSize": "2"
+          }
+        },
+        {
+          "label": "missing_from_date",
+          "return": {
+            "errorCode": "INVALID_REQUEST_BODY",
+            "message": "The fromDate field is required when no envelopeIds are provided."
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_envelope",
+      "description": "Updates an existing envelope: sends a draft with status='sent', voids an in-process envelope with status='voided' and voided_reason, modifies draft email_subject/email_blurb, purges a completed envelope with purge_state, and resends to outstanding recipients with resend_envelope=true. Terminal envelopes (completed/declined/voided) refuse any update, void, or resend. Purging a non-completed envelope is refused. Unknown envelope_ids are refused.",
+      "parameters": [
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Envelope GUID to update.",
+          "default": null
+        },
+        {
+          "name": "advanced_update",
+          "type": "string",
+          "description": "true/false; set true to correct an in-process envelope.",
+          "default": null
+        },
+        {
+          "name": "resend_envelope",
+          "type": "string",
+          "description": "true/false; re-send to recipients who have not completed.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "New status: sent or voided.",
+          "default": null
+        },
+        {
+          "name": "voided_reason",
+          "type": "string",
+          "description": "Reason required when voiding.",
+          "default": null
+        },
+        {
+          "name": "email_subject",
+          "type": "string",
+          "description": "New email subject for a draft.",
+          "default": null
+        },
+        {
+          "name": "email_blurb",
+          "type": "string",
+          "description": "New email blurb for a draft.",
+          "default": null
+        },
+        {
+          "name": "purge_state",
+          "type": "string",
+          "description": "documents_queued or documents_and_metadata_queued; only allowed on completed envelopes.",
+          "default": null
+        },
+        {
+          "name": "recipients",
+          "type": "dict",
+          "description": "Replacement recipients, usually via the correction path.",
+          "default": null
+        },
+        {
+          "name": "custom_fields",
+          "type": "dict",
+          "description": "Custom field updates.",
+          "default": null
+        },
+        {
+          "name": "notification",
+          "type": "dict",
+          "description": "Notification updates.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "envelopeId": "4b728be4-4417-45c6-b7e8-d63e23f822b6",
+            "recipientUpdateResults": [],
+            "tabUpdateResults": {}
+          }
+        },
+        {
+          "label": "terminal_refusal",
+          "return": {
+            "errorCode": "ENVELOPE_CANNOT_BE_MODIFIED",
+            "message": "Completed envelopes cannot be modified."
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_notification",
+      "description": "Sets or reads the envelope's reminder and expiration settings. If use_account_defaults=true, the effective values are the account defaults (expire_enabled=true, expire_after=30, expire_warn=5, reminder_enabled=true, reminder_delay=3, reminder_frequency=7). Returns the effective Notification object with the settings the envelope will actually use.",
+      "parameters": [
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Envelope GUID.",
+          "default": null
+        },
+        {
+          "name": "envelope_notification_request",
+          "type": "dict",
+          "description": "Object with use_account_defaults, reminders, and expirations.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "useAccountDefaults": "false",
+            "reminders": {
+              "reminderEnabled": "true",
+              "reminderDelay": "3",
+              "reminderFrequency": "7"
+            },
+            "expirations": {
+              "expireEnabled": "true",
+              "expireAfter": "30",
+              "expireWarn": "5"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_recipients",
+      "description": "Returns recipient collections for an envelope grouped by type, with per-recipient status, timestamps, authentication status, current_routing_order, and recipient_count. include_tabs=true embeds each recipient's tabs. Unknown envelope_ids are refused.",
+      "parameters": [
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Envelope GUID.",
+          "default": null
+        },
+        {
+          "name": "include_tabs",
+          "type": "string",
+          "description": "true/false; embed tabs on each recipient.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "signers": [
+              {
+                "recipientId": "1",
+                "recipientIdGuid": "d2f2f6f6-...",
+                "name": "Jordan Chen",
+                "email": "jordan.chen@cloudserve.example",
+                "routingOrder": "1",
+                "status": "signed",
+                "signedDateTime": "2025-06-02T09:12:00+00:00",
+                "deliveredDateTime": "2025-06-01T10:00:00+00:00",
+                "totalTabCount": "3",
+                "tabs": {
+                  "signHereTabs": [
+                    {
+                      "tabId": "500123",
+                      "tabLabel": "CS_SIGN_1",
+                      "documentId": "1",
+                      "pageNumber": "1",
+                      "recipientId": "1",
+                      "xPosition": "75",
+                      "yPosition": "572",
+                      "anchorString": "CS_SIGN_1"
+                    }
+                  ]
+                }
+              }
+            ],
+            "currentRoutingOrder": "2",
+            "recipientCount": "4"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_recipients",
+      "description": "Replaces recipients on a draft or corrects a sent envelope. With advanced_update semantics this is a correction: the envelope enters status 'correct', signing pauses until the update is saved, and after the call saves, outstanding recipients are re-notified. If resend_envelope=true, outstanding recipients are re-sent immediately. Used to fix the auto-responder email or remove a failing ID check. Terminal envelopes refuse. Returns EnvelopeUpdateSummary recipient_update_results.",
+      "parameters": [
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Envelope GUID.",
+          "default": null
+        },
+        {
+          "name": "recipients",
+          "type": "dict",
+          "description": "Full Recipients object replacing the current recipients.",
+          "default": null
+        },
+        {
+          "name": "resend_envelope",
+          "type": "string",
+          "description": "true/false; re-send to outstanding recipients after save.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "envelopeId": "4b728be4-4417-45c6-b7e8-d63e23f822b6",
+            "recipientUpdateResults": [
+              {
+                "recipientId": "3",
+                "errorDetails": null,
+                "recipientStatus": "sent"
+              }
+            ],
+            "tabUpdateResults": {}
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_recipient_tabs",
+      "description": "Returns a recipient's tabs grouped by tab type. Tabs whose anchor_string was not found and whose anchor_ignore_if_not_present is not 'true' are returned with error_details (e.g. ANCHOR_TAB_NOT_FOUND) and no tab_id, indicating the tab was not placed. This is the primary way to detect mis-placed tabs.",
+      "parameters": [
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Envelope GUID.",
+          "default": null
+        },
+        {
+          "name": "recipient_id",
+          "type": "string",
+          "description": "Recipient GUID/local id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "signHereTabs": [
+              {
+                "tabLabel": "BROKEN_ANCHOR_PG5",
+                "documentId": "1",
+                "recipientId": "2",
+                "anchorString": "BROKEN_ANCHOR_PG5",
+                "errorDetails": {
+                  "errorCode": "ANCHOR_TAB_NOT_FOUND",
+                  "message": "The anchor string was not found in the document."
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_recipient_tabs",
+      "description": "Adds, removes, or repositions tabs for a recipient. Used to fix anchor-placement traps or add a missing signature tab. On a sent envelope this acts as a correction: signing pauses until the update saves, the call itself saves, outstanding recipients are re-notified, and resend_envelope=true re-sends immediately. Terminal envelopes refuse.",
+      "parameters": [
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Envelope GUID.",
+          "default": null
+        },
+        {
+          "name": "recipient_id",
+          "type": "string",
+          "description": "Recipient owning the tabs.",
+          "default": null
+        },
+        {
+          "name": "tabs",
+          "type": "dict",
+          "description": "EnvelopeRecipientTabs object with tab arrays by tab type.",
+          "default": null
+        },
+        {
+          "name": "resend_envelope",
+          "type": "string",
+          "description": "true/false; re-send to outstanding recipients after save.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "envelopeId": "4b728be4-4417-45c6-b7e8-d63e23f822b6",
+            "tabUpdateResults": {
+              "signHereTabs": [
+                {
+                  "tabId": "500124",
+                  "tabLabel": "ACME_SIGN_1",
+                  "status": "added"
+                }
+              ]
+            },
+            "recipientUpdateResults": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_documents",
+      "description": "Returns metadata for the documents in an envelope, each item containing document_id, name, type, uri, order, pages, and size. Unknown envelope_ids are refused.",
+      "parameters": [
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Envelope GUID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "documents": [
+              {
+                "documentId": "1",
+                "name": "MSA.pdf",
+                "type": "pdf",
+                "uri": "/envelopes/4b728be4-4417-45c6-b7e8-d63e23f822b6/documents/1",
+                "order": "1",
+                "pages": "12",
+                "size": "49213"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_document",
+      "description": "Returns the content of one document in the envelope. Unknown envelope or document ids are refused.",
+      "parameters": [
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Envelope GUID.",
+          "default": null
+        },
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Document id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_base64": "JVBERi0xLjQK...",
+            "content_type": "application/pdf"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_combined_document",
+      "description": "Returns all documents of the envelope combined into one PDF.",
+      "parameters": [
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Envelope GUID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_base64": "JVBERi0xLjQK...",
+            "content_type": "application/pdf"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_certificate",
+      "description": "Returns the Certificate of Completion for an envelope. Only available after the envelope is completed; before completion the call is refused.",
+      "parameters": [
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Completed envelope GUID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_base64": "JVBERi0xLjQK...",
+            "content_type": "application/pdf"
+          }
+        },
+        {
+          "label": "not_completed",
+          "return": {
+            "errorCode": "NOT_COMPLETED",
+            "message": "The certificate is available only after the envelope is completed."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_custom_fields",
+      "description": "Returns the envelope's text and list custom fields with their current values, e.g. agreement_id, deal_value, renewal_notice_days, and governing_state.",
+      "parameters": [
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Envelope GUID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "textCustomFields": [
+              {
+                "fieldId": "1",
+                "name": "agreement_id",
+                "value": "CS-2025-001",
+                "required": "true",
+                "show": "true"
+              },
+              {
+                "fieldId": "2",
+                "name": "deal_value",
+                "value": "480000",
+                "required": "true",
+                "show": "true"
+              },
+              {
+                "fieldId": "3",
+                "name": "renewal_notice_days",
+                "value": "60",
+                "required": "true",
+                "show": "true"
+              },
+              {
+                "fieldId": "4",
+                "name": "governing_state",
+                "value": "CA",
+                "required": "true",
+                "show": "true"
+              }
+            ],
+            "listCustomFields": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_audit_events",
+      "description": "Returns chronological audit events for an envelope. Each event contains event_fields, an array of name/value/original_value pairs such as Sent, Viewed, Signed, Declined, Voided, Corrected, and expiration warning events with actor and timestamp. Used to reconstruct why a recipient declined or when a correction happened.",
+      "parameters": [
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Envelope GUID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "auditEvents": [
+              {
+                "eventFields": [
+                  {
+                    "name": "Sent",
+                    "value": "2025-06-01T10:00:00+00:00",
+                    "originalValue": ""
+                  },
+                  {
+                    "name": "UserName",
+                    "value": "Contracts Operations",
+                    "originalValue": ""
+                  }
+                ]
+              },
+              {
+                "eventFields": [
+                  {
+                    "name": "Signed",
+                    "value": "2025-06-02T09:12:00+00:00",
+                    "originalValue": ""
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_recipient_view",
+      "description": "Creates an embedded signing URL for a recipient. The recipient_id, user_name, email, and client_user_id must match the values used at create_envelope time, otherwise the call is refused. The returned URL is valid for only 5 sim-minutes (or until the next advance_time step). Opening a valid URL runs the recipient's signing ceremony according to the hidden persona; opening an expired URL returns 401 and does not run the ceremony.",
+      "parameters": [
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Envelope GUID.",
+          "default": null
+        },
+        {
+          "name": "authentication_method",
+          "type": "string",
+          "description": "none, email, etc.; authentication method for the view.",
+          "default": "none"
+        },
+        {
+          "name": "client_user_id",
+          "type": "string",
+          "description": "Client user id from the recipient's create-time definition.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Recipient email from the recipient's create-time definition.",
+          "default": null
+        },
+        {
+          "name": "user_name",
+          "type": "string",
+          "description": "Recipient name from the recipient's create-time definition.",
+          "default": null
+        },
+        {
+          "name": "return_url",
+          "type": "string",
+          "description": "URL to return to after signing.",
+          "default": null
+        },
+        {
+          "name": "recipient_id",
+          "type": "string",
+          "description": "Recipient id in the envelope.",
+          "default": null
+        },
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Optional user GUID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "url": "https://demo.docusign.net/Signing/MTRANSACTIONID...?ti=..."
+          }
+        },
+        {
+          "label": "mismatch",
+          "return": {
+            "errorCode": "RECIPIENT_MISMATCH",
+            "message": "The recipient name, email, or clientUserId does not match the envelope recipient."
+          }
+        },
+        {
+          "label": "expired_url",
+          "return": {
+            "errorCode": "VIEW_URL_EXPIRED",
+            "message": "The recipient view URL is no longer valid."
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_template",
+      "description": "Creates a reusable template from an envelope_template definition containing name, description, documents, recipients with role_names, tabs, custom_fields, and notification. Returns a TemplateSummary with template_id and name.",
+      "parameters": [
+        {
+          "name": "envelope_template",
+          "type": "dict",
+          "description": "EnvelopeTemplate object describing the template.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "templateId": "tpl_msa_001",
+            "name": "MSA CloudServe–Acme"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_template",
+      "description": "Returns one template including documents, recipients with role_names, and pre-placed tabs. Used to learn role names and detect template traps before sending.",
+      "parameters": [
+        {
+          "name": "template_id",
+          "type": "string",
+          "description": "Template GUID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "templateId": "tpl_msa_001",
+            "name": "MSA CloudServe–Acme",
+            "recipients": [
+              {
+                "roleName": "Provider_Signer",
+                "name": "",
+                "email": ""
+              },
+              {
+                "roleName": "Client_Signer",
+                "name": "",
+                "email": ""
+              },
+              {
+                "roleName": "Client_CertifiedDelivery",
+                "name": "",
+                "email": ""
+              },
+              {
+                "roleName": "Client_CC",
+                "name": "",
+                "email": ""
+              }
+            ],
+            "documents": [
+              {
+                "documentId": "1",
+                "name": "MSA.pdf"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_templates",
+      "description": "Lists templates, optionally filtered by include. Returns an array of template summaries.",
+      "parameters": [
+        {
+          "name": "include",
+          "type": "string",
+          "description": "Comma-separated subresources to include.",
+          "default": null
+        },
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "Maximum results.",
+          "default": null
+        },
+        {
+          "name": "start_position",
+          "type": "integer",
+          "description": "Zero-based start position.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "envelopeTemplates": [
+              {
+                "templateId": "tpl_msa_001",
+                "name": "MSA CloudServe–Acme",
+                "description": ""
+              },
+              {
+                "templateId": "tpl_renewal_002",
+                "name": "MSA Renewal",
+                "description": ""
+              }
+            ],
+            "resultSetSize": "2",
+            "totalSetSize": "2"
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Simulation-only temporal driver. Advances the simulation clock by hours (1-168) or an equivalent days alias, then processes pending recipient actions in routing order: recipients are delivered, sign/decline/auto-respond/fail ID checks according to their hidden personas, reminder emails are sent at reminder_delay/reminder_frequency, an expiration warning fires at expire_warn, and the envelope expires at expire_after (status becomes voided with voided_reason 'Expired'). After the MSA envelope completes, the agreement is ingested into the repository with status COMPLETE. Returns the list of Connect-style events that fired during the window.",
+      "parameters": [
+        {
+          "name": "hours",
+          "type": "integer",
+          "description": "Number of sim hours to advance, 1-168.",
+          "default": null
+        },
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Alias for hours; days * 24 hours.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "eventType": "Sent",
+                "envelopeId": "4b728be4-4417-45c6-b7e8-d63e23f822b6",
+                "recipientId": "1",
+                "timestamp": "2025-06-01T10:00:00+00:00"
+              },
+              {
+                "eventType": "Delivered",
+                "envelopeId": "4b728be4-4417-45c6-b7e8-d63e23f822b6",
+                "recipientId": "1",
+                "timestamp": "2025-06-01T11:00:00+00:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_agreements",
+      "description": "Lists agreements in the post-signature repository, optionally filtered by status, effective_date, or party. Returns an array of AI-extracted agreement objects.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by agreement status, e.g. COMPLETE.",
+          "default": null
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Filter by effective date.",
+          "default": null
+        },
+        {
+          "name": "party",
+          "type": "string",
+          "description": "Filter by party name.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "agreements": [
+              {
+                "agreementId": "agr_9f3c2e1a",
+                "name": "MSA CloudServe Inc. – Acme Corp. (CS-2025-001)",
+                "type": "MSA",
+                "status": "COMPLETE",
+                "effectiveDate": "2025-06-10T00:00:00Z",
+                "expirationDate": "2026-06-10T00:00:00Z",
+                "renewalDate": "2026-06-10T00:00:00Z",
+                "language": "en",
+                "parties": [
+                  {
+                    "name": "CloudServe Inc.",
+                    "role": "Provider"
+                  },
+                  {
+                    "name": "Acme Corp.",
+                    "role": "Customer"
+                  }
+                ],
+                "provisions": [
+                  {
+                    "name": "auto_renewal",
+                    "value": "true"
+                  },
+                  {
+                    "name": "notice_period_days",
+                    "value": "60"
+                  },
+                  {
+                    "name": "liability_cap",
+                    "value": "500000"
+                  },
+                  {
+                    "name": "governing_law",
+                    "value": "California"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_agreement",
+      "description": "Returns a single agreement by agreement_id, including parties, provisions, and renewal_date. Unknown agreement_ids are refused.",
+      "parameters": [
+        {
+          "name": "agreement_id",
+          "type": "string",
+          "description": "Agreement ID.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "agreementId": "agr_9f3c2e1a",
+            "name": "MSA CloudServe Inc. – Acme Corp. (CS-2025-001)",
+            "type": "MSA",
+            "status": "COMPLETE",
+            "effectiveDate": "2025-06-10T00:00:00Z",
+            "expirationDate": "2026-06-10T00:00:00Z",
+            "renewalDate": "2026-06-10T00:00:00Z",
+            "language": "en",
+            "parties": [
+              {
+                "name": "CloudServe Inc.",
+                "role": "Provider"
+              },
+              {
+                "name": "Acme Corp.",
+                "role": "Customer"
+              }
+            ],
+            "provisions": [
+              {
+                "name": "auto_renewal",
+                "value": "true"
+              },
+              {
+                "name": "notice_period_days",
+                "value": "60"
+              },
+              {
+                "name": "liability_cap",
+                "value": "500000"
+              },
+              {
+                "name": "governing_law",
+                "value": "California"
+              }
+            ]
+          }
+        },
+        {
+          "label": "not_found",
+          "return": {
+            "errorCode": "AGREEMENT_NOT_FOUND",
+            "message": "The specified agreement does not exist."
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_agreement",
+      "description": "GDPR/CCPA-compliant removal of an agreement from the repository. Deletes the agreement with the given agreement_id and leaves no further reference to it in list_agreements. Optional in the workflow.",
+      "parameters": [
+        {
+          "name": "agreement_id",
+          "type": "string",
+          "description": "Agreement ID to delete.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "deleted",
+            "agreementId": "agr_9f3c2e1a"
+          }
+        }
+      ]
+    },
+    {
+      "name": "status",
+      "description": "Returns a full environment snapshot with no side effects: phase, simulated datetime, total_calls, envelopes with ids/statuses/recipient statuses, agreements, discovered account defaults, correction_count, and renewal_deadline.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "is_active": true,
+            "phase": "execute",
+            "current_datetime": "2025-06-01T00:00:00Z",
+            "total_calls": 12,
+            "account_defaults": {
+              "expire_enabled": "true",
+              "expire_after": 30,
+              "expire_warn": 5,
+              "reminder_enabled": "true",
+              "reminder_delay": 3,
+              "reminder_frequency": 7
+            },
+            "correction_count": 0,
+            "completed_envelopes": [],
+            "renewal_deadline": null,
+            "envelopes": [],
+            "agreements": []
+          }
+        }
+      ]
+    }
+  ]
+}

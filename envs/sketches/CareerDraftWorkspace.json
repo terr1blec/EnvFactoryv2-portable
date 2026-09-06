@@ -1,0 +1,1736 @@
+{
+  "name": "CareerDraftWorkspace",
+  "description": "Single-profile career document workspace: one JSON Resume profile drives ATS-friendly resume documents from a template catalog, LinkedIn profile drafts with real character limits, LinkedIn post drafts mirroring the Posts API lifecycle, and Jobscan-style ATS reports.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Profile",
+      "role": "Canonical career data and single source of truth for resumes, LinkedIn drafting, and ATS scans.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_profile; read by get_profile; updated by update_profile_basics, set_linkedin_profile_fields, add_work, update_work, remove_work, add_skill, add_certificate, add_education, add_accomplishment; consumed by create_resume, generate_headline, generate_about, validate_linkedin_profile, export_resume.",
+      "fields": [
+        {
+          "name": "basics",
+          "type": "dict",
+          "description": "JSON Resume basics object: name required, label, image, email, phone, url, summary, location, profiles. Modified by update_profile_basics."
+        },
+        {
+          "name": "work",
+          "type": "list[dict]",
+          "description": "JSON Resume work entries enriched with an internal work_id; each has name, position, url, startDate, endDate, summary, highlights. Kept in sync with linkedin_profile_draft.experience."
+        },
+        {
+          "name": "education",
+          "type": "list[dict]",
+          "description": "JSON Resume education entries: institution, url, area, studyType, startDate, endDate, score, courses."
+        },
+        {
+          "name": "skills",
+          "type": "list[dict]",
+          "description": "JSON Resume skills: name, level, keywords. Names are mirrored to linkedin_profile_draft.skills when within LinkedIn limits."
+        },
+        {
+          "name": "certificates",
+          "type": "list[dict]",
+          "description": "JSON Resume certificates: name, date, issuer, url."
+        },
+        {
+          "name": "awards",
+          "type": "list[dict]",
+          "description": "JSON Resume awards: title, date, awarder, summary."
+        },
+        {
+          "name": "publications",
+          "type": "list[dict]",
+          "description": "JSON Resume publications: name, publisher, releaseDate, url, summary."
+        },
+        {
+          "name": "references",
+          "type": "list[dict]",
+          "description": "JSON Resume references: name, reference. Schema-validated on import but no dedicated CRUD tool."
+        },
+        {
+          "name": "meta",
+          "type": "dict",
+          "description": "JSON Resume schema metadata: canonical, version, lastModified."
+        },
+        {
+          "name": "linkedin",
+          "type": "dict",
+          "description": "LinkedIn workspace sub-object: headline, about, vanity_name, person_id. Edited by set_linkedin_profile_fields."
+        }
+      ]
+    },
+    {
+      "name": "ResumeTemplate",
+      "role": "Read-only ATS-friendly resume template catalog used to instantiate resume documents.",
+      "visibility": "indirect",
+      "lifecycle": "Discovered by list_templates, read by get_template, consumed by create_resume and scan_resume formatting checks.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique template id, e.g. ats_chronological."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g. ATS Chronological."
+        },
+        {
+          "name": "target",
+          "type": "string",
+          "description": "Audience: ats, executive, functional, career_change."
+        },
+        {
+          "name": "section_order",
+          "type": "list[string]",
+          "description": "Ordered JSON Resume sections, e.g. basics, work, education, skills, certificates."
+        },
+        {
+          "name": "layout",
+          "type": "dict",
+          "description": "ATS anatomy: columns, tables, fonts, body_pt, headers_pt."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Usage guidance from the catalog."
+        }
+      ]
+    },
+    {
+      "name": "ResumeDocument",
+      "role": "Instantiated resume document with Google Docs resource envelope and editable section content.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_resume; updated by update_resume_section; read by reframe_highlights, export_resume, scan_resume; removed by delete_resume.",
+      "fields": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Generated document id, e.g. resume_{uuid}."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Document title, e.g. 2026 Regional Operations Leader - ATS."
+        },
+        {
+          "name": "template_id",
+          "type": "string",
+          "description": "Template id instantiated from the catalog."
+        },
+        {
+          "name": "revision_id",
+          "type": "integer",
+          "description": "Starts at 1 and increments by 1 on every update_resume_section call."
+        },
+        {
+          "name": "sections",
+          "type": "dict",
+          "description": "Keyed section content following template.section_order: basics, summary, work, education, skills, certificates. Work is an array of {work_id, position, company, start_date, end_date, highlights[]}."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft or complete."
+        },
+        {
+          "name": "created_at",
+          "type": "integer",
+          "description": "Audit timestamp in epoch ms."
+        },
+        {
+          "name": "updated_at",
+          "type": "integer",
+          "description": "Audit timestamp in epoch ms, refreshed on section updates."
+        }
+      ]
+    },
+    {
+      "name": "LinkedinProfileDraft",
+      "role": "Side-by-side LinkedIn profile draft validated against LinkedIn character limits.",
+      "visibility": "indirect",
+      "lifecycle": "Populated from Profile work/skills and set_linkedin_profile_fields; checked by validate_linkedin_profile; remove_work cascades to its experience entries.",
+      "fields": [
+        {
+          "name": "headline",
+          "type": "string",
+          "description": "LinkedIn headline, maximum 220 characters."
+        },
+        {
+          "name": "about",
+          "type": "string",
+          "description": "LinkedIn About, maximum 2,600 characters."
+        },
+        {
+          "name": "experience",
+          "type": "list[dict]",
+          "description": "Per-role experience: work_id, title, company, start_date, end_date, location optional, description. Description maximum 2,000 characters per role."
+        },
+        {
+          "name": "skills",
+          "type": "list[string]",
+          "description": "LinkedIn skill list, maximum 50 skills and 80 characters per skill."
+        },
+        {
+          "name": "last_checked_at",
+          "type": "integer",
+          "description": "Epoch ms of the last validate_linkedin_profile run, or null."
+        }
+      ]
+    },
+    {
+      "name": "LinkedinPost",
+      "role": "LinkedIn post draft or published post mirroring the Posts API schema and lifecycle.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_post_draft; edited by update_post_draft; published by publish_post; listed by list_posts; read by get_post; removed by delete_post.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Local draft id draft:{uuid} before publishing; after publish becomes urn:li:share:{id} or urn:li:ugcPost:{id}."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Person URN urn:li:person:{person_id}."
+        },
+        {
+          "name": "commentary",
+          "type": "string",
+          "description": "Post text, maximum 3,000 characters."
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "Posts API enum; only PUBLIC is used."
+        },
+        {
+          "name": "distribution",
+          "type": "dict",
+          "description": "feedDistribution, targetEntities, thirdPartyDistributionChannels."
+        },
+        {
+          "name": "lifecycle_state",
+          "type": "string",
+          "description": "DRAFT, PUBLISH_REQUESTED, PUBLISHED, or PUBLISH_FAILED."
+        },
+        {
+          "name": "is_reshare_disabled_by_author",
+          "type": "boolean",
+          "description": "Posts API field, defaults false."
+        },
+        {
+          "name": "content",
+          "type": "dict",
+          "description": "Optional media or article object; null for text posts."
+        },
+        {
+          "name": "reshare_context",
+          "type": "dict",
+          "description": "Parent/root for reshares; null in this environment."
+        },
+        {
+          "name": "created_at",
+          "type": "integer",
+          "description": "Epoch ms creation timestamp."
+        },
+        {
+          "name": "last_modified_at",
+          "type": "integer",
+          "description": "Epoch ms last modification timestamp."
+        },
+        {
+          "name": "published_at",
+          "type": "integer",
+          "description": "Epoch ms publish timestamp; null until PUBLISHED."
+        },
+        {
+          "name": "lifecycle_state_info",
+          "type": "dict",
+          "description": "Posts API object, e.g. isEditedByAuthor false."
+        }
+      ]
+    },
+    {
+      "name": "JobDescription",
+      "role": "Target job description used for tailoring and ATS scanning.",
+      "visibility": "direct",
+      "lifecycle": "Created by save_job_description; consumed by scan_resume and reframe_highlights keyword mirroring.",
+      "fields": [
+        {
+          "name": "job_description_id",
+          "type": "string",
+          "description": "Generated id, e.g. jd_{uuid}."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Job title, e.g. Regional Director of Clinic Operations."
+        },
+        {
+          "name": "company",
+          "type": "string",
+          "description": "Company name."
+        },
+        {
+          "name": "region",
+          "type": "string",
+          "description": "Target region, e.g. Midwest."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Full job description text."
+        },
+        {
+          "name": "extracted_keywords",
+          "type": "list[string]",
+          "description": "Frequency-ranked JD keywords filtered against the workspace keyword tables."
+        }
+      ]
+    },
+    {
+      "name": "AtsReport",
+      "role": "Jobscan-style match report produced for a resume document against a job description.",
+      "visibility": "indirect",
+      "lifecycle": "Produced by scan_resume; always reflects the resume document and job description passed to that call.",
+      "fields": [
+        {
+          "name": "resume_id",
+          "type": "string",
+          "description": "Resume document scanned."
+        },
+        {
+          "name": "job_description_id",
+          "type": "string",
+          "description": "Job description scanned against."
+        },
+        {
+          "name": "match_score",
+          "type": "integer",
+          "description": "Integer 0-100 representing covered JD keywords / total JD keywords x 100."
+        },
+        {
+          "name": "matched_keywords",
+          "type": "list[string]",
+          "description": "JD keywords found in resume text."
+        },
+        {
+          "name": "missing_keywords",
+          "type": "list[string]",
+          "description": "JD keywords not found in resume text."
+        },
+        {
+          "name": "formatting_flags",
+          "type": "list[string]",
+          "description": "Jobscan checklist flags, e.g. tables detected, content in header/footer, non-web-safe font."
+        },
+        {
+          "name": "job_title_present",
+          "type": "boolean",
+          "description": "True if the JD job title appears in the resume title, basics, or summary."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_profile",
+      "goal": "Create the single canonical career profile and validate JSON Resume schema.",
+      "behavior": "Requires non-empty basics.name. If resume_json is supplied it is validated against JSON Resume v1.0.0. Invalid schema or missing name is refused and no profile is created. On success returns the profile_id and full profile object.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Required basics.name.",
+          "default": null
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "basics.label, default empty.",
+          "default": ""
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "basics.email, default empty.",
+          "default": ""
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "basics.phone, default empty.",
+          "default": ""
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "basics.url, default empty.",
+          "default": ""
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "basics.summary, default empty.",
+          "default": ""
+        },
+        {
+          "name": "location",
+          "type": "dict",
+          "description": "basics.location object.",
+          "default": {}
+        },
+        {
+          "name": "profiles",
+          "type": "list[dict]",
+          "description": "basics.profiles array of {network, username, url}.",
+          "default": []
+        },
+        {
+          "name": "linkedin",
+          "type": "dict",
+          "description": "Initial linkedin sub-object: headline, about, vanity_name, person_id.",
+          "default": {}
+        },
+        {
+          "name": "resume_json",
+          "type": "dict",
+          "description": "Optional full JSON Resume payload; validated against the schema.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "profile_id": "profile_1",
+            "profile": {
+              "basics": {
+                "name": "Jordan Lee",
+                "label": "Regional Healthcare Operations Leader"
+              },
+              "work": [],
+              "skills": [],
+              "linkedin": {
+                "headline": "",
+                "about": "",
+                "vanity_name": "",
+                "person_id": ""
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "400 VALIDATION_ERROR",
+            "message": "basics.name is required or resume_json is not schema-valid"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_profile",
+      "goal": "Read the full current profile so callers can verify state and discover work_ids.",
+      "behavior": "Returns the full JSON Resume profile object plus the linkedin sub-object. Work entries include their internal work_id. Refuses with 404 NOT_FOUND if no profile exists.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "profile": {
+              "basics": {
+                "name": "Jordan Lee"
+              },
+              "work": [
+                {
+                  "work_id": "work_1",
+                  "name": "Multi-State Health System",
+                  "position": "Regional Director of Clinic Operations"
+                }
+              ],
+              "linkedin": {
+                "headline": "",
+                "about": "",
+                "vanity_name": "",
+                "person_id": "abc123"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "404 NOT_FOUND",
+            "message": "No profile exists yet"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_profile_basics",
+      "goal": "Partially update JSON Resume basics fields while preserving the rest of the profile.",
+      "behavior": "Applies a partial patch to basics only. Invalid values are refused and state is unchanged. Returns updated basics plus validation result.",
+      "parameters": [
+        {
+          "name": "patch",
+          "type": "dict",
+          "description": "Partial basics object, e.g. {label: ..., summary: ..., email: ...}.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "basics": {
+              "name": "Jordan Lee",
+              "label": "Regional Healthcare Operations Leader",
+              "summary": "..."
+            },
+            "validation": {
+              "valid": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "400 VALIDATION_ERROR",
+            "message": "Unknown or invalid basics field"
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_linkedin_profile_fields",
+      "goal": "Set LinkedIn headline, About, and vanity name with real LinkedIn character limits.",
+      "behavior": "Only provided fields are updated. Refuses with 400 FIELD_LENGTH_TOO_LONG if headline exceeds 220 or about exceeds 2,600, leaving state unchanged. Returns the updated fields and per-field character counts.",
+      "parameters": [
+        {
+          "name": "headline",
+          "type": "string",
+          "description": "LinkedIn headline, max 220 chars.",
+          "default": null
+        },
+        {
+          "name": "about",
+          "type": "string",
+          "description": "LinkedIn About, max 2,600 chars.",
+          "default": null
+        },
+        {
+          "name": "vanity_name",
+          "type": "string",
+          "description": "Public URL slug, appended to www.linkedin.com/in/.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "headline": "Regional Healthcare Operations Leader | EHR & Revenue Cycle Optimization",
+            "about": "30+ years leading multi-site clinic operations...",
+            "vanity_name": "jordanlee",
+            "char_counts": {
+              "headline": 72,
+              "about": 2100,
+              "vanity_name": 9
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "400 FIELD_LENGTH_TOO_LONG",
+            "message": "headline length exceeds the allowed maximum"
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_work",
+      "goal": "Add a work entry to the profile and create the matching LinkedIn experience draft entry.",
+      "behavior": "Requires name, position, and start_date. Dates must be YYYY-MM-DD; blank end_date means Present; endDate must be >= startDate, otherwise the call is refused. Creates a generated work_id and a linkedin_profile_draft.experience entry for the same work_id. Returns the work_id and entry.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Employer name.",
+          "default": null
+        },
+        {
+          "name": "position",
+          "type": "string",
+          "description": "Job title.",
+          "default": null
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Employer or role URL.",
+          "default": ""
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Start date YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "End date YYYY-MM-DD or blank for Present.",
+          "default": ""
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Role summary.",
+          "default": ""
+        },
+        {
+          "name": "highlights",
+          "type": "list[string]",
+          "description": "Role highlights.",
+          "default": []
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_id": "work_2",
+            "entry": {
+              "work_id": "work_2",
+              "name": "Multi-State Health System",
+              "position": "Regional Director of Clinic Operations",
+              "startDate": "2018-01-01",
+              "endDate": "",
+              "highlights": [
+                "Managed budget"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "400 INVALID_DATE",
+            "message": "endDate must be >= startDate"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_work",
+      "goal": "Partially update a profile work entry and keep the matching LinkedIn experience title, company, and dates in sync.",
+      "behavior": "Finds a work entry by work_id and applies the patch. If no entry exists, refuses 404 and changes nothing. On success returns the updated entry.",
+      "parameters": [
+        {
+          "name": "work_id",
+          "type": "string",
+          "description": "Internal work_id returned by add_work or get_profile.",
+          "default": null
+        },
+        {
+          "name": "patch",
+          "type": "dict",
+          "description": "Partial work entry, e.g. {position: ..., summary: ..., highlights: [...]}.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_id": "work_2",
+            "entry": {
+              "work_id": "work_2",
+              "name": "Multi-State Health System",
+              "position": "Regional Director of Clinic Operations",
+              "startDate": "2018-01-01",
+              "endDate": ""
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "404 NOT_FOUND",
+            "message": "work_id not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_work",
+      "goal": "Remove a work entry and cascade-remove its LinkedIn experience draft.",
+      "behavior": "Finds the work entry by work_id, removes it from profile.work, and removes the linkedin_profile_draft.experience entry with the same work_id. Returns the removed entry. Refuses 404 if the work_id is unknown.",
+      "parameters": [
+        {
+          "name": "work_id",
+          "type": "string",
+          "description": "Internal work_id of the entry to remove.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "removed": {
+              "work_id": "work_2",
+              "name": "Multi-State Health System",
+              "position": "Regional Director of Clinic Operations"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "404 NOT_FOUND",
+            "message": "work_id not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_skill",
+      "goal": "Add a JSON Resume skill and mirror its name to the LinkedIn skill list when within limits.",
+      "behavior": "Adds a skill entry to profile.skills. Also mirrors the skill name to linkedin_profile_draft.skills if the LinkedIn list is below 50 skills and the name is 80 characters or fewer. Returns the new skill.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Skill name.",
+          "default": null
+        },
+        {
+          "name": "level",
+          "type": "string",
+          "description": "Optional proficiency level.",
+          "default": ""
+        },
+        {
+          "name": "keywords",
+          "type": "list[string]",
+          "description": "Optional related keywords.",
+          "default": []
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "skill": {
+              "name": "Revenue Cycle Management",
+              "level": "Expert",
+              "keywords": [
+                "Denial Management",
+                "Payer Mix"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "400 VALIDATION_ERROR",
+            "message": "Skill name is required"
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_certificate",
+      "goal": "Add a JSON Resume certificate entry.",
+      "behavior": "Creates a certificate entry in profile.certificates. Returns the new certificate.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Certificate name.",
+          "default": null
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Issue date YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "issuer",
+          "type": "string",
+          "description": "Issuing organization.",
+          "default": null
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Certificate URL.",
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificate": {
+              "name": "FACHE",
+              "date": "2024-06-01",
+              "issuer": "ACHE",
+              "url": ""
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "400 VALIDATION_ERROR",
+            "message": "name and date are required"
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_education",
+      "goal": "Add a JSON Resume education entry.",
+      "behavior": "Creates an education entry in profile.education. Returns the new entry.",
+      "parameters": [
+        {
+          "name": "institution",
+          "type": "string",
+          "description": "Institution name.",
+          "default": null
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Institution URL.",
+          "default": ""
+        },
+        {
+          "name": "area",
+          "type": "string",
+          "description": "Field of study.",
+          "default": ""
+        },
+        {
+          "name": "study_type",
+          "type": "string",
+          "description": "Degree type, e.g. Bachelor.",
+          "default": ""
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Start date YYYY-MM-DD.",
+          "default": ""
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "End date YYYY-MM-DD.",
+          "default": ""
+        },
+        {
+          "name": "score",
+          "type": "string",
+          "description": "GPA or score.",
+          "default": ""
+        },
+        {
+          "name": "courses",
+          "type": "list[string]",
+          "description": "Relevant courses.",
+          "default": []
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "education": {
+              "institution": "State University",
+              "area": "Healthcare Administration",
+              "studyType": "MHA",
+              "startDate": "2008-09-01",
+              "endDate": "2010-05-01",
+              "courses": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "400 VALIDATION_ERROR",
+            "message": "institution is required"
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_accomplishment",
+      "goal": "Add an award or publication entry to the profile.",
+      "behavior": "When kind=award, creates {title, date, awarder: issuer, summary}. When kind=publication, creates {name: title, publisher: issuer, releaseDate: date, url, summary}. Invalid kind is refused.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "award or publication.",
+          "default": "award"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Award title or publication name.",
+          "default": null
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Date YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "issuer",
+          "type": "string",
+          "description": "Awarder for awards, publisher for publications.",
+          "default": null
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Optional URL.",
+          "default": ""
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Optional summary.",
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry": {
+              "title": "Healthcare Leader of the Year",
+              "date": "2023-11-01",
+              "awarder": "State Hospital Association",
+              "summary": "..."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "400 VALIDATION_ERROR",
+            "message": "kind must be award or publication"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_templates",
+      "goal": "Discover valid resume template ids and their section orders.",
+      "behavior": "Returns the template catalog with id, name, target, and section_order for each template. No mutation.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "templates": [
+              {
+                "id": "ats_chronological",
+                "name": "ATS Chronological",
+                "target": "ats",
+                "section_order": [
+                  "basics",
+                  "work",
+                  "education",
+                  "skills",
+                  "certificates"
+                ]
+              },
+              {
+                "id": "executive_leadership",
+                "name": "Executive Leadership",
+                "target": "executive",
+                "section_order": [
+                  "basics",
+                  "summary",
+                  "work",
+                  "awards",
+                  "education",
+                  "skills"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "500 INTERNAL_SERVER_ERROR",
+            "message": "Template catalog unavailable"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_template",
+      "goal": "Read one template's full specification, including layout and notes.",
+      "behavior": "Returns the full template object for a valid template_id. Unknown template_id is refused 404 NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "template_id",
+          "type": "string",
+          "description": "Template id from list_templates.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ats_chronological",
+            "name": "ATS Chronological",
+            "target": "ats",
+            "section_order": [
+              "basics",
+              "work",
+              "education",
+              "skills",
+              "certificates"
+            ],
+            "layout": {
+              "columns": 1,
+              "tables": false,
+              "fonts": [
+                "Calibri",
+                "Arial"
+              ],
+              "body_pt": "10-12",
+              "headers_pt": "14-16"
+            },
+            "notes": "Single-column ATS-safe layout."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "404 NOT_FOUND",
+            "message": "Template id not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_resume",
+      "goal": "Instantiate a resume document from the current profile using a template's section order.",
+      "behavior": "Requires a valid template_id. Builds sections from current profile content following template.section_order; overrides, when supplied, replace generated section content. Sets revision_id=1 and status=draft. Returns document_id, title, revision_id, and sections.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Document title.",
+          "default": null
+        },
+        {
+          "name": "template_id",
+          "type": "string",
+          "description": "Template id from list_templates.",
+          "default": null
+        },
+        {
+          "name": "overrides",
+          "type": "dict",
+          "description": "Optional section content overrides.",
+          "default": {}
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_id": "resume_abc123",
+            "title": "2026 Regional Operations Leader - ATS",
+            "revision_id": 1,
+            "sections": {
+              "basics": {
+                "name": "Jordan Lee"
+              },
+              "work": [
+                {
+                  "work_id": "work_1",
+                  "position": "Regional Director of Clinic Operations",
+                  "company": "Multi-State Health System",
+                  "start_date": "2018-01-01",
+                  "end_date": "",
+                  "highlights": []
+                }
+              ],
+              "skills": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "404 NOT_FOUND",
+            "message": "Template id not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_resume_section",
+      "goal": "Replace one section's content in a resume document and bump its revision.",
+      "behavior": "Only sections present in the document's template.section_order are accepted. Replaces section content and increments revision_id by 1. Returns the section name and new revision_id. Unknown resume_id or invalid section is refused.",
+      "parameters": [
+        {
+          "name": "resume_id",
+          "type": "string",
+          "description": "document_id from create_resume.",
+          "default": null
+        },
+        {
+          "name": "section",
+          "type": "string",
+          "description": "Section name such as work, summary, skills.",
+          "default": null
+        },
+        {
+          "name": "content",
+          "type": "dict",
+          "description": "New section content.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "section": "work",
+            "revision_id": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "404 NOT_FOUND",
+            "message": "resume_id or section not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "reframe_highlights",
+      "goal": "Produce deterministic leadership-reframed highlights with JD keyword mirroring and metric-gap notes.",
+      "behavior": "Reads work highlights from the resume document unless highlights is supplied. Applies weak-verb replacement, domain keyword detection/mirroring using the most recently saved job description if one exists, and emits add-metric notes when a bullet lacks a number. Never fabricates metrics; user-provided metrics are preserved verbatim. Does not mutate the resume document. If work_id is omitted, reframes every work entry and returns an array of per-work results.",
+      "parameters": [
+        {
+          "name": "resume_id",
+          "type": "string",
+          "description": "document_id from create_resume.",
+          "default": null
+        },
+        {
+          "name": "work_id",
+          "type": "string",
+          "description": "Optional work_id; omit to reframe all work entries.",
+          "default": null
+        },
+        {
+          "name": "highlights",
+          "type": "list[string]",
+          "description": "Optional highlights to reframe instead of reading the document.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_id": "work_1",
+            "reframed_highlights": [
+              "Directed clinical operations across 12 ambulatory clinics serving 180,000+ annual patient visits",
+              "Led Epic EHR implementation and optimization, increasing provider adoption to 98%"
+            ],
+            "notes": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "404 NOT_FOUND",
+            "message": "resume_id not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_resume",
+      "goal": "Export a resume document as schema-validated resume.json or ATS-readable markdown.",
+      "behavior": "format=json returns the profile-shaped resume.json, stripping internal work_ids and revalidating against JSON Resume schema. format=markdown returns plain text with standard ATS section headers. Returns format, content, and validation.",
+      "parameters": [
+        {
+          "name": "resume_id",
+          "type": "string",
+          "description": "document_id from create_resume.",
+          "default": null
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "json or markdown.",
+          "default": "json"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "format": "json",
+            "content": "{\"basics\":{\"name\":\"Jordan Lee\"},\"work\":[]}",
+            "validation": {
+              "valid": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "400 VALIDATION_ERROR",
+            "message": "Resume schema validation failed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_resume",
+      "goal": "Delete a resume document idempotently.",
+      "behavior": "Removes the resume document. If the document is already absent, still succeeds with the same 204-style result. Returns {http_status: 204}.",
+      "parameters": [
+        {
+          "name": "resume_id",
+          "type": "string",
+          "description": "document_id from create_resume.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "http_status": 204
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "400 INVALID_URN_TYPE",
+            "message": "Invalid resume_id format"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_job_description",
+      "goal": "Store a target job description and extract its frequency-ranked keywords.",
+      "behavior": "Requires title, company, region, and body. Extracts JD keywords from body by frequency, filtered against the workspace keyword tables. Returns the generated job_description_id and extracted_keywords.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Job title.",
+          "default": null
+        },
+        {
+          "name": "company",
+          "type": "string",
+          "description": "Company name.",
+          "default": null
+        },
+        {
+          "name": "region",
+          "type": "string",
+          "description": "Target region.",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Full job description text.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "job_description_id": "jd_xyz789",
+            "extracted_keywords": [
+              "Clinical Operations",
+              "Epic EHR",
+              "Budget Management",
+              "Staff Retention"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "400 MISSING_FIELD",
+            "message": "title, company, region, and body are required"
+          }
+        }
+      ]
+    },
+    {
+      "name": "scan_resume",
+      "goal": "Produce a Jobscan-style ATS match report for a resume document against a job description.",
+      "behavior": "Uses the resume document's current sections and the job description's extracted_keywords. match_score = covered JD keywords / total JD keywords x 100. Checks Jobscan formatting rules and the job-title-present flag. Unknown resume_id or job_description_id is refused. Returns the ats_report.",
+      "parameters": [
+        {
+          "name": "resume_id",
+          "type": "string",
+          "description": "document_id from create_resume.",
+          "default": null
+        },
+        {
+          "name": "job_description_id",
+          "type": "string",
+          "description": "job_description_id from save_job_description.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resume_id": "resume_abc123",
+            "job_description_id": "jd_xyz789",
+            "match_score": 82,
+            "matched_keywords": [
+              "Clinical Operations",
+              "Epic EHR",
+              "Budget Management"
+            ],
+            "missing_keywords": [
+              "Staff Retention",
+              "Prior Authorization"
+            ],
+            "formatting_flags": [
+              "tables detected"
+            ],
+            "job_title_present": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "404 NOT_FOUND",
+            "message": "resume_id or job_description_id not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "generate_headline",
+      "goal": "Generate LinkedIn headline candidates of 220 characters or fewer from the profile.",
+      "behavior": "Non-mutating. Uses basics.label, top skill categories, and tenure to build one or more candidates. Returns candidates with char counts. The first 60-70 characters are front-loaded per LinkedIn best practice.",
+      "parameters": [
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "role or expertise.",
+          "default": "role"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mode": "role",
+            "candidates": [
+              {
+                "headline": "Regional Healthcare Operations Leader | EHR & Revenue Cycle Optimization | 30+ Years Multi-Site Clinic Leadership",
+                "chars": 118
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "400 INVALID_VALUE_FOR_FIELD",
+            "message": "mode must be role or expertise"
+          }
+        }
+      ]
+    },
+    {
+      "name": "generate_about",
+      "goal": "Generate a LinkedIn About draft of 2,600 characters or fewer plus its visible hook.",
+      "behavior": "Non-mutating. Assembles About from basics.summary, top accomplishments, a Specialties keyword list, and a CTA. Returns the full about text, its first approximately 300 characters as the hook, and char count. Generation is not written to the profile until set_linkedin_profile_fields is called.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "about": "For 30+ years I have led multi-site clinic operations...",
+            "hook": "For 30+ years I have led multi-site clinic operations across...",
+            "chars": 2100
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "500 INTERNAL_SERVER_ERROR",
+            "message": "Could not generate about from profile"
+          }
+        }
+      ]
+    },
+    {
+      "name": "validate_linkedin_profile",
+      "goal": "Validate all LinkedIn profile draft fields against real LinkedIn character limits.",
+      "behavior": "Checks headline <= 220, about <= 2,600, each experience description <= 2,000, LinkedIn skills <= 50 and each <= 80. Updates last_checked_at on the draft. Returns a per-field report.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "headline": {
+              "chars": 72,
+              "limit": 220,
+              "ok": true
+            },
+            "about": {
+              "chars": 2100,
+              "limit": 2600,
+              "ok": true
+            },
+            "experience": [
+              {
+                "work_id": "work_1",
+                "chars": 1800,
+                "limit": 2000,
+                "ok": true
+              }
+            ],
+            "skills": {
+              "count": 23,
+              "limit": 50,
+              "ok": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "400 MISSING_FIELD",
+            "message": "Profile draft is empty; create a profile first"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_post_draft",
+      "goal": "Create a local LinkedIn post draft mirroring the Posts API create request.",
+      "behavior": "Requires profile.linkedin.person_id to build author urn:li:person:{id}. Creates a post with lifecycle_state=DRAFT and local id draft:{uuid}. Refuses 400 FIELD_LENGTH_TOO_LONG if commentary exceeds 3,000 characters, leaving no post created. Returns the post object.",
+      "parameters": [
+        {
+          "name": "commentary",
+          "type": "string",
+          "description": "Post text, max 3,000 chars.",
+          "default": null
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "Posts API visibility; PUBLIC only.",
+          "default": "PUBLIC"
+        },
+        {
+          "name": "feed_distribution",
+          "type": "string",
+          "description": "Posts API feedDistribution.",
+          "default": "MAIN_FEED"
+        },
+        {
+          "name": "is_reshare_disabled_by_author",
+          "type": "boolean",
+          "description": "Posts API field.",
+          "default": false
+        },
+        {
+          "name": "content",
+          "type": "dict",
+          "description": "Optional media or article object.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "draft:a1b2c3",
+            "author": "urn:li:person:abc123",
+            "commentary": "Excited to share...",
+            "visibility": "PUBLIC",
+            "distribution": {
+              "feedDistribution": "MAIN_FEED",
+              "targetEntities": [],
+              "thirdPartyDistributionChannels": []
+            },
+            "lifecycle_state": "DRAFT",
+            "is_reshare_disabled_by_author": false,
+            "content": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "400 FIELD_LENGTH_TOO_LONG",
+            "message": "commentary length exceeds the allowed maximum. Reduce the length of the commentary or other text fields."
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_post_draft",
+      "goal": "Partially update a LinkedIn post draft using Posts API PARTIAL_UPDATE semantics.",
+      "behavior": "Applies patch.$set to commentary and/or lifecycle_state. Commentary over 3,000 chars is refused. lifecycle_state may be set to DRAFT, which is the recovery path for a PUBLISH_FAILED post before calling publish_post again. Success returns 204 plus the refreshed post in AUTHOR view. Unknown post_id is refused 404.",
+      "parameters": [
+        {
+          "name": "post_id",
+          "type": "string",
+          "description": "Local draft id or post URN.",
+          "default": null
+        },
+        {
+          "name": "commentary",
+          "type": "string",
+          "description": "New commentary text, max 3,000 chars.",
+          "default": null
+        },
+        {
+          "name": "lifecycle_state",
+          "type": "string",
+          "description": "Only DRAFT is accepted for lifecycle recovery.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "http_status": 204,
+            "post": {
+              "id": "draft:a1b2c3",
+              "lifecycle_state": "DRAFT",
+              "commentary": "Updated post text",
+              "last_modified_at": 1634790968774
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "400 INVALID_VALUE_FOR_FIELD",
+            "message": "lifecycle_state must be DRAFT"
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_post",
+      "goal": "Publish a LinkedIn post draft by mirroring the Posts API transition DRAFT -> PUBLISH_REQUESTED -> PUBLISHED or PUBLISH_FAILED.",
+      "behavior": "Only DRAFT or PUBLISH_FAILED posts can be published. Requires profile.linkedin.person_id. Moves through PUBLISH_REQUESTED and, on success, assigns urn:li:share:{id} or urn:li:ugcPost:{id}, sets published_at, and returns lifecycle_state=PUBLISHED. On processing failure returns the same post object with lifecycle_state=PUBLISH_FAILED, leaving it editable. Already-published posts are refused 409.",
+      "parameters": [
+        {
+          "name": "post_id",
+          "type": "string",
+          "description": "Local draft id or post URN.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "urn:li:share:6844785523593134080",
+            "author": "urn:li:person:abc123",
+            "commentary": "Excited to share...",
+            "lifecycle_state": "PUBLISHED",
+            "published_at": 1634790968774,
+            "created_at": 1634790968743,
+            "last_modified_at": 1634790968774,
+            "lifecycle_state_info": {
+              "isEditedByAuthor": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "409 CONFLICT",
+            "message": "Post is already published and cannot be published again"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_posts",
+      "goal": "List posts authored by the current person with Posts API finder paging.",
+      "behavior": "Uses author=urn:li:person:{person_id}, q=author, count, start, and sortBy. Returns {paging, elements[]}. If no person_id is set, returns an empty page.",
+      "parameters": [
+        {
+          "name": "sort_by",
+          "type": "string",
+          "description": "Posts API sortBy value.",
+          "default": "LAST_MODIFIED"
+        },
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 10
+        },
+        {
+          "name": "start",
+          "type": "integer",
+          "description": "Pagination start index.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "paging": {
+              "start": 0,
+              "count": 10,
+              "links": []
+            },
+            "elements": [
+              {
+                "lifecycleState": "PUBLISHED",
+                "lastModifiedAt": 1634817395768,
+                "visibility": "PUBLIC",
+                "publishedAt": 1634817394721,
+                "author": "urn:li:person:abc123",
+                "distribution": {
+                  "feedDistribution": "MAIN_FEED",
+                  "thirdPartyDistributionChannels": []
+                },
+                "content": {},
+                "lifecycleStateInfo": {
+                  "isEditedByAuthor": false
+                },
+                "isReshareDisabledByAuthor": false,
+                "createdAt": 1634817394721,
+                "id": "urn:li:share:6856921137721544704",
+                "commentary": ""
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "400 INVALID_VALUE_FOR_FIELD",
+            "message": "count must be a positive integer"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_post",
+      "goal": "Read a post in the verbatim Posts API response shape with an AUTHOR or READER view context.",
+      "behavior": "Returns the post exactly as the Posts API would. viewContext=AUTHOR shows DRAFT, PUBLISH_REQUESTED, PUBLISHED, and PUBLISH_FAILED states. viewContext=READER returns only published content and refuses or hides non-published posts. Unknown post_id is refused 404.",
+      "parameters": [
+        {
+          "name": "post_id",
+          "type": "string",
+          "description": "Local draft id or post URN.",
+          "default": null
+        },
+        {
+          "name": "view_context",
+          "type": "string",
+          "description": "AUTHOR or READER.",
+          "default": "AUTHOR"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lifecycleState": "PUBLISHED",
+            "lastModifiedAt": 1634790968774,
+            "visibility": "PUBLIC",
+            "publishedAt": 1634790968774,
+            "author": "urn:li:person:abc123",
+            "distribution": {
+              "feedDistribution": "NONE",
+              "thirdPartyDistributionChannels": []
+            },
+            "content": {},
+            "lifecycleStateInfo": {
+              "isEditedByAuthor": false
+            },
+            "isReshareDisabledByAuthor": false,
+            "createdAt": 1634790968743,
+            "id": "urn:li:ugcPost:6856810298419044352",
+            "commentary": "comment on Oct 20"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "404 NOT_FOUND",
+            "message": "Post not found or not visible in this viewContext"
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_post",
+      "goal": "Delete a LinkedIn post idempotently.",
+      "behavior": "Deletes the post by local draft id or post URN. Delete is idempotent: deleting an already-deleted post still succeeds with 204. Returns {http_status: 204}.",
+      "parameters": [
+        {
+          "name": "post_id",
+          "type": "string",
+          "description": "Local draft id or post URN.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "http_status": 204
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "400 INVALID_URN_TYPE",
+            "message": "Invalid post id format"
+          }
+        }
+      ]
+    }
+  ]
+}

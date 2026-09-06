@@ -1,15 +1,24 @@
-import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
-Message = Dict[str, object]
+STATIC_IDS = ("S1", "S2", "S3")
+LIVE_IDS = ("L1", "L2", "L3", "L4", "L5", "L6")
 
-_CHECKLIST_LINE_RE = re.compile(
-    r"\[(?P<id>[A-Z]\d+)\]\s*[-—–:]*\s*(?P<status>PASS|FAIL|UNTESTED|N/A)\b\s*[-—–:]*\s*(?P<evidence>.*)",
-    re.IGNORECASE,
-)
 
-N_RUBRIC_ITEMS = 9
+class JudgeEvidenceError(ValueError):
+    """Structured Judge claims contradicted by controller-owned evidence."""
+
+    def __init__(
+        self,
+        items: Dict[str, Dict[str, Any]],
+        failures: Dict[str, str],
+    ) -> None:
+        self.items = items
+        self.failures = failures
+        super().__init__(
+            "Judge evidence is invalid: "
+            + " ".join(f"[{item_id}] {message}" for item_id, message in failures.items())
+        )
 
 
 def render_guidelines(guidelines: List[str]) -> str:
@@ -19,62 +28,226 @@ def render_guidelines(guidelines: List[str]) -> str:
     return "\n".join(f"[G{i}] {item}" for i, item in enumerate(guidelines, 1))
 
 
-@dataclass
-class ChecklistItem:
-    """One parsed checklist line."""
-    id: str
-    status: str
-    evidence: str = ""
+def expected_checklist_ids(n_guidelines: int) -> List[str]:
+    """Return every result ID required from the Judge."""
+    return list(STATIC_IDS) + list(LIVE_IDS) + [
+        f"G{i}" for i in range(1, n_guidelines + 1)
+    ]
 
 
-def parse_checklist(text: Any) -> Dict[str, ChecklistItem]:
-    """Parse checklist text into items keyed by ID; the last duplicate wins."""
-    if isinstance(text, list):
-        text = "\n".join(str(line) for line in text)
-    items: Dict[str, ChecklistItem] = {}
-    for line in str(text).splitlines():
-        match = _CHECKLIST_LINE_RE.search(line)
-        if match:
-            item_id = match.group("id").upper()
-            items[item_id] = ChecklistItem(item_id, match.group("status").upper(), match.group("evidence").strip())
+def _validate_results(
+    raw: Any,
+    expected_ids: List[str],
+) -> Dict[str, Dict[str, Any]]:
+    """Validate and normalize the Judge's structured result list."""
+    if not isinstance(raw, list):
+        raise ValueError("Results must be a JSON array.")
+
+    errors: List[str] = []
+    items: Dict[str, Dict[str, Any]] = {}
+    allowed_keys = {"id", "decision", "evidence", "feedback"}
+
+    for index, raw_item in enumerate(raw):
+        if not isinstance(raw_item, dict):
+            errors.append(f"Result {index} must be an object.")
+            continue
+
+        unexpected = sorted(set(raw_item) - allowed_keys)
+        if unexpected:
+            errors.append(
+                f"Result {index} has unexpected fields: {', '.join(unexpected)}."
+            )
+
+        item_id = raw_item.get("id")
+        decision = raw_item.get("decision")
+        evidence = raw_item.get("evidence")
+        feedback = raw_item.get("feedback")
+
+        if not isinstance(item_id, str) or not item_id:
+            errors.append(f"Result {index} id must be a non-empty string.")
+            continue
+        if item_id in items:
+            errors.append(f"Duplicate result {item_id}.")
+            continue
+        if not isinstance(decision, bool):
+            errors.append(f"Result {index} decision must be true or false.")
+        if not isinstance(evidence, str) or not evidence.strip():
+            errors.append(f"Result {index} evidence must be a non-empty string.")
+        if decision is False and (
+            not isinstance(feedback, str) or not feedback.strip()
+        ):
+            errors.append(f"Result {index} requires feedback when false.")
+        if decision is True and "feedback" in raw_item:
+            errors.append(f"Result {index} must omit feedback when true.")
+
+        item = {
+            "id": item_id,
+            "decision": decision,
+            "evidence": evidence.strip() if isinstance(evidence, str) else "",
+        }
+        if decision is False:
+            item["feedback"] = feedback.strip() if isinstance(feedback, str) else ""
+        items[item_id] = item
+
+    missing = [item_id for item_id in expected_ids if item_id not in items]
+    unexpected_ids = [item_id for item_id in items if item_id not in expected_ids]
+    if missing:
+        errors.append(f"Missing required results: {', '.join(missing)}.")
+    if unexpected_ids:
+        errors.append(f"Unexpected results: {', '.join(unexpected_ids)}.")
+    if errors:
+        raise ValueError("Judge results are invalid: " + " ".join(errors))
     return items
 
 
-def expected_checklist_ids(n_guidelines: int) -> List[str]:
-    """IDs the judge must grade: [C1..C{N_RUBRIC_ITEMS}] plus one [G*] per guideline."""
-    return [f"C{i}" for i in range(1, N_RUBRIC_ITEMS + 1)] + [f"G{i}" for i in range(1, n_guidelines + 1)]
+def validate_judge_output(
+    output: Dict[str, Any],
+    expected_ids: List[str],
+    *,
+    tool_ledger: Optional[List[Dict[str, Any]]] = None,
+    expected_tool_names: Optional[List[str]] = None,
+    prior_passed_ids: Optional[Set[str]] = None,
+) -> tuple[Dict[str, Dict[str, Any]], bool, str]:
+    """Validate the audit and return items, overall decision, and feedback."""
+    if not isinstance(output, dict):
+        raise ValueError("Judge output must be a structured object.")
+    if "results" not in output:
+        raise ValueError("Judge output must include <results></results>.")
 
+    items = _validate_results(output["results"], expected_ids)
+    ledger = [entry for entry in (tool_ledger or []) if isinstance(entry, dict)]
+    reusable_passes = prior_passed_ids or set()
+    evidence_errors: Dict[str, str] = {}
 
-def open_checklist_ids(items: Dict[str, ChecklistItem]) -> List[str]:
-    """IDs still blocking acceptance (FAIL or UNTESTED)."""
-    return [item.id for item in items.values() if item.status in ("FAIL", "UNTESTED")]
+    def outcome(entry: Dict[str, Any]) -> str:
+        value = entry.get("outcome")
+        if value in {"success", "rejected", "error"}:
+            return value
+        value = entry.get("domain_outcome")
+        if value in {"success", "rejected", "error"}:
+            return value
+        legacy = entry.get("succeeded")
+        if isinstance(legacy, bool):
+            return "success" if legacy else "rejected"
+        return "unknown"
 
+    if any(
+        item["decision"] is True
+        and item_id.startswith(("L", "G"))
+        and item_id not in reusable_passes
+        for item_id, item in items.items()
+    ) and not ledger:
+        evidence_errors["L1"] = (
+            "Live results claim PASS, but this attempt made no tool calls."
+        )
 
-def render_checklist(items: Dict[str, ChecklistItem]) -> str:
-    """Render items back to `[ID] STATUS — evidence` lines."""
-    return "\n".join(
-        f"[{item.id}] {item.status} — {item.evidence}" if item.evidence else f"[{item.id}] {item.status}"
-        for item in items.values()
+    l1 = items.get("L1")
+    if (
+        l1
+        and l1["decision"] is True
+        and "L1" not in reusable_passes
+        and expected_tool_names is not None
+    ):
+        successful_names = {
+            entry.get("tool_name")
+            for entry in ledger
+            if outcome(entry) == "success"
+        }
+        missing_tools = sorted(set(expected_tool_names) - successful_names)
+        if missing_tools:
+            evidence_errors["L1"] = (
+                "L1 is not backed by a successful call for every tool; missing: "
+                + ", ".join(missing_tools)
+                + "."
+            )
+
+    l3 = items.get("L3")
+    if l3 and l3["decision"] is True:
+        def state_unchanged(entry: Dict[str, Any]) -> bool:
+            before_hash = entry.get("before_state_hash")
+            return (
+                isinstance(before_hash, str)
+                and bool(before_hash)
+                and before_hash == entry.get("after_state_hash")
+            )
+
+        unsafe_failures = [
+            entry
+            for entry in ledger
+            if outcome(entry) in {"rejected", "error"} and not state_unchanged(entry)
+        ]
+        if unsafe_failures:
+            probes = ", ".join(
+                f"{entry.get('tool_name')}({entry.get('arguments')})"
+                for entry in unsafe_failures[:3]
+            )
+            evidence_errors["L3"] = (
+                "L3 cannot PASS because a rejected call changed state, or a crashed "
+                f"call changed state or lacks valid before/after state hashes: {probes}."
+            )
+
+        valid_probe = any(
+            outcome(entry) == "rejected" and state_unchanged(entry)
+            for entry in ledger
+        )
+        for entry_index, entry in enumerate(ledger):
+            if valid_probe:
+                break
+            repeated_mutation = any(
+                prior.get("tool_name") == entry.get("tool_name")
+                and prior.get("arguments") == entry.get("arguments")
+                and outcome(prior) == "success"
+                and prior.get("before_state_hash") != prior.get("after_state_hash")
+                and prior.get("after_state_hash") == entry.get("before_state_hash")
+                for prior in ledger[:entry_index]
+            )
+            if state_unchanged(entry) and repeated_mutation:
+                valid_probe = True
+        if not valid_probe and "L3" not in reusable_passes:
+            evidence_errors["L3"] = (
+                "L3 is not backed by a rejected or no-op probe whose state hash "
+                "remained unchanged."
+            )
+
+    l5 = items.get("L5")
+    if l5 and l5["decision"] is True and "L5" not in reusable_passes and not any(
+        outcome(entry) == "rejected" for entry in ledger
+    ):
+        evidence_errors["L5"] = (
+            "L5 is not backed by at least one rejected invalid-input call."
+        )
+
+    if evidence_errors:
+        raise JudgeEvidenceError(items, evidence_errors)
+
+    failed = [item for item in items.values() if item["decision"] is False]
+    feedback = "\n".join(
+        f"[{item['id']}] {item['feedback']}" for item in failed
     )
+    return items, not failed, feedback
 
 
 @dataclass
 class Verdict:
-    """One judge pass's result on one seeded world."""
+    """One validated Judge pass."""
+
     decision: bool = False
     feedback: str = ""
-    target: str = "code"
-    checklist: str = ""
-    items: Dict[str, ChecklistItem] = field(default_factory=dict)
-    trajectory: List[Message] = field(default_factory=list)
+    items: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    trajectory: List[Dict[str, object]] = field(default_factory=list)
+    tool_ledger: List[Dict[str, Any]] = field(default_factory=list)
+    code_hash: str = ""
+    default_state_hash: str = ""
 
 
-@dataclass
-class Seed:
-    """Seeded scenario and state for agent-as-judge."""
-    scenario: str = ""
-    state: dict = field(default_factory=dict)
-
-    full_trajectory: List[Message] = field(default_factory=list)
-    verdict: Optional[Verdict] = None
-    defect: str = ""
+def verdict_artifact(verdict: Optional[Verdict]) -> dict:
+    """Return persisted fields for a validated Judge pass."""
+    return {
+        "decision": verdict.decision if verdict else None,
+        "feedback": verdict.feedback if verdict else "",
+        "checklist_items": list(verdict.items.values()) if verdict else [],
+        "tool_ledger": verdict.tool_ledger if verdict else [],
+        "trajectory": verdict.trajectory if verdict else [],
+        "code_hash": verdict.code_hash if verdict else "",
+        "default_state_hash": verdict.default_state_hash if verdict else "",
+    }

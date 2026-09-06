@@ -1,0 +1,2030 @@
+{
+  "name": "ClaimsFile",
+  "description": "Claims-administration workspace where adjusters create claims, file documents and notes to them, tag and search the claim file, and perform bulk operations. Claims are the parent container; documents and notes cannot exist independently.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Claim",
+      "role": "Parent container and organizing key for the whole claim file; every document and note belongs to exactly one claim addressed by claim number.",
+      "visibility": "direct",
+      "lifecycle": "Created open by create_claim; seeded draft claims exist with 999-prefixed numbers; observed by get_claim/list_claims/search_claims; updated by update_claim/bulk_update_claims; closed by close_claim; reopened by reopen_claim.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Resource id, e.g. cc:33; returned in claim objects."
+        },
+        {
+          "name": "claim_number",
+          "type": "string",
+          "description": "Unique, read-only claim number, serialized as claimNumber; draft claims start with 999, open claims with 000, e.g. 000-12-345678."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle code: draft, open, closed, reopened. Claim responses display Open/Closed/Reopened/Draft; filter parameters use lower-case codes."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Claim title set by create_claim or update_claim."
+        },
+        {
+          "name": "loss_type",
+          "type": "string",
+          "description": "LossType code, e.g. auto, property, liability."
+        },
+        {
+          "name": "loss_date",
+          "type": "string",
+          "description": "Date the loss occurred, formatted YYYY-MM-DD."
+        },
+        {
+          "name": "loss_description",
+          "type": "string",
+          "description": "Free-text description of the loss; editable by update_claim."
+        },
+        {
+          "name": "reported_date",
+          "type": "string",
+          "description": "Server-set ISO timestamp for when the claim was reported."
+        },
+        {
+          "name": "policy_number",
+          "type": "string",
+          "description": "Policy the claim is filed against; may be null when claim_type is used."
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "ClaimType category code; may be null when policy_number is used."
+        },
+        {
+          "name": "insured",
+          "type": "dict",
+          "description": "Named insured object {id, display_name}."
+        },
+        {
+          "name": "assigned_adjuster",
+          "type": "dict",
+          "description": "Assigned adjuster object {id, display_name}; null while the claim is in draft."
+        },
+        {
+          "name": "assigned_group",
+          "type": "string",
+          "description": "Group the claim routes to, e.g. Auto1 - TeamA."
+        },
+        {
+          "name": "loss_location",
+          "type": "dict",
+          "description": "Loss address object {address_line1, address_line2, city, state, postal_code, country}."
+        },
+        {
+          "name": "loss_amount",
+          "type": "dict",
+          "description": "Estimated loss amount object {currency, amount}."
+        },
+        {
+          "name": "total_incurred",
+          "type": "float",
+          "description": "Financial total shown on claim lists; defaults to 0.00 on creation."
+        },
+        {
+          "name": "total_paid",
+          "type": "float",
+          "description": "Financial total shown on claim lists; defaults to 0.00 on creation."
+        },
+        {
+          "name": "flagged",
+          "type": "boolean",
+          "description": "Adjuster flag; set and cleared by update_claim/bulk_update_claims."
+        },
+        {
+          "name": "tags",
+          "type": "list",
+          "description": "ClaimTag names applied to the claim; update operations replace the whole set."
+        },
+        {
+          "name": "created_date",
+          "type": "string",
+          "description": "Server-set ISO timestamp for claim creation."
+        },
+        {
+          "name": "closed_date",
+          "type": "string",
+          "description": "Date the claim was closed, set by close_claim; null while not closed."
+        },
+        {
+          "name": "closed_outcome",
+          "type": "string",
+          "description": "ClaimClosedOutcomeType code set by close_claim, e.g. completed or duplicate; null when not closed."
+        },
+        {
+          "name": "reopen_reason",
+          "type": "string",
+          "description": "ClaimReopenedReason code set by reopen_claim, e.g. mistake; null before a reopen."
+        },
+        {
+          "name": "reopen_note",
+          "type": "string",
+          "description": "Free-text note captured by reopen_claim; null before a reopen."
+        },
+        {
+          "name": "exposures",
+          "type": "list",
+          "description": "Always empty in this environment; exposures are out of scope, but the field is preserved in the documented claim response shape."
+        }
+      ]
+    },
+    {
+      "name": "Document",
+      "role": "A file in the claim file: field photo, signed form, estimate, letter. Metadata lives on the document; file contents are optional, so paper documents or DMS-referenced documents can be represented without binary content.",
+      "visibility": "direct",
+      "lifecycle": "Created by upload_document and bulk_file_documents; observed by list_documents/get_document/search_documents; metadata corrected or advanced by update_document/bulk_update_documents.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Resource id, e.g. doc:11-31."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Parent claim resource id; documents are always attached to a claim."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Document name."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "DocumentType typecode, e.g. photo, signed_form, estimate, letter_received."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DocumentStatusType code: draft or final; can only move draft to final."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Optional metadata author."
+        },
+        {
+          "name": "mime_type",
+          "type": "string",
+          "description": "MIME type of uploaded content, e.g. image/jpeg or application/pdf; required when content is uploaded."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Stored file bytes returned as base64 when include_content=true; null when no content is stored or content is not requested."
+        },
+        {
+          "name": "doc_uid",
+          "type": "string",
+          "description": "DMS identifier for already-stored documents; mutually exclusive with pending_doc_uid and uploaded content."
+        },
+        {
+          "name": "pending_doc_uid",
+          "type": "string",
+          "description": "Pending-storage identifier; mutually exclusive with doc_uid, content, dms=true, and status=final."
+        },
+        {
+          "name": "dms",
+          "type": "boolean",
+          "description": "Whether the document is managed by a DMS; default false."
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "public or private; default public."
+        },
+        {
+          "name": "uploaded_date",
+          "type": "string",
+          "description": "Server-set timestamp for when the document was uploaded."
+        },
+        {
+          "name": "uploaded_by",
+          "type": "dict",
+          "description": "Uploader user object {id, display_name}."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "File size when content is stored; null for metadata-only documents."
+        }
+      ]
+    },
+    {
+      "name": "Note",
+      "role": "A free-form file note on a claim, capturing the actions or thinking of a user or process; tags on notes provide workspace-level comment tagging.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_note; observed by list_notes/get_note/search_notes; corrected by update_note.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Resource id, e.g. cc:101."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Parent claim resource id."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Note text; the only required field for a note."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Optional note subject."
+        },
+        {
+          "name": "topic",
+          "type": "string",
+          "description": "NoteTopicType code; defaults to general."
+        },
+        {
+          "name": "confidential",
+          "type": "boolean",
+          "description": "Whether the note is confidential; defaults to false."
+        },
+        {
+          "name": "security_type",
+          "type": "string",
+          "description": "NoteSecurityType code, e.g. public, private, confidential, internal; nullable."
+        },
+        {
+          "name": "related_to",
+          "type": "dict",
+          "description": "Optional child object reference {id, type}; null when the note is attached only to the claim."
+        },
+        {
+          "name": "tags",
+          "type": "list",
+          "description": "Internal, hidden ClaimTag names for comments; update operations replace the whole set."
+        },
+        {
+          "name": "author",
+          "type": "dict",
+          "description": "Creating user object {id, display_name}."
+        },
+        {
+          "name": "created_time",
+          "type": "string",
+          "description": "Server-set ISO creation timestamp."
+        },
+        {
+          "name": "updated_time",
+          "type": "string",
+          "description": "Server-set ISO last-update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Tag",
+      "role": "Workspace-level label vocabulary applied to claims and notes; tags are hidden from insured parties and power filtering and bulk operations.",
+      "visibility": "direct",
+      "lifecycle": "Seeded catalog; listed by list_tags, also visible through get_typelist(ClaimTag); usage counts are derived from live claim/note assignments and therefore change when update_claim/update_note/bulk_update_claims replace tag sets.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Unique lowercase tag code, e.g. investigation, coverage, settlement."
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "claim, note, or all; determines which entity may carry the tag."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Display text for the tag."
+        },
+        {
+          "name": "usage_count",
+          "type": "integer",
+          "description": "Computed count of claims/notes currently carrying the tag."
+        }
+      ]
+    },
+    {
+      "name": "User",
+      "role": "Lightweight identity for assigned_adjuster, uploaded_by, and note author fields; also carries the group used in search and list results.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded with adjusters and groups; referenced by claim/document/note objects; no dedicated endpoints create or update users.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "User resource id, e.g. demo_sample:1."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Display name, e.g. Andy Applegate."
+        },
+        {
+          "name": "group",
+          "type": "string",
+          "description": "Workspace group, e.g. Auto1 - TeamA; surfaced as assignedGroup in search results."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_claim",
+      "goal": "Ingest a new claim (FNOL) so it can become the parent for documents and notes; the returned claim number is used for later get/list/search calls.",
+      "behavior": "Validates required fields: title, loss_date, loss_description, loss_location (address_line1, city, state, postal_code, country), loss_amount (currency, amount), and related_parties. claim_type and policy_number cannot both be provided. A policy_number that does not match a seeded policy, or a state that does not match the supplied country, returns DATA_INTEGRITY_VIOLATION; an unknown policy_number returns 404 Policy not found. On success creates an open claim with a 000-prefixed claim number, server-set reported_date/created_date, zero total_incurred/total_paid, and assigns a seeded adjuster/group. Returns the full created claim.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Claim title.",
+          "default": null
+        },
+        {
+          "name": "loss_date",
+          "type": "string",
+          "description": "Date of loss in YYYY-MM-DD format.",
+          "default": null
+        },
+        {
+          "name": "loss_description",
+          "type": "string",
+          "description": "Free-text loss description.",
+          "default": null
+        },
+        {
+          "name": "loss_location",
+          "type": "dict",
+          "description": "Loss address object with address_line1, address_line2 (optional), city, state, postal_code, country.",
+          "default": null
+        },
+        {
+          "name": "loss_amount",
+          "type": "dict",
+          "description": "Loss amount object with currency and amount.",
+          "default": null
+        },
+        {
+          "name": "related_parties",
+          "type": "list",
+          "description": "Array of {entity_type, name, role_types[], phone_number?, email?}; used to set insured and claimants.",
+          "default": null
+        },
+        {
+          "name": "policy_number",
+          "type": "string",
+          "description": "Policy number; cannot be combined with claim_type.",
+          "default": null
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "ClaimType code; cannot be combined with policy_number.",
+          "default": null
+        },
+        {
+          "name": "loss_type",
+          "type": "string",
+          "description": "Optional LossType code, e.g. auto, property, liability.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "cc:37",
+              "claimNumber": "000-12-345679",
+              "status": "Open",
+              "title": "Rear-end collision - Kinman",
+              "lossType": "auto",
+              "lossDate": "2025-03-29",
+              "lossDescription": "Rear-end collision at intersection",
+              "reportedDate": "2025-03-29T19:48:24.983Z",
+              "policyNumber": "4775949863-02",
+              "claimType": null,
+              "insured": {
+                "id": "cc:101",
+                "displayName": "Bill Kinman"
+              },
+              "assignedAdjuster": {
+                "id": "demo_sample:1",
+                "displayName": "Andy Applegate"
+              },
+              "assignedGroup": "Auto1 - TeamA",
+              "lossLocation": {
+                "address_line1": "12 Main St",
+                "address_line2": null,
+                "city": "Portland",
+                "state": "OR",
+                "postal_code": "97201",
+                "country": "US"
+              },
+              "lossAmount": {
+                "currency": "usd",
+                "amount": 2500.0
+              },
+              "totalIncurred": 0.0,
+              "totalPaid": 0.0,
+              "flagged": false,
+              "tags": [],
+              "createdDate": "2025-03-29T19:48:24.983Z",
+              "closedDate": null,
+              "closedOutcome": null,
+              "reopenReason": null,
+              "reopenNote": null,
+              "exposures": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "errorCode": "DATA_INTEGRITY_VIOLATION",
+            "message": "The state does not match the country",
+            "field": "state"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_claim",
+      "goal": "Verify a claim and retrieve its full current state by resource id or claim number; the result provides ids for document/note uploads, tag filters, and lifecycle operations.",
+      "behavior": "Accepts either a cc:N id or a claim number. Returns the full claim object with all current fields. If no claim matches, returns 404 and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim resource id (cc:N) or public claim number.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "cc:33",
+              "claimNumber": "000-12-345678",
+              "status": "Open",
+              "title": "Rear-end collision - Kinman",
+              "lossType": "auto",
+              "lossDate": "2024-03-29",
+              "lossDescription": "Rear-end collision at intersection",
+              "reportedDate": "2024-03-29T19:48:24.983Z",
+              "policyNumber": "4775949863-02",
+              "claimType": null,
+              "insured": {
+                "id": "cc:101",
+                "displayName": "Bill Kinman"
+              },
+              "assignedAdjuster": {
+                "id": "demo_sample:1",
+                "displayName": "Andy Applegate"
+              },
+              "assignedGroup": "Auto1 - TeamA",
+              "lossLocation": {
+                "address_line1": "12 Main St",
+                "address_line2": null,
+                "city": "Portland",
+                "state": "OR",
+                "postal_code": "97201",
+                "country": "US"
+              },
+              "lossAmount": {
+                "currency": "usd",
+                "amount": 2500.0
+              },
+              "totalIncurred": 1321.3,
+              "totalPaid": 1034.58,
+              "flagged": false,
+              "tags": [
+                "coverage"
+              ],
+              "createdDate": "2024-03-29T13:36:33.161Z",
+              "closedDate": null,
+              "closedOutcome": null,
+              "reopenReason": null,
+              "reopenNote": null,
+              "exposures": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "errorCode": "com.guidewire.pl.modules.rest.framework.v1.exceptions.NotFoundException",
+            "userMessage": "Claim not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_claims",
+      "goal": "Browse and filter the claims workspace with pagination; provides claim summaries for selecting a claim to work in.",
+      "behavior": "Filters by status, claim_number, policy_number, loss_date_from, loss_date_to, tag, and adjuster. Results are sorted by claim number and paginated with page_size default 25 and page_number default 1. Invalid filter codes or pagination values are refused. Returns a paginated list of claim summaries.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status code: draft, open, closed, reopened.",
+          "default": null
+        },
+        {
+          "name": "claim_number",
+          "type": "string",
+          "description": "Filter by exact claim number.",
+          "default": null
+        },
+        {
+          "name": "policy_number",
+          "type": "string",
+          "description": "Filter by policy number.",
+          "default": null
+        },
+        {
+          "name": "loss_date_from",
+          "type": "string",
+          "description": "Include claims with loss_date on or after this YYYY-MM-DD date.",
+          "default": null
+        },
+        {
+          "name": "loss_date_to",
+          "type": "string",
+          "description": "Include claims with loss_date on or before this YYYY-MM-DD date.",
+          "default": null
+        },
+        {
+          "name": "tag",
+          "type": "string",
+          "description": "Filter by ClaimTag name.",
+          "default": null
+        },
+        {
+          "name": "adjuster",
+          "type": "string",
+          "description": "Filter by assigned adjuster display name or user id.",
+          "default": null
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Number of claims per page.",
+          "default": 25
+        },
+        {
+          "name": "page_number",
+          "type": "integer",
+          "description": "One-based page number.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "cc:33",
+                "claimNumber": "000-12-345678",
+                "status": "Open",
+                "lossType": "auto",
+                "lossDate": "2024-03-29",
+                "lossDescription": "Rear-end collision at intersection",
+                "reportedDate": "2024-03-29T19:48:24.983Z",
+                "policyNumber": "4775949863-02",
+                "insured": {
+                  "id": "cc:101",
+                  "displayName": "Bill Kinman"
+                },
+                "assignedAdjuster": {
+                  "id": "demo_sample:1",
+                  "displayName": "Andy Applegate"
+                },
+                "totalIncurred": 1321.3,
+                "totalPaid": 1034.58,
+                "flagged": false,
+                "tags": [
+                  "coverage"
+                ],
+                "exposures": [],
+                "createdDate": "2024-03-29T13:36:33.161Z",
+                "closedDate": null
+              }
+            ],
+            "total": 1,
+            "pageNumber": 1,
+            "pageSize": 25
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_claims",
+      "goal": "Find claims by known identifiers or contact data; provides a search-specific result shape with adjuster, group, flag, and financial summary attributes.",
+      "behavior": "Requires at least one of claim_number, policy_number, first_name+last_name, company_name, or tax_id. company_name cannot be combined with first_name/last_name. Empty or illegal search criteria is refused with the documented message. name_search_type defaults to claimant and accepts addinsured, any, claimant, insured. Returns count plus matching search-result objects.",
+      "parameters": [
+        {
+          "name": "claim_number",
+          "type": "string",
+          "description": "Claim number to search for.",
+          "default": null
+        },
+        {
+          "name": "policy_number",
+          "type": "string",
+          "description": "Policy number to search for.",
+          "default": null
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Contact first name; must be paired with last_name.",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Contact last name; must be paired with first_name.",
+          "default": null
+        },
+        {
+          "name": "company_name",
+          "type": "string",
+          "description": "Company contact name; cannot be combined with first_name/last_name.",
+          "default": null
+        },
+        {
+          "name": "name_search_type",
+          "type": "string",
+          "description": "ClaimSearchNameSearchType code: addinsured, any, claimant, insured.",
+          "default": "claimant"
+        },
+        {
+          "name": "tax_id",
+          "type": "string",
+          "description": "Tax id to search for.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "data": [
+              {
+                "attributes": {
+                  "adjusterName": "Andy Applegate",
+                  "assignedGroup": "Auto1 - TeamA",
+                  "claimId": "cc:50",
+                  "claimNumber": "235-53-425891",
+                  "claimants": [
+                    "Bill Kinman"
+                  ],
+                  "flagged": true,
+                  "futurePayments": {
+                    "amount": "0.00",
+                    "currency": "usd"
+                  },
+                  "insuredName": "Bill Kinman",
+                  "lossDate": "2021-02-28T00:00:00.000Z",
+                  "paid": {
+                    "amount": "0.00",
+                    "currency": "usd"
+                  },
+                  "policyNumber": "4775949863-02",
+                  "remainingReserves": {
+                    "amount": "0.00",
+                    "currency": "usd"
+                  },
+                  "status": {
+                    "code": "open",
+                    "name": "Open"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "errorCode": "INVALID_SEARCH_CRITERIA",
+            "userMessage": "Please specify Claim #, Policy #, any Contact field, Assigned To Group, Assigned To User, Created By, Cat #, VIN or License Plate"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_claim",
+      "goal": "Update assignee, flag, tags, title, or loss description from the claim Summary view.",
+      "behavior": "PATCH semantics: only provided fields are applied. tags, when provided, replaces the complete tag set and every tag must exist in the ClaimTag catalog with scope claim or all. assigned_adjuster accepts a seeded adjuster user id; draft claims keep assigned_adjuster null. Invalid tag, adjuster, or claim id is refused without changing state. Returns the updated full claim.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim resource id (cc:N) to update.",
+          "default": null
+        },
+        {
+          "name": "assigned_adjuster",
+          "type": "string",
+          "description": "Seeded adjuster user id to assign.",
+          "default": null
+        },
+        {
+          "name": "flagged",
+          "type": "boolean",
+          "description": "Set or clear the adjuster flag.",
+          "default": null
+        },
+        {
+          "name": "tags",
+          "type": "list",
+          "description": "Complete replacement ClaimTag list.",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "New claim title.",
+          "default": null
+        },
+        {
+          "name": "loss_description",
+          "type": "string",
+          "description": "New loss description text.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "cc:33",
+              "claimNumber": "000-12-345678",
+              "status": "Open",
+              "title": "Rear-end collision - Kinman",
+              "lossType": "auto",
+              "lossDate": "2024-03-29",
+              "lossDescription": "Rear-end collision, insured at fault",
+              "reportedDate": "2024-03-29T19:48:24.983Z",
+              "policyNumber": "4775949863-02",
+              "claimType": null,
+              "insured": {
+                "id": "cc:101",
+                "displayName": "Bill Kinman"
+              },
+              "assignedAdjuster": {
+                "id": "demo_sample:1",
+                "displayName": "Andy Applegate"
+              },
+              "assignedGroup": "Auto1 - TeamA",
+              "lossLocation": {
+                "address_line1": "12 Main St",
+                "address_line2": null,
+                "city": "Portland",
+                "state": "OR",
+                "postal_code": "97201",
+                "country": "US"
+              },
+              "lossAmount": {
+                "currency": "usd",
+                "amount": 2500.0
+              },
+              "totalIncurred": 1321.3,
+              "totalPaid": 1034.58,
+              "flagged": true,
+              "tags": [
+                "subrogation"
+              ],
+              "createdDate": "2024-03-29T13:36:33.161Z",
+              "closedDate": null,
+              "closedOutcome": null,
+              "reopenReason": null,
+              "reopenNote": null,
+              "exposures": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "errorCode": "INVALID_CODE",
+            "message": "The field that had an invalid value will be provided",
+            "field": "tags"
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_claim",
+      "goal": "Move a claim from open or reopened to closed and record the closed outcome.",
+      "behavior": "Only claims with status open or reopened may be closed. On success sets status to Closed, closed_date to the current date, and closed_outcome to the supplied code. Draft and already-closed claims are refused. Returns the updated full claim.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim resource id (cc:N) to close.",
+          "default": null
+        },
+        {
+          "name": "closed_outcome",
+          "type": "string",
+          "description": "ClaimClosedOutcomeType code, e.g. completed or duplicate.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "cc:33",
+              "claimNumber": "000-12-345678",
+              "status": "Closed",
+              "title": "Rear-end collision - Kinman",
+              "lossType": "auto",
+              "lossDate": "2024-03-29",
+              "lossDescription": "Rear-end collision at intersection",
+              "reportedDate": "2024-03-29T19:48:24.983Z",
+              "policyNumber": "4775949863-02",
+              "claimType": null,
+              "insured": {
+                "id": "cc:101",
+                "displayName": "Bill Kinman"
+              },
+              "assignedAdjuster": {
+                "id": "demo_sample:1",
+                "displayName": "Andy Applegate"
+              },
+              "assignedGroup": "Auto1 - TeamA",
+              "lossLocation": {
+                "address_line1": "12 Main St",
+                "address_line2": null,
+                "city": "Portland",
+                "state": "OR",
+                "postal_code": "97201",
+                "country": "US"
+              },
+              "lossAmount": {
+                "currency": "usd",
+                "amount": 2500.0
+              },
+              "totalIncurred": 1321.3,
+              "totalPaid": 1034.58,
+              "flagged": false,
+              "tags": [
+                "coverage"
+              ],
+              "createdDate": "2024-03-29T13:36:33.161Z",
+              "closedDate": "2025-04-10",
+              "closedOutcome": "completed",
+              "reopenReason": null,
+              "reopenNote": null,
+              "exposures": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 422,
+            "errorCode": "com.guidewire.pl.modules.rest.framework.v1.exceptions.OperationNotCurrentlyAllowedException",
+            "userMessage": "The operation is not currently allowed for this resource"
+          }
+        }
+      ]
+    },
+    {
+      "name": "reopen_claim",
+      "goal": "Move a closed claim back to reopened and record the reopen reason or note.",
+      "behavior": "Only closed claims may be reopened. At least one of reason or note must be provided. On success sets status to Reopened and stores reopen_reason/reopen_note. Invalid reason codes, missing reason and note, or attempts to reopen non-closed claims are refused. Returns the updated full claim.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim resource id (cc:N) to reopen.",
+          "default": null
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional free-text note explaining the reopen.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "ClaimReopenedReason code: mistake, paymentdenied, supplemental_loss, new_information.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "cc:33",
+              "claimNumber": "000-12-345678",
+              "status": "Reopened",
+              "title": "Rear-end collision - Kinman",
+              "lossType": "auto",
+              "lossDate": "2024-03-29",
+              "lossDescription": "Rear-end collision at intersection",
+              "reportedDate": "2024-03-29T19:48:24.983Z",
+              "policyNumber": "4775949863-02",
+              "claimType": null,
+              "insured": {
+                "id": "cc:101",
+                "displayName": "Bill Kinman"
+              },
+              "assignedAdjuster": {
+                "id": "demo_sample:1",
+                "displayName": "Andy Applegate"
+              },
+              "assignedGroup": "Auto1 - TeamA",
+              "lossLocation": {
+                "address_line1": "12 Main St",
+                "address_line2": null,
+                "city": "Portland",
+                "state": "OR",
+                "postal_code": "97201",
+                "country": "US"
+              },
+              "lossAmount": {
+                "currency": "usd",
+                "amount": 2500.0
+              },
+              "totalIncurred": 1321.3,
+              "totalPaid": 1034.58,
+              "flagged": false,
+              "tags": [
+                "coverage"
+              ],
+              "createdDate": "2024-03-29T13:36:33.161Z",
+              "closedDate": "2025-04-10",
+              "closedOutcome": "completed",
+              "reopenReason": "mistake",
+              "reopenNote": "Duplicate close was a mistake",
+              "exposures": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 422,
+            "errorCode": "com.guidewire.pl.modules.rest.framework.v1.exceptions.OperationNotCurrentlyAllowedException",
+            "userMessage": "The operation is not currently allowed for this resource"
+          }
+        }
+      ]
+    },
+    {
+      "name": "upload_document",
+      "goal": "File a single photo, signed form, estimate, or other document to an existing claim.",
+      "behavior": "Creates a Document attached to claim_id. name and type are required; status defaults to draft; visibility defaults to public. Content may be omitted for metadata-only or DMS-referenced documents. If content is provided, mime_type is required and must be in the allowed MIME list. Refuses content combined with doc_uid or pending_doc_uid, doc_uid combined with pending_doc_uid, pending_doc_uid combined with dms=true, and pending_doc_uid combined with status=final. Invalid claim_id and unsupported MIME types are refused without creating a document. Returns the created Document.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Parent claim resource id (cc:N).",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Document name.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "DocumentType code, e.g. photo, signed_form, letter_received.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DocumentStatusType code; defaults to draft.",
+          "default": "draft"
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Optional file bytes; represented as the uploaded binary part.",
+          "default": null
+        },
+        {
+          "name": "mime_type",
+          "type": "string",
+          "description": "Required when content is provided; must be in the allowed MIME list.",
+          "default": null
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Optional metadata author.",
+          "default": null
+        },
+        {
+          "name": "doc_uid",
+          "type": "string",
+          "description": "DMS identifier for an already-stored document.",
+          "default": null
+        },
+        {
+          "name": "pending_doc_uid",
+          "type": "string",
+          "description": "Pending-storage identifier.",
+          "default": null
+        },
+        {
+          "name": "dms",
+          "type": "boolean",
+          "description": "Whether the document is managed by a DMS.",
+          "default": false
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "public or private; defaults to public.",
+          "default": "public"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "doc:11-31",
+              "claim_id": "cc:33",
+              "name": "Property Assessment Report",
+              "type": {
+                "code": "letter_received",
+                "name": "Letter Received"
+              },
+              "status": {
+                "code": "draft",
+                "name": "Draft"
+              },
+              "author": "Andy Applegate",
+              "mime_type": "application/pdf",
+              "content": null,
+              "doc_uid": null,
+              "pending_doc_uid": null,
+              "dms": false,
+              "visibility": "public",
+              "uploaded_date": "2025-04-01T10:00:00.000Z",
+              "uploaded_by": {
+                "id": "demo_sample:1",
+                "displayName": "Andy Applegate"
+              },
+              "size_bytes": 20480
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "errorCode": "DATA_INTEGRITY_VIOLATION",
+            "message": "Unsupported MIME type",
+            "field": "mimeType"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_documents",
+      "goal": "Show a claim's Documents tab with document summaries, optionally filtered by type, status, visibility, or uploader.",
+      "behavior": "Returns documents attached to the given claim. Filters by DocumentType code, DocumentStatusType code, visibility, and uploaded_by user. Content is never included in list results. Invalid claim_id is refused. Returns a document summary list.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim resource id (cc:N).",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Filter by DocumentType code.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by DocumentStatusType code.",
+          "default": null
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "Filter by public or private.",
+          "default": null
+        },
+        {
+          "name": "uploaded_by",
+          "type": "string",
+          "description": "Filter by uploader user id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "doc:11-31",
+                "claim_id": "cc:33",
+                "name": "Property Assessment Report",
+                "type": {
+                  "code": "letter_received",
+                  "name": "Letter Received"
+                },
+                "status": {
+                  "code": "draft",
+                  "name": "Draft"
+                },
+                "visibility": "public",
+                "uploaded_date": "2025-04-01T10:00:00.000Z",
+                "uploaded_by": {
+                  "id": "demo_sample:1",
+                  "displayName": "Andy Applegate"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_document",
+      "goal": "Fetch a document's full metadata and, when requested and stored, its file content.",
+      "behavior": "Returns the full Document for the given document_id. If include_content is true and content is stored, the content field contains the base64-encoded bytes; otherwise content is null. Unknown document_id is refused with 404.",
+      "parameters": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Document resource id (doc:N-N).",
+          "default": null
+        },
+        {
+          "name": "include_content",
+          "type": "boolean",
+          "description": "When true, include stored content bytes.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "doc:11-31",
+              "claim_id": "cc:33",
+              "name": "Property Assessment Report",
+              "type": {
+                "code": "letter_received",
+                "name": "Letter Received"
+              },
+              "status": {
+                "code": "draft",
+                "name": "Draft"
+              },
+              "author": "Andy Applegate",
+              "mime_type": "application/pdf",
+              "content": "JVBERi0xLjQgMSAwIG9iag==",
+              "doc_uid": null,
+              "pending_doc_uid": null,
+              "dms": false,
+              "visibility": "public",
+              "uploaded_date": "2025-04-01T10:00:00.000Z",
+              "uploaded_by": {
+                "id": "demo_sample:1",
+                "displayName": "Andy Applegate"
+              },
+              "size_bytes": 20480
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "errorCode": "com.guidewire.pl.modules.rest.framework.v1.exceptions.NotFoundException",
+            "userMessage": "Document not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_document",
+      "goal": "Correct or advance a document's metadata, including DMS identifiers and the draft-to-final status transition.",
+      "behavior": "PATCH semantics: only provided fields are changed. Supports changing doc_uid or pending_doc_uid. Enforces the same document invariants as upload: final cannot combine with pending_doc_uid, doc_uid and pending_doc_uid are mutually exclusive, and content-bearing documents cannot gain doc_uid or pending_doc_uid. Status can move draft to final but not final back to draft. Returns the updated Document.",
+      "parameters": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Document resource id (doc:N-N) to update.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "New document name.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "New DocumentType code.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "New DocumentStatusType code; draft to final only.",
+          "default": null
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "New visibility: public or private.",
+          "default": null
+        },
+        {
+          "name": "doc_uid",
+          "type": "string",
+          "description": "New DMS identifier.",
+          "default": null
+        },
+        {
+          "name": "pending_doc_uid",
+          "type": "string",
+          "description": "New pending-storage identifier.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "doc:11-31",
+              "claim_id": "cc:33",
+              "name": "Property Assessment Report FINAL",
+              "type": {
+                "code": "letter_received",
+                "name": "Letter Received"
+              },
+              "status": {
+                "code": "final",
+                "name": "Final"
+              },
+              "author": "Andy Applegate",
+              "mime_type": "application/pdf",
+              "content": null,
+              "doc_uid": "doc:11-31",
+              "pending_doc_uid": null,
+              "dms": false,
+              "visibility": "public",
+              "uploaded_date": "2025-04-01T10:00:00.000Z",
+              "uploaded_by": {
+                "id": "demo_sample:1",
+                "displayName": "Andy Applegate"
+              },
+              "size_bytes": 20480
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "errorCode": "DATA_INTEGRITY_VIOLATION",
+            "message": "A final document cannot carry a pendingDocUID",
+            "field": "pendingDocUID"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_note",
+      "goal": "Take a free-form file note on a claim and optionally add internal hidden tags for workspace filtering.",
+      "behavior": "Creates a Note attached to claim_id. body is required; topic defaults to general; confidential defaults to false. security_type, subject, related_to, and tags are optional. Every supplied tag must exist in the ClaimTag catalog with scope note or all. Invalid tags, missing body, or invalid claim_id are refused without creating a note. Returns the created Note.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Parent claim resource id (cc:N).",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Note text; the only required field.",
+          "default": null
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Optional note subject.",
+          "default": null
+        },
+        {
+          "name": "topic",
+          "type": "string",
+          "description": "NoteTopicType code; defaults to general.",
+          "default": "general"
+        },
+        {
+          "name": "confidential",
+          "type": "boolean",
+          "description": "Whether the note is confidential; defaults to false.",
+          "default": false
+        },
+        {
+          "name": "security_type",
+          "type": "string",
+          "description": "NoteSecurityType code, e.g. public, private, confidential, internal.",
+          "default": null
+        },
+        {
+          "name": "related_to",
+          "type": "dict",
+          "description": "Optional child object reference {id, type}.",
+          "default": null
+        },
+        {
+          "name": "tags",
+          "type": "list",
+          "description": "Internal hidden ClaimTag list; defaults to empty.",
+          "default": []
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "cc:101",
+              "claim_id": "cc:33",
+              "body": "The insured's last name, Cahill, is pronounced 'KAH-hill', not 'KAY-hill'.",
+              "subject": "Pronunciation note",
+              "topic": {
+                "code": "general",
+                "name": "General"
+              },
+              "confidential": false,
+              "security_type": {
+                "code": "public",
+                "name": "Public"
+              },
+              "related_to": null,
+              "tags": [
+                "coverage",
+                "follow_up"
+              ],
+              "author": {
+                "id": "demo_sample:1",
+                "displayName": "Andy Applegate"
+              },
+              "created_time": "2025-04-01T10:00:00.000Z",
+              "updated_time": "2025-04-01T10:00:00.000Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "errorCode": "INVALID_CODE",
+            "message": "The field that had an invalid value will be provided",
+            "field": "tags"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_notes",
+      "goal": "Browse a claim's file notes, optionally including note bodies, with topic, tag, and author filters.",
+      "behavior": "Returns notes attached to claim_id. By default the body field is omitted; set include_body=true to include it. Filters by topic, tag, and author. Invalid claim_id is refused. Returns a note list.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim resource id (cc:N).",
+          "default": null
+        },
+        {
+          "name": "include_body",
+          "type": "boolean",
+          "description": "When true, include note body in each result.",
+          "default": false
+        },
+        {
+          "name": "topic",
+          "type": "string",
+          "description": "Filter by NoteTopicType code.",
+          "default": null
+        },
+        {
+          "name": "tag",
+          "type": "string",
+          "description": "Filter by ClaimTag name.",
+          "default": null
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Filter by author user id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "cc:101",
+                "claim_id": "cc:33",
+                "subject": "Pronunciation note",
+                "topic": {
+                  "code": "general",
+                  "name": "General"
+                },
+                "confidential": false,
+                "security_type": {
+                  "code": "public",
+                  "name": "Public"
+                },
+                "tags": [
+                  "coverage",
+                  "follow_up"
+                ],
+                "author": {
+                  "id": "demo_sample:1",
+                  "displayName": "Andy Applegate"
+                },
+                "created_time": "2025-04-01T10:00:00.000Z",
+                "updated_time": "2025-04-01T10:00:00.000Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_note",
+      "goal": "Retrieve one note with its full body text.",
+      "behavior": "Returns the Note for the given note_id, including the body field by default. Unknown note_id is refused with 404.",
+      "parameters": [
+        {
+          "name": "note_id",
+          "type": "string",
+          "description": "Note resource id (cc:N).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "cc:101",
+              "claim_id": "cc:33",
+              "body": "The insured's last name, Cahill, is pronounced 'KAH-hill', not 'KAY-hill'.",
+              "subject": "Pronunciation note",
+              "topic": {
+                "code": "general",
+                "name": "General"
+              },
+              "confidential": false,
+              "security_type": {
+                "code": "public",
+                "name": "Public"
+              },
+              "related_to": null,
+              "tags": [
+                "coverage",
+                "follow_up"
+              ],
+              "author": {
+                "id": "demo_sample:1",
+                "displayName": "Andy Applegate"
+              },
+              "created_time": "2025-04-01T10:00:00.000Z",
+              "updated_time": "2025-04-01T10:00:00.000Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "errorCode": "com.guidewire.pl.modules.rest.framework.v1.exceptions.NotFoundException",
+            "userMessage": "Note not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_note",
+      "goal": "Correct a file note and replace its complete tag set.",
+      "behavior": "PATCH semantics: only provided fields are changed. tags, when provided, replaces the full tag set and every supplied tag must exist in the ClaimTag catalog with scope note or all. Invalid tags, invalid note_id, or invalid topic/security_type are refused. Returns the updated Note.",
+      "parameters": [
+        {
+          "name": "note_id",
+          "type": "string",
+          "description": "Note resource id (cc:N) to update.",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "New note body.",
+          "default": null
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "New note subject.",
+          "default": null
+        },
+        {
+          "name": "topic",
+          "type": "string",
+          "description": "New NoteTopicType code.",
+          "default": null
+        },
+        {
+          "name": "confidential",
+          "type": "boolean",
+          "description": "New confidential flag.",
+          "default": null
+        },
+        {
+          "name": "tags",
+          "type": "list",
+          "description": "Complete replacement ClaimTag list.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "cc:101",
+              "claim_id": "cc:33",
+              "body": "The insured's last name, Cahill, is pronounced 'KAH-hill', not 'KAY-hill'.",
+              "subject": "Pronunciation note",
+              "topic": {
+                "code": "general",
+                "name": "General"
+              },
+              "confidential": true,
+              "security_type": {
+                "code": "public",
+                "name": "Public"
+              },
+              "related_to": null,
+              "tags": [
+                "investigation"
+              ],
+              "author": {
+                "id": "demo_sample:1",
+                "displayName": "Andy Applegate"
+              },
+              "created_time": "2025-04-01T10:00:00.000Z",
+              "updated_time": "2025-04-02T09:00:00.000Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_tags",
+      "goal": "Browse the ClaimTag catalog with live usage counts so users can filter claims and notes by tag.",
+      "behavior": "Returns tag catalog entries. scope filters by tag validity (claim, note, or all); search performs a substring match on tag name. usage_count is computed from current claim/note assignments, so it changes after update_claim, update_note, and bulk_update_claims change tag sets.",
+      "parameters": [
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "Filter by tag scope: claim, note, or all.",
+          "default": "all"
+        },
+        {
+          "name": "search",
+          "type": "string",
+          "description": "Substring match on tag name.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "name": "coverage",
+                "scope": "note",
+                "description": "Coverage analysis notes",
+                "usage_count": 3
+              },
+              {
+                "name": "follow_up",
+                "scope": "all",
+                "description": "Needs follow-up",
+                "usage_count": 5
+              },
+              {
+                "name": "subrogation",
+                "scope": "all",
+                "description": "Recovery/subrogation",
+                "usage_count": 2
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_documents",
+      "goal": "Keyword-search across all claim files, with optional claim, type, status, and visibility filters.",
+      "behavior": "Searches document name and type. query is optional; when omitted, the result is the filtered document set. Filters by claim_number or claim_id, DocumentType, DocumentStatusType, and visibility. Returns paginated document summaries plus total. Invalid filters are refused.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text keyword over document name/type.",
+          "default": null
+        },
+        {
+          "name": "claim_number",
+          "type": "string",
+          "description": "Restrict search to one claim number.",
+          "default": null
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Restrict search to one claim id.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Filter by DocumentType code.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by DocumentStatusType code.",
+          "default": null
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "Filter by public or private.",
+          "default": null
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        },
+        {
+          "name": "page_number",
+          "type": "integer",
+          "description": "One-based page number.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "doc:11-31",
+                "claim_id": "cc:33",
+                "claim_number": "000-12-345678",
+                "name": "Property Assessment Report",
+                "type": {
+                  "code": "letter_received",
+                  "name": "Letter Received"
+                },
+                "status": {
+                  "code": "draft",
+                  "name": "Draft"
+                },
+                "visibility": "public",
+                "uploaded_date": "2025-04-01T10:00:00.000Z",
+                "uploaded_by": {
+                  "id": "demo_sample:1",
+                  "displayName": "Andy Applegate"
+                }
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_notes",
+      "goal": "Keyword-search across file notes with topic, tag, and author filters; returns snippets rather than full bodies.",
+      "behavior": "Searches note body and subject. query is optional; when omitted, the result is the filtered note set. Filters by claim_number or claim_id, NoteTopicType, ClaimTag, and author. Returns paginated notes with body_snippet, never the full body. Invalid filters are refused.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text keyword over note body/subject.",
+          "default": null
+        },
+        {
+          "name": "claim_number",
+          "type": "string",
+          "description": "Restrict search to one claim number.",
+          "default": null
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Restrict search to one claim id.",
+          "default": null
+        },
+        {
+          "name": "topic",
+          "type": "string",
+          "description": "Filter by NoteTopicType code.",
+          "default": null
+        },
+        {
+          "name": "tag",
+          "type": "string",
+          "description": "Filter by ClaimTag name.",
+          "default": null
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Filter by author user id.",
+          "default": null
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        },
+        {
+          "name": "page_number",
+          "type": "integer",
+          "description": "One-based page number.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "cc:101",
+                "claim_id": "cc:33",
+                "claim_number": "000-12-345678",
+                "subject": "Pronunciation note",
+                "topic": "general",
+                "body_snippet": "...pronounced 'KAH-hill'...",
+                "tags": [
+                  "coverage",
+                  "follow_up"
+                ],
+                "author": "Andy Applegate",
+                "created_time": "2025-04-01T10:00:00.000Z"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "bulk_file_documents",
+      "goal": "Bulk-file 1-100 documents to one claim in a single batch operation.",
+      "behavior": "Validates the target claim_id once, then applies each item in the documents array using the same per-item rules as upload_document. Items without visibility use default_visibility. A failure on one item does not roll back successfully filed items; failures are reported per item. Returns filed document references and per-item failures.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Parent claim resource id (cc:N).",
+          "default": null
+        },
+        {
+          "name": "documents",
+          "type": "list",
+          "description": "Array of 1-100 upload objects: {name, type, status?, content?, mime_type?, visibility?}.",
+          "default": null
+        },
+        {
+          "name": "default_visibility",
+          "type": "string",
+          "description": "Visibility applied to items that do not specify one.",
+          "default": "public"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "filed": [
+                {
+                  "document_id": "doc:11-31",
+                  "name": "IMG_2041_front.jpg",
+                  "claim_id": "cc:33"
+                },
+                {
+                  "document_id": "doc:11-32",
+                  "name": "Signed_Proof_of_Loss.pdf",
+                  "claim_id": "cc:33"
+                }
+              ],
+              "failures": [
+                {
+                  "index": 2,
+                  "name": "IMG_2043.heic",
+                  "error_code": "DATA_INTEGRITY_VIOLATION",
+                  "message": "Unsupported MIME type"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "errorCode": "DATA_INTEGRITY_VIOLATION",
+            "message": "Invalid claim id",
+            "field": "claimId"
+          }
+        }
+      ]
+    },
+    {
+      "name": "bulk_update_documents",
+      "goal": "Bulk-update document type, status, or visibility across a selected set of documents.",
+      "behavior": "Applies the same updates object to every document id in document_ids. Updates may contain type, status, and/or visibility. Status restrictions from update_document apply per document. Per-item failures do not roll back successful items. Returns updated document ids and per-item failures.",
+      "parameters": [
+        {
+          "name": "document_ids",
+          "type": "list",
+          "description": "Document resource ids to update.",
+          "default": null
+        },
+        {
+          "name": "updates",
+          "type": "dict",
+          "description": "Object with optional type, status, and visibility fields.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "updated": [
+                "doc:11-31"
+              ],
+              "failures": [
+                {
+                  "document_id": "doc:11-32",
+                  "error": "Cannot move a final document back to draft"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "bulk_update_claims",
+      "goal": "Bulk-update assignee, tags, flag, or title across a selected set of claims.",
+      "behavior": "Applies the same updates object to every claim id in claim_ids. updates may contain assigned_adjuster, tags, flagged, and/or title. tags replaces the full tag set on each claim and must satisfy ClaimTag scope rules. Per-item failures do not roll back successful items. Returns updated claim ids and per-item failures.",
+      "parameters": [
+        {
+          "name": "claim_ids",
+          "type": "list",
+          "description": "Claim resource ids to update.",
+          "default": null
+        },
+        {
+          "name": "updates",
+          "type": "dict",
+          "description": "Object with optional assigned_adjuster, tags, flagged, and title fields.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "updated": [
+                "cc:33"
+              ],
+              "failures": [
+                {
+                  "claim_id": "cc:34",
+                  "error": "Tag investigation is not valid for claims"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_typelist",
+      "goal": "Retrieve reference typecode metadata for document types, statuses, note topics, claim statuses, closed outcomes, reopen reasons, search name types, loss types, and tags.",
+      "behavior": "Returns non-retired typecodes for the requested typelist by default. include_retired=true adds retired typecodes. Recognized typelist names: DocumentType, DocumentStatusType, NoteTopicType, NoteSecurityType, ClaimStatus, ClaimClosedOutcomeType, ClaimReopenedReason, ClaimSearchNameSearchType, LossType, ClaimTag. Unknown typelist names are refused.",
+      "parameters": [
+        {
+          "name": "typelist_name",
+          "type": "string",
+          "description": "Name of the typelist to retrieve.",
+          "default": null
+        },
+        {
+          "name": "include_retired",
+          "type": "boolean",
+          "description": "When true, include retired typecodes.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "code": "letter_received",
+                "name": "Letter Received",
+                "description": "Letter received from a party",
+                "priority": -1,
+                "sortOrder": 1,
+                "retired": false
+              },
+              {
+                "code": "photo",
+                "name": "Field Photo",
+                "description": "Photograph taken during the field inspection",
+                "priority": -1,
+                "sortOrder": 2,
+                "retired": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 400,
+            "errorCode": "INVALID_CODE",
+            "message": "The field that had an invalid value will be provided",
+            "field": "typelistName"
+          }
+        }
+      ]
+    }
+  ]
+}

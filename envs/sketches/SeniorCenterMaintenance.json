@@ -1,0 +1,2604 @@
+{
+  "name": "SeniorCenterMaintenance",
+  "description": "UpKeep CMMS REST API v1 workspace for a senior center: PM-driven room walkthroughs, volunteer requests, corrective findings, part purchase orders, and boiler inspection deadline tracking.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "User",
+      "role": "Actors who submit requests, assign and perform work, and approve purchase orders.",
+      "visibility": "direct",
+      "lifecycle": "Seeded and read via list_users; referenced by WorkOrder assignedToUser/createdByUser/completedByUser, Request requestedByUser, MeterEntry user, and PurchaseOrder createdByUser/approvedByUser.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "UpKeep user id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full name."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "First name, JSON firstName."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Last name, JSON lastName."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "UpKeep role: account_owner, administrator, manager, technician, limited_technician, viewer, or system."
+        },
+        {
+          "name": "job_title",
+          "type": "string",
+          "description": "Job title, JSON jobTitle."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone number."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the user is active."
+        }
+      ]
+    },
+    {
+      "name": "Location",
+      "role": "Rooms and the parent center that anchor walkthroughs, requests, assets, and purchase order ship-to addresses.",
+      "visibility": "direct",
+      "lifecycle": "Seeded; discovered via list_locations; referenced by WorkOrder, Request, Asset, and PurchaseOrder.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "UpKeep location id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Location name, e.g. Community Room."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text description."
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Short code, e.g. COMM-1."
+        },
+        {
+          "name": "parent_location",
+          "type": "object",
+          "description": "Parent location {id,name} or null, JSON parentLocation."
+        },
+        {
+          "name": "users",
+          "type": "list",
+          "description": "Users with access."
+        },
+        {
+          "name": "custom_fields",
+          "type": "list",
+          "description": "Custom fields, JSON customFields."
+        }
+      ]
+    },
+    {
+      "name": "Asset",
+      "role": "Trackable equipment, chiefly the boiler whose inspection-sticker custom fields drive compliance.",
+      "visibility": "direct",
+      "lifecycle": "Seeded; discovered via list_assets and get_asset; referenced by WorkOrders, PMs, meters, and requests; meterValue updated by log_meter_reading; boiler customFields updated when the annual inspection work order is completed.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "UpKeep asset id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Asset name."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text description."
+        },
+        {
+          "name": "asset_category",
+          "type": "object",
+          "description": "Category {id,name}, JSON assetCategory, e.g. Boiler or HVAC."
+        },
+        {
+          "name": "location",
+          "type": "object",
+          "description": "Location {id,name} or null."
+        },
+        {
+          "name": "parent_asset",
+          "type": "object",
+          "description": "Parent asset, JSON parentAsset."
+        },
+        {
+          "name": "assigned_to_user",
+          "type": "object",
+          "description": "Assigned user {id,name}, JSON assignedToUser."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, inactive, retired, or pending."
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "Serial number, JSON serialNumber."
+        },
+        {
+          "name": "model_number",
+          "type": "string",
+          "description": "Model number, JSON modelNumber."
+        },
+        {
+          "name": "manufacturer",
+          "type": "string",
+          "description": "Manufacturer."
+        },
+        {
+          "name": "year",
+          "type": "integer",
+          "description": "Install year."
+        },
+        {
+          "name": "cost",
+          "type": "float",
+          "description": "Acquisition cost."
+        },
+        {
+          "name": "meter_value",
+          "type": "object",
+          "description": "Latest meter reading object, JSON meterValue; updated by log_meter_reading."
+        },
+        {
+          "name": "warranty_expiration",
+          "type": "string",
+          "description": "Warranty expiration date or null, JSON warrantyExpiration."
+        },
+        {
+          "name": "custom_fields",
+          "type": "list",
+          "description": "Custom fields; boiler seeds lastInspectionDate, nextInspectionDate, and inspectionCertificate."
+        }
+      ]
+    },
+    {
+      "name": "Meter",
+      "role": "A measurement definition attached to an asset, used to log boiler temperature, pressure, and run-time readings.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded; surfaced through asset.meterValue and log_meter_reading; entries are consumed by get_asset and the dashboard.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "UpKeep meter id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Meter name."
+        },
+        {
+          "name": "unit_of_measurement",
+          "type": "string",
+          "description": "Unit, e.g. °F or psi, JSON unitOfMeasurement."
+        },
+        {
+          "name": "asset",
+          "type": "object",
+          "description": "Asset {id,name} the meter measures."
+        },
+        {
+          "name": "last_value",
+          "type": "float",
+          "description": "Latest value."
+        },
+        {
+          "name": "last_reading_date",
+          "type": "string",
+          "description": "Latest reading datetime, JSON lastReadingDate."
+        }
+      ]
+    },
+    {
+      "name": "MeterEntry",
+      "role": "A logged meter reading returned by log_meter_reading.",
+      "visibility": "direct",
+      "lifecycle": "Created by log_meter_reading; the new reading becomes the asset's meterValue.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Reading id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Meter display name."
+        },
+        {
+          "name": "unit_of_measurement",
+          "type": "string",
+          "description": "Unit, JSON unitOfMeasurement."
+        },
+        {
+          "name": "value",
+          "type": "float",
+          "description": "Recorded value."
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "ISO 8601 UTC datetime."
+        },
+        {
+          "name": "user",
+          "type": "object",
+          "description": "User {id,name} who logged the reading."
+        },
+        {
+          "name": "asset",
+          "type": "object",
+          "description": "Asset {id,name}."
+        },
+        {
+          "name": "meter",
+          "type": "object",
+          "description": "Meter {id,name,unitOfMeasurement}."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text note."
+        }
+      ]
+    },
+    {
+      "name": "PreventiveMaintenance",
+      "role": "Recurring schedule that generates work orders: quarterly room walkthroughs, the monthly boiler check, and the annual boiler inspection.",
+      "visibility": "direct",
+      "lifecycle": "Seeded; discovered via list_pms; generate_pm_work_order creates the next WorkOrder and advances next_occurrence; no PM CRUD is exposed.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "UpKeep PM id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "PM name."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text description."
+        },
+        {
+          "name": "asset",
+          "type": "object",
+          "description": "Target asset {id,name} or null."
+        },
+        {
+          "name": "location",
+          "type": "object",
+          "description": "Target location {id,name} or null."
+        },
+        {
+          "name": "assigned_to_user",
+          "type": "object",
+          "description": "Assigned user, JSON assignedToUser."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or inactive."
+        },
+        {
+          "name": "frequency",
+          "type": "object",
+          "description": "Recurrence object, e.g. {dateInterval: months, value: 3}; advances on generation."
+        },
+        {
+          "name": "next_occurrence",
+          "type": "string",
+          "description": "Next occurrence date, JSON nextOccurrence; becomes the generated WO due and then advances."
+        },
+        {
+          "name": "estimated_duration",
+          "type": "float",
+          "description": "Estimated duration in hours, JSON estimatedDuration."
+        },
+        {
+          "name": "cost_estimate",
+          "type": "float",
+          "description": "Cost estimate, JSON costEstimate."
+        },
+        {
+          "name": "checklist",
+          "type": "list",
+          "description": "Template ChecklistItems copied to generated work orders."
+        }
+      ]
+    },
+    {
+      "name": "WorkOrder",
+      "role": "The central execution record: generated walkthroughs, corrective findings, and request-converted repairs.",
+      "visibility": "direct",
+      "lifecycle": "Created by generate_pm_work_order, create_finding, and convert_request_to_work_order; read via get_work_order/list_work_orders; updated and closed via update_work_order.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "UpKeep work order id."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Work order title."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text description."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "queued, open, hold, in_progress, closed, needs_attention, or cancelled."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "low, medium, high, critical, or urgent."
+        },
+        {
+          "name": "asset",
+          "type": "object",
+          "description": "Asset {id,name} or null."
+        },
+        {
+          "name": "location",
+          "type": "object",
+          "description": "Location {id,name} or null."
+        },
+        {
+          "name": "assigned_to_user",
+          "type": "object",
+          "description": "Assigned user, JSON assignedToUser."
+        },
+        {
+          "name": "created_by_user",
+          "type": "object",
+          "description": "Creator user, JSON createdByUser."
+        },
+        {
+          "name": "completed_by_user",
+          "type": "object",
+          "description": "User who completed the WO, JSON completedByUser; set on closure."
+        },
+        {
+          "name": "date_created",
+          "type": "string",
+          "description": "Creation datetime, JSON dateCreated."
+        },
+        {
+          "name": "date_completed",
+          "type": "string",
+          "description": "Completion datetime or null, JSON dateCompleted; required for closed status."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Due date, JSON dueDate."
+        },
+        {
+          "name": "estimated_duration",
+          "type": "float",
+          "description": "Estimated hours, JSON estimatedDuration."
+        },
+        {
+          "name": "cost_estimate",
+          "type": "float",
+          "description": "Cost estimate, JSON costEstimate."
+        },
+        {
+          "name": "checklist",
+          "type": "list",
+          "description": "ChecklistItems on the WO."
+        },
+        {
+          "name": "parts",
+          "type": "list",
+          "description": "Parts associated with the WO."
+        },
+        {
+          "name": "meter_value",
+          "type": "object",
+          "description": "Meter value at creation, JSON meterValue."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text notes."
+        },
+        {
+          "name": "custom_fields",
+          "type": "list",
+          "description": "Custom fields, JSON customFields; findings carry finding_category, walkthrough_wo_id, severity; walkthroughs carry walkthroughType."
+        },
+        {
+          "name": "request",
+          "type": "object",
+          "description": "Linked Request {id,title} when converted from a request, else null."
+        }
+      ]
+    },
+    {
+      "name": "ChecklistItem",
+      "role": "A flyer line item on a walkthrough PM or WO; task items record conditions, number items record readings.",
+      "visibility": "indirect",
+      "lifecycle": "Created fresh by generate_pm_work_order from the PM template; read via get_work_order/list_pms; mutated by update_checklist_item; completion stamps user and dateCompleted.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Checklist item id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Item name."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "How to check."
+        },
+        {
+          "name": "item_type",
+          "type": "string",
+          "description": "task, text, number, date, or image; task items record conditions and number items record readings."
+        },
+        {
+          "name": "completed",
+          "type": "boolean",
+          "description": "Whether a task item is completed, or a number item was recorded."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "Recorded numeric value for number items; null for task items."
+        },
+        {
+          "name": "user",
+          "type": "object",
+          "description": "User {id,name} who recorded completion."
+        },
+        {
+          "name": "date_completed",
+          "type": "string",
+          "description": "Completion datetime or null, JSON dateCompleted."
+        }
+      ]
+    },
+    {
+      "name": "Request",
+      "role": "Volunteer-submitted repair requests that Antonio converts into work orders.",
+      "visibility": "direct",
+      "lifecycle": "Created and read via create_request/list_requests/get_request; transitioned via update_request; converted one-way via convert_request_to_work_order.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "UpKeep request id."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Request title."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text description."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, in_progress, or closed."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "low, medium, high, critical, or urgent."
+        },
+        {
+          "name": "asset",
+          "type": "object",
+          "description": "Asset {id,name} or null."
+        },
+        {
+          "name": "location",
+          "type": "object",
+          "description": "Location {id,name} or null."
+        },
+        {
+          "name": "requested_by_user",
+          "type": "object",
+          "description": "Volunteer requester, JSON requestedByUser."
+        },
+        {
+          "name": "created_by_user",
+          "type": "object",
+          "description": "Creator user, JSON createdByUser."
+        },
+        {
+          "name": "date_created",
+          "type": "string",
+          "description": "Creation datetime, JSON dateCreated."
+        },
+        {
+          "name": "date_completed",
+          "type": "string",
+          "description": "Completion datetime or null, JSON dateCompleted; set when status becomes closed."
+        },
+        {
+          "name": "work_order",
+          "type": "object",
+          "description": "Linked WorkOrder {id,title} after conversion, JSON workOrder."
+        }
+      ]
+    },
+    {
+      "name": "Finding",
+      "role": "An inspection observation captured during a walkthrough; represented as a corrective WorkOrder with custom fields, not as a separate UpKeep resource.",
+      "visibility": "indirect",
+      "lifecycle": "create_finding creates a WorkOrder carrying finding_category, walkthrough_wo_id, and severity custom fields; observed via get_work_order/list_work_orders(source=finding); closed via update_work_order without altering the source walkthrough.",
+      "fields": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "One of exit_light, handrail, restroom_fixture, door_hardware, hvac_filter, boiler, or other; stored as finding_category."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "low, medium, high, or critical; maps to corrective WO priority and stored in severity."
+        },
+        {
+          "name": "walkthrough_wo_id",
+          "type": "integer",
+          "description": "Source walkthrough work order id; stored in walkthrough_wo_id."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Text describing the observed failure."
+        },
+        {
+          "name": "location",
+          "type": "object",
+          "description": "Location {id,name} of the finding."
+        },
+        {
+          "name": "asset",
+          "type": "object",
+          "description": "Optional asset {id,name}."
+        }
+      ]
+    },
+    {
+      "name": "Part",
+      "role": "Inventory item used in repairs and purchase orders; receive operations increment on-hand quantity.",
+      "visibility": "direct",
+      "lifecycle": "Seeded; read via list_parts; quantities change when receive_purchase_order adds received lines; referenced by PurchaseOrder lines.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "UpKeep part id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Part name."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text description."
+        },
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "Part number, JSON partNumber."
+        },
+        {
+          "name": "category",
+          "type": "object",
+          "description": "Category {id,name}, e.g. HVAC Supplies or Plumbing."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "On-hand quantity; incremented by receive_purchase_order."
+        },
+        {
+          "name": "min_quantity",
+          "type": "integer",
+          "description": "Minimum quantity, JSON minQuantity; below-min parts are flagged in the dashboard."
+        },
+        {
+          "name": "max_quantity",
+          "type": "integer",
+          "description": "Maximum quantity, JSON maxQuantity."
+        },
+        {
+          "name": "cost",
+          "type": "float",
+          "description": "Unit cost."
+        },
+        {
+          "name": "location",
+          "type": "object",
+          "description": "Location {id,name} or null."
+        },
+        {
+          "name": "vendor",
+          "type": "object",
+          "description": "Vendor {id,name} or null."
+        }
+      ]
+    },
+    {
+      "name": "PurchaseOrder",
+      "role": "Parts ordering and receipt with an approval path bounded by the coordinator scope.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_purchase_order; read via list_purchase_orders; transitioned by approve_purchase_order and receive_purchase_order.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "UpKeep purchase order id."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "PO title."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text description."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft, open, approved, partially_received, received, or cancelled."
+        },
+        {
+          "name": "vendor",
+          "type": "object",
+          "description": "Vendor {id,name} or null."
+        },
+        {
+          "name": "ship_to",
+          "type": "object",
+          "description": "Ship-to location {id,name}, JSON shipTo."
+        },
+        {
+          "name": "cost_estimate",
+          "type": "float",
+          "description": "Sum of line totalCost values, JSON costEstimate."
+        },
+        {
+          "name": "parts",
+          "type": "list",
+          "description": "Lines {id,name,quantity,unitCost,totalCost}."
+        },
+        {
+          "name": "created_by_user",
+          "type": "object",
+          "description": "Creator user, JSON createdByUser."
+        },
+        {
+          "name": "approved_by_user",
+          "type": "object",
+          "description": "Approver user, JSON approvedByUser; set on auto-approval or administrator approval."
+        },
+        {
+          "name": "date_created",
+          "type": "string",
+          "description": "Creation datetime, JSON dateCreated."
+        },
+        {
+          "name": "date_completed",
+          "type": "string",
+          "description": "Completion datetime or null, JSON dateCompleted; set on full receipt."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text notes."
+        }
+      ]
+    },
+    {
+      "name": "Vendor",
+      "role": "Supply and reference vendors used for purchase orders and the licensed boiler inspection.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded; referenced by PurchaseOrder.vendor and Part.vendor; no vendor CRUD is exposed.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Vendor id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Vendor name."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Address."
+        }
+      ]
+    },
+    {
+      "name": "CoordinatorScope",
+      "role": "Workspace configuration describing Antonio's hours, repair priority threshold, parts approval path, and boiler sticker deadline.",
+      "visibility": "direct",
+      "lifecycle": "Seeded; read-only via get_coordinator_scope; read by PO approval, scheduling overload, and boiler compliance logic.",
+      "fields": [
+        {
+          "name": "coordinator",
+          "type": "object",
+          "description": "Coordinator {id,name,role,jobTitle}, Antonio Rivera."
+        },
+        {
+          "name": "weekly_hours",
+          "type": "integer",
+          "description": "Coordinator scheduled maintenance hours per week (20), JSON weeklyHours."
+        },
+        {
+          "name": "repair_priority_threshold",
+          "type": "string",
+          "description": "Highest priority handled in-house: high; critical/urgent work flags needsContractor, JSON repairPriorityThreshold."
+        },
+        {
+          "name": "parts_approval_path",
+          "type": "object",
+          "description": "PO approval config: selfApprovalLimit 100.00, requiredApproverRole administrator, requiredApprover Ms. Delgado, JSON partsApprovalPath."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Coordinator effective start date, JSON startDate."
+        },
+        {
+          "name": "boiler_sticker_expiration",
+          "type": "string",
+          "description": "Boiler January sticker expiration date, JSON boilerStickerExpiration."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_users",
+      "goal": "Discover user ids and roles for assignment, request submission, and PO approval.",
+      "behavior": "Returns UpKeep users, optionally filtered by role, ordered by id. Unknown role is refused with validation_error.",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Filter by UpKeep role.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results (default 20, max 100).",
+          "default": 20
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Pagination offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "id": 2,
+                "name": "Ms. Delgado",
+                "email": "mdelgado@example.org",
+                "firstName": "Ms.",
+                "lastName": "Delgado",
+                "role": "administrator",
+                "jobTitle": "Board President",
+                "phone": null,
+                "active": true
+              }
+            ],
+            "pagination": {
+              "limit": 20,
+              "offset": 0,
+              "count": 6
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "validation_error",
+            "message": "Unknown role"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_locations",
+      "goal": "Discover room ids and parent-child relationships for walkthroughs, requests, assets, and POs.",
+      "behavior": "Returns UpKeep locations, optionally filtered by parent_location_id or query text. Unknown filters are ignored; invalid types are refused with validation_error.",
+      "parameters": [
+        {
+          "name": "parent_location_id",
+          "type": "integer",
+          "description": "Return only direct children of this location.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Search location name/description/code.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results (default 20, max 100).",
+          "default": 20
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Pagination offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "id": 1,
+                "name": "Northside Senior Center",
+                "description": "Parent location",
+                "code": "NSC-1",
+                "parentLocation": null,
+                "users": [],
+                "customFields": []
+              },
+              {
+                "id": 2,
+                "name": "Community Room",
+                "description": "Main program and activity room",
+                "code": "COMM-1",
+                "parentLocation": {
+                  "id": 1,
+                  "name": "Northside Senior Center"
+                },
+                "users": [],
+                "customFields": []
+              },
+              {
+                "id": 4,
+                "name": "Boiler Room",
+                "description": "Mechanical room housing the main boiler",
+                "code": "BOILER-1",
+                "parentLocation": {
+                  "id": 1,
+                  "name": "Northside Senior Center"
+                },
+                "users": [],
+                "customFields": []
+              }
+            ],
+            "pagination": {
+              "limit": 20,
+              "offset": 0,
+              "count": 6
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_assets",
+      "goal": "Discover asset ids, categories, statuses, and locations, including the boiler.",
+      "behavior": "Returns UpKeep assets, optionally filtered by location_id, asset_category, or status. Returns paginated results of full asset objects.",
+      "parameters": [
+        {
+          "name": "location_id",
+          "type": "integer",
+          "description": "Return assets at this location.",
+          "default": null
+        },
+        {
+          "name": "asset_category",
+          "type": "integer",
+          "description": "Return assets in this category id.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by asset status.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results (default 20, max 100).",
+          "default": 20
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Pagination offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "id": 10,
+                "name": "Main Hot Water Boiler",
+                "description": "Main hot water boiler",
+                "assetCategory": {
+                  "id": 1,
+                  "name": "Boiler"
+                },
+                "location": {
+                  "id": 4,
+                  "name": "Boiler Room"
+                },
+                "parentAsset": null,
+                "assignedToUser": {
+                  "id": 3,
+                  "name": "Antonio Rivera"
+                },
+                "status": "active",
+                "serialNumber": "CLE-88912",
+                "modelNumber": "AERCO VFC 399",
+                "manufacturer": "AERCO",
+                "year": 2018,
+                "cost": 18000.0,
+                "meterValue": null,
+                "warrantyExpiration": null,
+                "customFields": []
+              }
+            ],
+            "pagination": {
+              "limit": 20,
+              "offset": 0,
+              "count": 3
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_asset",
+      "goal": "Read a single asset, its latest meter value, and the derived boiler compliance summary.",
+      "behavior": "Returns the asset with meterValue and a compliance summary (inspection deadline, days remaining, overdue, sticker month, annual PM id) derived from asset customFields and the annual PM. Unknown asset_id is refused with not_found.",
+      "parameters": [
+        {
+          "name": "asset_id",
+          "type": "integer",
+          "description": "Asset id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 10,
+            "name": "Main Hot Water Boiler",
+            "description": "Main hot water boiler",
+            "assetCategory": {
+              "id": 1,
+              "name": "Boiler"
+            },
+            "location": {
+              "id": 4,
+              "name": "Boiler Room"
+            },
+            "parentAsset": null,
+            "assignedToUser": {
+              "id": 3,
+              "name": "Antonio Rivera"
+            },
+            "status": "active",
+            "serialNumber": "CLE-88912",
+            "modelNumber": "AERCO VFC 399",
+            "manufacturer": "AERCO",
+            "year": 2018,
+            "cost": 18000.0,
+            "meterValue": {
+              "id": 1200,
+              "name": "Boiler Water Temperature",
+              "value": 171.0,
+              "unitOfMeasurement": "°F"
+            },
+            "warrantyExpiration": null,
+            "customFields": [
+              {
+                "fieldName": "lastInspectionDate",
+                "fieldValue": "2025-01-24"
+              },
+              {
+                "fieldName": "nextInspectionDate",
+                "fieldValue": "2026-01-31"
+              },
+              {
+                "fieldName": "inspectionCertificate",
+                "fieldValue": "DOB-BOI-2025-0117"
+              }
+            ],
+            "compliance": {
+              "inspectionDeadline": "2026-01-31",
+              "daysRemaining": 16,
+              "overdue": false,
+              "stickerMonth": "January",
+              "annualPmId": 24
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_found",
+            "message": "Asset not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pms",
+      "goal": "Discover PM ids, recurrence, next occurrences, and the flyer checklist templates.",
+      "behavior": "Returns UpKeep PM schedules, optionally filtered by location_id, asset_id, or status. Each PM includes its template checklist and nextOccurrence.",
+      "parameters": [
+        {
+          "name": "location_id",
+          "type": "integer",
+          "description": "Return PMs targeting this location.",
+          "default": null
+        },
+        {
+          "name": "asset_id",
+          "type": "integer",
+          "description": "Return PMs targeting this asset.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by PM status.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results (default 20, max 100).",
+          "default": 20
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Pagination offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "id": 21,
+                "name": "Community Room Walkthrough",
+                "description": "Quarterly walkthrough per the January flyer, with Ms. Delgado",
+                "asset": null,
+                "location": {
+                  "id": 2,
+                  "name": "Community Room"
+                },
+                "assignedToUser": {
+                  "id": 3,
+                  "name": "Antonio Rivera"
+                },
+                "status": "active",
+                "frequency": {
+                  "dateInterval": "months",
+                  "value": 3
+                },
+                "nextOccurrence": "2026-01-15",
+                "estimatedDuration": 1.5,
+                "costEstimate": 0,
+                "checklist": [
+                  {
+                    "id": 5001,
+                    "name": "Exit light above north door — operational",
+                    "description": "Press test button; confirm illumination",
+                    "itemType": "task",
+                    "completed": false,
+                    "value": null,
+                    "user": null,
+                    "dateCompleted": null
+                  }
+                ]
+              }
+            ],
+            "pagination": {
+              "limit": 20,
+              "offset": 0,
+              "count": 5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_coordinator_scope",
+      "goal": "Read the workspace coordination limits: weekly hours, repair threshold, PO approval path, and boiler sticker expiration.",
+      "behavior": "Returns the seeded CoordinatorScope configuration. No parameters, no state change.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coordinator": {
+              "id": 3,
+              "name": "Antonio Rivera",
+              "role": "manager",
+              "jobTitle": "Maintenance Coordinator"
+            },
+            "weeklyHours": 20,
+            "repairPriorityThreshold": "high",
+            "partsApprovalPath": {
+              "selfApprovalLimit": 100.0,
+              "requiredApproverRole": "administrator",
+              "requiredApprover": "Ms. Delgado"
+            },
+            "startDate": "2026-01-05",
+            "boilerStickerExpiration": "2026-01-31"
+          }
+        }
+      ]
+    },
+    {
+      "name": "generate_pm_work_order",
+      "goal": "Generate the next work order from a PM schedule, copying the flyer checklist and advancing the next occurrence.",
+      "behavior": "Creates a queued WorkOrder for the PM's current occurrence, copying title with an occurrence label, location/asset, assignedToUser, description, notes, and checklist template (fresh item ids, completed=false, value=null). Sets dueDate from the PM's stored nextOccurrence and advances the PM's nextOccurrence by its frequency. Refuses state_error if an open or in_progress WO already exists for this PM occurrence, not_found for unknown pm_id.",
+      "parameters": [
+        {
+          "name": "pm_id",
+          "type": "integer",
+          "description": "PM id to generate from.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 501,
+            "title": "Community Room Walkthrough — Q1 2026",
+            "description": "Quarterly walkthrough per the January flyer, with Ms. Delgado",
+            "status": "queued",
+            "priority": "medium",
+            "asset": null,
+            "location": {
+              "id": 2,
+              "name": "Community Room"
+            },
+            "assignedToUser": {
+              "id": 3,
+              "name": "Antonio Rivera"
+            },
+            "createdByUser": {
+              "id": 1,
+              "name": "System"
+            },
+            "completedByUser": null,
+            "dateCreated": "2026-01-15T09:00:00.000Z",
+            "dateCompleted": null,
+            "dueDate": "2026-01-31",
+            "estimatedDuration": 1.5,
+            "costEstimate": 0,
+            "checklist": [
+              {
+                "id": 5001,
+                "name": "Exit light above north door — operational",
+                "description": "Press test button; confirm illumination",
+                "itemType": "task",
+                "completed": false,
+                "value": null,
+                "user": null,
+                "dateCompleted": null
+              },
+              {
+                "id": 5002,
+                "name": "Thermostat set point (°F)",
+                "description": "Record the thermostat reading",
+                "itemType": "number",
+                "completed": false,
+                "value": null,
+                "user": null,
+                "dateCompleted": null
+              },
+              {
+                "id": 5003,
+                "name": "HVAC filter — clean",
+                "description": "Inspect filter, note dust/debris",
+                "itemType": "task",
+                "completed": false,
+                "value": null,
+                "user": null,
+                "dateCompleted": null
+              }
+            ],
+            "parts": [],
+            "meterValue": null,
+            "notes": "Walkthrough with Ms. Delgado",
+            "customFields": [
+              {
+                "fieldName": "walkthroughType",
+                "fieldValue": "quarterly"
+              }
+            ],
+            "request": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "state_error",
+            "message": "An open work order already exists for this PM occurrence"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_work_order",
+      "goal": "Read a full work order, including checklist items, status, assignments, and custom fields.",
+      "behavior": "Returns the WorkOrder for work_order_id. Unknown id is refused with not_found. This is the read-back path for checklist updates, findings, and converted requests.",
+      "parameters": [
+        {
+          "name": "work_order_id",
+          "type": "integer",
+          "description": "Work order id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 501,
+            "title": "Community Room Walkthrough — Q1 2026",
+            "status": "queued",
+            "priority": "medium",
+            "asset": null,
+            "location": {
+              "id": 2,
+              "name": "Community Room"
+            },
+            "assignedToUser": {
+              "id": 3,
+              "name": "Antonio Rivera"
+            },
+            "createdByUser": {
+              "id": 1,
+              "name": "System"
+            },
+            "completedByUser": null,
+            "dateCreated": "2026-01-15T09:00:00.000Z",
+            "dateCompleted": null,
+            "dueDate": "2026-01-31",
+            "checklist": [
+              {
+                "id": 5002,
+                "name": "Thermostat set point (°F)",
+                "itemType": "number",
+                "completed": false,
+                "value": null,
+                "user": null,
+                "dateCompleted": null
+              }
+            ],
+            "parts": [],
+            "customFields": [
+              {
+                "fieldName": "walkthroughType",
+                "fieldValue": "quarterly"
+              }
+            ],
+            "request": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_found",
+            "message": "Work order not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_checklist_item",
+      "goal": "Record a flyer reading or condition on a walkthrough work order.",
+      "behavior": "Updates one checklist item on a work order. For task items, sets completed and, when true, stamps user and dateCompleted. For number items, recording a numeric value marks completed and stamps user and dateCompleted. Refuses not_found for unknown WO/item and validation_error when item_type conflicts with provided completed/value.",
+      "parameters": [
+        {
+          "name": "work_order_id",
+          "type": "integer",
+          "description": "Work order id.",
+          "default": null
+        },
+        {
+          "name": "item_id",
+          "type": "integer",
+          "description": "Checklist item id.",
+          "default": null
+        },
+        {
+          "name": "completed",
+          "type": "boolean",
+          "description": "For task items: pass/fail condition.",
+          "default": null
+        },
+        {
+          "name": "value",
+          "type": "float",
+          "description": "For number items: recorded reading.",
+          "default": null
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional note appended to the item description.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_order_id": 501,
+            "updated_items": [
+              {
+                "id": 5002,
+                "name": "Thermostat set point (°F)",
+                "itemType": "number",
+                "value": 68,
+                "completed": true,
+                "user": {
+                  "id": 3,
+                  "name": "Antonio Rivera"
+                },
+                "dateCompleted": "2026-01-15T09:12:00.000Z"
+              },
+              {
+                "id": 5003,
+                "name": "HVAC filter — clean",
+                "itemType": "task",
+                "completed": false,
+                "user": {
+                  "id": 3,
+                  "name": "Antonio Rivera"
+                },
+                "dateCompleted": "2026-01-15T09:12:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "validation_error",
+            "message": "checklist item item_type number requires a numeric value"
+          }
+        }
+      ]
+    },
+    {
+      "name": "log_meter_reading",
+      "goal": "Record a boiler temperature, pressure, or run-hours reading during a boiler-room walkthrough.",
+      "behavior": "Creates a MeterEntry for the given meter and updates the asset's meterValue to this reading. Unknown meter_id is refused with not_found; non-numeric value is refused with validation_error.",
+      "parameters": [
+        {
+          "name": "meter_id",
+          "type": "integer",
+          "description": "Meter id.",
+          "default": null
+        },
+        {
+          "name": "value",
+          "type": "float",
+          "description": "Numeric reading.",
+          "default": null
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Reading datetime, default now.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text note.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 1200,
+            "name": "Boiler Water Temperature",
+            "unitOfMeasurement": "°F",
+            "value": 171.0,
+            "date": "2026-01-15T08:30:00.000Z",
+            "user": {
+              "id": 3,
+              "name": "Antonio Rivera"
+            },
+            "asset": {
+              "id": 10,
+              "name": "Main Hot Water Boiler"
+            },
+            "meter": {
+              "id": 30,
+              "name": "Water Temperature",
+              "unitOfMeasurement": "°F"
+            },
+            "notes": "Recorded during boiler room walkthrough"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "validation_error",
+            "message": "Meter reading value must be numeric"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_finding",
+      "goal": "Capture an additional inspection finding during a walkthrough as a corrective work order.",
+      "behavior": "Creates a corrective WorkOrder with customFields finding_category, walkthrough_wo_id, and severity. The walkthrough_wo_id must reference an existing walkthrough WorkOrder at the same location, otherwise validation_error. Severity maps to WO priority: low, medium, high, critical. Returns the created WorkOrder.",
+      "parameters": [
+        {
+          "name": "location_id",
+          "type": "integer",
+          "description": "Location of the finding.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "One of exit_light, handrail, restroom_fixture, door_hardware, hvac_filter, boiler, other.",
+          "default": null
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "low, medium, high, or critical.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description of the observed failure.",
+          "default": null
+        },
+        {
+          "name": "walkthrough_wo_id",
+          "type": "integer",
+          "description": "Source walkthrough work order id.",
+          "default": null
+        },
+        {
+          "name": "asset_id",
+          "type": "integer",
+          "description": "Optional asset id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 520,
+            "title": "Exit light above north door — not illuminated",
+            "description": "During Community Room walkthrough the exit light above the north door failed its test button check.",
+            "status": "open",
+            "priority": "critical",
+            "asset": null,
+            "location": {
+              "id": 2,
+              "name": "Community Room"
+            },
+            "assignedToUser": {
+              "id": 3,
+              "name": "Antonio Rivera"
+            },
+            "createdByUser": {
+              "id": 3,
+              "name": "Antonio Rivera"
+            },
+            "dateCreated": "2026-01-15T09:20:00.000Z",
+            "dueDate": "2026-01-16",
+            "checklist": [],
+            "customFields": [
+              {
+                "fieldName": "finding_category",
+                "fieldValue": "exit_light"
+              },
+              {
+                "fieldName": "walkthrough_wo_id",
+                "fieldValue": "501"
+              },
+              {
+                "fieldName": "severity",
+                "fieldValue": "critical"
+              }
+            ],
+            "request": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "validation_error",
+            "message": "walkthrough_wo_id must reference a walkthrough at the same location"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_request",
+      "goal": "Submit a volunteer repair request that Antonio can later convert to a work order.",
+      "behavior": "Creates a Request with status open and the given priority. At least one of location_id or asset_id must be supplied; otherwise validation_error. Unknown requested_by_user, location_id, or asset_id is refused with not_found.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Request title.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Request description.",
+          "default": null
+        },
+        {
+          "name": "requested_by_user",
+          "type": "integer",
+          "description": "Volunteer user id.",
+          "default": null
+        },
+        {
+          "name": "location_id",
+          "type": "integer",
+          "description": "Location id.",
+          "default": null
+        },
+        {
+          "name": "asset_id",
+          "type": "integer",
+          "description": "Optional asset id.",
+          "default": null
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "Request priority.",
+          "default": "medium"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 710,
+            "title": "Community room projector won't turn on",
+            "description": "Projector used for afternoon movies is dead; no power light.",
+            "status": "open",
+            "priority": "high",
+            "asset": null,
+            "location": {
+              "id": 2,
+              "name": "Community Room"
+            },
+            "requestedByUser": {
+              "id": 6,
+              "name": "Sam K."
+            },
+            "createdByUser": {
+              "id": 6,
+              "name": "Sam K."
+            },
+            "dateCreated": "2026-01-15T10:05:00.000Z",
+            "dateCompleted": null,
+            "workOrder": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_requests",
+      "goal": "List volunteer requests and discover request ids for read-back and conversion.",
+      "behavior": "Returns UpKeep requests, optionally filtered by status, priority, or location_id. Returns paginated results.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by request status.",
+          "default": null
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "Filter by request priority.",
+          "default": null
+        },
+        {
+          "name": "location_id",
+          "type": "integer",
+          "description": "Filter by location.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results (default 20, max 100).",
+          "default": 20
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Pagination offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "id": 710,
+                "title": "Community room projector won't turn on",
+                "description": "Projector used for afternoon movies is dead; no power light.",
+                "status": "open",
+                "priority": "high",
+                "asset": null,
+                "location": {
+                  "id": 2,
+                  "name": "Community Room"
+                },
+                "requestedByUser": {
+                  "id": 6,
+                  "name": "Sam K."
+                },
+                "createdByUser": {
+                  "id": 6,
+                  "name": "Sam K."
+                },
+                "dateCreated": "2026-01-15T10:05:00.000Z",
+                "dateCompleted": null,
+                "workOrder": null
+              }
+            ],
+            "pagination": {
+              "limit": 20,
+              "offset": 0,
+              "count": 6
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_request",
+      "goal": "Read a single request and observe whether it has been converted to a work order.",
+      "behavior": "Returns the Request for request_id, including the workOrder link after conversion. Unknown id is refused with not_found.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "integer",
+          "description": "Request id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 710,
+            "title": "Community room projector won't turn on",
+            "description": "Projector used for afternoon movies is dead; no power light.",
+            "status": "in_progress",
+            "priority": "high",
+            "asset": null,
+            "location": {
+              "id": 2,
+              "name": "Community Room"
+            },
+            "requestedByUser": {
+              "id": 6,
+              "name": "Sam K."
+            },
+            "createdByUser": {
+              "id": 6,
+              "name": "Sam K."
+            },
+            "dateCreated": "2026-01-15T10:05:00.000Z",
+            "dateCompleted": null,
+            "workOrder": {
+              "id": 525,
+              "title": "Community room projector won't turn on"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_found",
+            "message": "Request not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_request",
+      "goal": "Advance or close a volunteer request without converting it.",
+      "behavior": "Updates Request status or priority. Valid status transitions are open to in_progress or closed, and in_progress to closed; closing sets dateCompleted to now. Illegal transitions are refused with state_error. Unknown request_id is not_found.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "integer",
+          "description": "Request id.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, in_progress, or closed.",
+          "default": null
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "low, medium, high, critical, or urgent.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 710,
+            "title": "Community room projector won't turn on",
+            "status": "closed",
+            "priority": "high",
+            "location": {
+              "id": 2,
+              "name": "Community Room"
+            },
+            "requestedByUser": {
+              "id": 6,
+              "name": "Sam K."
+            },
+            "dateCompleted": "2026-01-15T11:00:00.000Z",
+            "workOrder": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "state_error",
+            "message": "Cannot transition request from closed to in_progress"
+          }
+        }
+      ]
+    },
+    {
+      "name": "convert_request_to_work_order",
+      "goal": "Turn an accepted volunteer request into a work order and mark the request in_progress.",
+      "behavior": "Creates a WorkOrder from the request title, description, location/asset, and priority; assigns it to the coordinator; sets the request's workOrder link and request status to in_progress. Refuses state_error when the request is already closed or already converted. Returns the created WorkOrder.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "integer",
+          "description": "Request id to convert.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 525,
+            "title": "Community room projector won't turn on",
+            "description": "Projector used for afternoon movies is dead; no power light.",
+            "status": "queued",
+            "priority": "high",
+            "asset": null,
+            "location": {
+              "id": 2,
+              "name": "Community Room"
+            },
+            "assignedToUser": {
+              "id": 3,
+              "name": "Antonio Rivera"
+            },
+            "createdByUser": {
+              "id": 6,
+              "name": "Sam K."
+            },
+            "dateCreated": "2026-01-15T10:06:00.000Z",
+            "dueDate": null,
+            "checklist": [],
+            "request": {
+              "id": 710,
+              "title": "Community room projector won't turn on"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "state_error",
+            "message": "Cannot convert a closed request to a work order"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_work_order",
+      "goal": "Change a work order's status, priority, assignment, due date, notes, or completion date.",
+      "behavior": "Updates the WorkOrder. Valid lifecycle transitions are queued to open or in_progress, open/in_progress to hold or needs_attention and back, open/in_progress to closed or cancelled, and hold/needs_attention back to open/in_progress. Closing requires dateCompleted (defaults to now) and sets completedByUser to the caller. Completing the Annual Boiler Inspection WO also renews the boiler inspection custom fields and resets the annual PM next occurrence. Illegal transitions are refused with state_error.",
+      "parameters": [
+        {
+          "name": "work_order_id",
+          "type": "integer",
+          "description": "Work order id.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Target work order status.",
+          "default": null
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "low, medium, high, critical, or urgent.",
+          "default": null
+        },
+        {
+          "name": "assigned_to_user",
+          "type": "integer",
+          "description": "Assign to this user id.",
+          "default": null
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Due date.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text notes.",
+          "default": null
+        },
+        {
+          "name": "completed_date",
+          "type": "string",
+          "description": "Completion datetime; defaults to now when closing.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 525,
+            "title": "Community room projector won't turn on",
+            "status": "closed",
+            "priority": "high",
+            "location": {
+              "id": 2,
+              "name": "Community Room"
+            },
+            "assignedToUser": {
+              "id": 3,
+              "name": "Antonio Rivera"
+            },
+            "dateCompleted": "2026-01-15T14:00:00.000Z",
+            "completedByUser": {
+              "id": 3,
+              "name": "Antonio Rivera"
+            },
+            "checklist": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "state_error",
+            "message": "Cannot transition work order from queued to closed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_work_orders",
+      "goal": "List work orders and filter by provenance: walkthrough, request, or finding.",
+      "behavior": "Returns UpKeep work orders, optionally filtered by status, priority, location_id, asset_id, or source. The source filter identifies walkthrough WOs by walkthroughType custom field, requests by request link, and findings by finding_category custom field. Returns paginated results.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by work order status.",
+          "default": null
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "Filter by work order priority.",
+          "default": null
+        },
+        {
+          "name": "location_id",
+          "type": "integer",
+          "description": "Filter by location.",
+          "default": null
+        },
+        {
+          "name": "asset_id",
+          "type": "integer",
+          "description": "Filter by asset.",
+          "default": null
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "walkthrough, request, or finding.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results (default 20, max 100).",
+          "default": 20
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Pagination offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "id": 520,
+                "title": "Exit light above north door — not illuminated",
+                "status": "open",
+                "priority": "critical",
+                "location": {
+                  "id": 2,
+                  "name": "Community Room"
+                },
+                "assignedToUser": {
+                  "id": 3,
+                  "name": "Antonio Rivera"
+                },
+                "dateCreated": "2026-01-15T09:20:00.000Z",
+                "checklist": [],
+                "customFields": [
+                  {
+                    "fieldName": "finding_category",
+                    "fieldValue": "exit_light"
+                  },
+                  {
+                    "fieldName": "walkthrough_wo_id",
+                    "fieldValue": "501"
+                  },
+                  {
+                    "fieldName": "severity",
+                    "fieldValue": "critical"
+                  }
+                ],
+                "request": null
+              }
+            ],
+            "pagination": {
+              "limit": 20,
+              "offset": 0,
+              "count": 7
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_parts",
+      "goal": "List inventory parts and discover part ids, quantities, and below-minimum status.",
+      "behavior": "Returns UpKeep parts, optionally filtered by category, location_id, or below_min. When below_min is true, only parts with quantity below minQuantity are returned. Returns paginated results.",
+      "parameters": [
+        {
+          "name": "category",
+          "type": "integer",
+          "description": "Filter by part category id.",
+          "default": null
+        },
+        {
+          "name": "location_id",
+          "type": "integer",
+          "description": "Filter by part location.",
+          "default": null
+        },
+        {
+          "name": "below_min",
+          "type": "boolean",
+          "description": "Return only parts below minimum quantity when true.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results (default 20, max 100).",
+          "default": 20
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Pagination offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "id": 1004,
+                "name": "Toilet flapper kit",
+                "partNumber": "FLP-2",
+                "category": {
+                  "id": 4,
+                  "name": "Plumbing"
+                },
+                "quantity": 1,
+                "minQuantity": 4,
+                "maxQuantity": 10,
+                "cost": 11.0,
+                "location": {
+                  "id": 5,
+                  "name": "Restrooms"
+                },
+                "vendor": {
+                  "id": 5,
+                  "name": "Ace Hardware"
+                }
+              }
+            ],
+            "pagination": {
+              "limit": 20,
+              "offset": 0,
+              "count": 10
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_purchase_order",
+      "goal": "Create a parts purchase order and apply the coordinator approval path.",
+      "behavior": "Builds a PurchaseOrder from part lines, computing costEstimate as the sum of line totalCost = part.cost * quantity. If total <= selfApprovalLimit (100.00), status is approved and approvedByUser is Antonio. If total > limit, status is open with no approvedByUser. Empty or invalid part lines are refused with validation_error; unknown part ids are refused with state_error.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "PO title.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "PO description.",
+          "default": null
+        },
+        {
+          "name": "vendor_id",
+          "type": "integer",
+          "description": "Vendor id.",
+          "default": null
+        },
+        {
+          "name": "ship_to_location_id",
+          "type": "integer",
+          "description": "Ship-to location id.",
+          "default": null
+        },
+        {
+          "name": "parts",
+          "type": "list",
+          "description": "List of {part_id, quantity} line items.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text notes.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 901,
+            "title": "Q1 HVAC filter restock",
+            "description": "Filters for dining hall and community room units",
+            "status": "approved",
+            "vendor": {
+              "id": 3,
+              "name": "ABC Supply"
+            },
+            "shipTo": {
+              "id": 6,
+              "name": "Supply Closet"
+            },
+            "costEstimate": 72.0,
+            "parts": [
+              {
+                "id": 1001,
+                "name": "20x20x1 MERV-8 HVAC filter",
+                "quantity": 4,
+                "unitCost": 18.0,
+                "totalCost": 72.0
+              }
+            ],
+            "createdByUser": {
+              "id": 3,
+              "name": "Antonio Rivera"
+            },
+            "approvedByUser": {
+              "id": 3,
+              "name": "Antonio Rivera"
+            },
+            "dateCreated": "2026-01-15T10:30:00.000Z",
+            "dateCompleted": null,
+            "notes": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "validation_error",
+            "message": "purchase order must include at least one part line"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_purchase_orders",
+      "goal": "List purchase orders and observe PO approval and receipt state.",
+      "behavior": "Returns UpKeep purchase orders, optionally filtered by status or vendor_id. Returns paginated results.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by PO status.",
+          "default": null
+        },
+        {
+          "name": "vendor_id",
+          "type": "integer",
+          "description": "Filter by vendor.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results (default 20, max 100).",
+          "default": 20
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Pagination offset.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "id": 901,
+                "title": "Q1 HVAC filter restock",
+                "status": "approved",
+                "vendor": {
+                  "id": 3,
+                  "name": "ABC Supply"
+                },
+                "shipTo": {
+                  "id": 6,
+                  "name": "Supply Closet"
+                },
+                "costEstimate": 132.0,
+                "parts": [
+                  {
+                    "id": 1001,
+                    "name": "20x20x1 MERV-8 HVAC filter",
+                    "quantity": 4,
+                    "unitCost": 18.0,
+                    "totalCost": 72.0
+                  },
+                  {
+                    "id": 1002,
+                    "name": "16x20x1 MERV-8 HVAC filter",
+                    "quantity": 4,
+                    "unitCost": 15.0,
+                    "totalCost": 60.0
+                  }
+                ],
+                "createdByUser": {
+                  "id": 3,
+                  "name": "Antonio Rivera"
+                },
+                "approvedByUser": {
+                  "id": 2,
+                  "name": "Ms. Delgado"
+                },
+                "dateCreated": "2026-01-10T11:20:00.000Z",
+                "dateCompleted": null
+              }
+            ],
+            "pagination": {
+              "limit": 20,
+              "offset": 0,
+              "count": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "approve_purchase_order",
+      "goal": "Approve a purchase order over the coordinator's self-approval limit.",
+      "behavior": "Sets an open PurchaseOrder to approved and sets approvedByUser. The approver_user_id must have role administrator; otherwise state_error. Refuses state_error if the PO is already received or cancelled. Returns the updated PurchaseOrder.",
+      "parameters": [
+        {
+          "name": "purchase_order_id",
+          "type": "integer",
+          "description": "PO id.",
+          "default": null
+        },
+        {
+          "name": "approver_user_id",
+          "type": "integer",
+          "description": "User id performing the approval; must be an administrator.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 901,
+            "title": "Q1 HVAC filter restock",
+            "status": "approved",
+            "vendor": {
+              "id": 3,
+              "name": "ABC Supply"
+            },
+            "shipTo": {
+              "id": 6,
+              "name": "Supply Closet"
+            },
+            "costEstimate": 132.0,
+            "parts": [
+              {
+                "id": 1001,
+                "name": "20x20x1 MERV-8 HVAC filter",
+                "quantity": 4,
+                "unitCost": 18.0,
+                "totalCost": 72.0
+              },
+              {
+                "id": 1002,
+                "name": "16x20x1 MERV-8 HVAC filter",
+                "quantity": 4,
+                "unitCost": 15.0,
+                "totalCost": 60.0
+              }
+            ],
+            "createdByUser": {
+              "id": 3,
+              "name": "Antonio Rivera"
+            },
+            "approvedByUser": {
+              "id": 2,
+              "name": "Ms. Delgado"
+            },
+            "dateCreated": "2026-01-10T11:20:00.000Z",
+            "dateCompleted": null,
+            "notes": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "state_error",
+            "message": "PO totals above $100.00 require an administrator approver"
+          }
+        }
+      ]
+    },
+    {
+      "name": "receive_purchase_order",
+      "goal": "Receive approved purchase order lines and increment part quantities.",
+      "behavior": "Applies received_lines to an approved PurchaseOrder. If received_lines is omitted, all remaining quantities are received. Increments part.quantity for each received line; if all lines are fully received, status becomes received and dateCompleted is set, otherwise status becomes partially_received. Refuses state_error unless the PO status is approved.",
+      "parameters": [
+        {
+          "name": "purchase_order_id",
+          "type": "integer",
+          "description": "PO id.",
+          "default": null
+        },
+        {
+          "name": "received_lines",
+          "type": "list",
+          "description": "Optional list of {part_id, quantity} received quantities; default receives all lines.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 901,
+            "title": "Q1 HVAC filter restock",
+            "status": "received",
+            "vendor": {
+              "id": 3,
+              "name": "ABC Supply"
+            },
+            "shipTo": {
+              "id": 6,
+              "name": "Supply Closet"
+            },
+            "costEstimate": 132.0,
+            "parts": [
+              {
+                "id": 1001,
+                "name": "20x20x1 MERV-8 HVAC filter",
+                "quantity": 4,
+                "unitCost": 18.0,
+                "totalCost": 72.0
+              },
+              {
+                "id": 1002,
+                "name": "16x20x1 MERV-8 HVAC filter",
+                "quantity": 4,
+                "unitCost": 15.0,
+                "totalCost": 60.0
+              }
+            ],
+            "createdByUser": {
+              "id": 3,
+              "name": "Antonio Rivera"
+            },
+            "approvedByUser": {
+              "id": 2,
+              "name": "Ms. Delgado"
+            },
+            "dateCreated": "2026-01-10T11:20:00.000Z",
+            "dateCompleted": "2026-01-15T12:00:00.000Z",
+            "notes": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "state_error",
+            "message": "Only approved purchase orders can be received"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_boiler_compliance",
+      "goal": "Read the boiler inspection deadline derived from the annual PM and the January sticker.",
+      "behavior": "Computes compliance for the boiler asset: nextInspectionDue is the earlier of the annual PM nextOccurrence and the sticker expiration; overdue is true only when environment date is after sticker expiration; daysRemaining is days from environment date to nextInspectionDue; openCorrectiveWorkOrders counts open corrective boiler WOs. Refuses not_found for a non-boiler asset.",
+      "parameters": [
+        {
+          "name": "asset_id",
+          "type": "integer",
+          "description": "Boiler asset id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "asset": {
+              "id": 10,
+              "name": "Main Hot Water Boiler"
+            },
+            "lastInspectionDate": "2025-01-24",
+            "sticker": {
+              "issuedDate": "2025-01-24",
+              "expirationMonth": "January",
+              "expirationYear": 2026,
+              "expirationDate": "2026-01-31"
+            },
+            "nextInspectionDue": "2026-01-24",
+            "daysRemaining": 9,
+            "overdue": false,
+            "inspectionPm": {
+              "id": 24,
+              "name": "Annual Boiler Inspection",
+              "nextOccurrence": "2026-01-24",
+              "status": "active"
+            },
+            "openCorrectiveWorkOrders": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_found",
+            "message": "Asset is not a boiler"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_maintenance_dashboard",
+      "goal": "Verify the overall maintenance state: open work, requests, POs, boiler compliance, overload flags, and parts below minimum.",
+      "behavior": "Returns a derived read-only summary. openWorkOrders counts open WOs by priority; openRequests, openPurchaseOrders, overdueWorkOrders, and partsBelowMin are derived from their respective lists; needsContractor is true when any open WO is critical or urgent; schedulingOverload is true when the sum of open WO estimatedDuration exceeds CoordinatorScope.weeklyHours; walkthroughsDue lists PMs with nextOccurrence no later than the environment date.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "clock": "2026-01-15T09:20:00-05:00",
+            "openWorkOrders": {
+              "total": 3,
+              "byPriority": {
+                "low": 0,
+                "medium": 1,
+                "high": 1,
+                "critical": 1,
+                "urgent": 0
+              }
+            },
+            "openRequests": 4,
+            "openPurchaseOrders": {
+              "draft": 0,
+              "open": 1,
+              "approved": 1,
+              "partially_received": 0,
+              "received": 0,
+              "cancelled": 0
+            },
+            "boiler": {
+              "inspectionDeadline": "2026-01-31",
+              "daysRemaining": 16,
+              "overdue": false
+            },
+            "overdueWorkOrders": 0,
+            "needsContractor": 1,
+            "schedulingOverload": false,
+            "partsBelowMin": [
+              {
+                "id": 1004,
+                "name": "Toilet flapper kit",
+                "quantity": 1,
+                "minQuantity": 4
+              }
+            ],
+            "walkthroughsDue": [
+              {
+                "pmId": 21,
+                "name": "Community Room Walkthrough",
+                "nextOccurrence": "2026-01-15"
+              },
+              {
+                "pmId": 22,
+                "name": "Dining Hall Walkthrough",
+                "nextOccurrence": "2026-01-15"
+              },
+              {
+                "pmId": 23,
+                "name": "Boiler Room Walkthrough",
+                "nextOccurrence": "2026-01-15"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

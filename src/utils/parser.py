@@ -97,6 +97,33 @@ _HTML_TAG_NAMES = frozenset({
     "b", "i", "u", "em", "strong", "code", "pre", "h1", "h2", "h3", "h4", "h5", "h6",
     "img", "script", "style", "html", "body", "head", "form", "input", "button", "label",
 })
+_ACTION_FIELDS = frozenset({"op", "env", "path", "value"})
+
+
+def _is_action_object(value: object) -> bool:
+    return isinstance(value, dict) and set(value) == _ACTION_FIELDS
+
+
+def _recover_omitted_xml_wrappers(result: dict, text: str) -> dict:
+    """Fill <schema>/<actions> when the model emitted bare JSON instead of tags."""
+    if "schema" in result and "actions" in result:
+        return result
+    fallback = to_JSON(strip_code_fences(text or ""))
+    if "actions" not in result:
+        if isinstance(fallback, list) and fallback and all(
+            _is_action_object(item) for item in fallback
+        ):
+            result["actions"] = fallback
+        elif _is_action_object(fallback):
+            result["actions"] = [fallback]
+    if (
+        "schema" not in result
+        and isinstance(fallback, dict)
+        and fallback
+        and not _is_action_object(fallback)
+    ):
+        result["schema"] = fallback
+    return result
 
 
 def parse_structured_output(text: str) -> dict:
@@ -140,4 +167,4 @@ def parse_structured_output(text: str) -> dict:
         else:
             result[tag] = parsed_content
 
-    return result
+    return _recover_omitted_xml_wrappers(result, text)

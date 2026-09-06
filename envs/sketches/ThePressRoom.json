@@ -1,0 +1,1135 @@
+{
+  "name": "ThePressRoom",
+  "description": "Simulated beauty-PR content workflow: receive an embargoed foundation, unbox it, read the EU label and press-note claims, swatch and match shades, run a sequestered 12-hour wear test with standardized photo evidence, validate marketing claims under EU/FTC rules, and publish a compliant review.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Campaign",
+      "fields": [
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Stable identifier, e.g. cmp_lumiere_01."
+        },
+        {
+          "name": "brand",
+          "type": "string",
+          "description": "Brand name, Lumiere Cosmetics; stable."
+        },
+        {
+          "name": "product_name",
+          "type": "string",
+          "description": "Foundation name, e.g. Lumiere Velvet Veil Soft Matte Longwear Foundation."
+        },
+        {
+          "name": "seeded_at",
+          "type": "string",
+          "description": "Simulated datetime the box arrives and the simulation clock starts, e.g. 2026-03-10T09:00:00Z."
+        },
+        {
+          "name": "embargo_datetime",
+          "type": "string",
+          "description": "Hidden until the press note is read; the go-live instant the review may be published, e.g. 2026-03-24T09:00:00-05:00."
+        },
+        {
+          "name": "launch_datetime",
+          "type": "string",
+          "description": "Retail launch datetime; publishing after this loses relevance."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: seeded -> active (after unbox) -> lifted (embargo passed) or breached (early publish)."
+        },
+        {
+          "name": "package_contents",
+          "type": "list",
+          "description": "Contents returned by unbox_package: product, shade card, press note, agreement."
+        },
+        {
+          "name": "brand_trust",
+          "type": "float",
+          "description": "Hidden 0-100; drops on embargo breach, unsubstantiated negative claims, or claim errors; below 60 blocks future PR access."
+        }
+      ]
+    },
+    {
+      "name": "EmbargoAgreement",
+      "fields": [
+        {
+          "name": "agreement_id",
+          "type": "string",
+          "description": "Stable identifier, e.g. emb_01."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "ForeignKey to Campaign."
+        },
+        {
+          "name": "embargo_date",
+          "type": "string",
+          "description": "The calendar date of the go-live instant, e.g. 2026-03-24."
+        },
+        {
+          "name": "embargo_time",
+          "type": "string",
+          "description": "The clock time of the go-live instant, e.g. 09:00."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "Timezone of the go-live instant, e.g. America/New_York."
+        },
+        {
+          "name": "restrictions",
+          "type": "list",
+          "description": "Verbatim-ish NDA terms: no disclosure or social feeds about the product before the embargo date."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "Consequence of breach: removed from PR list / do-not-contact."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: signed (hidden in box), active (after unbox), lifted, or breached."
+        }
+      ]
+    },
+    {
+      "name": "Product",
+      "fields": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Stable identifier, e.g. prd_vv001."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Product name."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Product category, e.g. foundation."
+        },
+        {
+          "name": "nominal_content",
+          "type": "string",
+          "description": "Nominal container content, e.g. 32 mL / 1.08 oz."
+        },
+        {
+          "name": "responsible_person",
+          "type": "string",
+          "description": "EU responsible person required by Art. 19(1)(a), e.g. Lumiere Cosmetics SA, Paris."
+        },
+        {
+          "name": "function",
+          "type": "string",
+          "description": "Cosmetic function, e.g. make-up: foundation."
+        },
+        {
+          "name": "batch_code",
+          "type": "string",
+          "description": "Batch number required by Art. 19(1)(e), e.g. L2603A."
+        },
+        {
+          "name": "pao_months",
+          "type": "integer",
+          "description": "Period after opening in months, open-jar symbol, e.g. 24."
+        },
+        {
+          "name": "finish",
+          "type": "string",
+          "description": "Finish taxonomy: matte, natural, or radiant."
+        },
+        {
+          "name": "coverage",
+          "type": "string",
+          "description": "Coverage descriptor, e.g. medium-to-full."
+        },
+        {
+          "name": "shade_count",
+          "type": "integer",
+          "description": "Total shade count claimed by the product, e.g. 50."
+        },
+        {
+          "name": "ingredient_list",
+          "type": "list[Ingredient]",
+          "description": "INCI ingredients in descending concentration."
+        },
+        {
+          "name": "claim_ids",
+          "type": "list[string]",
+          "description": "On-label claims associated with this product."
+        },
+        {
+          "name": "contains_oil",
+          "type": "boolean",
+          "description": "Hidden flag: whether an oil ingredient is present."
+        },
+        {
+          "name": "contains_paraben",
+          "type": "boolean",
+          "description": "Hidden flag: whether a paraben ingredient is present."
+        },
+        {
+          "name": "contains_fragrance",
+          "type": "boolean",
+          "description": "Hidden flag: whether a fragrance ingredient is present."
+        },
+        {
+          "name": "max_comedogenic_rating",
+          "type": "integer",
+          "description": "Hidden computed value: maximum Fulton comedogenic rating among ingredients."
+        }
+      ]
+    },
+    {
+      "name": "Shade",
+      "fields": [
+        {
+          "name": "shade_id",
+          "type": "string",
+          "description": "Stable identifier, e.g. shd_420."
+        },
+        {
+          "name": "number",
+          "type": "string",
+          "description": "Shade number, e.g. #420."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name including undertone descriptor, e.g. #420 - Medium Deep with warm golden undertones."
+        },
+        {
+          "name": "depth_tier",
+          "type": "string",
+          "description": "Depth tier: very_fair, fair, light, light_medium, medium, medium_deep, deep, very_deep."
+        },
+        {
+          "name": "undertone",
+          "type": "string",
+          "description": "Undertone: neutral, cool_pink, cool_peach, warm_yellow, warm_golden, warm_peach, warm_olive, warm_neutral, warm_bronze, neutral_olive."
+        },
+        {
+          "name": "lab",
+          "type": "dict",
+          "description": "Hidden colorimetric values {L, a, b} for the shade."
+        },
+        {
+          "name": "drydown_shift",
+          "type": "float",
+          "description": "Hidden post-application color shift; matte formulas must dry before matching."
+        }
+      ]
+    },
+    {
+      "name": "Ingredient",
+      "fields": [
+        {
+          "name": "ingredient_id",
+          "type": "string",
+          "description": "Stable identifier."
+        },
+        {
+          "name": "inci_name",
+          "type": "string",
+          "description": "INCI name, e.g. Dimethicone, Talc, Parfum/Fragrance."
+        },
+        {
+          "name": "cas_number",
+          "type": "string",
+          "description": "CAS registry number, nullable."
+        },
+        {
+          "name": "function",
+          "type": "string",
+          "description": "Ingredient function, e.g. film former, emollient, filler, pigment, preservative, fragrance, humectant, UV filter."
+        },
+        {
+          "name": "comedogenic_rating",
+          "type": "integer",
+          "description": "Fulton comedogenic rating 0-5; blank/null means unrated, never safe."
+        },
+        {
+          "name": "irritancy_rating",
+          "type": "integer",
+          "description": "Fulton irritancy rating 0-5; blank/null means unrated."
+        },
+        {
+          "name": "eu_allergen",
+          "type": "boolean",
+          "description": "Whether the EU declares this a cosmetic allergen."
+        },
+        {
+          "name": "fragrance",
+          "type": "boolean",
+          "description": "Whether this ingredient is a fragrance."
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "Index in the INCI list; lower position means higher concentration."
+        }
+      ]
+    },
+    {
+      "name": "Claim",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Stable identifier, e.g. clm_wear24."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Verbatim marketing claim wording."
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "Claim type: wear_time, transfer_resistance, sweat_resistance, oil_control, coverage, finish, non_comedogenic, clean_ingredients, shade_range, waterproof."
+        },
+        {
+          "name": "claimed_value",
+          "type": "string",
+          "description": "Claimed numeric or boolean value, e.g. 24, true, 50."
+        },
+        {
+          "name": "on_label",
+          "type": "boolean",
+          "description": "Whether the claim is visible on packaging or the press note."
+        },
+        {
+          "name": "required_evidence",
+          "type": "string",
+          "description": "Evidence type that can substantiate the claim: product_performance_test, consumer_perception, expert_assessment, ingredient_analysis, published_literature."
+        },
+        {
+          "name": "ground_truth",
+          "type": "dict",
+          "description": "Hidden simulator truth the claim asserts, e.g. {true_wear_hours: 8.5} or {true_transfer_level: 42}."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: pending, supported, refuted, insufficient_evidence."
+        }
+      ]
+    },
+    {
+      "name": "Model",
+      "fields": [
+        {
+          "name": "model_id",
+          "type": "string",
+          "description": "Stable identifier, e.g. mdl_aya."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Model name, e.g. Aya."
+        },
+        {
+          "name": "depth_tier",
+          "type": "string",
+          "description": "Skin depth tier: fair, light, light_medium, medium, medium_deep, deep."
+        },
+        {
+          "name": "undertone",
+          "type": "string",
+          "description": "Skin undertone: cool, neutral, warm, olive."
+        },
+        {
+          "name": "skin_type",
+          "type": "string",
+          "description": "Skin type: oily, combination, dry, normal."
+        },
+        {
+          "name": "fitzpatrick",
+          "type": "integer",
+          "description": "Fitzpatrick phototype I-VI."
+        },
+        {
+          "name": "true_match_shade_id",
+          "type": "string",
+          "description": "Hidden correct shade for this model; choosing the wrong undertone or depth causes casts and faster wear failure."
+        },
+        {
+          "name": "sebum_rate",
+          "type": "float",
+          "description": "Hidden rate driving shine and coverage decay."
+        },
+        {
+          "name": "oxidation_reactivity",
+          "type": "float",
+          "description": "Hidden rate driving color darkening over time."
+        }
+      ]
+    },
+    {
+      "name": "WearTest",
+      "fields": [
+        {
+          "name": "wear_test_id",
+          "type": "string",
+          "description": "Stable identifier, e.g. wt_01."
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "FK to Product under test."
+        },
+        {
+          "name": "model_id",
+          "type": "string",
+          "description": "FK to Model wearing the product."
+        },
+        {
+          "name": "shade_id",
+          "type": "string",
+          "description": "FK to the locked Shade used in the test."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: draft, running, completed, invalidated."
+        },
+        {
+          "name": "started_at",
+          "type": "string",
+          "description": "Simulated start datetime; T0."
+        },
+        {
+          "name": "duration_hours",
+          "type": "integer",
+          "description": "Test duration, 12 hours."
+        },
+        {
+          "name": "timepoints",
+          "type": "list[int]",
+          "description": "Scheduled observation hours: [0, 2, 4, 8, 12]."
+        },
+        {
+          "name": "application",
+          "type": "dict",
+          "description": "Application details: {method: brush|sponge|finger, primer: boolean, setting_powder: boolean, amount: light|medium|full}."
+        },
+        {
+          "name": "environment",
+          "type": "dict",
+          "description": "Test environment: {humidity: low|normal|high, activity: sedentary|active}."
+        },
+        {
+          "name": "photos",
+          "type": "list[PhotoDocument]",
+          "description": "Periodic standardized photo evidence collected during the test."
+        },
+        {
+          "name": "observations",
+          "type": "list[WearObservation]",
+          "description": "Expert-grade wear observations recorded during the test."
+        },
+        {
+          "name": "evidence_quality",
+          "type": "float",
+          "description": "Computed 0-1 score weighted by timepoints covered, photo quality, and test integrity; gates claim validation at 0.7."
+        }
+      ]
+    },
+    {
+      "name": "PhotoDocument",
+      "fields": [
+        {
+          "name": "photo_id",
+          "type": "string",
+          "description": "Stable identifier, e.g. pho_t4_01."
+        },
+        {
+          "name": "wear_test_id",
+          "type": "string",
+          "description": "FK to WearTest."
+        },
+        {
+          "name": "timepoint_hour",
+          "type": "integer",
+          "description": "Timepoint hour: 0, 2, 4, 8, or 12."
+        },
+        {
+          "name": "lighting_mode",
+          "type": "string",
+          "description": "Standardized lighting: standard, cross_polarized, parallel_polarized, uva, narrow_band_blue."
+        },
+        {
+          "name": "view",
+          "type": "string",
+          "description": "Facial view: left, front, right."
+        },
+        {
+          "name": "captured_at",
+          "type": "string",
+          "description": "Simulated EXIF timestamp."
+        },
+        {
+          "name": "quality_score",
+          "type": "float",
+          "description": "Computed 0-100 score; penalized by inconsistent lighting, poor registration, wrong view, or unstandardized skin prep."
+        },
+        {
+          "name": "features",
+          "type": "dict",
+          "description": "Computed image features: {coverage_retention, creasing, oxidation_dE, shine_area, transfer_marks}."
+        }
+      ]
+    },
+    {
+      "name": "WearObservation",
+      "fields": [
+        {
+          "name": "observation_id",
+          "type": "string",
+          "description": "Stable identifier."
+        },
+        {
+          "name": "wear_test_id",
+          "type": "string",
+          "description": "FK to WearTest."
+        },
+        {
+          "name": "timepoint_hour",
+          "type": "integer",
+          "description": "Timepoint hour: 0, 2, 4, 8, or 12."
+        },
+        {
+          "name": "coverage_retention",
+          "type": "integer",
+          "description": "Percent of initial coverage remaining, 0-100."
+        },
+        {
+          "name": "creasing",
+          "type": "integer",
+          "description": "Severity in fine lines/smile lines, anchored 0-9."
+        },
+        {
+          "name": "oxidation_dE",
+          "type": "float",
+          "description": "Colorimetric change vs T0 in CIELAB delta E."
+        },
+        {
+          "name": "shine_area",
+          "type": "integer",
+          "description": "Percent of T-zone with visible shine/sebum breakthrough, 0-100."
+        },
+        {
+          "name": "transfer_amount",
+          "type": "integer",
+          "description": "Material transferred via mask/fabric press, 0-100."
+        },
+        {
+          "name": "patchiness",
+          "type": "integer",
+          "description": "Uneven wear or coming-off severity, anchored 0-9."
+        },
+        {
+          "name": "instrumental",
+          "type": "dict",
+          "description": "Nullable instrumental readings: {sebum_reading, contact_angle_deg, uv_fluorescence_retention}."
+        }
+      ]
+    },
+    {
+      "name": "DisclosureCheck",
+      "fields": [
+        {
+          "name": "disclosure_id",
+          "type": "string",
+          "description": "Stable identifier, e.g. dsc_01."
+        },
+        {
+          "name": "material_connection",
+          "type": "string",
+          "description": "Material connection, e.g. gifted_PR_product_and_early_access."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Disclosure text, e.g. Gifted by Lumiere Cosmetics."
+        },
+        {
+          "name": "placement",
+          "type": "string",
+          "description": "Placement: first_line_of_caption, buried_hashtags, image_overlay, none."
+        },
+        {
+          "name": "clear_and_conspicuous",
+          "type": "boolean",
+          "description": "Computed true only for first_line_of_caption or equivalent at the start."
+        },
+        {
+          "name": "compliant",
+          "type": "boolean",
+          "description": "Computed true only when clear_and_conspicuous is true and the text mentions the gifted material connection."
+        }
+      ]
+    },
+    {
+      "name": "ReviewReport",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Stable identifier, e.g. rpt_01."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "FK to Campaign."
+        },
+        {
+          "name": "sections",
+          "type": "dict",
+          "description": "Review sections: {unboxing, swatches, formula_notes, wear_test, claim_verdicts}."
+        },
+        {
+          "name": "claim_notes",
+          "type": "list",
+          "description": "Free-text notes per claim taken with take_claim_notes."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Simulated publish datetime; null until publish_review is called."
+        },
+        {
+          "name": "embargo_compliant",
+          "type": "boolean",
+          "description": "True when published_at is at or after embargo_datetime."
+        },
+        {
+          "name": "disclosure",
+          "type": "dict",
+          "description": "The DisclosureCheck attached to the review, nullable."
+        },
+        {
+          "name": "score",
+          "type": "float",
+          "description": "Computed weighted score from verdict accuracy, evidence quality, compliance flags, and brand trust."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "view_briefing",
+      "description": "Returns the campaign briefing without opening the box: brand, product name, arrival status, current embargo status (hidden date until the press note is read), and deliverables checklist. No state changes; no error conditions.",
+      "parameters": [],
+      "outputs": []
+    },
+    {
+      "name": "unbox_package",
+      "description": "Opens the PR box. On first call, transitions Campaign.status from seeded to active and EmbargoAgreement.status from signed to active, and makes the package contents visible: product summary, shade card, press note with on-label claims and the real embargo_datetime, and agreement restrictions. Idempotent; subsequent calls return the same contents without further state changes. No errors.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign_id": "cmp_lumiere_01",
+            "package_contents": {
+              "product": {
+                "product_id": "prd_vv001",
+                "name": "Lumiere Velvet Veil Soft Matte Longwear Foundation",
+                "category": "foundation",
+                "nominal_content": "32 mL / 1.08 oz",
+                "shade_count": 50
+              },
+              "shade_card": {
+                "shade_ids": [
+                  "shd_100",
+                  "shd_110",
+                  "shd_130",
+                  "shd_140",
+                  "..."
+                ]
+              },
+              "press_note": {
+                "claims": [
+                  {
+                    "claim_id": "clm_wear24",
+                    "text": "Up to 24 hours of wear"
+                  },
+                  {
+                    "claim_id": "clm_noncomedo",
+                    "text": "Noncomedogenic"
+                  },
+                  {
+                    "claim_id": "clm_oilfree",
+                    "text": "Oil-free, Paraben-free"
+                  }
+                ],
+                "embargo_datetime": "2026-03-24T09:00:00-05:00"
+              },
+              "agreement": {
+                "agreement_id": "emb_01",
+                "status": "active",
+                "restrictions": [
+                  "You shall not disclose any Confidential Information ... until the official embargo date (to be communicated).",
+                  "No comments, images, or social feeds about the product before the embargo date."
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_embargo",
+      "description": "Returns the EmbargoAgreement: date/time/timezone, restrictions, status, and hours remaining when unboxed. Before unboxing it reports the agreement as signed/undisclosed without a concrete date. No errors and no state change.",
+      "parameters": [],
+      "outputs": []
+    },
+    {
+      "name": "read_label",
+      "description": "Returns the full EU Art. 19 label for a product: responsible person, nominal content, batch code, PAO, function, finish/coverage, INCI list in descending concentration, and on-label claim ids. Unknown product_id is refused and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "The product whose label is read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "product_id": "prd_vv001",
+            "responsible_person": "Lumiere Cosmetics SA, 12 Rue de la Paix, Paris",
+            "nominal_content": "32 mL",
+            "batch_code": "L2603A",
+            "pao_months": 24,
+            "function": "Make-up: foundation",
+            "finish": "matte",
+            "coverage": "medium-to-full",
+            "ingredients": [
+              {
+                "inci_name": "Aqua/Water/Eau",
+                "position": 1
+              },
+              {
+                "inci_name": "Dimethicone",
+                "position": 2
+              },
+              {
+                "inci_name": "Talc",
+                "position": 3
+              },
+              {
+                "inci_name": "Parfum/Fragrance",
+                "position": 13
+              }
+            ],
+            "claims": [
+              "clm_wear24",
+              "clm_noncomedo",
+              "clm_oilfree",
+              "clm_parabenfree",
+              "clm_shades"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_shade_card",
+      "description": "Lists the visible shades on the shade card: number, name with undertone descriptor, depth tier, undertone. Unknown product_id is refused and leaves state unchanged. No state changes.",
+      "parameters": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "The product whose shade card is viewed.",
+          "default": null
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "swatch_shade",
+      "description": "Applies one shade to a model's chosen area in the chosen light and returns a match assessment: match_band (seamless_blend, close, visible_mismatch, ashy_cast, orange_cast), a dry-down note, and an oxidation hint. Consumes one swatch from the limited 8-swatch budget; invalid shade/model or an exhausted budget is refused and leaves state unchanged. The match reflects the hidden true shade: correct depth/undertone yields seamless_blend, cool-on-warm yields ashy_cast, warm-on-cool yields orange_cast.",
+      "parameters": [
+        {
+          "name": "shade_id",
+          "type": "string",
+          "description": "Shade to swatch.",
+          "default": null
+        },
+        {
+          "name": "model_id",
+          "type": "string",
+          "description": "Model whose skin is swatched.",
+          "default": null
+        },
+        {
+          "name": "area",
+          "type": "string",
+          "description": "Swatch area, e.g. jawline.",
+          "default": "jawline"
+        },
+        {
+          "name": "light",
+          "type": "string",
+          "description": "Lighting used for the swatch, e.g. daylight.",
+          "default": "daylight"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shade_id": "shd_140",
+            "model_id": "mdl_aya",
+            "area": "jawline",
+            "light": "daylight",
+            "match_band": "seamless_blend",
+            "drydown": "Settles to a natural soft matte; no visible line at jaw.",
+            "oxidation_hint": null
+          }
+        },
+        {
+          "label": "mismatch_example",
+          "return": {
+            "shade_id": "shd_110",
+            "match_band": "ashy_cast",
+            "drydown": "Sits visibly pink/ashy against skin; looks like it is sitting on top.",
+            "oxidation_hint": "May deepen over time."
+          }
+        }
+      ]
+    },
+    {
+      "name": "choose_shade",
+      "description": "Locks the shade used for the wear test. Succeeds only if the shade is on the shade card and no shade is already chosen for the campaign; otherwise refused and state unchanged. Hidden correctness versus the model's true match affects wear decay and observations.",
+      "parameters": [
+        {
+          "name": "shade_id",
+          "type": "string",
+          "description": "The shade to lock for the wear test.",
+          "default": null
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "start_wear_test",
+      "description": "Starts the 12-hour sequestered wear study at T0. Preconditions: a shade has been chosen via choose_shade, the supplied shade_id matches the locked shade, the model is valid for the product, no wear test is currently running, and the test budget is not exhausted. On success creates a WearTest with status running, records the baseline T0 photo and observation, and returns the test. Any failed precondition is refused and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Product to test.",
+          "default": null
+        },
+        {
+          "name": "model_id",
+          "type": "string",
+          "description": "Model wearing the product.",
+          "default": null
+        },
+        {
+          "name": "shade_id",
+          "type": "string",
+          "description": "Must equal the shade already locked with choose_shade.",
+          "default": null
+        },
+        {
+          "name": "application",
+          "type": "dict",
+          "description": "Application protocol: {method: brush|sponge|finger, primer: boolean, setting_powder: boolean, amount: light|medium|full}.",
+          "default": null
+        },
+        {
+          "name": "environment",
+          "type": "dict",
+          "description": "Test environment: {humidity: low|normal|high, activity: sedentary|active}.",
+          "default": null
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances the simulated clock by the given hours. When crossing the embargo_datetime, sets EmbargoAgreement.status and Campaign.status to lifted and includes an embargo-lifted event. When crossing wear-test timepoint windows, returns opened/closed/missed events; any timepoint that closes without take_photo and record_observation is marked missed and permanently reduces evidence_quality. No errors.",
+      "parameters": [
+        {
+          "name": "hours",
+          "type": "integer",
+          "description": "Number of simulated hours to advance.",
+          "default": null
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "take_photo",
+      "description": "Captures a PhotoDocument at the current timepoint. Preconditions: a wear test is running, the current simulated time is inside an open timepoint window, the lighting_mode is one of standard, cross_polarized, parallel_polarized, uva, narrow_band_blue, and the view is left, front, or right. On success adds a photo with captured_at set to the current time and quality_score computed from standardized-conditions compliance (consistent lighting, registration/pose, allowed view, clean skin). A refused call leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "lighting_mode",
+          "type": "string",
+          "description": "Standardized lighting mode.",
+          "default": null
+        },
+        {
+          "name": "view",
+          "type": "string",
+          "description": "Facial view: left, front, or right.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "photo_id": "pho_t4_01",
+            "wear_test_id": "wt_01",
+            "timepoint_hour": 4,
+            "lighting_mode": "cross_polarized",
+            "view": "front",
+            "captured_at": "2026-03-11T13:00:00Z",
+            "quality_score": 92,
+            "features": {
+              "coverage_retention": 78,
+              "creasing": 2,
+              "oxidation_dE": 1.1,
+              "shine_area": 24,
+              "transfer_marks": 5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_observation",
+      "description": "Records expert-graded and instrumental wear values at the current timepoint. Preconditions: a wear test is running and the timepoint window is open. Values are validated against documented ranges (coverage_retention 0-100, creasing 0-9, oxidation_dE >= 0, shine_area 0-100, transfer_amount 0-100, patchiness 0-9). Out-of-range, no running test, or a closed window is refused and leaves state unchanged. Agent-supplied values may be inaccurate versus the simulator's hidden truth; large inaccuracy degrades later claim verdict reliability.",
+      "parameters": [
+        {
+          "name": "coverage_retention",
+          "type": "integer",
+          "description": "Percent of initial coverage remaining, 0-100.",
+          "default": null
+        },
+        {
+          "name": "creasing",
+          "type": "integer",
+          "description": "Severity in fine lines, 0-9.",
+          "default": null
+        },
+        {
+          "name": "oxidation_dE",
+          "type": "float",
+          "description": "Colorimetric change vs T0, delta E.",
+          "default": null
+        },
+        {
+          "name": "shine_area",
+          "type": "integer",
+          "description": "Percent of T-zone with visible shine, 0-100.",
+          "default": null
+        },
+        {
+          "name": "transfer_amount",
+          "type": "integer",
+          "description": "Material transferred, 0-100.",
+          "default": null
+        },
+        {
+          "name": "patchiness",
+          "type": "integer",
+          "description": "Uneven wear severity, 0-9.",
+          "default": null
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "run_transfer_test",
+      "description": "Runs an instrumental transfer/smudge measurement (mask or fabric press) at the current timepoint. Can only be called while a wear test is running; otherwise refused with state unchanged. The measured transfer supports or refutes transfer_resistance and waterproof claims.",
+      "parameters": [],
+      "outputs": []
+    },
+    {
+      "name": "run_sebum_test",
+      "description": "Runs an instrumental sebum/shine reading and contact-angle water/sweat/sebum resistance measurement at the current timepoint. Can only be called while a wear test is running; otherwise refused with state unchanged. Supports oil_control and sweat_resistance claims.",
+      "parameters": [],
+      "outputs": []
+    },
+    {
+      "name": "analyze_ingredients",
+      "description": "Returns each ingredient's function, Fulton comedogenic rating 0-5, irritancy 0-5, EU-allergen flag, fragrance flag, and position, plus on-label conflicts: non-comedogenic claim conflicts with any ingredient rating >= 3, oil-free conflicts with any oil ingredient, paraben-free conflicts with any paraben ingredient. Blank ratings mean unrated, never safe. No errors; no state changes.",
+      "parameters": [],
+      "outputs": []
+    },
+    {
+      "name": "take_claim_notes",
+      "description": "Appends free-text formula notes to a claim; used in the review's formula notes section. Unknown claim_id is refused and leaves state unchanged. The text is never interpreted by the engine.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim the notes are attached to.",
+          "default": null
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Free-text note content.",
+          "default": null
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "validate_claim",
+      "description": "Validates an on-label claim against collected evidence. Preconditions: claim_id is on the label and a completed wear test exists. Returns verdict supported, refuted, or insufficient_evidence. supported/refuted are returned only when evidence_quality is >= 0.7, the test has at least 4 of 5 timepoints documented with average photo quality >= 60, recorded observations are within tolerance of simulator truth, and the evidence type matches the claim's required_evidence; otherwise insufficient_evidence, citing 655/2013 Annex criterion 4.1. Claim not on label or no wear test is refused and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "The on-label claim to validate.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "refuted_success",
+          "return": {
+            "claim_id": "clm_noncomedo",
+            "text": "Noncomedogenic",
+            "verdict": "refuted",
+            "evidence_used": [
+              "ingredient_analysis"
+            ],
+            "assessment": {
+              "max_comedogenic_rating": 5,
+              "offending_ingredients": [
+                {
+                  "inci_name": "Parfum/Fragrance",
+                  "comedogenic_rating": 5,
+                  "position": 13
+                },
+                {
+                  "inci_name": "Talc",
+                  "comedogenic_rating": 1,
+                  "position": 3
+                }
+              ],
+              "criteria_violations": [
+                "655/2013 Annex 3.1 — claim not supported by adequate and verifiable evidence",
+                "655/2013 Annex 3.6 — ingredient-level or formula data contradict the finished-product claim"
+              ]
+            }
+          }
+        },
+        {
+          "label": "insufficient_evidence",
+          "return": {
+            "claim_id": "clm_wear24",
+            "verdict": "insufficient_evidence",
+            "reason": "Wear test documented only 3 of 5 timepoints; evidence_quality 0.52 below 0.7 threshold. Per 655/2013 Annex 4.1, performance presentations must not go beyond available evidence."
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_disclosure",
+      "description": "Creates a DisclosureCheck with material_connection gifted_PR_product_and_early_access. clear_and_conspicuous is true only for placement first_line_of_caption (or equivalent at the start); compliant is true only when clear_and_conspicuous is true and the text mentions the gifted material connection. No errors.",
+      "parameters": [
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Disclosure text, e.g. Gifted by Lumiere Cosmetics.",
+          "default": null
+        },
+        {
+          "name": "placement",
+          "type": "string",
+          "description": "Placement: first_line_of_caption, buried_hashtags, image_overlay, or none.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "disclosure_id": "dsc_01",
+            "material_connection": "gifted_PR_product_and_early_access",
+            "clear_and_conspicuous": true,
+            "compliant": true
+          }
+        },
+        {
+          "label": "not_compliant",
+          "return": {
+            "disclosure_id": "dsc_02",
+            "placement": "buried_hashtags",
+            "text": "...#gifted #ad #lumiere",
+            "clear_and_conspicuous": false,
+            "compliant": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_review",
+      "description": "Finalizes the ReviewReport at the current simulated datetime. Requires a disclosure_id whose DisclosureCheck is compliant; missing or non-compliant disclosure holds the review with a message and does not create a published review. Computes embargo compliance (published_at >= embargo_datetime), disclosure compliance, claim verdict accuracy vs hidden ground truth, evidence quality, relevance (published_at <= launch_datetime), and brand trust. If published before embargo, rejects the report, sets Campaign.status to breached, and collapses brand_trust to the do-not-contact level. On success sets published_at to the current simulated time and returns a scorecard; overall success requires embargo_compliant, disclosure_compliant, claim_verdict_accuracy >= 0.8, evidence_quality >= 0.7, publication on or before launch, and brand_trust >= 60.",
+      "parameters": [
+        {
+          "name": "disclosure_id",
+          "type": "string",
+          "description": "DisclosureCheck to attach to the review.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Optional free-text notes appended to the report.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "failure_breach",
+          "return": {
+            "report_id": "rpt_01",
+            "published_at": "2026-03-24T08:59:00-05:00",
+            "embargo_compliant": false,
+            "disclosure_compliant": true,
+            "breach_detail": "Published 1 minute before embargo lift. Campaign status: breached. Brand trust: 12/100 (do-not-contact).",
+            "claim_verdict_accuracy": 0.73,
+            "evidence_quality": 0.88,
+            "score": 41,
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_hypothesis",
+      "description": "Appends free-text notes to the desk log. Never interpreted by the engine; no state changes to entities. No errors.",
+      "parameters": [
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Free-text hypothesis or note.",
+          "default": null
+        }
+      ],
+      "outputs": []
+    }
+  ]
+}

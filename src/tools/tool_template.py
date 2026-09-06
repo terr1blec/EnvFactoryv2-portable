@@ -1,7 +1,12 @@
 import json
 from typing import Any, Dict, List, Optional
 
-from .tool_parser import DeepSeek_V4ToolParser, Qwen3ToolParser, Qwen35ToolParser
+from .tool_parser import (
+    DeepSeek_V4ToolParser,
+    GLM53ToolParser,
+    Qwen3ToolParser,
+    Qwen35ToolParser,
+)
 
 
 # System prompt template
@@ -88,9 +93,47 @@ Otherwise, output directly after </think> with tool calls or final response.
 You MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls."""
 
 
+# Adapted from https://huggingface.co/zai-org/GLM-5.3-Flash/blob/main/chat_template.jinja
+GLM53_TOOL_TEMPLATE = """{instruction}
+
+# Tools
+
+You may call one or more functions to assist with the user query.
+
+You are provided with function signatures within <tools></tools> XML tags:
+<tools>
+{tools}
+</tools>
+
+For each function call, output the function name and arguments within the following XML format:
+<tool_call>{{function-name}}<arg_key>{{arg-key-1}}</arg_key><arg_value>{{arg-value-1}}</arg_value><arg_key>{{arg-key-2}}</arg_key><arg_value>{{arg-value-2}}</arg_value>...</tool_call>"""
+
+
 def render_tools(tools: List[Dict[str, Any]], mode: str = "json") -> str:
     if mode == "json":
         return "\n".join(json.dumps(tool, ensure_ascii=False) for tool in tools)
+    if mode == "compact":
+        lines = []
+        for tool in tools:
+            fn = tool.get("function", tool)
+            schema = fn.get("parameters") or {}
+            properties = schema.get("properties") or {}
+            required = set(schema.get("required") or [])
+            parameters = []
+            for key, spec in properties.items():
+                spec = spec or {}
+                ptype = spec.get("type", "any")
+                ptype = "|".join(map(str, ptype)) if isinstance(ptype, list) else str(ptype)
+                suffix = "" if key in required else "?"
+                enum = spec.get("enum")
+                if enum:
+                    ptype = "|".join(map(str, enum))
+                parameters.append(f"{key}{suffix}: {ptype}")
+            signature = ", ".join(parameters)
+            description = " ".join((fn.get("description") or "").split())
+            line = f"- {fn.get('name', '')}({signature})"
+            lines.append(f"{line}: {description}" if description else line)
+        return "\n".join(lines)
     if mode == "md" or mode == "markdown":
         blocks = []
         for tool in tools:
@@ -114,7 +157,9 @@ def render_tools(tools: List[Dict[str, Any]], mode: str = "json") -> str:
                 lines.append("- (no parameters)")
             blocks.append("\n".join(line for line in lines if line))
         return "\n\n".join(blocks)
-    raise NotImplementedError(f"Unsupported mode '{mode}' for render_tools. Use 'json' or 'md'.")
+    raise NotImplementedError(
+        f"Unsupported mode '{mode}' for render_tools. Use 'json', 'compact', or 'md'."
+    )
 
 
 class ToolTemplate:
@@ -151,6 +196,22 @@ class DeepSeek_V4_Template(ToolTemplate):
     tool_parser = DeepSeek_V4ToolParser()
 
 
+class GLM53Flash_Template(ToolTemplate):
+    tool_template = GLM53_TOOL_TEMPLATE
+    tool_parser = GLM53ToolParser()
+
+    @classmethod
+    def build_system(
+        cls,
+        instruction: str = "",
+        tools: Optional[List[Dict[str, Any]]] = None,
+    ) -> str:
+        # The official GLM template renders the inner function schema rather
+        # than the outer OpenAI {"type": "function", "function": ...} wrapper.
+        function_tools = [tool.get("function", tool) for tool in tools or []]
+        return super().build_system(instruction, function_tools)
+
+
 def get_template(model_family: str = "Qwen3"):
     if model_family == "Qwen3":
         return Qwen3_Template
@@ -158,5 +219,7 @@ def get_template(model_family: str = "Qwen3"):
         return Qwen35_Template
     elif model_family == "DeepSeek-V4":
         return DeepSeek_V4_Template
+    elif model_family in ("GLM-5.3-Flash", "GLM5.3-Flash"):
+        return GLM53Flash_Template
     else:
         raise NotImplementedError(f"Unknown model family: {model_family}")

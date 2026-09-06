@@ -16,6 +16,12 @@ from src.data.process_judge_sft import (
     resolve_judge_trajectory_mode,
     trajectory_to_sft_messages,
 )
+from src.utils.query_sample import (
+    is_query_sample,
+    sample_init_state,
+    sample_narrative,
+    sample_turns,
+)
 
 # Mounted at /data by viewer.py, the single entry point for both viewers.
 data_bp = Blueprint('data', __name__)
@@ -154,11 +160,12 @@ def _grade_acc(task):
 
 
 def _consistency(task):
-    """Task-level held-out consistency, with legacy fallback."""
+    """Task-level consistency, with legacy heldout fallback."""
+    consistency = task.get('consistency')
+    if consistency is not None:
+        return consistency
     heldout = task.get('grade_heldout_consistency')
-    if heldout is not None:
-        return heldout
-    return task.get('consistency', 0.0)
+    return heldout if heldout is not None else 0.0
 
 
 def _grade_split_metrics(task):
@@ -176,8 +183,6 @@ def _grade_split_metrics(task):
         'has_grade_split': has_split,
         'grade_calibration_indices': task.get('grade_calibration_indices', []) or [],
         'grade_heldout_indices': task.get('grade_heldout_indices', []) or [],
-        'grade_calibration_consistency': task.get('grade_calibration_consistency'),
-        'grade_heldout_consistency': task.get('grade_heldout_consistency'),
     }
 
 
@@ -220,10 +225,10 @@ def parse_sample_data(raw, file_path=None):
     of headers drives the page outline without shipping any trajectory.
     """
     name = os.path.splitext(os.path.basename(file_path))[0] if file_path else 'sample'
-    if not isinstance(raw, dict) or 'turns' not in raw:
+    if not is_query_sample(raw):
         return None  # not a query sample; caller skips it
 
-    turns = list(raw.get('turns', []) or [])
+    turns = sample_turns(raw)
     if isinstance(raw.get('current_turn'), dict):
         turns.append(raw['current_turn'])
     task_index = []
@@ -240,6 +245,7 @@ def parse_sample_data(raw, file_path=None):
                 'mode': task.get('mode', ''),
                 'acc': _judge_acc(task),
                 'rubric_acc': _grade_acc(task),
+                'grade_status': task.get('grade_status', ''),
                 'consistency': _consistency(task),
                 'has_rubric': bool(_grade_code(task)),
                 'n_attempts': counts['n'],
@@ -256,8 +262,8 @@ def parse_sample_data(raw, file_path=None):
         'completed': bool(raw.get('completed')),
         'error': raw.get('error'),
         'envs': raw.get('envs', []) or [],
-        'scenario': raw.get('scenario', ''),
-        'init_state': raw.get('init_state', {}) or {},
+        'scenario': sample_narrative(raw),
+        'init_state': sample_init_state(raw),
         'judge_config': raw.get('judge_config', {}) or {},
         'turns': turns,
         'task_index': task_index,
@@ -336,8 +342,6 @@ def _judge_sft_preview(attempt, judge_config):
             'grade_success': attempt.get('grade_success'),
             'grade_report': attempt.get('grade_report') or {},
             'grade_agreement': status['grade_agreement'],
-            'judge_mutated_environment': status['mutated'],
-            'judge_state_diff': judge.get('state_diff', ''),
             'judge_retry_count': status['retry_count'],
             'judge_retry_errors': judge.get('retry_errors') or [],
             'judge_error': status['judge_error'],
@@ -349,9 +353,9 @@ def _judge_sft_preview(attempt, judge_config):
 # ---------- Cross-sample index (for the Environment / Sample dropdowns) ----------
 def _extract_meta(raw, file_path):
     """Lightweight catalog header from a raw sample dict, or None if not a sample."""
-    if not isinstance(raw, dict) or 'turns' not in raw:
+    if not is_query_sample(raw):
         return None
-    n_turns = len(raw.get('turns') or []) + (1 if isinstance(raw.get('current_turn'), dict) else 0)
+    n_turns = len(sample_turns(raw)) + (1 if isinstance(raw.get('current_turn'), dict) else 0)
     return {
         'id': os.path.splitext(os.path.basename(file_path))[0],
         'file_path': file_path,
@@ -698,6 +702,8 @@ def api_sample_task(sample_id, turn_idx, task_idx):
         'mode': task.get('mode', ''),
         'acc': _judge_acc(task),
         'rubric_acc': _grade_acc(task),
+        'grade_status': task.get('grade_status', ''),
+        'grade_error': task.get('grade_error', ''),
         'consistency': _consistency(task),
         **grade_split,
         'attempts': attempts,

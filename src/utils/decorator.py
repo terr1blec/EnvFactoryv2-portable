@@ -2,8 +2,6 @@ import traceback
 from functools import wraps
 from typing import Callable
 
-from agents.exceptions import MaxTurnsExceeded
-
 
 def tool(func: Callable) -> Callable:
     """Mark a decorated method as an agent tool.
@@ -28,6 +26,11 @@ def retry(agent_name: str):
             result = await Runner.run(self.search_agent, context.prompt)
             return EnvGenState.Coding
     """
+    # Imported here, not at module scope: every tool module imports `tool` from
+    # this file, and the sandbox image carries the tools without the agents SDK
+    # that only `retry` needs.
+    from agents.exceptions import MaxTurnsExceeded
+
     def decorator(func):
         @wraps(func)
         async def wrapper(self, *args, **kwargs):

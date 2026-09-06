@@ -1,0 +1,1650 @@
+{
+  "name": "IcelandPhotoTripPlanner",
+  "description": "Photography trip-planning workspace for Iceland: real public APIs for sun, aurora, weather, roads, and Google Calendar, plus workspace planning state for evaluating and saving photo trip windows.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "PhotoSite",
+      "role": "Seeded reference locations that anchor all research and planning: coordinates drive sun/aurora/weather lookups, tags drive suitability gates, and colony flags drive seabird scoring.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at creation; returned by list_photo_sites and get_photo_site; consumed by evaluate_window, save_plan, add_itinerary_entry, and by research tools that need lat/lng or station ids.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique slug, e.g. kirkjufell, latrabjarg."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "region",
+          "type": "string",
+          "description": "One of Capital Area, Reykjanes, South Coast, Snæfellsnes, Westfjords, East Iceland, North Iceland, Highlands."
+        },
+        {
+          "name": "lat",
+          "type": "float",
+          "description": "Latitude in decimal degrees."
+        },
+        {
+          "name": "lng",
+          "type": "float",
+          "description": "Longitude in decimal degrees."
+        },
+        {
+          "name": "tags",
+          "type": "list[string]",
+          "description": "Photography subject tags: volcanic, black_sand_beach, waterfall, glacier_lagoon, basalt_cliffs, seabird_colony, mountain, geothermal, aurora_view, road_accessible, f_road."
+        },
+        {
+          "name": "imo_station_id",
+          "type": "integer",
+          "description": "Nearest IMO weather station id, or null when not seeded."
+        },
+        {
+          "name": "seabird_colony",
+          "type": "boolean",
+          "description": "Whether the site is a documented seabird colony."
+        },
+        {
+          "name": "best_season",
+          "type": "string",
+          "description": "Human-readable seasonal guidance."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Travel-guide notes for the site."
+        }
+      ]
+    },
+    {
+      "name": "IMOStation",
+      "role": "Discovery record for weather station identifiers and coordinates returned by the IMO station list API.",
+      "visibility": "indirect",
+      "lifecycle": "Populated by list_imo_stations; consumed by get_weather_forecast and get_weather_observations.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Station id, e.g. 1 = Reykjavík."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Station display name."
+        },
+        {
+          "name": "lat",
+          "type": "float",
+          "description": "Station latitude."
+        },
+        {
+          "name": "lng",
+          "type": "float",
+          "description": "Station longitude."
+        },
+        {
+          "name": "station_type",
+          "type": "string",
+          "description": "Station type, e.g. sj for automatic weather stations."
+        }
+      ]
+    },
+    {
+      "name": "SunTimes",
+      "role": "Per-site, per-date solar and lunar timing from sunrise-sunset.org v2; drives golden-hour, aurora darkness, moon, and itinerary timing.",
+      "visibility": "direct",
+      "lifecycle": "Created by get_sun_times; consumed by evaluate_window and referenced by add_itinerary_entry sun_event values.",
+      "fields": [
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Requested date, YYYY-MM-DD."
+        },
+        {
+          "name": "tzid",
+          "type": "string",
+          "description": "IANA timezone used by the source."
+        },
+        {
+          "name": "utc_offset",
+          "type": "string",
+          "description": "Offset at the returned timestamps, e.g. +01:00."
+        },
+        {
+          "name": "lat",
+          "type": "float",
+          "description": "Latitude of the requested point."
+        },
+        {
+          "name": "lng",
+          "type": "float",
+          "description": "Longitude of the requested point."
+        },
+        {
+          "name": "sunrise",
+          "type": "string",
+          "description": "Sunrise time with offset, or null."
+        },
+        {
+          "name": "sunset",
+          "type": "string",
+          "description": "Sunset time with offset, or null."
+        },
+        {
+          "name": "solar_noon",
+          "type": "string",
+          "description": "Solar noon with offset, or null."
+        },
+        {
+          "name": "day_length",
+          "type": "integer",
+          "description": "Seconds of daylight; 86400 under midnight_sun, 0 under polar_night, null on transition days."
+        },
+        {
+          "name": "sun_status",
+          "type": "string",
+          "description": "normal, midnight_sun, or polar_night."
+        },
+        {
+          "name": "civil_twilight_begin",
+          "type": "string",
+          "description": "Civil twilight begin with offset, or null."
+        },
+        {
+          "name": "civil_twilight_end",
+          "type": "string",
+          "description": "Civil twilight end with offset, or null."
+        },
+        {
+          "name": "nautical_twilight_begin",
+          "type": "string",
+          "description": "Nautical twilight begin with offset, or null."
+        },
+        {
+          "name": "nautical_twilight_end",
+          "type": "string",
+          "description": "Nautical twilight end with offset, or null."
+        },
+        {
+          "name": "astronomical_twilight_begin",
+          "type": "string",
+          "description": "Astronomical twilight begin with offset, or null when darkness is not reached."
+        },
+        {
+          "name": "astronomical_twilight_end",
+          "type": "string",
+          "description": "Astronomical twilight end with offset, or null when darkness is not reached."
+        },
+        {
+          "name": "dawn",
+          "type": "string",
+          "description": "Dawn alias for civil twilight begin, or null."
+        },
+        {
+          "name": "dusk",
+          "type": "string",
+          "description": "Dusk alias for civil twilight end, or null."
+        },
+        {
+          "name": "first_light",
+          "type": "string",
+          "description": "First light alias for nautical twilight begin, or null."
+        },
+        {
+          "name": "last_light",
+          "type": "string",
+          "description": "Last light alias for nautical twilight end, or null."
+        },
+        {
+          "name": "golden_hour",
+          "type": "dict",
+          "description": "Object with morning/evening, each containing begin/end timestamps or null."
+        },
+        {
+          "name": "blue_hour",
+          "type": "dict",
+          "description": "Object with morning/evening, each containing begin/end timestamps or null."
+        },
+        {
+          "name": "solar_position",
+          "type": "dict",
+          "description": "Object with sunrise_azimuth, sunset_azimuth, solar_noon_azimuth, solar_noon_altitude."
+        },
+        {
+          "name": "moonrise",
+          "type": "string",
+          "description": "Moonrise with offset, or null."
+        },
+        {
+          "name": "moonset",
+          "type": "string",
+          "description": "Moonset with offset, or null."
+        },
+        {
+          "name": "moon_phase",
+          "type": "string",
+          "description": "Moon phase label, or null."
+        },
+        {
+          "name": "moon_illumination",
+          "type": "float",
+          "description": "Percentage of moon illuminated, or null."
+        }
+      ]
+    },
+    {
+      "name": "AuroraForecast",
+      "role": "NOAA SWPC Kp forecast and OVATION probability sampled at a site, plus computed astronomical darkness hours; feeds the aurora score and go/no-go research.",
+      "visibility": "direct",
+      "lifecycle": "Created by get_aurora_forecast; consumed by evaluate_window.",
+      "fields": [
+        {
+          "name": "generated",
+          "type": "string",
+          "description": "ISO timestamp of the underlying forecast source."
+        },
+        {
+          "name": "kp_series",
+          "type": "list[dict]",
+          "description": "3-hourly Kp entries, each with time_tag, kp, observed (observed|estimated|predicted), and noaa_scale (G1...G5 or null)."
+        },
+        {
+          "name": "site_probability",
+          "type": "float",
+          "description": "OVATION aurora probability percentage sampled at the site, or null if unavailable."
+        },
+        {
+          "name": "darkness_hours",
+          "type": "float",
+          "description": "Computed astronomical darkness hours for the forecast night: astronomical_twilight_end to next astronomical_twilight_begin."
+        }
+      ]
+    },
+    {
+      "name": "WeatherForecast",
+      "role": "IMO weather forecast or observation data in Iceweather field codes; supplies cloud cover and go/no-go conditions.",
+      "visibility": "direct",
+      "lifecycle": "Created by get_weather_forecast and get_weather_observations; consumed by evaluate_window for the weather component.",
+      "fields": [
+        {
+          "name": "station_id",
+          "type": "integer",
+          "description": "IMO station id, e.g. 1 = Reykjavík."
+        },
+        {
+          "name": "station_name",
+          "type": "string",
+          "description": "Station display name."
+        },
+        {
+          "name": "published",
+          "type": "string",
+          "description": "Source publication or observation time."
+        },
+        {
+          "name": "entries",
+          "type": "list[dict]",
+          "description": "IMO entries using field codes T, W, N, P, RH, FX, FG, D, V, R, TD, SED, SND."
+        }
+      ]
+    },
+    {
+      "name": "RoadCondition",
+      "role": "Vegagerðin road segment or point condition records used for route safety and f-road trip gating.",
+      "visibility": "direct",
+      "lifecycle": "Created by search_road_route and get_road_conditions; consumed by evaluate_window for f_road sites and route checks.",
+      "fields": [
+        {
+          "name": "id_butur",
+          "type": "integer",
+          "description": "Segment id (IdButur), populated in segment scope."
+        },
+        {
+          "name": "short_name",
+          "type": "string",
+          "description": "Segment short name, e.g. Þingv.-Uxahryggir."
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Segment full name, e.g. Kaldadalsvegur: Þingvellir - Uxahryggir."
+        },
+        {
+          "name": "surface",
+          "type": "string",
+          "description": "AstandYfirbord surface enum."
+        },
+        {
+          "name": "additional",
+          "type": "string",
+          "description": "AstandVidbotaruppl additional condition enum."
+        },
+        {
+          "name": "description_en",
+          "type": "string",
+          "description": "English surface description."
+        },
+        {
+          "name": "works",
+          "type": "string",
+          "description": "FrkvAudkenni works identifier, or null."
+        },
+        {
+          "name": "axle_limit",
+          "type": "string",
+          "description": "AsthungiAudkenni axle limit, or null."
+        },
+        {
+          "name": "plow_rule",
+          "type": "string",
+          "description": "Snjomokstursregla plow rule, or null."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "DagsSkrad timestamp when staff recorded the condition."
+        },
+        {
+          "name": "generated_at",
+          "type": "string",
+          "description": "DagsKeyrtUt timestamp when Vegagerðin exported the data."
+        },
+        {
+          "name": "id_punktur",
+          "type": "integer",
+          "description": "Point id, populated in point scope."
+        },
+        {
+          "name": "lat",
+          "type": "float",
+          "description": "Point latitude, populated in point scope."
+        },
+        {
+          "name": "lng",
+          "type": "float",
+          "description": "Point longitude, populated in point scope."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "Point condition enum, populated in point scope."
+        },
+        {
+          "name": "note_en",
+          "type": "string",
+          "description": "English point note, or null."
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "Point condition validity end time, or null."
+        }
+      ]
+    },
+    {
+      "name": "CalendarEvent",
+      "role": "Google Calendar event mapped to calendar blocking semantics; represents the photographer's real availability constraint.",
+      "visibility": "direct",
+      "lifecycle": "Created by list_calendar_events; consumed by find_free_windows and evaluate_window; stored in TripWindow.conflicts.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Google Calendar event id."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Event title."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Event description, or null."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Event location, or null."
+        },
+        {
+          "name": "start",
+          "type": "string",
+          "description": "RFC3339 datetime with offset for timed events, or YYYY-MM-DD for all-day events."
+        },
+        {
+          "name": "end",
+          "type": "string",
+          "description": "RFC3339 datetime with offset for timed events, or YYYY-MM-DD for all-day events."
+        },
+        {
+          "name": "all_day",
+          "type": "boolean",
+          "description": "True when the source start/end used date-only values."
+        },
+        {
+          "name": "transparency",
+          "type": "string",
+          "description": "opaque or transparent."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "confirmed, tentative, or cancelled."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "default, focusTime, outOfOffice, workingLocation, birthday, or fromGmail."
+        },
+        {
+          "name": "i_cal_uid",
+          "type": "string",
+          "description": "iCalendar UID."
+        },
+        {
+          "name": "html_link",
+          "type": "string",
+          "description": "Link to the event in Google Calendar."
+        }
+      ]
+    },
+    {
+      "name": "TripWindow",
+      "role": "Workspace plan state that records an evaluated or planned trip window, its score, component breakdown, and calendar conflicts.",
+      "visibility": "direct",
+      "lifecycle": "Created by evaluate_window (transient draft then evaluated), promoted to planned by save_plan, listed by list_plan, cleared by clear_plan; itinerary entries attach to it.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique window id, e.g. w-20260822."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Title set by save_plan; empty before planning."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Trip start date, YYYY-MM-DD."
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Trip end date, YYYY-MM-DD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft, evaluated, or planned; only evaluated and planned are externally observable."
+        },
+        {
+          "name": "score",
+          "type": "integer",
+          "description": "0-100 weighted suitability score set by evaluate_window."
+        },
+        {
+          "name": "score_components",
+          "type": "dict",
+          "description": "Component scores: aurora, seabirds, golden_hour, weather, calendar."
+        },
+        {
+          "name": "conflicts",
+          "type": "list[dict]",
+          "description": "Opaque CalendarEvents overlapping the window, as recorded by evaluate_window."
+        },
+        {
+          "name": "site_ids",
+          "type": "list[string]",
+          "description": "PhotoSite ids included in the window."
+        },
+        {
+          "name": "notes",
+          "type": "list[string]",
+          "description": "Audit/explanation notes produced by evaluate_window or supplied to save_plan."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "ItineraryEntry",
+      "role": "A planned photo session attached to a TripWindow.",
+      "visibility": "direct",
+      "lifecycle": "Created by add_itinerary_entry, removed by remove_itinerary_entry, observed through list_plan; never changes TripWindow status.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique entry id."
+        },
+        {
+          "name": "window_id",
+          "type": "string",
+          "description": "Owning TripWindow id."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "PhotoSite id for the session."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "aurora, golden_hour, seabirds, or volcanic."
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "Session start as ISO timestamp with offset."
+        },
+        {
+          "name": "end_time",
+          "type": "string",
+          "description": "Session end as ISO timestamp with offset."
+        },
+        {
+          "name": "sun_event",
+          "type": "string",
+          "description": "Optional sun event label, e.g. golden_hour_evening or astronomical_twilight_begin."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-form notes; defaults to empty string."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_photo_sites",
+      "goal": "Discover seeded PhotoSites for trip planning and for identifiers consumed by get_photo_site and evaluate_window.",
+      "behavior": "No mutation. Returns seeded PhotoSites, optionally filtered by exact region, by tag containment, and by seabird_colony. Unknown region is a refusal and leaves state unchanged; no matching sites returns an empty items list.",
+      "parameters": [
+        {
+          "name": "region",
+          "type": "string",
+          "description": "Exact region name to filter by.",
+          "default": null
+        },
+        {
+          "name": "tag",
+          "type": "string",
+          "description": "Tag that must be present on the site.",
+          "default": null
+        },
+        {
+          "name": "seabird_colony",
+          "type": "boolean",
+          "description": "Filter to sites with this seabird_colony value.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "id": "grotta",
+                "name": "Grótta lighthouse, Seltjarnarnes",
+                "region": "Capital Area",
+                "lat": 64.1644,
+                "lng": -22.0213,
+                "tags": [
+                  "aurora_view",
+                  "geothermal"
+                ],
+                "imo_station_id": 1,
+                "seabird_colony": false,
+                "best_season": "Year-round; aurora Aug-Apr",
+                "notes": "Low lava peninsula near Reykjavík."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_region",
+            "message": "Unknown region"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_photo_site",
+      "goal": "Return the full PhotoSite detail for a known id; used to obtain coordinates/tags before sun, aurora, or scoring calls.",
+      "behavior": "No mutation. Returns the PhotoSite object matching site_id. Unknown site_id is a refusal and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "PhotoSite id, from list_photo_sites.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "kirkjufell",
+            "name": "Kirkjufell",
+            "region": "Snæfellsnes",
+            "lat": 64.9253,
+            "lng": -23.3101,
+            "tags": [
+              "mountain",
+              "aurora_view"
+            ],
+            "imo_station_id": null,
+            "seabird_colony": false,
+            "best_season": "Year-round; aurora Aug-Apr",
+            "notes": "Iconic mountain near Grundarfjörður."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_found",
+            "message": "Unknown PhotoSite id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_imo_stations",
+      "goal": "Discover active IMO automatic weather stations so callers can bind PhotoSites to weather forecasts and observations.",
+      "behavior": "No mutation. Returns active IMO stations filtered by station_type. Station ids from the results are valid inputs to get_weather_forecast and get_weather_observations.",
+      "parameters": [
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Only return active stations.",
+          "default": true
+        },
+        {
+          "name": "station_type",
+          "type": "string",
+          "description": "Station type filter, e.g. sj.",
+          "default": "sj"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "id": 1,
+                "name": "Reykjavík",
+                "lat": 64.1282,
+                "lng": -21.9404,
+                "station_type": "sj"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_road_route",
+      "goal": "Discover a Vegagerðin segment IdButur from a route name so get_road_conditions can be scoped to that route.",
+      "behavior": "No mutation. Fetches the Vegagerðin segment feed and filters by case-insensitive substring match on short_name or full_name. Returns matching segment identifiers. No matches returns an empty matches list.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Text searched against short_name/full_name, e.g. Þingv.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matches": [
+              {
+                "id_butur": 904180010,
+                "short_name": "Þingv.-Uxahryggir",
+                "full_name": "Kaldadalsvegur: Þingvellir - Uxahryggir"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_calendar_events",
+      "goal": "Read the user's Google Calendar events over a time range to find conflicts and free time; maps events into CalendarEvent records used by find_free_windows and evaluate_window.",
+      "behavior": "No mutation. Calls Google Calendar events.list for the calendar, maps items to CalendarEvent (all_day true when source start/end are date-only), and returns the source envelope with items and pagination tokens. Recurring events are expanded when single_events is true. event_types, q, order_by, time_min/time_max, and max_results behave as in the source API.",
+      "parameters": [
+        {
+          "name": "calendar_id",
+          "type": "string",
+          "description": "Calendar id; defaults to primary.",
+          "default": "primary"
+        },
+        {
+          "name": "time_min",
+          "type": "string",
+          "description": "RFC3339 lower bound for event start, or null.",
+          "default": null
+        },
+        {
+          "name": "time_max",
+          "type": "string",
+          "description": "RFC3339 upper bound for event start, or null.",
+          "default": null
+        },
+        {
+          "name": "single_events",
+          "type": "boolean",
+          "description": "Expand recurring events into instances.",
+          "default": true
+        },
+        {
+          "name": "event_types",
+          "type": "list[string]",
+          "description": "Filter by eventType values.",
+          "default": null
+        },
+        {
+          "name": "q",
+          "type": "string",
+          "description": "Free-text search over summary/description/location.",
+          "default": null
+        },
+        {
+          "name": "order_by",
+          "type": "string",
+          "description": "Sort order; startTime for instant events.",
+          "default": "startTime"
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of events per page.",
+          "default": 250
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "kind": "calendar#events",
+            "etag": "\"mock-etag\"",
+            "summary": "primary",
+            "timeZone": "Atlantic/Reykjavik",
+            "accessRole": "owner",
+            "defaultReminders": [
+              {
+                "method": "popup",
+                "minutes": 10
+              }
+            ],
+            "nextPageToken": null,
+            "nextSyncToken": "\"mock-sync-token\"",
+            "items": [
+              {
+                "id": "abc123",
+                "summary": "Team standup",
+                "description": null,
+                "location": null,
+                "start": "2011-06-03T10:00:00-07:00",
+                "end": "2011-06-03T11:00:00-07:00",
+                "all_day": false,
+                "transparency": "opaque",
+                "status": "confirmed",
+                "event_type": "default",
+                "i_cal_uid": "abc123@google.com",
+                "html_link": "https://www.google.com/calendar/event?eid=abc123"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_calendar",
+            "message": "Calendar not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_sun_times",
+      "goal": "Return authoritative sunrise, sunset, twilight, golden/blue hour, solar position, and moon data for a site/date, used by evaluate_window and itinerary timing.",
+      "behavior": "No mutation. With date, returns one SunTimes object. With date_start/date_end, returns a range object with days. The range must be at most 366 days. Sun times for a fixed date are immutable. Invalid lat/lng/tz/date or an over-long range is a refusal and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "lat",
+          "type": "float",
+          "description": "Latitude, -90 to 90.",
+          "default": null
+        },
+        {
+          "name": "lng",
+          "type": "float",
+          "description": "Longitude, -180 to 180.",
+          "default": null
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Single date YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "date_start",
+          "type": "string",
+          "description": "Range start YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "date_end",
+          "type": "string",
+          "description": "Range end YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "tz",
+          "type": "string",
+          "description": "IANA timezone override, or null for source default.",
+          "default": null
+        },
+        {
+          "name": "time_format",
+          "type": "string",
+          "description": "Output time format; iso8601 by default.",
+          "default": "iso8601"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "date": "2026-01-15",
+            "tzid": "Europe/Madrid",
+            "utc_offset": "+01:00",
+            "lat": 36.7202,
+            "lng": -4.4203,
+            "sunrise": "2026-01-15T08:27:43+01:00",
+            "sunset": "2026-01-15T18:26:27+01:00",
+            "solar_noon": "2026-01-15T13:27:05+01:00",
+            "day_length": 35924,
+            "sun_status": "normal",
+            "civil_twilight_begin": "2026-01-15T08:01:01+01:00",
+            "civil_twilight_end": "2026-01-15T18:53:09+01:00",
+            "nautical_twilight_begin": "2026-01-15T07:29:13+01:00",
+            "nautical_twilight_end": "2026-01-15T19:24:57+01:00",
+            "astronomical_twilight_begin": "2026-01-15T06:58:10+01:00",
+            "astronomical_twilight_end": "2026-01-15T19:56:00+01:00",
+            "dawn": "2026-01-15T08:01:01+01:00",
+            "dusk": "2026-01-15T18:53:09+01:00",
+            "first_light": "2026-01-15T07:29:13+01:00",
+            "last_light": "2026-01-15T19:24:57+01:00",
+            "golden_hour": {
+              "morning": {
+                "begin": "2026-01-15T08:11:54+01:00",
+                "end": "2026-01-15T09:08:17+01:00"
+              },
+              "evening": {
+                "begin": "2026-01-15T17:46:10+01:00",
+                "end": "2026-01-15T18:42:33+01:00"
+              }
+            },
+            "blue_hour": {
+              "morning": {
+                "begin": "2026-01-15T08:01:01+01:00",
+                "end": "2026-01-15T08:11:54+01:00"
+              },
+              "evening": {
+                "begin": "2026-01-15T18:42:33+01:00",
+                "end": "2026-01-15T18:53:09+01:00"
+              }
+            },
+            "solar_position": {
+              "sunrise_azimuth": 118.31,
+              "sunset_azimuth": 241.82,
+              "solar_noon_azimuth": 180.09,
+              "solar_noon_altitude": 32.06
+            },
+            "moonrise": "2026-01-15T06:01:54+01:00",
+            "moonset": "2026-01-15T15:14:23+01:00",
+            "moon_phase": "Waning Crescent",
+            "moon_illumination": 10.62
+          }
+        },
+        {
+          "label": "success",
+          "return": {
+            "tzid": "Atlantic/Reykjavik",
+            "lat": 64.1644,
+            "lng": -22.0213,
+            "days": [
+              {
+                "date": "2026-08-26",
+                "sunrise": "2026-08-26T05:25:00+00:00",
+                "sunset": "2026-08-26T21:15:00+00:00",
+                "day_length": 57000,
+                "sun_status": "normal",
+                "astronomical_twilight_begin": null,
+                "astronomical_twilight_end": "2026-08-26T23:05:00+00:00",
+                "moon_illumination": 9.2
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_lat",
+            "message": "lat must be between -90 and 90"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_aurora_forecast",
+      "goal": "Return NOAA SWPC Kp forecast, OVATION site probability, and computed darkness hours for a PhotoSite, used by evaluate_window's aurora component.",
+      "behavior": "No mutation. site_id must reference a known PhotoSite. Fetches the 3-day Kp forecast and samples the latest OVATION grid at the supplied lat/lng. darkness_hours is computed from SunTimes astronomical twilight for the first available dark night in the forecast window. If OVATION is unavailable, site_probability is null.",
+      "parameters": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Known PhotoSite id, from list_photo_sites/get_photo_site.",
+          "default": null
+        },
+        {
+          "name": "lat",
+          "type": "float",
+          "description": "Latitude for OVATION grid sampling.",
+          "default": null
+        },
+        {
+          "name": "lng",
+          "type": "float",
+          "description": "Longitude for OVATION grid sampling.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "generated": "2026-08-25T16:53:00Z",
+            "kp_series": [
+              {
+                "time_tag": "2026-08-18T00:00:00",
+                "kp": 4.0,
+                "observed": "observed",
+                "noaa_scale": null
+              },
+              {
+                "time_tag": "2026-08-18T03:00:00",
+                "kp": 5.0,
+                "observed": "observed",
+                "noaa_scale": "G1"
+              },
+              {
+                "time_tag": "2026-08-26T00:00:00",
+                "kp": 1.67,
+                "observed": "predicted",
+                "noaa_scale": null
+              },
+              {
+                "time_tag": "2026-08-27T18:00:00",
+                "kp": 4.0,
+                "observed": "predicted",
+                "noaa_scale": null
+              }
+            ],
+            "site_probability": 18.9,
+            "darkness_hours": 1.6
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_found",
+            "message": "Unknown PhotoSite id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_seabird_calendar",
+      "goal": "Return the seeded seabird species-season table used by evaluate_window for seabird scoring.",
+      "behavior": "No mutation. Returns all species rows, optionally filtered by species. A provided site_id is validated: it must reference a PhotoSite with seabird_colony=true, otherwise the call is refused. Filters do not modify seeded data.",
+      "parameters": [
+        {
+          "name": "species",
+          "type": "string",
+          "description": "Species name filter, e.g. Atlantic Puffin.",
+          "default": null
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Validates that the site is a seabird colony; does not change returned rows.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "species": [
+              {
+                "species": "Atlantic Puffin",
+                "arrival_start": "04-15",
+                "departure_end": "08-20",
+                "peak_start": "05-01",
+                "peak_end": "08-15",
+                "best_time_of_day": "early morning / evening",
+                "source": "Guide to Iceland"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_a_colony",
+            "message": "site_id does not reference a seabird colony"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_weather_forecast",
+      "goal": "Return IMO forecast entries for a station, primarily to feed evaluate_window's cloud-cover weather component.",
+      "behavior": "No mutation. Calls IMO xmlweather forecast view and maps the response to a WeatherForecast. Entries preserve Iceweather field codes. Unknown station_id is a refusal and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "station_id",
+          "type": "integer",
+          "description": "IMO station id, from list_imo_stations or PhotoSite.imo_station_id.",
+          "default": null
+        },
+        {
+          "name": "lang",
+          "type": "string",
+          "description": "Language for weather descriptions.",
+          "default": "en"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "station_id": 1,
+            "station_name": "Reykjavík",
+            "published": "2026-08-25T12:00:00Z",
+            "entries": [
+              {
+                "time": "2026-08-25T12:00:00Z",
+                "T": "12.1",
+                "W": "Drizzle",
+                "N": "80",
+                "P": "1001",
+                "RH": "75",
+                "FX": "4",
+                "FG": "7",
+                "D": "SSV",
+                "V": "20",
+                "R": "0.2",
+                "TD": "5.1",
+                "SED": "",
+                "SND": ""
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "station_not_found",
+            "message": "Unknown IMO station_id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_weather_observations",
+      "goal": "Return the latest IMO observation for a station for go/no-go checks before a planned photo session.",
+      "behavior": "No mutation. Calls IMO xmlweather observation view and maps the response to a WeatherForecast with a single current entry. Preserves Iceweather field codes exactly. Unknown station_id is a refusal.",
+      "parameters": [
+        {
+          "name": "station_id",
+          "type": "integer",
+          "description": "IMO station id, from list_imo_stations or PhotoSite.imo_station_id.",
+          "default": null
+        },
+        {
+          "name": "lang",
+          "type": "string",
+          "description": "Language for weather descriptions.",
+          "default": "en"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "station_id": 1,
+            "station_name": "Reykjavík",
+            "published": "2019-09-12 13:00:00",
+            "entries": [
+              {
+                "time": "2019-09-12 13:00:00",
+                "D": "SSV",
+                "F": "3",
+                "FG": "7",
+                "FX": "4",
+                "N": "",
+                "P": "1001",
+                "R": "0.2",
+                "RH": "75",
+                "RTE": "",
+                "SED": "",
+                "SNC": "",
+                "SND": "",
+                "T": "9.3",
+                "TD": "5.1",
+                "V": "",
+                "W": "",
+                "err": "",
+                "id": "1",
+                "link": "http://www.vedur.is/vedur/athuganir/kort/hofudborgarsvaedid/#group=100&station=1",
+                "name": "Reykjavík",
+                "valid": "1"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "station_not_found",
+            "message": "Unknown IMO station_id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_road_conditions",
+      "goal": "Return Vegagerðin road segment or point conditions, optionally restricted to a discovered route, for route blocking and f-road gating.",
+      "behavior": "No mutation. In segment scope, returns RoadCondition segment records; in point scope, returns point records. route_query filters segment scope by exact id_butur match or short/full name substring; it is ignored in point scope. Unknown scope is a refusal.",
+      "parameters": [
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "segment or point.",
+          "default": "segment"
+        },
+        {
+          "name": "route_query",
+          "type": "string",
+          "description": "IdButur or route-name fragment; segment scope only.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "id_butur": 904180010,
+                "short_name": "Þingv.-Uxahryggir",
+                "full_name": "Kaldadalsvegur: Þingvellir - Uxahryggir",
+                "surface": "HALKUBLETTIR",
+                "additional": "ELJAGANGUR",
+                "description_en": "Spots of ice/snowshowers",
+                "works": null,
+                "axle_limit": null,
+                "plow_rule": "6X",
+                "recorded_at": "2019-02-18T12:10:59Z",
+                "generated_at": "2019-02-18T12:30:31Z",
+                "id_punktur": null,
+                "lat": null,
+                "lng": null,
+                "condition": null,
+                "note_en": null,
+                "valid_until": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "id_butur": null,
+                "short_name": null,
+                "full_name": null,
+                "surface": null,
+                "additional": null,
+                "description_en": "Road works",
+                "works": null,
+                "axle_limit": null,
+                "plow_rule": null,
+                "recorded_at": null,
+                "generated_at": null,
+                "id_punktur": 101,
+                "lat": 64.1,
+                "lng": -21.3,
+                "condition": "VEGAVINNA",
+                "note_en": "Crew on site",
+                "valid_until": "2019-02-18T16:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_scope",
+            "message": "scope must be segment or point"
+          }
+        }
+      ]
+    },
+    {
+      "name": "find_free_windows",
+      "goal": "Find contiguous unblocked time blocks in the user's calendar that are long enough for a trip; used to choose candidate trip dates for evaluate_window.",
+      "behavior": "No mutation. Fetches calendar events for the requested range, applies the calendar blocking rule, and returns only contiguous opaque-free blocks whose duration is at least min_duration_hours. Blocks are reported in the calendar's timeZone. Weekends are included unless the requested range excludes them.",
+      "parameters": [
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Range start YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Range end YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "min_duration_hours",
+          "type": "float",
+          "description": "Minimum free-block duration in hours.",
+          "default": null
+        },
+        {
+          "name": "calendar_id",
+          "type": "string",
+          "description": "Calendar id; defaults to primary.",
+          "default": "primary"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "start_date": "2026-08-22",
+            "end_date": "2026-08-27",
+            "min_duration_hours": 2.0,
+            "windows": [
+              {
+                "start": "2026-08-22T18:30:00+00:00",
+                "end": "2026-08-22T23:15:00+00:00",
+                "duration_hours": 4.75
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_range",
+            "message": "start_date must be before end_date and min_duration_hours must be positive"
+          }
+        }
+      ]
+    },
+    {
+      "name": "evaluate_window",
+      "goal": "Score a candidate trip window across aurora, seabirds, golden hour, weather, and calendar availability; persist the evaluated TripWindow for later planning.",
+      "behavior": "Mutates workspace state: validates the site_ids, then pulls SunTimes, moon data, seabird season, SWPC Kp/OVATION, IMO cloud cover when in forecast horizon, road/season gates for f_road sites, and calendar conflicts. Computes 0-100 components and a weighted score from priorities, writes a TripWindow with status evaluated (transient draft is internal and immediately advanced), and returns the evaluation body plus per_site raw inputs. Invalid input is a refusal and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Trip start date YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Trip end date YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "site_ids",
+          "type": "list[string]",
+          "description": "PhotoSite ids to include, from list_photo_sites.",
+          "default": null
+        },
+        {
+          "name": "priorities",
+          "type": "dict",
+          "description": "Weights for aurora, seabirds, golden_hour, weather, calendar; defaults are 0.3, 0.2, 0.25, 0.15, 0.1 and are normalized to sum to 1.",
+          "default": {
+            "aurora": 0.3,
+            "seabirds": 0.2,
+            "golden_hour": 0.25,
+            "weather": 0.15,
+            "calendar": 0.1
+          }
+        },
+        {
+          "name": "calendar_id",
+          "type": "string",
+          "description": "Calendar id for conflict detection; defaults to primary.",
+          "default": "primary"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "window_id": "w-20260822",
+            "start_date": "2026-08-22",
+            "end_date": "2026-08-27",
+            "score": 71,
+            "priorities": {
+              "aurora": 0.3,
+              "seabirds": 0.2,
+              "golden_hour": 0.25,
+              "weather": 0.15,
+              "calendar": 0.1
+            },
+            "components": {
+              "aurora": 78,
+              "seabirds": 34,
+              "golden_hour": 82,
+              "weather": 55,
+              "calendar": 100
+            },
+            "notes": [
+              "Astronomical darkness returns ~Aug 23 at Grotta (night_hours=1.4h, moon_illumination=9%)",
+              "Puffin season ends Aug 20 - Látrabjarg colony emptying",
+              "SWPC predicts Kp=4 on Aug 27 (G1 possible)"
+            ],
+            "conflicts": [],
+            "per_site": {
+              "grotta": {
+                "darkest_night": "2026-08-26",
+                "night_hours": 1.6,
+                "moon_illumination": 9.2,
+                "ovation_probability": 18.9,
+                "max_kp_3day": 4.0
+              },
+              "latrabjarg": {
+                "puffin_window_share": 0.15,
+                "road_surface": "GREIDFAERT"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_site",
+            "message": "One or more site_ids are unknown"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_plan",
+      "goal": "Turn the most recent matching evaluated TripWindow into a planned, titled TripWindow.",
+      "behavior": "Mutates workspace state. Finds the most recently created evaluated TripWindow with the same start_date/end_date and the same set of site_ids, sets status to planned, updates title and notes, and leaves score, score_components, conflicts, and created_at unchanged. If no matching evaluated window exists, the call is refused and state remains unchanged.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Title for the planned trip.",
+          "default": null
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Trip start date YYYY-MM-DD; must match an evaluated window.",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Trip end date YYYY-MM-DD; must match an evaluated window.",
+          "default": null
+        },
+        {
+          "name": "site_ids",
+          "type": "list[string]",
+          "description": "Trip site ids; must match an evaluated window as a set.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "list[string]",
+          "description": "Optional user notes to store on the planned window.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "w-20260822",
+            "title": "Aurora & Puffins",
+            "start_date": "2026-08-22",
+            "end_date": "2026-08-27",
+            "status": "planned",
+            "score": 71,
+            "score_components": {
+              "aurora": 78,
+              "seabirds": 34,
+              "golden_hour": 82,
+              "weather": 55,
+              "calendar": 100
+            },
+            "conflicts": [],
+            "site_ids": [
+              "grotta",
+              "latrabjarg"
+            ],
+            "notes": [
+              "User confirmed the window"
+            ],
+            "created_at": "2026-08-25T16:53:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "no_evaluated_window",
+            "message": "No evaluated TripWindow matches those dates and sites"
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_itinerary_entry",
+      "goal": "Attach a planned photo session to an existing TripWindow.",
+      "behavior": "Mutates workspace state. Requires an existing evaluated or planned TripWindow and a PhotoSite id that is in that window's site_ids. Adds an ItineraryEntry with the given times and optional sun_event. Window status, score, and components are unchanged. Invalid window/site/time is a refusal and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "window_id",
+          "type": "string",
+          "description": "TripWindow id, from evaluate_window or list_plan.",
+          "default": null
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "PhotoSite id already in the window's site_ids.",
+          "default": null
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "aurora, golden_hour, seabirds, or volcanic.",
+          "default": null
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "Session start ISO timestamp with offset.",
+          "default": null
+        },
+        {
+          "name": "end_time",
+          "type": "string",
+          "description": "Session end ISO timestamp with offset.",
+          "default": null
+        },
+        {
+          "name": "sun_event",
+          "type": "string",
+          "description": "Optional sun event label, e.g. golden_hour_evening.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "entry-1",
+            "window_id": "w-20260822",
+            "site_id": "grotta",
+            "purpose": "aurora",
+            "start_time": "2026-08-26T23:00:00+00:00",
+            "end_time": "2026-08-27T01:30:00+00:00",
+            "sun_event": "astronomical_twilight_begin",
+            "notes": ""
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_entry",
+            "message": "window_id, site_id, or time range is invalid"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_plan",
+      "goal": "Read all TripWindows and their ItineraryEntries for recovery and verification after state mutations.",
+      "behavior": "No mutation. Returns every TripWindow, with nested itinerary_entries, in creation order. Windows with no entries include an empty itinerary_entries list. If there are no windows, windows is empty.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "windows": [
+              {
+                "id": "w-20260822",
+                "title": "Aurora & Puffins",
+                "start_date": "2026-08-22",
+                "end_date": "2026-08-27",
+                "status": "planned",
+                "score": 71,
+                "score_components": {
+                  "aurora": 78,
+                  "seabirds": 34,
+                  "golden_hour": 82,
+                  "weather": 55,
+                  "calendar": 100
+                },
+                "conflicts": [],
+                "site_ids": [
+                  "grotta",
+                  "latrabjarg"
+                ],
+                "notes": [
+                  "User confirmed the window"
+                ],
+                "created_at": "2026-08-25T16:53:00Z",
+                "itinerary_entries": [
+                  {
+                    "id": "entry-1",
+                    "window_id": "w-20260822",
+                    "site_id": "grotta",
+                    "purpose": "aurora",
+                    "start_time": "2026-08-26T23:00:00+00:00",
+                    "end_time": "2026-08-27T01:30:00+00:00",
+                    "sun_event": "astronomical_twilight_begin",
+                    "notes": ""
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_itinerary_entry",
+      "goal": "Recover from a mistaken itinerary session without changing the TripWindow status or score.",
+      "behavior": "Mutates workspace state. Removes the ItineraryEntry with the given id if it exists. Removing the last entry does not change TripWindow status. Unknown entry_id is a refusal and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "entry_id",
+          "type": "string",
+          "description": "ItineraryEntry id, from add_itinerary_entry or list_plan.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "removed": true,
+            "entry_id": "entry-1"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "not_found",
+            "message": "Unknown itinerary entry id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "clear_plan",
+      "goal": "Workspace recovery path that removes all TripWindows and ItineraryEntries.",
+      "behavior": "Mutates workspace state: deletes every TripWindow and ItineraryEntry. Does not mutate any external API. Always succeeds and returns the count of removed windows.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cleared": true,
+            "windows_removed": 0
+          }
+        }
+      ]
+    }
+  ]
+}

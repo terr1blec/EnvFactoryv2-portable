@@ -1,0 +1,963 @@
+{
+  "name": "TexasHealthAdminGradResearch",
+  "description": "Bounded web research environment for comparing three Texas graduate programs in healthcare administration. The agent searches and fetches 12 indexed official university pages, extracts normalized program facts (curriculum, cost, credits, start dates, deadlines), assembles a side-by-side comparison, and persists source-cited research notes.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "Institution",
+      "role": "Holds the three universities behind the programs; used to identify each program and to label comparison rows.",
+      "visibility": "indirect",
+      "lifecycle": "Static reference data created at environment initialization; surfaced through list_programs, get_program_overview, and compare_programs program labels.",
+      "fields": [
+        {
+          "name": "institution_id",
+          "type": "string",
+          "description": "Primary key, one of utd, unt, unthsc."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Official institution name."
+        },
+        {
+          "name": "system",
+          "type": "string",
+          "description": "UT System or UNT System."
+        },
+        {
+          "name": "city_state",
+          "type": "string",
+          "description": "Campus location, e.g. Richardson, TX."
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Official root domain."
+        },
+        {
+          "name": "source_url",
+          "type": "string",
+          "description": "Official page from which the record was derived."
+        }
+      ]
+    },
+    {
+      "name": "Program",
+      "role": "The three compare targets and the central entity of the environment; every curriculum, tuition, deadline, and research-note operation is scoped to a program.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data returned in full by get_program_overview, returned in summary form by list_programs, and consumed by get_curriculum, get_tuition_estimate, get_admission_deadlines, compare_programs, and save_research_note.",
+      "fields": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Primary key: utd-ms-hclm, unt-ms-hsa, or unthsc-mha-online."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Official degree name."
+        },
+        {
+          "name": "degree",
+          "type": "string",
+          "description": "MS or MHA."
+        },
+        {
+          "name": "institution_id",
+          "type": "string",
+          "description": "Foreign key to Institution."
+        },
+        {
+          "name": "college_school",
+          "type": "string",
+          "description": "College or school and department offering the program."
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "Delivery format, including online or on-campus details."
+        },
+        {
+          "name": "total_credits",
+          "type": "integer",
+          "description": "Published total curriculum credits: 36, 39, or 48."
+        },
+        {
+          "name": "estimated_duration",
+          "type": "string",
+          "description": "Published completion duration, or null when not stated."
+        },
+        {
+          "name": "accreditation",
+          "type": "string",
+          "description": "Accreditation or candidate status, or null when not stated on fetched pages."
+        },
+        {
+          "name": "application_system",
+          "type": "string",
+          "description": "Application portal or system used by the program."
+        },
+        {
+          "name": "gre_required",
+          "type": "boolean",
+          "description": "Whether GRE or GMAT is required."
+        },
+        {
+          "name": "work_experience_required",
+          "type": "string",
+          "description": "Published work experience requirement or policy."
+        },
+        {
+          "name": "admission_requirements",
+          "type": "list",
+          "description": "Official admission requirement bullets, e.g. letters of recommendation, statement, resume, transcripts."
+        },
+        {
+          "name": "next_start_date",
+          "type": "string",
+          "description": "Published next specific start date when one is named, otherwise null."
+        },
+        {
+          "name": "start_terms",
+          "type": "list",
+          "description": "Terms in which the program admits, e.g. fall, spring, summer."
+        },
+        {
+          "name": "canonical_url",
+          "type": "string",
+          "description": "Program home page used as the fetch target and comparison source."
+        }
+      ]
+    },
+    {
+      "name": "Course",
+      "role": "Curriculum entries returned by get_curriculum so the agent can compare required courses, credits, and term sequencing.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data returned by get_curriculum and consumed indirectly by compare_programs curriculum rows and credit verification.",
+      "fields": [
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "Primary key slug, e.g. hmgt6320."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Foreign key to the owning Program."
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Official course code, e.g. HMGT 6320."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Official course title."
+        },
+        {
+          "name": "credits",
+          "type": "integer",
+          "description": "Semester credit hours for the course."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "core, elective, concentration, capstone, internship, or prerequisite."
+        },
+        {
+          "name": "term_sequence",
+          "type": "string",
+          "description": "Published term placement, e.g. Semester 1: Fall, or null when not published."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Short official description."
+        },
+        {
+          "name": "source_url",
+          "type": "string",
+          "description": "Official page from which the course fact was extracted."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Application deadline facts returned by get_admission_deadlines, with a computed status so the agent can judge whether an application is still possible.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data returned by get_admission_deadlines; status is computed from the environment clock at read time and consumed by compare_programs deadlines rows.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Primary key slug, e.g. utd-ms-hclm-fall-2027."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Foreign key to the owning Program."
+        },
+        {
+          "name": "term",
+          "type": "string",
+          "description": "fall, spring, or summer."
+        },
+        {
+          "name": "cycle_label",
+          "type": "string",
+          "description": "Human-readable cycle, e.g. Fall 2027."
+        },
+        {
+          "name": "application_opens",
+          "type": "string",
+          "description": "Published opening date or null."
+        },
+        {
+          "name": "priority_deadline",
+          "type": "string",
+          "description": "Recommended or priority deadline, or null."
+        },
+        {
+          "name": "close_date",
+          "type": "string",
+          "description": "Final date the application closes; UNT RHS deadlines close at 5:00 p.m. CT."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Additional deadline notes, or null."
+        },
+        {
+          "name": "source_url",
+          "type": "string",
+          "description": "Official page from which the deadline was extracted."
+        }
+      ]
+    },
+    {
+      "name": "TuitionEstimate",
+      "role": "Cost data returned by get_tuition_estimate, including residency-sensitive figures and source citations.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data returned by get_tuition_estimate and consumed by compare_programs cost rows.",
+      "fields": [
+        {
+          "name": "estimate_id",
+          "type": "string",
+          "description": "Primary key slug, e.g. utd-ms-hclm-total."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Foreign key to the owning Program."
+        },
+        {
+          "name": "residency",
+          "type": "string",
+          "description": "tx_resident, nonresident, or any."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "per_credit, per_class, total_program, or fee_line_item."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "USD amount."
+        },
+        {
+          "name": "credits",
+          "type": "integer",
+          "description": "Credits the estimate covers, when applicable; otherwise null."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Explanatory note about the figure, or null."
+        },
+        {
+          "name": "source_url",
+          "type": "string",
+          "description": "Official page from which the estimate was extracted."
+        }
+      ]
+    },
+    {
+      "name": "Page",
+      "role": "Fetched official web page content; fetching a page in the session is what later permits citing that page in a saved research note.",
+      "visibility": "direct",
+      "lifecycle": "Twelve static pages are indexed; fetch_page materializes a Page for the session and records that its URL has been fetched; save_research_note consumes the fetched-page session state.",
+      "fields": [
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Primary key and official page URL."
+        },
+        {
+          "name": "site",
+          "type": "string",
+          "description": "Domain of the page."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Page title."
+        },
+        {
+          "name": "retrieved_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp of the fetch."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Markdown body of the page."
+        }
+      ]
+    },
+    {
+      "name": "SearchResult",
+      "role": "Output rows of web_search that let the agent discover which indexed official pages are available.",
+      "visibility": "direct",
+      "lifecycle": "Transient result produced only by web_search; consumed by fetch_page when the agent selects a URL.",
+      "fields": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Page title."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Indexed page URL."
+        },
+        {
+          "name": "site",
+          "type": "string",
+          "description": "Domain of the page."
+        },
+        {
+          "name": "snippet",
+          "type": "string",
+          "description": "About 200 characters around the best keyword match."
+        },
+        {
+          "name": "last_updated",
+          "type": "string",
+          "description": "Page last-updated date when published, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "ResearchNote",
+      "role": "Mutable research state that persists source-cited findings for later comparison inclusion and review.",
+      "visibility": "direct",
+      "lifecycle": "Created by save_research_note, read by list_research_notes, optionally attached by compare_programs, and removed by clear_research.",
+      "fields": [
+        {
+          "name": "note_id",
+          "type": "string",
+          "description": "Primary key slug, e.g. note-91c2."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Foreign key to the owning Program."
+        },
+        {
+          "name": "dimension",
+          "type": "string",
+          "description": "Comparison dimension for the finding."
+        },
+        {
+          "name": "finding",
+          "type": "string",
+          "description": "Saved research finding text."
+        },
+        {
+          "name": "source_url",
+          "type": "string",
+          "description": "Previously fetched official page URL cited as the source."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp of note creation."
+        }
+      ]
+    },
+    {
+      "name": "Comparison",
+      "role": "Derived side-by-side deliverable produced by compare_programs for the research task.",
+      "visibility": "direct",
+      "lifecycle": "Generated on demand by compare_programs and returned to the agent; no persistent storage.",
+      "fields": [
+        {
+          "name": "comparison_id",
+          "type": "string",
+          "description": "Generated identifier for this comparison."
+        },
+        {
+          "name": "generated_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp when the comparison was generated."
+        },
+        {
+          "name": "programs",
+          "type": "list",
+          "description": "List of selected program labels with program_id, name, and institution."
+        },
+        {
+          "name": "dimensions",
+          "type": "list",
+          "description": "Dimensions included in this comparison."
+        },
+        {
+          "name": "rows",
+          "type": "list",
+          "description": "One row per dimension with per-program formatted values, keyed by program_id."
+        },
+        {
+          "name": "notes",
+          "type": "list",
+          "description": "Saved research notes for the selected programs, included when present."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "web_search",
+      "goal": "Discover indexed official page URLs by keyword before fetch_page. Results guide the fetch target for every subsequent extraction.",
+      "behavior": "Searches the 12-page index by substring/keyword match against page title and content; title matches rank first; snippet is about 200 characters around the best match; returns up to max_results results. No session state changes. Empty query returns invalid_query; no matching pages returns no_results.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Keyword search over page titles and content.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of SearchResult rows to return.",
+          "default": 10
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query": "UT Dallas MS healthcare management",
+            "total_results": 3,
+            "results": [
+              {
+                "title": "Healthcare Leadership and Management Program - UT Dallas 2025 Graduate Catalog",
+                "url": "https://catalog.utdallas.edu/2025/graduate/programs/jsom/healthcare-management",
+                "site": "catalog.utdallas.edu",
+                "snippet": "The Master of Science in Healthcare Leadership and Management is a minimum 36 semester credit hours degree program...",
+                "last_updated": "2025-08-04"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_query_or_no_results",
+            "message": "Query was empty or no indexed pages matched."
+          }
+        }
+      ]
+    },
+    {
+      "name": "fetch_page",
+      "goal": "Read an official page so subsequent extractors and saved notes can operate on its content.",
+      "behavior": "Accepts only URLs in the static 12-page index. Records successful fetches in the session so save_research_note can validate source_url, and returns the Page with retrieved_at set to the current environment clock. Unindexed domain URLs return url_not_allowed; indexed-looking but absent URLs return page_not_found with suggested results from web_search. Successful fetch has no effect on static reference data.",
+      "parameters": [
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Official page URL discovered via web_search.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "url": "https://catalog.utdallas.edu/2025/graduate/programs/jsom/healthcare-management",
+            "site": "catalog.utdallas.edu",
+            "title": "Healthcare Leadership and Management Program - UT Dallas 2025 Graduate Catalog - The University of Texas at Dallas",
+            "retrieved_at": "2026-01-15T14:02:11Z",
+            "content": "# Naveen Jindal School of Management\n## Master of Science in Healthcare Leadership and Management\n36 semester credit hours minimum\n\n### Admission Requirements\n..."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "page_not_found_or_url_not_allowed",
+            "message": "The URL is not in the indexed page set and cannot be fetched."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_programs",
+      "goal": "Discover the three valid program_id values and their canonical URLs at the start of a research session.",
+      "behavior": "Returns a summary for every Program from static reference data: program_id, name, degree, institution_id, total_credits, canonical_url. No validation or state change.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "programs": [
+              {
+                "program_id": "utd-ms-hclm",
+                "name": "MS in Healthcare Leadership and Management",
+                "degree": "MS",
+                "institution_id": "utd",
+                "total_credits": 36,
+                "canonical_url": "https://catalog.utdallas.edu/2025/graduate/programs/jsom/healthcare-management"
+              },
+              {
+                "program_id": "unt-ms-hsa",
+                "name": "MS in Health Services Administration",
+                "degree": "MS",
+                "institution_id": "unt",
+                "total_credits": 39,
+                "canonical_url": "https://online.unt.edu/programs/graduate/health-services-administration.html"
+              },
+              {
+                "program_id": "unthsc-mha-online",
+                "name": "MHA - Online",
+                "degree": "MHA",
+                "institution_id": "unthsc",
+                "total_credits": 48,
+                "canonical_url": "https://www.unthealth.edu/tcom/public-health/online-master-of-health-administration.html"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_program_overview",
+      "goal": "Read normalized program facts such as format, credits, duration, accreditation, admission system, GRE policy, work experience, and admission requirements.",
+      "behavior": "Returns the full Program object for a valid program_id. Invalid program_id returns unknown_program. No state change.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program identifier obtained from list_programs, web_search, or comparison output.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "program_id": "unthsc-mha-online",
+            "name": "MHA - Online",
+            "degree": "MHA",
+            "institution_id": "unthsc",
+            "college_school": "Texas College of Osteopathic Medicine (TCOM), Dept. of Health Administration and Health Policy",
+            "format": "100% Online (8-week accelerated terms)",
+            "total_credits": 48,
+            "estimated_duration": "3 years part-time (1 course per 8-week term)",
+            "accreditation": "CAHME accredited (7-year re-accreditation); department CEPH-accredited; institution SACSCOC-accredited",
+            "application_system": "SOPHAS",
+            "gre_required": false,
+            "work_experience_required": "Minimum of 2 years relevant healthcare management or clinical experience and be gainfully employed in the field",
+            "admission_requirements": [
+              "Bachelor's degree",
+              "Official transcripts",
+              "3 letters of recommendation",
+              "Resume/CV",
+              "3 essay responses",
+              "$75 processing fee plus SOPHAS fees"
+            ],
+            "next_start_date": null,
+            "start_terms": [
+              "fall",
+              "spring"
+            ],
+            "canonical_url": "https://www.unthealth.edu/tcom/public-health/online-master-of-health-administration.html"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "unknown_program",
+            "message": "No program exists with that program_id."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_curriculum",
+      "goal": "Compare curriculum structure, course titles, credits, term sequences, and whether the verified courses reconcile with the catalog credit total.",
+      "behavior": "Returns a curriculum object for a valid program_id with courses and credit verification. For unt-ms-hsa, the shipped data contains 11 verified courses totaling 33 credit hours against a 39-credit catalog total, so data_complete is false and the gap is flagged. For utd-ms-hclm and unthsc-mha-online, verified credits equal catalog total and data_complete is true. Invalid program_id returns unknown_program. No state change.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program identifier obtained from list_programs or overview output.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "program_id": "unthsc-mha-online",
+            "total_credits_verified": 48,
+            "catalog_total_credits": 48,
+            "data_complete": true,
+            "courses": [
+              {
+                "course_id": "hmap5300",
+                "code": "HMAP 5300",
+                "title": "Introduction to Health Management and Policy",
+                "credits": 3,
+                "category": "core",
+                "term_sequence": "Semester 1: Fall",
+                "source_url": "https://www.unthealth.edu/tcom/public-health/mha-master-health-administration-online-2026-2027.html"
+              },
+              {
+                "course_id": "hmap5338",
+                "code": "HMAP 5338",
+                "title": "Master of Healthcare Administration Capstone",
+                "credits": 3,
+                "category": "capstone",
+                "term_sequence": "Semester 5: Spring",
+                "source_url": "https://www.unthealth.edu/tcom/public-health/mha-master-health-administration-online-2026-2027.html"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "unknown_program",
+            "message": "No program exists with that program_id."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_tuition_estimate",
+      "goal": "Compare cost by returning residency-sensitive tuition estimates, line items, and a plain-language summary.",
+      "behavior": "Returns TuitionEstimate rows for a valid program_id filtered by residency. Estimates with residency any are always shown; tx_resident or nonresident rows are also returned when available. Supported residency values are tx_resident, nonresident, and any; an unknown residency value or one with no matching rows returns unsupported_residency. Invalid program_id returns unknown_program. No state change.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program identifier obtained from list_programs or overview output.",
+          "default": null
+        },
+        {
+          "name": "residency",
+          "type": "string",
+          "description": "Residency filter for the returned estimates: tx_resident, nonresident, or any.",
+          "default": "tx_resident"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "program_id": "utd-ms-hclm",
+            "residency": "any",
+            "currency": "USD",
+            "summary": "Cost per class $4,292; total program cost $38,628 (36 credits, on-campus). Cost varies by residency status.",
+            "estimates": [
+              {
+                "estimate_id": "utd-ms-hclm-perclass",
+                "basis": "per_class",
+                "amount": 4292,
+                "credits": null,
+                "note": "Cost Per Class (HCLM tuition page)",
+                "source_url": "https://hclm.utdallas.edu/admissions/tuition-and-financial-aid/"
+              },
+              {
+                "estimate_id": "utd-ms-hclm-total",
+                "basis": "total_program",
+                "amount": 38628,
+                "credits": 36,
+                "note": "Total Program Cost (36 credits, on-campus)",
+                "source_url": "https://hclm.utdallas.edu/admissions/tuition-and-financial-aid/"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "unknown_program_or_unsupported_residency",
+            "message": "The program or residency value is not supported."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_admission_deadlines",
+      "goal": "Compare application deadlines by term and know whether each cycle is open, closed, or rolling under the environment clock.",
+      "behavior": "Returns deadlines for a valid program_id, optionally filtered by term. Each deadline includes a computed status based on the environment clock and close_date; UNT RHS deadlines close at 5:00 p.m. CT on their close date. Invalid program_id returns unknown_program; a term not used by the program returns unsupported_term. No state change.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program identifier obtained from list_programs or overview output.",
+          "default": null
+        },
+        {
+          "name": "term",
+          "type": "string",
+          "description": "Optional deadline term filter: fall, spring, or summer. Null returns all terms.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "program_id": "unthsc-mha-online",
+            "admissions_model": "fixed deadlines; reviewed once complete and verified by SOPHAS",
+            "deadlines": [
+              {
+                "deadline_id": "unthsc-mha-online-fall",
+                "term": "fall",
+                "cycle_label": "Fall enrollment",
+                "application_opens": null,
+                "priority_deadline": null,
+                "close_date": "July 1",
+                "status": "open",
+                "source_url": "https://www.unthealth.edu/tcom/public-health/online-master-of-health-administration.html"
+              },
+              {
+                "deadline_id": "unthsc-mha-online-spring",
+                "term": "spring",
+                "cycle_label": "Spring enrollment",
+                "application_opens": null,
+                "priority_deadline": null,
+                "close_date": "Dec. 1",
+                "status": "open",
+                "source_url": "https://www.unthealth.edu/tcom/public-health/online-master-of-health-administration.html"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "unknown_program_or_unsupported_term",
+            "message": "No program exists with that program_id, or the term is not offered."
+          }
+        }
+      ]
+    },
+    {
+      "name": "compare_programs",
+      "goal": "Assemble the deliverable side-by-side comparison of selected programs across requested dimensions, optionally attaching saved research notes.",
+      "behavior": "Requires at least two valid program_ids. Validates that every dimension is one of credits, cost, curriculum, start_dates, deadlines, format, accreditation, admission_requirements. Builds one row per dimension with per-program formatted values drawn from static reference data, and attaches any saved notes for the selected programs. Too few programs returns too_few_programs; unknown program_id returns unknown_program; invalid dimension returns invalid_dimension. No state change.",
+      "parameters": [
+        {
+          "name": "program_ids",
+          "type": "list",
+          "description": "Two or more program_ids to compare.",
+          "default": null
+        },
+        {
+          "name": "dimensions",
+          "type": "list",
+          "description": "Comparison dimensions to include.",
+          "default": [
+            "credits",
+            "cost",
+            "curriculum",
+            "start_dates",
+            "deadlines"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "comparison_id": "cmp-7f3a",
+            "generated_at": "2026-01-15T14:10:33Z",
+            "programs": [
+              {
+                "program_id": "utd-ms-hclm",
+                "name": "MS in Healthcare Leadership and Management",
+                "institution": "UT Dallas (JSOM)"
+              },
+              {
+                "program_id": "unt-ms-hsa",
+                "name": "MS in Health Services Administration",
+                "institution": "University of North Texas (PAHS/RHS)"
+              },
+              {
+                "program_id": "unthsc-mha-online",
+                "name": "MHA - Online",
+                "institution": "UNT Health (TCOM)"
+              }
+            ],
+            "dimensions": [
+              "credits",
+              "cost",
+              "start_dates",
+              "deadlines"
+            ],
+            "rows": [
+              {
+                "dimension": "credits",
+                "values": {
+                  "utd-ms-hclm": "36 semester credit hours",
+                  "unt-ms-hsa": "39 credit hours (13 courses)",
+                  "unthsc-mha-online": "48 credit hours"
+                }
+              },
+              {
+                "dimension": "cost",
+                "values": {
+                  "utd-ms-hclm": "$38,628 total ($4,292/class)",
+                  "unt-ms-hsa": "~$18K TX resident tuition & fees",
+                  "unthsc-mha-online": "See Office of Student Finance; ~$174 Board Authorized + $510 Board Designated + $18 Academic Resources per semester"
+                }
+              },
+              {
+                "dimension": "start_dates",
+                "values": {
+                  "utd-ms-hclm": "Fall, Spring, Summer",
+                  "unt-ms-hsa": "Next start Jan 11, 2027; Summer/Fall/Spring",
+                  "unthsc-mha-online": "Fall and Spring; 8-week terms"
+                }
+              },
+              {
+                "dimension": "deadlines",
+                "values": {
+                  "utd-ms-hclm": "Priority: Fall May 1 / Spring Oct 1 / Summer Mar 1",
+                  "unt-ms-hsa": "Rolling; Fall 2026 closes Aug 1, 2026",
+                  "unthsc-mha-online": "Fall Jul 1 / Spring Dec 1"
+                }
+              }
+            ],
+            "notes": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "too_few_programs_or_unknown_program_or_invalid_dimension",
+            "message": "The comparison request is invalid."
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_research_note",
+      "goal": "Persist a source-cited finding for a program so it can be reviewed later and attached to a comparison.",
+      "behavior": "Creates a ResearchNote only if program_id is valid, dimension is in the allowed comparison dimension set, and source_url was fetched earlier in this session. Returns the created note with a new note_id and created_at timestamp. If source_url was not fetched, returns source_not_fetched and creates no note; invalid dimension or program_id similarly refuses without changing state.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program identifier for the note.",
+          "default": null
+        },
+        {
+          "name": "dimension",
+          "type": "string",
+          "description": "Comparison dimension for the finding.",
+          "default": null
+        },
+        {
+          "name": "finding",
+          "type": "string",
+          "description": "The research finding text to save.",
+          "default": null
+        },
+        {
+          "name": "source_url",
+          "type": "string",
+          "description": "Previously fetched official page URL cited as the source.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_id": "note-91c2",
+            "program_id": "unthsc-mha-online",
+            "dimension": "accreditation",
+            "finding": "CAHME accredited (7-year re-accreditation)",
+            "source_url": "https://www.unthealth.edu/tcom/public-health/online-master-of-health-administration.html",
+            "created_at": "2026-01-15T14:12:01Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "source_not_fetched",
+            "message": "Fetch https://www.unthealth.edu/tcom/public-health/master-of-health-administration.html before citing it in a note."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_research_notes",
+      "goal": "Review accumulated source-cited findings, optionally filtered to one program.",
+      "behavior": "Returns all ResearchNote objects, or only those for a given program_id when the optional filter is supplied. An invalid program_id filter returns unknown_program. No state change.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Optional program filter for the returned notes; null returns all notes.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notes": [
+              {
+                "note_id": "note-91c2",
+                "program_id": "unthsc-mha-online",
+                "dimension": "accreditation",
+                "finding": "CAHME accredited (7-year re-accreditation)",
+                "source_url": "https://www.unthealth.edu/tcom/public-health/online-master-of-health-administration.html",
+                "created_at": "2026-01-15T14:12:01Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "unknown_program",
+            "message": "No program exists with that program_id."
+          }
+        }
+      ]
+    },
+    {
+      "name": "clear_research",
+      "goal": "Recovery path that wipes all saved research notes and resets the mutable research state.",
+      "behavior": "Removes every saved ResearchNote and returns the number of notes removed. Static reference data, fetched-page records, and the page index are unchanged. After this call, list_research_notes returns an empty list.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cleared": 3
+          }
+        }
+      ]
+    }
+  ]
+}

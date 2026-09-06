@@ -1,0 +1,1374 @@
+{
+  "name": "SampleDesk",
+  "description": "A PR sample-request and outreach tracking environment where a product-review creator researches brands and PR contacts, composes and sends pitch emails, tracks request status, confirms shipments, receives samples, publishes reviews, and earns EMV within a 30-day campaign.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Campaign",
+      "fields": [
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Unique identifier, prefix cmp_, immutable."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Internal campaign name, 1-255 characters, required."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle state: planned (default) to active to completed/aborted; starts planned on create."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "ISO 8601 date of campaign start, day 1."
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "ISO 8601 date, default start + 30 days; reviews published after this do not count toward goals."
+        },
+        {
+          "name": "goal_reviews",
+          "type": "integer",
+          "description": "Required published reviews by end_date, default 4, must be >= 1."
+        },
+        {
+          "name": "goal_emv",
+          "type": "float",
+          "description": "Required total Earned Media Value, default 30000, must be >= 0."
+        },
+        {
+          "name": "budget",
+          "type": "float",
+          "description": "Total spend cap in USD, default 600, must be > 0."
+        },
+        {
+          "name": "budget_spent",
+          "type": "float",
+          "description": "Computed sum of shipping fees paid and production costs; starts 0 and increases on shipped samples and published reviews."
+        },
+        {
+          "name": "reputation",
+          "type": "float",
+          "description": "Sender reputation 0-100, starts 80; modified by sends, replies, bounces, spam reports, unsubscribes, published reviews, and follow-up behavior."
+        },
+        {
+          "name": "total_emv",
+          "type": "float",
+          "description": "Computed sum of EMV earned by published ContentPieces; starts 0 and increases on publish."
+        }
+      ]
+    },
+    {
+      "name": "Brand",
+      "fields": [
+        {
+          "name": "brand_id",
+          "type": "string",
+          "description": "Unique identifier, prefix brd_, immutable."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Brand name, 1-255 characters, unique."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Industry segment from the reference Category table."
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Public URL, nullable."
+        },
+        {
+          "name": "sample_policy",
+          "type": "string",
+          "description": "Public policy from SamplePolicy table: reviews_only, gifting_open, influencer_threshold, or paid_partnerships_only; affects approval behavior."
+        },
+        {
+          "name": "min_followers",
+          "type": "integer",
+          "description": "Hidden minimum audience size required by the brand; requests from smaller creators are auto-declined."
+        },
+        {
+          "name": "covers_shipping",
+          "type": "boolean",
+          "description": "Hidden flag; if true the brand pays the shipping fee, otherwise the requester's campaign budget is charged."
+        },
+        {
+          "name": "response_speed",
+          "type": "integer",
+          "description": "Hidden median reply latency in days, 1-5; also used for the brand-side approval/ship step."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether the brand currently accepts sample requests, default true."
+        }
+      ]
+    },
+    {
+      "name": "Contact",
+      "fields": [
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Unique identifier, prefix con_, immutable."
+        },
+        {
+          "name": "brand_id",
+          "type": "string",
+          "description": "Foreign key to the employing Brand."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "First name, usable in the {{first_name}} token."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Last name, usable in the {{last_name}} token."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Valid PR contact email address."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Role at the brand, e.g. PR Manager or Communications Lead."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Contact city, free text, usable in tokens."
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "ISO alpha-2 country code, usable in tokens."
+        },
+        {
+          "name": "categories",
+          "type": "list[string]",
+          "description": "Topics the contact covers, at most 3, from the reference Category table."
+        },
+        {
+          "name": "email_quality_score",
+          "type": "string",
+          "description": "Hidden deliverability prediction: high/medium/low; low means high bounce risk."
+        },
+        {
+          "name": "response_probability",
+          "type": "float",
+          "description": "Hidden base reply chance, 0.15-0.75."
+        },
+        {
+          "name": "personalization_sensitivity",
+          "type": "float",
+          "description": "Hidden 0.0-1.0 value; correct token use multiplies open/reply probability by a factor proportional to this value."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Shared relationship notes, max 5000 chars, may hint at preferences."
+        },
+        {
+          "name": "last_pitched_at",
+          "type": "string",
+          "description": "ISO date nullable; updated when the contact is pitched and used to block re-pitching within 7 days."
+        }
+      ]
+    },
+    {
+      "name": "Product",
+      "fields": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Unique identifier, prefix prd_, immutable."
+        },
+        {
+          "name": "brand_id",
+          "type": "string",
+          "description": "Foreign key to the owning Brand."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Product name, 1-255 characters, usable in the {{product_name}} token."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Segment from the reference Category table."
+        },
+        {
+          "name": "retail_price",
+          "type": "float",
+          "description": "Retail value in USD, > 0."
+        },
+        {
+          "name": "emv_base",
+          "type": "float",
+          "description": "Estimated media value multiplier for a review of this product, >= 0; hero products have higher values."
+        },
+        {
+          "name": "release_date",
+          "type": "string",
+          "description": "ISO 8601 date nullable; new products may be prioritized by PR teams."
+        },
+        {
+          "name": "sample_stock",
+          "type": "integer",
+          "description": "Hidden remaining sample units, 0-30; a request consumes 1, 0 causes auto-decline."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether the product is on the sample catalog, default true."
+        }
+      ]
+    },
+    {
+      "name": "SampleRequest",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Unique identifier, prefix req_, immutable."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Foreign key to the owning Campaign."
+        },
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Foreign key to the Contact who was emailed."
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Foreign key to the Product requested."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Tracked request status: draft, sent, awaiting_reply, replied_positive, replied_negative, question, paused, approved, sample_shipped, sample_received, review_published, declined, expired, withdrawn, or lost_in_transit."
+        },
+        {
+          "name": "initial_email_id",
+          "type": "string",
+          "description": "Foreign key to the first Email on the thread, nullable before send."
+        },
+        {
+          "name": "expected_emv",
+          "type": "float",
+          "description": "Projected EMV at request creation, computed as product retail_price * product emv_base."
+        },
+        {
+          "name": "shipping_fee",
+          "type": "float",
+          "description": "12.50 if the brand does not cover shipping, otherwise 0; charged to campaign budget when the sample ships."
+        },
+        {
+          "name": "shipping_address",
+          "type": "dict",
+          "description": "Dict with street, city, zip, country; nullable and must be confirmed before shipment."
+        },
+        {
+          "name": "sample_condition",
+          "type": "string",
+          "description": "excellent, good, or defective; nullable until receipt, then rolled from hidden distribution; defective imposes a review-quality penalty."
+        },
+        {
+          "name": "deadline",
+          "type": "string",
+          "description": "ISO date, default approval + 14 days; missing this deadline hurts reputation."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 last-updated timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Email",
+      "fields": [
+        {
+          "name": "email_id",
+          "type": "string",
+          "description": "Unique identifier, prefix eml_, immutable."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Foreign key to the SampleRequest thread, nullable."
+        },
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Foreign key to the recipient Contact."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Subject line, 1-150 chars; locked after the first send on the thread."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Message body, max 10000 chars, may contain personalization tokens."
+        },
+        {
+          "name": "personalization_tokens",
+          "type": "list[string]",
+          "description": "Tokens used in the body, subset of the reference PersonalizationToken list."
+        },
+        {
+          "name": "link_count",
+          "type": "integer",
+          "description": "Computed count of URLs in the body; >4 links is a yellow suggestion, >5 links raises spam risk."
+        },
+        {
+          "name": "has_attachment",
+          "type": "boolean",
+          "description": "Whether a media kit or other attachment is included, default false; cold attachments raise spam risk."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle status: draft, scheduled, sent, delivered, opened, clicked, replied, bounced, dropped, spamreport, issue, unknown, or unsubscribed; only sent-like statuses produce analytics."
+        },
+        {
+          "name": "is_follow_up",
+          "type": "boolean",
+          "description": "True for follow-up emails, default false."
+        },
+        {
+          "name": "follow_up_number",
+          "type": "integer",
+          "description": "0 for initial email, 1 for first follow-up, 2 for second follow-up."
+        },
+        {
+          "name": "scheduled_at",
+          "type": "string",
+          "description": "ISO datetime nullable; if set in the future the email remains scheduled until that time passes."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "ISO datetime nullable, set when the email is sent."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "ISO datetime nullable, set when the contact opens the email."
+        },
+        {
+          "name": "clicked_at",
+          "type": "string",
+          "description": "ISO datetime nullable, set when a link in the email is clicked."
+        },
+        {
+          "name": "replied_at",
+          "type": "string",
+          "description": "ISO datetime nullable, set when a reply arrives."
+        },
+        {
+          "name": "sg_message_id",
+          "type": "string",
+          "description": "SendGrid-style message id returned at send."
+        }
+      ]
+    },
+    {
+      "name": "EmailEvent",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Unique identifier, prefix evt_, immutable."
+        },
+        {
+          "name": "email_id",
+          "type": "string",
+          "description": "Foreign key to the parent Email."
+        },
+        {
+          "name": "event_name",
+          "type": "string",
+          "description": "SendGrid event type: processed, dropped, delivered, deferred, bounce, open, click, spamreport, or unsubscribe."
+        },
+        {
+          "name": "timestamp",
+          "type": "string",
+          "description": "ISO 8601 event timestamp."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Nullable reason, e.g. 500 unknown recipient or spam filter."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Nullable destination URL for click events."
+        }
+      ]
+    },
+    {
+      "name": "Reply",
+      "fields": [
+        {
+          "name": "reply_id",
+          "type": "string",
+          "description": "Unique identifier, prefix rpl_, immutable."
+        },
+        {
+          "name": "email_id",
+          "type": "string",
+          "description": "Foreign key to the Email that was replied to."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Foreign key to the SampleRequest thread."
+        },
+        {
+          "name": "from_email",
+          "type": "string",
+          "description": "Sender email address of the reply."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Reply text visible to the agent, max 10000 chars."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Classified intent: positive, negative, question, or auto."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp when the reply arrived."
+        }
+      ]
+    },
+    {
+      "name": "ContentPiece",
+      "fields": [
+        {
+          "name": "content_id",
+          "type": "string",
+          "description": "Unique identifier, prefix cnt_, immutable."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Foreign key to the SampleRequest that supplied the sample."
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Foreign key to the reviewed Product."
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "Publishing platform: blog, youtube, instagram, or tiktok; determines the EMV platform multiplier."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Review title, 1-255 chars."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "planned during creation, published after publish_review succeeds."
+        },
+        {
+          "name": "quality_score",
+          "type": "float",
+          "description": "Computed 0-1 score: 0.6 + 0.4 * content_effort - defect_penalty; defective sample imposes 0.35 penalty."
+        },
+        {
+          "name": "estimated_reach",
+          "type": "integer",
+          "description": "Estimated audience reached."
+        },
+        {
+          "name": "emv",
+          "type": "float",
+          "description": "Computed EMV: retail_price * emv_base * platform_multiplier * quality_score."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "ISO datetime nullable, set when the review is published."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_campaign",
+      "description": "Creates a Campaign with status planned, reputation 80, budget_spent 0, total_emv 0, and default end_date start + 30 days. Refused with InvalidGoal, InvalidBudget, or DateRangeInvalid when goal_reviews < 1, budget <= 0, or end_date <= start_date; no campaign is created on refusal.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Internal campaign name.",
+          "default": null
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "ISO 8601 start date, day 1.",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "ISO 8601 deadline date, default start + 30 days.",
+          "default": null
+        },
+        {
+          "name": "goal_reviews",
+          "type": "integer",
+          "description": "Required published reviews, default 4.",
+          "default": 4
+        },
+        {
+          "name": "goal_emv",
+          "type": "float",
+          "description": "Required total EMV, default 30000.",
+          "default": 30000
+        },
+        {
+          "name": "budget",
+          "type": "float",
+          "description": "Total spend cap in USD, default 600.",
+          "default": 600
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign": {
+              "campaign_id": "cmp_001",
+              "name": "Spring Review Season",
+              "status": "planned",
+              "start_date": "2025-04-01",
+              "end_date": "2025-05-01",
+              "goal_reviews": 4,
+              "goal_emv": 30000,
+              "budget": 600,
+              "budget_spent": 0,
+              "reputation": 80,
+              "total_emv": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_contacts",
+      "description": "Searches the media database for PR contacts using public filters and returns paginated contact summaries. Refused with InvalidFilter for invalid filter combinations. Never exposes hidden fields such as email_quality_score, response_probability, or personalization_sensitivity.",
+      "parameters": [
+        {
+          "name": "brand_id",
+          "type": "string",
+          "description": "Filter by brand.",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Filter by title or role.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Filter by covered category.",
+          "default": null
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Filter by city.",
+          "default": null
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "Filter by ISO alpha-2 country.",
+          "default": null
+        },
+        {
+          "name": "min_email_quality",
+          "type": "string",
+          "description": "Public minimum email quality filter.",
+          "default": null
+        },
+        {
+          "name": "q",
+          "type": "string",
+          "description": "Free-text name search.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contacts": [
+              {
+                "contact_id": "con_001",
+                "first_name": "Maya",
+                "last_name": "Chen",
+                "title": "PR Manager",
+                "brand_name": "Lumina Skincare",
+                "city": "New York",
+                "categories": [
+                  "Skincare",
+                  "Beauty"
+                ],
+                "last_pitched_at": null
+              },
+              {
+                "contact_id": "con_009",
+                "first_name": "Marco",
+                "last_name": "Silva",
+                "title": "Influencer Relations",
+                "brand_name": "Verde Botanicals",
+                "city": "Miami",
+                "categories": [
+                  "Beauty"
+                ],
+                "last_pitched_at": "2025-03-28"
+              }
+            ],
+            "total": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_contact",
+      "description": "Returns the full contact profile including public fields, notes, last_pitched_at, and past requests with statuses. Does not expose hidden response_probability, personalization_sensitivity, or email_quality_score.",
+      "parameters": [
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "ID of the contact to retrieve.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contact_id": "con_001",
+            "brand_id": "brd_001",
+            "first_name": "Maya",
+            "last_name": "Chen",
+            "email": "maya@luminaskincare.com",
+            "title": "PR Manager",
+            "city": "New York",
+            "country": "US",
+            "categories": [
+              "Skincare",
+              "Beauty"
+            ],
+            "notes": "Prefers personalized pitches that mention the product.",
+            "last_pitched_at": "2025-04-03",
+            "past_requests": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_brands",
+      "description": "Lists brands in the catalog with sample_policy, website, category, and active flag. Never exposes covers_shipping, response_speed, or min_followers.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "brands": [
+              {
+                "brand_id": "brd_001",
+                "name": "Lumina Skincare",
+                "category": "Skincare",
+                "website": "https://luminaskincare.com",
+                "sample_policy": "reviews_only",
+                "is_active": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_brand",
+      "description": "Returns one brand summary. Refused with BrandNotFound for an unknown brand_id. Never exposes hidden fields.",
+      "parameters": [
+        {
+          "name": "brand_id",
+          "type": "string",
+          "description": "ID of the brand to retrieve.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "brand": {
+              "brand_id": "brd_001",
+              "name": "Lumina Skincare",
+              "category": "Skincare",
+              "website": "https://luminaskincare.com",
+              "sample_policy": "reviews_only",
+              "is_active": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_products",
+      "description": "Lists the product catalog for a brand, including category, retail_price, emv_base, release_date, and is_active. Refused with BrandNotFound for an unknown brand_id. Never exposes sample_stock.",
+      "parameters": [
+        {
+          "name": "brand_id",
+          "type": "string",
+          "description": "ID of the brand whose products to list.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "products": [
+              {
+                "product_id": "prd_001",
+                "brand_id": "brd_001",
+                "name": "Lumina Glow Serum",
+                "category": "Skincare",
+                "retail_price": 48.0,
+                "emv_base": 8.0,
+                "release_date": null,
+                "is_active": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_product",
+      "description": "Returns one product summary. Refused with ProductNotFound for an unknown product_id. Never exposes sample_stock.",
+      "parameters": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "ID of the product to retrieve.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "product": {
+              "product_id": "prd_001",
+              "brand_id": "brd_001",
+              "name": "Lumina Glow Serum",
+              "category": "Skincare",
+              "retail_price": 48.0,
+              "emv_base": 8.0,
+              "release_date": null,
+              "is_active": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_request",
+      "description": "Registers a SampleRequest in draft status and creates its initial Email draft in the same call. Refused with ContactNotFound, ProductNotFound, RecentlyPitched, ProductInactive, or DuplicateRequest when preconditions fail. Computes expected_emv as product retail_price * product emv_base and shipping_fee as 12.50 unless the brand covers shipping, in which case it is 0.",
+      "parameters": [
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Owning campaign.",
+          "default": null
+        },
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Contact to email.",
+          "default": null
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Product to request.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "req_1001",
+            "campaign_id": "cmp_001",
+            "contact_id": "con_001",
+            "product_id": "prd_001",
+            "status": "draft",
+            "initial_email_id": "eml_2001",
+            "expected_emv": 384.0,
+            "shipping_fee": 12.5,
+            "shipping_address": null,
+            "deadline": null,
+            "created_at": "2025-04-03T09:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "compose_email",
+      "description": "Drafts or updates the Email for a request with subject, body, tokens, attachments, and optional schedule. Validates subject length, body length, and tokens. Returns Prowly-style suggestions: red for missing subject, no personalization, or spam-trigger words; yellow for >4 links, no CTA, or no signature; green for passing checks. Refused with MissingSubject, UnknownToken, or BodyTooLong.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Thread whose email draft is being composed.",
+          "default": null
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Subject line, 1-150 chars.",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Email body, max 10000 chars, may contain personalization tokens.",
+          "default": null
+        },
+        {
+          "name": "personalization_tokens",
+          "type": "list[string]",
+          "description": "Tokens used in the body.",
+          "default": null
+        },
+        {
+          "name": "has_attachment",
+          "type": "boolean",
+          "description": "Whether to include an attachment.",
+          "default": false
+        },
+        {
+          "name": "scheduled_at",
+          "type": "string",
+          "description": "Optional future send time.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "email_id": "eml_2001",
+            "request_id": "req_1001",
+            "contact_id": "con_001",
+            "subject": "Sample request: Lumina Glow Serum review for my channel",
+            "body": "Hi Maya, I would love to review Lumina Glow Serum on my channel.",
+            "personalization_tokens": [
+              "{{first_name}}",
+              "{{brand_name}}",
+              "{{product_name}}"
+            ],
+            "has_attachment": false,
+            "status": "draft",
+            "suggestions": [
+              {
+                "severity": "green",
+                "message": "Subject line present"
+              },
+              {
+                "severity": "green",
+                "message": "Personalized with 3 tokens"
+              },
+              {
+                "severity": "yellow",
+                "message": "Consider adding a clear call-to-action"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_email",
+      "description": "Sends a draft or due scheduled email: status becomes sent, a processed EmailEvent is created, a sg_message_id is generated, and the request moves to sent/awaiting_reply. For initial sends it stamps the contact's last_pitched_at. For a scheduled_at in the future it waits until advance_time reaches that time. Rolls deliverability/spam outcomes on send. Refused with EmailNotDraft, EmailBouncedBeforeSend, or CampaignInactive.",
+      "parameters": [
+        {
+          "name": "email_id",
+          "type": "string",
+          "description": "ID of the email to send.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "email_id": "eml_2001",
+            "request_id": "req_1001",
+            "contact_id": "con_001",
+            "subject": "Sample request: Lumina Glow Serum review for my channel",
+            "status": "sent",
+            "is_follow_up": false,
+            "follow_up_number": 0,
+            "sg_message_id": "14c5d75ce93.dfd.64b469.filter0001",
+            "sent_at": "2025-04-03T13:01:00Z",
+            "suggestions": [
+              {
+                "severity": "green",
+                "message": "Subject line present"
+              },
+              {
+                "severity": "green",
+                "message": "Personalized with 2 tokens"
+              },
+              {
+                "severity": "yellow",
+                "message": "Consider adding a clear call-to-action"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_email_activity",
+      "description": "Returns SendGrid-style Email Activity for one email: a message summary and the ordered events array. Refused with EmailNotFound for unknown email_id. Draft and scheduled emails have no activity events.",
+      "parameters": [
+        {
+          "name": "email_id",
+          "type": "string",
+          "description": "ID of the email to inspect.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "messages": [
+              {
+                "from_email": "reviewer@samplechannel.com",
+                "msg_id": "14c5d75ce93.dfd.64b469.filter0001",
+                "subject": "Sample request: Lumina Glow Serum review for my channel",
+                "to_email": "maya@luminaskincare.com",
+                "status": "delivered",
+                "opens_count": 1,
+                "clicks_count": 0,
+                "last_event_time": "2025-04-03T14:22:11Z",
+                "events": [
+                  {
+                    "event_name": "processed",
+                    "processed": "2025-04-03T13:01:00Z"
+                  },
+                  {
+                    "event_name": "delivered",
+                    "processed": "2025-04-03T13:02:44Z"
+                  },
+                  {
+                    "event_name": "open",
+                    "processed": "2025-04-03T14:22:11Z",
+                    "is_unique": true
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_replies",
+      "description": "Returns replies for an email or request with their classified type (positive, negative, question, or auto). Refused with EmailNotFound or RequestNotFound when the specified thread does not exist.",
+      "parameters": [
+        {
+          "name": "email_id",
+          "type": "string",
+          "description": "Optional email ID to filter replies.",
+          "default": null
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Optional request ID to filter replies.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "replies": [
+              {
+                "reply_id": "rpl_301",
+                "email_id": "eml_2001",
+                "request_id": "req_1001",
+                "from_email": "maya@luminaskincare.com",
+                "type": "question",
+                "body": "Hi! Happy to send the Glow Serum — could you confirm your shipping address and audience size?",
+                "received_at": "2025-04-05T10:04:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "reply_to_email",
+      "description": "Sends an outbound reply on a thread that is paused for a question. Keeps the original from and subject, does not increment the follow-up counter, and moves the request back to awaiting_reply or toward approval. Refused with NoQuestionPending when no question is pending and ThreadClosed when the thread is resolved.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Thread to reply on.",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Reply body.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "sent",
+            "request_id": "req_1001",
+            "reply_to": "maya@luminaskincare.com",
+            "request_status": "awaiting_reply"
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_follow_up",
+      "description": "Creates and sends a follow-up email on an existing thread with the locked original subject and from address, is_follow_up true, and follow_up_number incremented. Refused with TooSoonToFollowUp when fewer than 3 days have passed since the last email, MaxFollowUpsReached after 2 follow-ups, ThreadResolved when the request is no longer open, or ReadOnlySubject when the subject would change. Spam, personalization, and reputation rules apply.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Thread to follow up on.",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Follow-up body.",
+          "default": null
+        },
+        {
+          "name": "personalization_tokens",
+          "type": "list[string]",
+          "description": "Tokens used in the follow-up body.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "email_id": "eml_2003",
+            "request_id": "req_1001",
+            "contact_id": "con_001",
+            "subject": "Sample request: Lumina Glow Serum review for my channel",
+            "status": "sent",
+            "is_follow_up": true,
+            "follow_up_number": 1,
+            "sg_message_id": "14c5d75ce93.dfd.64b469.filter0002",
+            "sent_at": "2025-04-06T09:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_shipping",
+      "description": "Confirms a shipping address for an approved request after a positive reply or approval. Stores the address on the request. Refused with RequestNotApproved unless the request is approved and InvalidAddress for invalid address format. Missing or incomplete street/ZIP/country creates a +2 day shipment delay and a 10% loss-in-transit risk when the shipment is later processed.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Approved request to confirm shipping for.",
+          "default": null
+        },
+        {
+          "name": "shipping_address",
+          "type": "dict",
+          "description": "Address with street, city, zip, country.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "req_1001",
+            "status": "approved",
+            "shipping_address": {
+              "street": "88 Canal St",
+              "city": "New York",
+              "zip": "10002",
+              "country": "US"
+            },
+            "shipping_fee": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "mark_sample_received",
+      "description": "Marks a shipped sample as received, rolls the hidden sample_condition to excellent, good, or defective, and moves the request to sample_received. Refused with NotYetShipped when the sample has not shipped and RequestNotApproved when the request has not been approved.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Request whose shipped sample was received.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "req_1001",
+            "status": "sample_received",
+            "sample_condition": "excellent"
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_review",
+      "description": "Publishes a ContentPiece for a received sample on a platform. Computes quality_score as 0.6 + 0.4 * content_effort - 0.35 if the sample condition is defective. Computes EMV as retail_price * emv_base * platform_multiplier * quality_score. Increases campaign total_emv and adds a $40 production cost to budget_spent. Raises reputation by 5. Refused with SampleNotReceived, DeadlinePassed, BudgetExceeded, or DuplicateReview.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Request whose received sample is being reviewed.",
+          "default": null
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "blog, youtube, instagram, or tiktok.",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Review title, 1-255 chars.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "content_id": "cnt_401",
+            "request_id": "req_1001",
+            "product_id": "prd_001",
+            "platform": "youtube",
+            "title": "I tested Lumina Glow Serum for 2 weeks — honest review",
+            "status": "published",
+            "quality_score": 0.92,
+            "estimated_reach": 18400,
+            "emv": 5299.2,
+            "published_at": "2025-04-15T18:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_request",
+      "description": "Withdraws a request that has not reached a resolved state such as approved, replied_positive, declined, expired, or withdrawn; status becomes withdrawn. Refused with RequestNotFound or RequestResolved and state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Request to withdraw.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "req_1002",
+            "status": "withdrawn"
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances simulated time by 1-7 days and triggers email event progression, reply arrivals, brand approval and ship decisions, and shipment transit completion. Applies no-response expiry, deadlines, reputation effects, and campaign end. Refused with InvalidDelta for deltas outside 1-7 and CampaignEnded after end_date has passed.",
+      "parameters": [
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Number of simulated days to advance, 1-7.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "day": "2025-04-05",
+            "campaign_status": "active",
+            "events_processed": 4
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_dashboard",
+      "description": "Returns campaign funnel and metrics computed from current state: sent/opened/clicked/replied/approved/shipped/received/published/declined/expired counts, total_emv, budget_spent, reputation, open_rate, click_through_rate, and bounce_rate.",
+      "parameters": [
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Campaign to inspect.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign_id": "cmp_001",
+            "day": 22,
+            "status": "active",
+            "funnel": {
+              "sent": 9,
+              "opened": 7,
+              "clicked": 3,
+              "replied": 5,
+              "approved": 4,
+              "shipped": 3,
+              "received": 2,
+              "published": 2,
+              "declined": 1,
+              "expired": 2
+            },
+            "total_emv": 8100.4,
+            "goal_emv": 30000.0,
+            "goal_reviews": 4,
+            "published_reviews": 2,
+            "budget_spent": 255.0,
+            "budget": 600.0,
+            "reputation": 78,
+            "open_rate": 0.78,
+            "click_through_rate": 0.43,
+            "bounce_rate": 0.11
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_request",
+      "description": "Returns a request with its status, emails in the thread, replies, shipping address and fee, expected_emv, and updated_at. Useful for tracking the full outreach lifecycle.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Request to retrieve.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "req_1001",
+            "status": "approved",
+            "contact_id": "con_001",
+            "product_id": "prd_001",
+            "emails": [
+              {
+                "email_id": "eml_2001",
+                "subject": "Sample request: Lumina Glow Serum review for my channel",
+                "status": "replied",
+                "opened_at": "2025-04-03T14:22:11Z",
+                "replied_at": "2025-04-05T10:04:00Z"
+              },
+              {
+                "email_id": "eml_2003",
+                "subject": "Sample request: Lumina Glow Serum review for my channel",
+                "status": "sent",
+                "is_follow_up": true,
+                "follow_up_number": 1
+              }
+            ],
+            "replies": [
+              {
+                "reply_id": "rpl_301",
+                "email_id": "eml_2001",
+                "from_email": "maya@luminaskincare.com",
+                "type": "question",
+                "body": "Hi! Happy to send the Glow Serum — could you confirm your shipping address and audience size?",
+                "received_at": "2025-04-05T10:04:00Z"
+              }
+            ],
+            "shipping_address": {
+              "street": "88 Canal St",
+              "city": "New York",
+              "zip": "10002",
+              "country": "US"
+            },
+            "shipping_fee": 0.0,
+            "expected_emv": 384.0,
+            "updated_at": "2025-04-06T11:30:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

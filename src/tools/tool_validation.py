@@ -7,7 +7,7 @@ import types
 import typing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from pydantic_core import PydanticSerializationError
 
@@ -218,7 +218,7 @@ def _dotted_name(node) -> str:
         parts.append(node.id)
     return ".".join(reversed(parts))
 
-def _check_behavior(tool_class, path: str) -> List[str]:
+def _check_determinism(tool_class, path: str) -> List[str]:
     """Static nondeterministic-call scan plus determinism checks."""
     errors: List[str] = []
 
@@ -270,7 +270,13 @@ def _check_behavior(tool_class, path: str) -> List[str]:
     errors += _check_tool_determinism(tool_class)
     return errors
 
-def validate_env_file(server_name: str, path: str, *, check_behavior: bool = True) -> ToolValidationResult:
+def validate_env_file(
+    server_name: str,
+    path: str,
+    *,
+    check_determinism: bool = True,
+    max_tools: Optional[int] = None,
+) -> ToolValidationResult:
     """Validate environment file from `.py`"""
     # Load module and attributes
     module = load_module_from_path(server_name, path)
@@ -289,12 +295,17 @@ def validate_env_file(server_name: str, path: str, *, check_behavior: bool = Tru
     errors += _check_load_dump_consistency(tool_class)
 
     # Validate and build tool schemas
+    actual_tool_names = {name for name, _ in _iter_agent_tools(instance)}
     built_tools, build_errors = _build_tools(instance)
     errors += build_errors
+    if max_tools is not None and len(actual_tool_names) > max_tools:
+        errors.append(
+            f"Too many public tools ({len(actual_tool_names)} > {max_tools})."
+        )
 
     # Check for nondeterministic behaviors
-    if check_behavior:
-        errors += _check_behavior(tool_class, path)
+    if check_determinism:
+        errors += _check_determinism(tool_class, path)
 
     # Raise on errors
     if errors:

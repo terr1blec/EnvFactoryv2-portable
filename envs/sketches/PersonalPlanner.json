@@ -1,0 +1,937 @@
+{
+  "name": "PersonalPlanner",
+  "description": "A faithful reproduction of Airtable's Web API v0 over a single pre-seeded base, 'Fall 2025 Plan', containing five tables: Plan Journal, Tuition & Tools (cost projections with scholarship coverage, monthly savings targets, and an Out of Pocket formula), Fall Timeline (January-August dates with a Days Until Due formula and user-maintained Deadline Flags), and a linked Mower Flip + Flip Line Items model whose rollups feed Projected Profit and Margin % formulas. The agent discovers IDs through metadata and list endpoints, reads with filters/sorts/pagination, and writes records with typecast semantics; formula and rollup cells recompute automatically on every write.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "Base",
+      "role": "The single authenticated Airtable base that holds all planning data; the entry point discovered by list_bases and whose full schema is read by get_base_schema.",
+      "visibility": "direct",
+      "lifecycle": "Pre-seeded as 'Fall 2025 Plan'; discovered by list_bases and get_base_schema; never mutated by any exposed tool.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Base identifier with app prefix (e.g. app2Z9E7k1vQmP4xa); used as base_id in every metadata and record tool."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the base, 'Fall 2025 Plan'."
+        },
+        {
+          "name": "permissionLevel",
+          "type": "string",
+          "description": "Authenticated user's permission on the base ('create' for the owner); returned by list_bases."
+        },
+        {
+          "name": "tables",
+          "type": "list",
+          "description": "Full Table schema objects embedded only in the get_base_schema response; not present in list_bases."
+        }
+      ]
+    },
+    {
+      "name": "Table",
+      "role": "A spreadsheet inside the base: a named container of typed fields and records. Five tables are seeded; create_table adds new spreadsheets.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at start (Plan Journal, Tuition & Tools, Fall Timeline, Mower Flip, Flip Line Items); read via get_base_schema; created via create_table; newly created tables immediately appear in get_base_schema; no update/delete tools in this environment.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Table identifier with tbl prefix (e.g. tblLv7Q9mR2cKaD3f); accepted as table_id_or_name by record and field tools."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name; also accepted by tools that take table_id_or_name."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Table description or null."
+        },
+        {
+          "name": "primaryFieldId",
+          "type": "string",
+          "description": "ID of the table's primary field; for create_table this is the first field in the request."
+        },
+        {
+          "name": "fields",
+          "type": "list",
+          "description": "Field schema objects (id, name, description, type, options) embedded in table schema responses."
+        },
+        {
+          "name": "views",
+          "type": "list",
+          "description": "Read-only View metadata objects embedded in table schema responses."
+        }
+      ]
+    },
+    {
+      "name": "Field",
+      "role": "A typed column of a table. Field type and options determine cell value shapes, which fields are computed (formula/rollup), select choices, linked tables, and number/currency precision.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with each table; created by create_field; read via get_base_schema and list_fields; never updated or deleted by exposed tools.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Field identifier with fld prefix; used with return_fields_by_field_id and as fieldIdInLinkedTable for rollups."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Column name; the key used in record fields objects and referenced inside formulas as {Field Name}."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Field description or null."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Airtable field type enum: singleLineText, multilineText, number, currency, percent, singleSelect, multipleSelects, date, checkbox, formula, rollup, multipleRecordLinks, etc."
+        },
+        {
+          "name": "options",
+          "type": "dict",
+          "description": "Type-specific configuration: choices for selects, precision/symbol for number/currency/percent, dateFormat/timeZone for dates, formula expression for formula fields, linkedTableId for links, and fieldIdInLinkedTable + aggregation for rollups."
+        }
+      ]
+    },
+    {
+      "name": "View",
+      "role": "Read-only saved view of a table that can order list_records output when the view parameter is supplied.",
+      "visibility": "indirect",
+      "lifecycle": "Created at seed with each table; returned embedded in get_base_schema table objects; no write tools or dedicated list-views tool in this environment.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "View identifier with viw prefix."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "View display name, e.g. 'Grid view'."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "View type enum, e.g. 'grid'."
+        }
+      ]
+    },
+    {
+      "name": "Record",
+      "role": "A row in a table and the primary mutable unit: typed cell values under field-name keys, with a server-assigned id and immutable createdTime. Computed formula/rollup cells appear here with recomputed values.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_records or as initial rows of create_table; read by list_records and retrieve_record; partially updated by update_records and update_record; permanently removed by delete_record and delete_records.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Record identifier with rec prefix; required for updates/deletes and returned as link/rollup summary objects."
+        },
+        {
+          "name": "createdTime",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp, set at creation and immutable across updates."
+        },
+        {
+          "name": "fields",
+          "type": "dict",
+          "description": "Map of field name (or field id with return_fields_by_field_id) to cell value. Empty values (\"\", [], false) are omitted. Number/currency cells are numbers, dates are ISO strings, checkboxes booleans, selects strings or string arrays, links arrays of {id,name}, and rollups arrays of linked values."
+        }
+      ]
+    },
+    {
+      "name": "Error",
+      "role": "The response envelope for requests that are not accepted; produced instead of a domain object whenever a tool refuses, signaling that the request left the complete state unchanged.",
+      "visibility": "internal",
+      "lifecycle": "Produced by the refusal output of every metadata and record tool; never stored, never mutated.",
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Error type code, e.g. NOT_FOUND, INVALID_REQUEST_UNKNOWN, INVALID_MULTIPLE_CHOICE_OPTIONS, UNKNOWN_FIELD_NAME, INVALID_PERMISSIONS_OR_MODEL_NOT_FOUND, TOO_MANY_REQUESTS."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Human-readable error message; some 404 refusals return the flat legacy body {\"error\": \"NOT_FOUND\"} instead."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_bases",
+      "goal": "Discover the environment's base id and permission level; the returned base id is the base_id argument for every other tool. This is the entry point of all workflows.",
+      "behavior": "No parameters. Returns the sole pre-seeded base with its id, name, and permissionLevel. No state changes and no triggerable refusal in this single-owner environment.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "bases": [
+              {
+                "id": "app2Z9E7k1vQmP4xa",
+                "name": "Fall 2025 Plan",
+                "permissionLevel": "create"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_base_schema",
+      "goal": "Discover the full schema of the base — all tables with their fields (ids, types, options) and views — the reference for record reads/writes and for create_table/create_field.",
+      "behavior": "Takes base_id from list_bases. Returns { tables: [Table] } containing every table in the base (Plan Journal, Tuition & Tools, Fall Timeline, Mower Flip, Flip Line Items) with all fields and views embedded; the sample below shows one table's shape. No state changes. An unknown base_id returns a 404/403 refusal body and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "base_id",
+          "type": "string",
+          "description": "The base id returned by list_bases.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tables": [
+              {
+                "id": "tblLv7Q9mR2cKaD3f",
+                "name": "Tuition & Tools",
+                "description": "Fall 2025 cost projections with scholarship coverage and monthly savings targets.",
+                "primaryFieldId": "fldP1xY8sQ5aG2vHn",
+                "fields": [
+                  {
+                    "id": "fldP1xY8sQ5aG2vHn",
+                    "name": "Item",
+                    "description": null,
+                    "type": "singleLineText",
+                    "options": null
+                  },
+                  {
+                    "id": "fldQ2zW7rT4bJ9kLm",
+                    "name": "Cost",
+                    "description": null,
+                    "type": "currency",
+                    "options": {
+                      "precision": 0,
+                      "symbol": "$"
+                    }
+                  },
+                  {
+                    "id": "fldR3vB6yU5cK0pNq",
+                    "name": "Out of Pocket",
+                    "description": null,
+                    "type": "formula",
+                    "options": {
+                      "formula": "IF({Scholarship Coverage} = BLANK(), {Cost}, {Cost} - {Scholarship Coverage})"
+                    }
+                  }
+                ],
+                "views": [
+                  {
+                    "id": "viw4dG9sT1eX7rQm",
+                    "name": "Grid view",
+                    "type": "grid"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "INVALID_PERMISSIONS_OR_MODEL_NOT_FOUND",
+              "message": "Invalid permissions, or the requested model was not found. Check that both your user and your token have the required permissions, and that the model names and/or ids are correct."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_fields",
+      "goal": "Re-discover a table's current field set (ids, types, options), for example after create_field or to verify computed-field options before building record writes.",
+      "behavior": "Takes base_id and table_id_or_name (from get_base_schema). Returns { fields: [Field] }. No state changes. Unknown base/table returns the 404/403 refusal body and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "base_id",
+          "type": "string",
+          "description": "Base id from list_bases.",
+          "default": null
+        },
+        {
+          "name": "table_id_or_name",
+          "type": "string",
+          "description": "Table id or display name from get_base_schema.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fields": [
+              {
+                "id": "fldP1xY8sQ5aG2vHn",
+                "name": "Item",
+                "description": null,
+                "type": "singleLineText",
+                "options": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "INVALID_PERMISSIONS_OR_MODEL_NOT_FOUND",
+              "message": "Invalid permissions, or the requested model was not found. Check that both your user and your token have the required permissions, and that the model names and/or ids are correct."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_records",
+      "goal": "Read rows of any table with filtering, sorting, field projection, and pagination; the main verification path for every record mutation and the source of record ids for later updates/deletes.",
+      "behavior": "Takes base_id and table_id_or_name (from get_base_schema). Optional fields projects columns; filter_by_formula keeps a record iff the formula result is not 0/false/''/NaN/[]/#Error!; sort is a list of {field,direction} objects; view applies the saved view order; page_size (1-100, default 100) and max_records cap results; offset from a prior response fetches the next page and is present only when more pages exist; cell_format defaults to json and when 'string' requires time_zone and user_locale; return_fields_by_field_id returns field-id keys. Returns { records: [Record], offset? }. Empty cells are omitted. No state changes. Unknown table -> 404; invalid formula/field/page_size -> 422 refusal, state unchanged.",
+      "parameters": [
+        {
+          "name": "base_id",
+          "type": "string",
+          "description": "Base id from list_bases.",
+          "default": null
+        },
+        {
+          "name": "table_id_or_name",
+          "type": "string",
+          "description": "Table id or display name from get_base_schema.",
+          "default": null
+        },
+        {
+          "name": "fields",
+          "type": "list",
+          "description": "Field names to return; default returns all fields.",
+          "default": null
+        },
+        {
+          "name": "filter_by_formula",
+          "type": "string",
+          "description": "Airtable formula; returns only records whose result is truthy.",
+          "default": null
+        },
+        {
+          "name": "sort",
+          "type": "list",
+          "description": "List of {field, direction: asc|desc} sort objects; ignored when view is supplied.",
+          "default": null
+        },
+        {
+          "name": "view",
+          "type": "string",
+          "description": "View id or name; applies the view's saved order/filter.",
+          "default": null
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Records per page, 1-100; default 100.",
+          "default": 100
+        },
+        {
+          "name": "max_records",
+          "type": "integer",
+          "description": "Maximum total records to return.",
+          "default": null
+        },
+        {
+          "name": "offset",
+          "type": "string",
+          "description": "Pagination cursor (itr.../rec...) from a prior list_records response.",
+          "default": null
+        },
+        {
+          "name": "cell_format",
+          "type": "string",
+          "description": "json (default) or string; string requires time_zone and user_locale.",
+          "default": "json"
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA time zone used when cell_format is string.",
+          "default": null
+        },
+        {
+          "name": "user_locale",
+          "type": "string",
+          "description": "User locale used when cell_format is string.",
+          "default": null
+        },
+        {
+          "name": "return_fields_by_field_id",
+          "type": "boolean",
+          "description": "When true, fields object keys are field ids instead of names.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "id": "recA8nH2fL5tQ7xWz",
+                "createdTime": "2025-01-06T14:00:00.000Z",
+                "fields": {
+                  "Item": "Fall tuition (12 credits)",
+                  "Category": "Tuition",
+                  "Cost": 4860,
+                  "Scholarship Coverage": 3000,
+                  "Out of Pocket": 1860,
+                  "Monthly Savings Target": 150,
+                  "Due Date": "2025-07-15",
+                  "Status": "Saving"
+                }
+              }
+            ],
+            "offset": "itrSJ1l4jlPyxEG6c/recB9mC3dR7sV2yQp"
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "NOT_FOUND"
+          }
+        },
+        {
+          "label": "refusal_invalid",
+          "return": {
+            "error": {
+              "type": "INVALID_REQUEST_UNKNOWN",
+              "message": "Invalid request: parameter validation failed. Check your request data."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retrieve_record",
+      "goal": "Fetch one record by id — the precise way to verify a single write and to inspect computed formula/rollup cells such as the flip model's Projected Profit and Margin %.",
+      "behavior": "Takes base_id and table_id_or_name from get_base_schema, and record_id from a prior list_records/create/upsert response. Returns the single Record with all stored and computed fields. No state changes. Unknown record or table -> 404 NOT_FOUND, state unchanged.",
+      "parameters": [
+        {
+          "name": "base_id",
+          "type": "string",
+          "description": "Base id from list_bases.",
+          "default": null
+        },
+        {
+          "name": "table_id_or_name",
+          "type": "string",
+          "description": "Table id or display name from get_base_schema.",
+          "default": null
+        },
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "Record id, rec..., from a prior create/list result.",
+          "default": null
+        },
+        {
+          "name": "return_fields_by_field_id",
+          "type": "boolean",
+          "description": "When true, fields object keys are field ids instead of names.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "recX4mB6tK8wN1qZa",
+            "createdTime": "2025-03-10T11:00:00.000Z",
+            "fields": {
+              "Flip Name": "Vintage mower #1",
+              "Purchase Price": 120,
+              "Resale Price": 550,
+              "Line Items": [
+                {
+                  "id": "recF3nJ9cR6sT2vUb",
+                  "name": "Deck belt"
+                },
+                {
+                  "id": "recG7pH2dS4uV5wXc",
+                  "name": "Engine tune-up & carb rebuild"
+                }
+              ],
+              "Total Parts": [
+                231
+              ],
+              "Total Labor": [
+                240
+              ],
+              "Projected Profit": -41,
+              "Margin %": -7.5
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_FOUND"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_records",
+      "goal": "Insert up to 10 new rows (journal entries, cost items, timeline rows, flip line items) in one call, obtaining server-assigned record ids and createdTime that later tools can update/delete.",
+      "behavior": "Takes base_id and table_id_or_name from get_base_schema, and records as a list of {fields} objects (1-10 rows; more than 10 -> 422 refusal). With typecast=false values must match field types exactly and select values must be existing choices, otherwise 422 refusal (INVALID_MULTIPLE_CHOICE_OPTIONS for a bad choice, UNKNOWN_FIELD_NAME for a bad field) with no records created; with typecast=true strings are coerced (e.g. \"1200\" -> 1200) and unknown select values create new choices. Writing to a computed field (formula/rollup/createdTime) is refused 422. Returns { records: [Record] } with stored fields, ids, and createdTime. Created records are immediately visible to list_records/retrieve_record. Any refusal leaves the table unchanged.",
+      "parameters": [
+        {
+          "name": "base_id",
+          "type": "string",
+          "description": "Base id from list_bases.",
+          "default": null
+        },
+        {
+          "name": "table_id_or_name",
+          "type": "string",
+          "description": "Table id or display name from get_base_schema.",
+          "default": null
+        },
+        {
+          "name": "records",
+          "type": "list",
+          "description": "List of {fields: {...}} row objects; 1-10 rows.",
+          "default": null
+        },
+        {
+          "name": "typecast",
+          "type": "boolean",
+          "description": "When true, best-effort coercion of values and auto-creation of select choices.",
+          "default": false
+        },
+        {
+          "name": "return_fields_by_field_id",
+          "type": "boolean",
+          "description": "When true, fields object keys are field ids instead of names.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "id": "recD2kL8mN5vR3tYx",
+                "createdTime": "2025-04-20T09:30:00.000Z",
+                "fields": {
+                  "Title": "2025-04-20 — Journal entry",
+                  "Entry Date": "2025-04-20",
+                  "Entry": "Spring cleaning in the shop; mower deck looks great after paint.",
+                  "Mood": "Good"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "INVALID_REQUEST_UNKNOWN",
+              "message": "Invalid request: parameter validation failed. Check your request data."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_records",
+      "goal": "Batch-partially update up to 10 existing records (raise scholarship coverage, mark timeline flags, set statuses) or upsert rows by a merge key, e.g. add flip line items by Item name. The response exposes recomputed formula/rollup values.",
+      "behavior": "Takes base_id, table_id_or_name, and records as a list of {id, fields} (1-10 rows; more than 10 -> 422). Each id must come from a prior list/create/upsert result. Omitted fields are unchanged. With perform_upsert {fields_to_merge_on, fields_to_update}, an existing record whose merge-key value matches is updated in place; otherwise a new record is created. typecast semantics match create_records. Writing to a formula/rollup/createdTime field is refused 422 and leaves all records unchanged; unknown field -> 422 UNKNOWN_FIELD_NAME. Returns { records: [Record] } with updated stored fields plus recomputed computed cells; results are verifiable by retrieve_record/list_records.",
+      "parameters": [
+        {
+          "name": "base_id",
+          "type": "string",
+          "description": "Base id from list_bases.",
+          "default": null
+        },
+        {
+          "name": "table_id_or_name",
+          "type": "string",
+          "description": "Table id or display name from get_base_schema.",
+          "default": null
+        },
+        {
+          "name": "records",
+          "type": "list",
+          "description": "List of {id, fields} objects; 1-10 rows; ids from prior reads/creates.",
+          "default": null
+        },
+        {
+          "name": "typecast",
+          "type": "boolean",
+          "description": "When true, best-effort coercion of values and auto-creation of select choices.",
+          "default": false
+        },
+        {
+          "name": "perform_upsert",
+          "type": "dict",
+          "description": "Optional {fields_to_merge_on: [field names], fields_to_update: [field names]} enabling upsert by merge key.",
+          "default": null
+        },
+        {
+          "name": "return_fields_by_field_id",
+          "type": "boolean",
+          "description": "When true, fields object keys are field ids instead of names.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "id": "recA8nH2fL5tQ7xWz",
+                "createdTime": "2025-01-06T14:00:00.000Z",
+                "fields": {
+                  "Item": "Fall tuition (12 credits)",
+                  "Cost": 4860,
+                  "Scholarship Coverage": 3500,
+                  "Out of Pocket": 1360,
+                  "Monthly Savings Target": 150,
+                  "Due Date": "2025-07-15",
+                  "Status": "Saving"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "INVALID_REQUEST_UNKNOWN",
+              "message": "Invalid request: parameter validation failed. Check your request data."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_record",
+      "goal": "Single-record partial update for focused edits, such as marking a Fall Timeline milestone Done or changing a savings target, with the updated record returned including recomputed computed cells.",
+      "behavior": "Takes base_id, table_id_or_name, record_id from a prior read/create, and fields to patch. Only supplied fields change; the response Record shows all stored values plus recomputed formula/rollup cells affected by the patch. typecast semantics match create_records. Writing to a computed field is refused 422; unknown record -> 404 NOT_FOUND; unknown field/bad value -> 422; any refusal leaves the record unchanged.",
+      "parameters": [
+        {
+          "name": "base_id",
+          "type": "string",
+          "description": "Base id from list_bases.",
+          "default": null
+        },
+        {
+          "name": "table_id_or_name",
+          "type": "string",
+          "description": "Table id or display name from get_base_schema.",
+          "default": null
+        },
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "Record id, rec..., from a prior list/create result.",
+          "default": null
+        },
+        {
+          "name": "fields",
+          "type": "dict",
+          "description": "Field-name -> value map to patch; omitted fields unchanged.",
+          "default": null
+        },
+        {
+          "name": "typecast",
+          "type": "boolean",
+          "description": "When true, best-effort coercion of values and auto-creation of select choices.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "recA8nH2fL5tQ7xWz",
+            "createdTime": "2025-01-06T14:00:00.000Z",
+            "fields": {
+              "Item": "Fall tuition (12 credits)",
+              "Cost": 4860,
+              "Scholarship Coverage": 3500,
+              "Out of Pocket": 1360,
+              "Monthly Savings Target": 150,
+              "Due Date": "2025-07-15",
+              "Status": "Saving"
+            }
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "NOT_FOUND"
+          }
+        },
+        {
+          "label": "refusal_invalid",
+          "return": {
+            "error": {
+              "type": "INVALID_REQUEST_UNKNOWN",
+              "message": "Invalid request: parameter validation failed. Check your request data."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_record",
+      "goal": "Permanently delete one record, typically to clean up a bad row; the deletion is observable through later list_records/retrieve_record and removes the record from any link/rollup that referenced it.",
+      "behavior": "Takes base_id, table_id_or_name, record_id from a prior read/create. Returns { id, deleted: true }. The deletion is permanent and cannot be undone through the API. Deleting a linked flip line item also removes it from the Mower Flip Line Items array and reduces Total Parts/Total Labor. Unknown record -> 404 NOT_FOUND with state unchanged.",
+      "parameters": [
+        {
+          "name": "base_id",
+          "type": "string",
+          "description": "Base id from list_bases.",
+          "default": null
+        },
+        {
+          "name": "table_id_or_name",
+          "type": "string",
+          "description": "Table id or display name from get_base_schema.",
+          "default": null
+        },
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "Record id, rec..., from a prior list/create result.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "recD2kL8mN5vR3tYx",
+            "deleted": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_FOUND"
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_records",
+      "goal": "Batch-delete up to 10 records in one request, e.g. clearing several stray journal entries, with the same permanent-deletion semantics as delete_record.",
+      "behavior": "Takes base_id, table_id_or_name, and record_ids (1-10 ids from prior reads/creates; more than 10 -> 422). Returns { records: [ { id, deleted: true } ] }. Deletion is permanent and observable through later reads. Unknown table -> 404; any refusal leaves all listed records unchanged.",
+      "parameters": [
+        {
+          "name": "base_id",
+          "type": "string",
+          "description": "Base id from list_bases.",
+          "default": null
+        },
+        {
+          "name": "table_id_or_name",
+          "type": "string",
+          "description": "Table id or display name from get_base_schema.",
+          "default": null
+        },
+        {
+          "name": "record_ids",
+          "type": "list",
+          "description": "1-10 record ids to delete.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "id": "recD2kL8mN5vR3tYx",
+                "deleted": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "INVALID_REQUEST_UNKNOWN",
+              "message": "Invalid request: parameter validation failed. Check your request data."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_table",
+      "goal": "Stand up a new spreadsheet with its schema (and optional initial rows), for extensibility such as a Savings Tracker; the new table is immediately usable by record tools and visible in get_base_schema.",
+      "behavior": "Takes base_id, name, required fields (list of Field definitions), optional description and initial records. The first field in fields becomes the primary field. Initial records are created with create_records semantics. Returns the created Table schema including generated table/field/view ids. An invalid field type/options, invalid initial record values, or more than 10 initial records -> 422 refusal with no table created. The new table appears in subsequent get_base_schema calls.",
+      "parameters": [
+        {
+          "name": "base_id",
+          "type": "string",
+          "description": "Base id from list_bases.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the new table.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Optional table description.",
+          "default": null
+        },
+        {
+          "name": "fields",
+          "type": "list",
+          "description": "Field definitions for the new table; the first becomes the primary field.",
+          "default": null
+        },
+        {
+          "name": "records",
+          "type": "list",
+          "description": "Optional initial rows, each {fields: {...}}; 1-10 rows.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "tblX5pN8sT3wM2vFq",
+            "name": "Savings Tracker",
+            "description": null,
+            "primaryFieldId": "fldA1bC2dE3fG4hJk",
+            "fields": [
+              {
+                "id": "fldA1bC2dE3fG4hJk",
+                "name": "Month",
+                "description": null,
+                "type": "singleLineText",
+                "options": null
+              }
+            ],
+            "views": [
+              {
+                "id": "viwQ8rS5tU7vW9xYz",
+                "name": "Grid view",
+                "type": "grid"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "INVALID_REQUEST_UNKNOWN",
+              "message": "Invalid request: parameter validation failed. Check your request data."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_field",
+      "goal": "Add a typed column to an existing table, for example a new cost column on the flip model; the new field is immediately usable in record writes and visible in list_fields/get_base_schema.",
+      "behavior": "Takes base_id, table_id_or_name, name, type, optional description, and type-specific options. Returns the created Field with its generated field id. The new field appears in list_fields and get_base_schema immediately; existing records are unchanged (new cells are empty and omitted from responses). Invalid type/options -> 422 refusal with no field created.",
+      "parameters": [
+        {
+          "name": "base_id",
+          "type": "string",
+          "description": "Base id from list_bases.",
+          "default": null
+        },
+        {
+          "name": "table_id_or_name",
+          "type": "string",
+          "description": "Table id or display name from get_base_schema.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Name of the new field.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Airtable field type enum, e.g. currency, singleSelect, formula.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Optional field description.",
+          "default": null
+        },
+        {
+          "name": "options",
+          "type": "dict",
+          "description": "Type-specific options, e.g. {precision, symbol} for currency, {choices} for singleSelect, {formula} for formula.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "fldN6mP4qR8sT2vWb",
+            "name": "Part Discount",
+            "description": null,
+            "type": "currency",
+            "options": {
+              "precision": 0,
+              "symbol": "$"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "INVALID_REQUEST_UNKNOWN",
+              "message": "Invalid request: parameter validation failed. Check your request data."
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

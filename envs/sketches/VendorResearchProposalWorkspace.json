@@ -1,0 +1,1109 @@
+{
+  "name": "VendorResearchProposalWorkspace",
+  "description": "A vendor-research and proposal-drafting workspace for a P&C insurance carrier evaluating AI claims-triage platforms (Shift Technology, Tractable, CCC Intelligent Solutions). The analyst uses live web search/fetch to build evidence-backed Findings, compares vendors on triage accuracy, Xactimate/claims-system integration, and pricing, then drafts and submits a one-page DPC business-case proposal anchored to internal Q2 cycle-time and reopen-rate metrics.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Vendor",
+      "role": "Seeded read-only reference data for the three evaluated AI claims-triage vendors; provides the product, integration, pricing, and accuracy-claim facts that compare_vendors renders and that Findings reference.",
+      "visibility": "direct",
+      "lifecycle": "Seeded immutable reference records; workspace state transitions untracked → tracked via track_vendor; consumed by add_finding, compare_vendors, list_sources, shortlist_vendor, and submit_proposal evidence checks.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Stable slug identifier: shift_technology | tractable | ccc_intelligent_solutions. Used by every vendor-scoped tool."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Legal/display name."
+        },
+        {
+          "name": "hq",
+          "type": "string",
+          "description": "Headquarters as published, e.g. Boston & Paris for Shift, London for Tractable, Chicago for CCC."
+        },
+        {
+          "name": "founded_year",
+          "type": "integer",
+          "description": "Founding year in 1980–2025 (CCC 1980, Shift 2014, Tractable 2014)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Ownership: private, or public with ticker when public, e.g. public Nasdaq: CCCS for CCC."
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Primary https website."
+        },
+        {
+          "name": "segments",
+          "type": "list[string]",
+          "description": "Lines/systems served; allowed values auto_apd, property, fraud, claims_ops, underwriting, payments. Shift: fraud/claims_ops/underwriting; Tractable: auto_apd/fraud/claims_ops; CCC: auto_apd/fraud/claims_ops/payments."
+        },
+        {
+          "name": "products",
+          "type": "list[dict]",
+          "description": "Real vendor products, each {name, description, segment}; e.g. Shift Claims and Force, FNOL Triage and AI-generated Preliminary Estimate, CCC First Look and CCC Intelligent Estimating."
+        },
+        {
+          "name": "published_impact",
+          "type": "list[dict]",
+          "description": "Verbatim vendor-published performance claims, each {label, value, source_url}; e.g. 3% lower claims losses, 8 days cycle-time reduction, 30% efficiency gains."
+        },
+        {
+          "name": "integration_facts",
+          "type": "list[dict]",
+          "description": "Documented system integrations, each {system, fact, source_url}; e.g. Guidewire ClaimCenter add-on, Duck Creek partnership, own estimating network."
+        },
+        {
+          "name": "pricing_model",
+          "type": "string",
+          "description": "Publicly documented commercial model, e.g. enterprise custom quote, demo-gated custom quote, customizable cost."
+        },
+        {
+          "name": "triage_accuracy_claims",
+          "type": "list[dict]",
+          "description": "Verbatim triage/accuracy claims with sources, each {claim, source_url}; never normalized into a single comparable accuracy number."
+        }
+      ]
+    },
+    {
+      "name": "Finding",
+      "role": "Persistent, evidence-constrained analyst notes that tie a vendor to a comparison dimension with a verbatim source quote; these drive the research loop and are required to prove vendor evidence at submission.",
+      "visibility": "direct",
+      "lifecycle": "Created by add_finding after track_vendor registration and source provenance (must come from a current-session web_search result or a known fetchable page); immutable once created; re-adding the same claim+source is a no-op returning the existing id; consumed by list_findings, compare_vendors, list_sources, and submit_proposal.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Auto primary key in form fnd_<uuid8>."
+        },
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "The tracked Vendor this Finding concerns."
+        },
+        {
+          "name": "dimension",
+          "type": "string",
+          "description": "Comparison axis: triage_accuracy | integration | pricing | deployment | general."
+        },
+        {
+          "name": "claim",
+          "type": "string",
+          "description": "Analyst's synthesized claim, 1–300 characters."
+        },
+        {
+          "name": "evidence_quote",
+          "type": "string",
+          "description": "Verbatim quote copied from the source page that backs the claim."
+        },
+        {
+          "name": "source_url",
+          "type": "string",
+          "description": "URL the evidence came from; must satisfy the provenance rule."
+        },
+        {
+          "name": "confidence",
+          "type": "string",
+          "description": "Source strength: high | medium | low; defaults to medium."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC timestamp of creation; immutable afterward."
+        }
+      ]
+    },
+    {
+      "name": "Metric",
+      "role": "Seeded read-only internal KPI reference data (cycle time, reopen rate) with carrier values, industry benchmarks, sources, and pilot targets that ground the business case and are snapshotted into proposals.",
+      "visibility": "direct",
+      "lifecycle": "Seeded immutable reference records for Q2 2024, Q1 2025, Q2 2025; returned by get_metrics and get_metric_benchmarks; snapshotted into Proposal.metric_refs by add_metric_ref.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "KPI id: cycle_time_days | reopen_rate_pct."
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "Quarter label matching ^Q[1-4] \\d{4}$; seeded Q2 2024, Q1 2025, Q2 2025."
+        },
+        {
+          "name": "definition",
+          "type": "string",
+          "description": "KPI definition with source, e.g. number of days from FNOL to closure."
+        },
+        {
+          "name": "carrier_value",
+          "type": "float",
+          "description": "Carrier's internal simulated value for the period, consistent with benchmarks; Q2 2025 cycle_time_days 21.6, reopen_rate_pct 3.4."
+        },
+        {
+          "name": "benchmark_value",
+          "type": "float",
+          "description": "Published industry benchmark, or null when no public standard exists (reopen_rate_pct)."
+        },
+        {
+          "name": "benchmark_source",
+          "type": "string",
+          "description": "Publisher/URL of the benchmark, or the null-benchmark context when benchmark_value is null."
+        },
+        {
+          "name": "target",
+          "type": "float",
+          "description": "Pilot success target: 16.0 days, 2.5%."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Unit: days | %."
+        }
+      ]
+    },
+    {
+      "name": "Proposal",
+      "role": "Stateful one-page business-case deliverable composed of the nine DPC sections, a vetted vendor shortlist, snapshotted KPI evidence, and a submission lifecycle.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_proposal in draft with empty sections; edited via update_section, add_metric_ref, and shortlist_vendor while draft; submit_proposal transitions to in_review after completeness/budget validation; approved is an external terminal state not produced by any tool; read by get_proposal and list_proposals.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Auto primary key in form prp_<uuid8>."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Proposal title, e.g. AI-Driven Claim Triage Pilot."
+        },
+        {
+          "name": "template",
+          "type": "string",
+          "description": "Template id; only one_page_business_case."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle state: draft (default) → in_review via submit_proposal; approved is external."
+        },
+        {
+          "name": "sections",
+          "type": "dict",
+          "description": "Content per DPC section. Keys: executive_summary, problem_statement, background_and_context, options, implementation_plan, benefits, risks, resourcing_financial_analysis, cost_benefit_analysis; each starts as an empty string."
+        },
+        {
+          "name": "shortlist",
+          "type": "list[dict]",
+          "description": "Selected vendors, each {vendor_id, position} with position recommended | alternative; requires the vendor to be tracked."
+        },
+        {
+          "name": "metric_refs",
+          "type": "list[dict]",
+          "description": "Snapshotted KPI evidence, each {metric_name, period, carrier_value, benchmark_value, benchmark_source}; values fixed at call time."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Timestamp of the latest edit or submission."
+        }
+      ]
+    },
+    {
+      "name": "SearchResult",
+      "role": "Ephemeral SerpAPI-shaped organic-search result returned by web_search; its link values are the only session-provided URLs that satisfy Finding provenance.",
+      "visibility": "indirect",
+      "lifecycle": "Returned by web_search in the current session; consumed by add_finding's provenance check and by fetch_webpage as fetchable candidates; not persisted.",
+      "fields": [
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "1-based rank in the organic results."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Result title as returned by Google."
+        },
+        {
+          "name": "link",
+          "type": "string",
+          "description": "Canonical https URL of the result; used for provenance and fetching."
+        },
+        {
+          "name": "redirect_link",
+          "type": "string",
+          "description": "SerpAPI redirect URL for the result."
+        },
+        {
+          "name": "displayed_link",
+          "type": "string",
+          "description": "URL as displayed under the title."
+        },
+        {
+          "name": "favicon",
+          "type": "string",
+          "description": "SerpAPI favicon asset URL."
+        },
+        {
+          "name": "snippet",
+          "type": "string",
+          "description": "Verbatim search-result snippet."
+        },
+        {
+          "name": "snippet_highlighted_words",
+          "type": "list[string]",
+          "description": "Words highlighted by the search engine in the snippet."
+        },
+        {
+          "name": "sitelinks",
+          "type": "list[dict]",
+          "description": "Sitelink blocks when present, else null."
+        },
+        {
+          "name": "about_this_result",
+          "type": "dict",
+          "description": "SerpAPI about-this-result metadata, e.g. {source: {description, security, icon}}."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Publisher/site name of the result."
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Publication date when present, e.g. Sep 16, 2025; absent on most results."
+        }
+      ]
+    },
+    {
+      "name": "ExtractedPage",
+      "role": "Ephemeral Jina-Reader-style page extraction returned by fetch_webpage; supplies the verbatim evidence text that add_finding stores as evidence_quote.",
+      "visibility": "indirect",
+      "lifecycle": "Returned by fetch_webpage for URLs from current-session web_search results or the known fetchable page set; consumed by add_finding as evidence text; not persisted.",
+      "fields": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Page title from the Reader header."
+        },
+        {
+          "name": "url_source",
+          "type": "string",
+          "description": "URL that was fetched."
+        },
+        {
+          "name": "content_markdown",
+          "type": "string",
+          "description": "Reader-formatted markdown body beginning with Title:, URL Source:, Published Time: lines."
+        },
+        {
+          "name": "fetched_at",
+          "type": "string",
+          "description": "UTC fetch timestamp."
+        },
+        {
+          "name": "engine",
+          "type": "string",
+          "description": "Reader engine used: auto | browser | curl."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "web_search",
+      "goal": "Provide SerpAPI-shaped Google organic results for a research query so the analyst can choose authoritative pages to fetch and cite as Finding evidence; every accepted Finding source_url must first appear here or in the known fetchable page set.",
+      "behavior": "Matches query against a seeded index of canonical research queries by keyword overlap and returns the matching organic_results with SerpAPI metadata. Known queries return 5–8 results with organic_results_state 'Results for exact spelling'; unknown queries return a successful response with organic_results_state 'Fully empty' and an empty organic_results array. max_results and offset slice the organic_results array. Refusals: invalid_query for empty/oversized queries and rate_limited; no results are returned on refusal.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Search query; matched to the seeded canonical-query index by keyword overlap.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of organic results to return.",
+          "default": 10
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Index offset into the organic_results array for pagination.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "search_metadata": {
+              "id": "sg-8f2a11c4",
+              "status": "Success",
+              "total_time_taken": 1.07,
+              "engine": "google"
+            },
+            "search_parameters": {
+              "engine": "google",
+              "q": "Shift Technology AI claims triage",
+              "hl": "en",
+              "gl": "us"
+            },
+            "search_information": {
+              "organic_results_state": "Results for exact spelling",
+              "total_results": "3,100,000"
+            },
+            "organic_results": [
+              {
+                "position": 1,
+                "title": "Shift Technology | Agents that transform insurers' most critical workflows",
+                "link": "https://www.shift-technology.com/",
+                "displayed_link": "https://www.shift-technology.com",
+                "favicon": "https://serpapi.com/searches/sg-8f2a11c4/images/1.png",
+                "snippet": "Discover how Shift Technology empowers insurers' most critical work with AI agents that detect more fraud, streamline claims processing...",
+                "snippet_highlighted_words": [
+                  "Shift Technology"
+                ],
+                "about_this_result": {
+                  "source": {
+                    "description": "Shift Technology is an AI platform for insurance...",
+                    "security": "secure",
+                    "icon": "..."
+                  }
+                },
+                "source": "Shift Technology"
+              },
+              {
+                "position": 2,
+                "title": "Shift Technology Launches Shift Claims to Power Claims Transformation with Agentic AI",
+                "link": "https://www.shift-technology.com/resources/news/shift-technology-launches-shift-claims-to-power-claims-transformation-with-agentic-ai",
+                "displayed_link": "https://www.shift-technology.com › resources › news",
+                "snippet": "New Solution Helps Insurers Reduce Claims Leakage, Speed Resolution, and Improve Customer Satisfaction... early adopters report 3% lower claims losses, 30% faster claims handling, a 60% overall automation rate, and greater than 99% accuracy in claims assessment.",
+                "date": "Sep 16, 2025",
+                "source": "Shift Technology"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_query"
+          }
+        }
+      ]
+    },
+    {
+      "name": "fetch_webpage",
+      "goal": "Fetch a URL that appeared in a web_search result or is a known vendor/reference page and return Jina-Reader-style extracted markdown, supplying the verbatim evidence text that add_finding stores as evidence_quote.",
+      "behavior": "Accepts only http(s) URLs that are either links from a web_search result returned earlier in the current session or in the known fetchable page set (vendor sites, press/partner pages, and reference sources). Returns an ExtractedPage whose content_markdown starts with the Reader header block 'Title: ...', 'URL Source: ...', 'Published Time: ...'. respond_with=markdown returns the extracted body (default), text returns plain text, and frontmatter adds YAML frontmatter above the content; engine selects auto/browser/curl without changing the returned content shape. Refusals: unfetchable_url for non-http or unknown URLs; blocked_by_robots for robots-blocked pages; nothing is returned on refusal.",
+      "parameters": [
+        {
+          "name": "url",
+          "type": "string",
+          "description": "URL to fetch; must be from a current-session web_search result or the known fetchable page set.",
+          "default": null
+        },
+        {
+          "name": "respond_with",
+          "type": "string",
+          "description": "Reader response mode: markdown | text | frontmatter.",
+          "default": "markdown"
+        },
+        {
+          "name": "engine",
+          "type": "string",
+          "description": "Reader fetch engine: auto | browser | curl.",
+          "default": "auto"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "title": "Shift Technology Launches Shift Claims to Power Claims Transformation with Agentic AI",
+            "url_source": "https://www.shift-technology.com/resources/news/shift-technology-launches-shift-claims-to-power-claims-transformation-with-agentic-ai",
+            "content_markdown": "Title: Shift Technology Launches Shift Claims to Power Claims Transformation with Agentic AI\nURL Source: https://www.shift-technology.com/resources/news/shift-technology-launches-shift-claims-to-power-claims-transformation-with-agentic-ai\nPublished Time: 2025-09-16T00:00:00.000Z\n\n# Shift Technology Launches Shift Claims to Power Claims Transformation with Agentic AI\n\n**BOSTON & PARIS, September 16, 2025** – Shift Technology, the leading AI platform for insurance, today launched Shift Claims... Early adopters of the solution report 3% lower claims losses, 30% faster claims handling, a 60% overall automation rate, and greater than 99% accuracy in claims assessment.",
+            "fetched_at": "2025-07-08T14:02:10Z",
+            "engine": "auto"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "unfetchable_url",
+            "url": "https://example.com/not-in-seed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "track_vendor",
+      "goal": "Register one of the three seeded Vendor reference records in the active workspace so add_finding and shortlist_vendor can reference it.",
+      "behavior": "Validates vendor_id against the seeded reference data; unknown ids get an unknown_vendor refusal and no state change. A valid id transitions workspace state untracked → tracked; tracking an already-tracked vendor is a no-op returning the same Vendor record. Vendor reference data itself is immutable. Returns the full Vendor record.",
+      "parameters": [
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Seeded vendor slug: shift_technology | tractable | ccc_intelligent_solutions.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "tractable",
+            "name": "Tractable",
+            "hq": "London",
+            "founded_year": 2014,
+            "status": "private",
+            "website": "https://tractable.ai/",
+            "segments": [
+              "auto_apd",
+              "fraud",
+              "claims_ops"
+            ],
+            "products": [
+              {
+                "name": "FNOL Triage",
+                "description": "Instant claim classification: total loss / repairable / cash settlement",
+                "segment": "auto_apd"
+              },
+              {
+                "name": "AI-generated Preliminary Estimate",
+                "description": "AI-verified estimates with pre-filled repair costs",
+                "segment": "auto_apd"
+              }
+            ],
+            "published_impact": [
+              {
+                "label": "Cycle-time reduction",
+                "value": "8 days reduction in cycle times with FNOL Triage",
+                "source_url": "https://tractable.ai/insurers/"
+              }
+            ],
+            "integration_facts": [
+              {
+                "system": "Guidewire",
+                "fact": "Guidewire PartnerConnect Solution Alliance; Ready for Guidewire for AI Review and AI Estimating",
+                "source_url": "https://www.guidewire.com/about/press-center/press-releases/20220125/tractable-joins-guidewire-partnerconnect-solution-alliance-ecosystem-to-help"
+              },
+              {
+                "system": "Duck Creek",
+                "fact": "Partnership for photo-based auto damage appraisal",
+                "source_url": "https://www.duckcreek.com/resource/in-the-news/tractable-and-duck-creek-technologies-partner-to-transform-pc-claims-with-industry-leading-ai/"
+              }
+            ],
+            "pricing_model": "Demo-gated custom quote; not publicly disclosed",
+            "triage_accuracy_claims": [
+              {
+                "claim": "Capture FNOL photos to instantly classify claims as total loss, repairable, or cash settlement",
+                "source_url": "https://tractable.ai/insurers/"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "unknown_vendor",
+            "vendor_id": "unknown_vendor_slug"
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_finding",
+      "goal": "Persist an evidence-backed Finding for a tracked vendor on one comparison dimension; this is the 'note' step whose results feed compare_vendors and the submit evidence check.",
+      "behavior": "Preconditions: vendor_id must be tracked (else untracked_vendor refusal); dimension must be one of triage_accuracy|integration|pricing|deployment|general (else invalid_dimension refusal); claim must be 1–300 characters (else empty_claim refusal); evidence_quote is required; confidence must be high|medium|low and defaults to medium; source_url must have provenance — it must be a link from a web_search result returned in the current session or a known fetchable page (else unverifiable_source refusal). On success creates and returns an immutable Finding with id fnd_<uuid8> and created_at now. Adding the same claim+source_url for the same vendor again is a no-op that returns the existing Finding. All refusals leave the Finding set unchanged.",
+      "parameters": [
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Tracked vendor slug the Finding concerns.",
+          "default": null
+        },
+        {
+          "name": "dimension",
+          "type": "string",
+          "description": "Comparison dimension: triage_accuracy | integration | pricing | deployment | general.",
+          "default": null
+        },
+        {
+          "name": "claim",
+          "type": "string",
+          "description": "Analyst's synthesized claim, 1–300 characters.",
+          "default": null
+        },
+        {
+          "name": "evidence_quote",
+          "type": "string",
+          "description": "Verbatim quote from the source page backing the claim.",
+          "default": null
+        },
+        {
+          "name": "source_url",
+          "type": "string",
+          "description": "URL the evidence came from; must have provenance.",
+          "default": null
+        },
+        {
+          "name": "confidence",
+          "type": "string",
+          "description": "Source strength: high | medium | low.",
+          "default": "medium"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "fnd_9f2a41c7",
+            "vendor_id": "tractable",
+            "dimension": "triage_accuracy",
+            "claim": "Tractable's FNOL Triage classifies photos into total loss / repairable / cash settlement at intake; vendor claims 8-day cycle-time reduction.",
+            "evidence_quote": "Capture FNOL photos to instantly classify claims as total loss, repairable, or cash settlement. ... 8 days Reduction in cycle times with FNOL Triage",
+            "source_url": "https://tractable.ai/insurers/",
+            "confidence": "high",
+            "created_at": "2025-07-08T14:03:22Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "unverifiable_source",
+            "source_url": "https://example.com/not-searched",
+            "message": "source_url must come from a current-session web_search result or a known fetchable page"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_findings",
+      "goal": "Read back all persisted Findings, optionally filtered by vendor and dimension, so the analyst can verify research coverage per dimension before comparing vendors or submitting.",
+      "behavior": "Returns the Findings that match the vendor_id and dimension filters; null filters include all. The response also reports which of the five dimensions have Findings for the requested vendors so research coverage can be checked. No mutation.",
+      "parameters": [
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Optional vendor slug filter; null returns all vendors.",
+          "default": null
+        },
+        {
+          "name": "dimension",
+          "type": "string",
+          "description": "Optional dimension filter; null returns all dimensions.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "findings": [
+              {
+                "id": "fnd_9f2a41c7",
+                "vendor_id": "tractable",
+                "dimension": "triage_accuracy",
+                "claim": "Tractable's FNOL Triage classifies photos into total loss / repairable / cash settlement at intake; vendor claims 8-day cycle-time reduction.",
+                "evidence_quote": "Capture FNOL photos to instantly classify claims as total loss, repairable, or cash settlement.",
+                "source_url": "https://tractable.ai/insurers/",
+                "confidence": "high",
+                "created_at": "2025-07-08T14:03:22Z"
+              }
+            ],
+            "coverage": {
+              "tractable": {
+                "triage_accuracy": 1,
+                "integration": 0,
+                "pricing": 0,
+                "deployment": 0,
+                "general": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "compare_vendors",
+      "goal": "Render a Markdown comparison table for the chosen vendors and dimensions by combining Vendor reference data with the caller's Findings, flagging uncovered dimensions to drive more research.",
+      "behavior": "Accepts any seeded vendor_ids and dimension strings; user strings are mapped per the dimension rule ('triage accuracy'→triage_accuracy, 'Xactimate/claims-system integration'→integration, 'pricing'→pricing) and enum values are accepted as-is; unmappable dimension strings are refused. For each vendor/dimension cell, shows the vendor-published claims with source links for that dimension plus any caller Finding; a dimension with no Finding for a vendor is flagged 'no finding yet'. triage_accuracy cells always show verbatim claims with sources and mark the dimension as requiring analyst judgment because accuracy claims are never normalized. Returns a Markdown table.",
+      "parameters": [
+        {
+          "name": "vendor_ids",
+          "type": "list[string]",
+          "description": "Vendor slugs to compare, from the seeded set.",
+          "default": null
+        },
+        {
+          "name": "dimensions",
+          "type": "list[string]",
+          "description": "Dimensions to compare; accepts enum values or mapped user strings.",
+          "default": [
+            "triage_accuracy",
+            "integration",
+            "pricing"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "markdown": "| Dimension | Shift Technology | Tractable | CCC Intelligent Solutions |\n|---|---|---|---|\n| Triage accuracy | Shift Claims scores complexity/urgency/exposure; \">99% accuracy in claims assessment\" (launch PR, Sep 16 2025) | FNOL Triage classifies total loss / repairable / cash settlement; \"8 days cycle-time reduction\" (tractable.ai/insurers/) | First Look predicts repairable vs total loss and point of impact from photos (cccis.com) |\n| Integration | Guidewire ClaimCenter add-on (Ready for Guidewire); Duck Creek partner. Xactimate: not documented | Guidewire PartnerConnect (Ready for Guidewire); Duck Creek partner. Xactimate: not documented | Own claims/estimating network; Xactimate (Verisk): not documented — competing property standard |\n| Pricing | Custom quote; not public (Capterra) | Custom quote; demo-gated (tractable.ai) | Customizable cost (softwarefinder.com); public co. (CCCS) |"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sources",
+      "goal": "Provide an audit trail of every source URL cited by Findings, deduped with citation counts, optionally scoped to one vendor, so the proposal's source list can be verified.",
+      "behavior": "Aggregates all Finding source_url values, dedupes them, and returns each with the number of Findings citing it; with vendor_id filter, only that vendor's sources are returned. No mutation.",
+      "parameters": [
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Optional vendor slug filter; null returns all vendors' sources.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sources": [
+              {
+                "source_url": "https://tractable.ai/insurers/",
+                "count": 2
+              },
+              {
+                "source_url": "https://www.shift-technology.com/resources/news/shift-technology-launches-shift-claims-to-power-claims-transformation-with-agentic-ai",
+                "count": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_metrics",
+      "goal": "Return internal Q2 KPIs (cycle_time_days, reopen_rate_pct) with definitions, carrier values, industry benchmarks, targets, and units for use in the business case and for snapshotting into metric_refs.",
+      "behavior": "Returns Metric payloads for the given period and metric names. Valid periods are Q2 2024, Q1 2025, Q2 2025; an unknown_period refusal lists the seeded periods. An unknown_metric refusal occurs for names outside cycle_time_days/reopen_rate_pct. No mutation.",
+      "parameters": [
+        {
+          "name": "period",
+          "type": "string",
+          "description": "Quarter label matching ^Q[1-4] \\d{4}$; must be a seeded period.",
+          "default": "Q2 2025"
+        },
+        {
+          "name": "metric_names",
+          "type": "list[string]",
+          "description": "KPI names to return.",
+          "default": [
+            "cycle_time_days",
+            "reopen_rate_pct"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "period": "Q2 2025",
+            "metrics": [
+              {
+                "name": "cycle_time_days",
+                "definition": "Number of days from first notice of loss (FNOL) to claim closure. Source: vcasoftware.com/insurance-kpis/.",
+                "carrier_value": 21.6,
+                "benchmark_value": 23.9,
+                "benchmark_source": "Industry average; policyholders expect ~11 days (assured.com/blog/claims-cycle-time-benchmarks); typical range 10-30 days (matterport.com/blog/claims-cycle-time)",
+                "target": 16.0,
+                "unit": "days"
+              },
+              {
+                "name": "reopen_rate_pct",
+                "definition": "Share of closed claims that get reopened; indicator of quality of initial investigations. Sources: moxo.com, vcasoftware.com.",
+                "carrier_value": 3.4,
+                "benchmark_value": null,
+                "benchmark_source": "No public insurance standard published; <5% indicates strong resolution quality (givainc.com); reinsurance GL reopen rates 4-11% context (insurnest.com)",
+                "target": 2.5,
+                "unit": "%"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "unknown_period",
+            "available_periods": [
+              "Q2 2024",
+              "Q1 2025",
+              "Q2 2025"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_metric_benchmarks",
+      "goal": "Return benchmark definitions and sources for one or all metrics so the analyst can inspect and cite KPI evidence while drafting the business case.",
+      "behavior": "With metric_name null, returns benchmark context for all metrics; otherwise returns the benchmark definition and sources for the named metric. An unknown metric_name is a refusal. No mutation.",
+      "parameters": [
+        {
+          "name": "metric_name",
+          "type": "string",
+          "description": "Optional KPI name filter; null returns all metrics.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "metrics": [
+              {
+                "name": "cycle_time_days",
+                "definition": "Number of days from first notice of loss (FNOL) to claim closure.",
+                "benchmark_value": 23.9,
+                "benchmark_source": "Industry average; policyholders expect ~11 days (assured.com/blog/claims-cycle-time-benchmarks); typical range 10-30 days (matterport.com/blog/claims-cycle-time)",
+                "target": 16.0,
+                "unit": "days"
+              },
+              {
+                "name": "reopen_rate_pct",
+                "definition": "Share of closed claims that get reopened; indicator of quality of initial investigations.",
+                "benchmark_value": null,
+                "benchmark_source": "No public insurance standard published; <5% indicates strong resolution quality (givainc.com); reinsurance GL reopen rates 4-11% context (insurnest.com)",
+                "target": 2.5,
+                "unit": "%"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_proposal",
+      "goal": "Instantiate a new draft one-page business-case Proposal with the nine DPC sections empty, as the deliverable the analyst will fill and submit.",
+      "behavior": "Validates template; only one_page_business_case is accepted, otherwise invalid_template refusal. Creates a Proposal with status draft, all sections empty strings, shortlist and metric_refs empty, auto id prp_<uuid8>, created_at/updated_at now. Returns the Proposal object.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Proposal title.",
+          "default": null
+        },
+        {
+          "name": "template",
+          "type": "string",
+          "description": "Template id; only one_page_business_case.",
+          "default": "one_page_business_case"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "prp_3b7d90ea",
+            "title": "AI-Driven Claim Triage Pilot",
+            "template": "one_page_business_case",
+            "status": "draft",
+            "sections": {
+              "executive_summary": "",
+              "problem_statement": "",
+              "background_and_context": "",
+              "options": "",
+              "implementation_plan": "",
+              "benefits": "",
+              "risks": "",
+              "resourcing_financial_analysis": "",
+              "cost_benefit_analysis": ""
+            },
+            "shortlist": [],
+            "metric_refs": [],
+            "created_at": "2025-07-08T15:00:00Z",
+            "updated_at": "2025-07-08T15:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_template",
+            "template": "two_page_business_case"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_proposal",
+      "goal": "Render a Proposal as the one-page business case in Markdown with per-section word counts, cited metrics, shortlist, and sources, plus a page-footprint estimate, for review before submission.",
+      "behavior": "Looks up the proposal by id; an unknown id is a refusal. Renders each DPC section with its content and word count, the total word count and page-footprint estimate (must be ≤ 1 page), the metrics cited from metric_refs, the shortlist with positions, and the source URLs cited by shortlisted vendors' Findings. Returns Markdown.",
+      "parameters": [
+        {
+          "name": "proposal_id",
+          "type": "string",
+          "description": "Proposal id returned by create_proposal or list_proposals.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "markdown": "# Business Case — AI-Driven Claim Triage Pilot (Q3 2025)\n\n**Executive Summary** (58 words)\nAuto APD claim cycle time is 21.6 days (Q2 2025) vs a 23.9-day industry average; reopen rate is 3.4%. An AI triage pilot classifying FNOL photos (total loss / repairable / cash settlement) is expected to cut cycle time to ~16 days and reopen rate to ~2.5%. Recommend piloting Tractable's FNOL Triage, with CCC First Look as the integrated alternative.\n\n**Problem Statement** (72 words)\n[carrier context, cost of delay, adjuster workload, reopen-driven leakage]\n\n**Background and Context** (64 words)\n[Q2 2024 baseline 24.8 days / 4.1%; vendor landscape researched live]\n\n**Options** (76 words)\nOption A — Tractable FNOL Triage (recommended): best-published triage cycle impact, Guidewire & Duck Creek integration.\nOption B — CCC First Look: bundled with existing CCC estimating network. Option C — Shift Claims: agentic claims transformation incl. fraud scoring; broader scope, longer pilot.\n\n**Implementation Plan** (58 words)\n[8-week pilot, 3 regions, 1,500 claims/month, success gates]\n\n**Benefits** (66 words)\n[cycle time −5.6 days → ~16; reopen −0.9pp → ~2.5%; adjuster capacity]\n\n**Risks** (62 words)\n[accuracy not apples-to-apples across vendors; Xactimate integration not documented for any vendor; model drift]\n\n**Resourcing / Financial Analysis** (54 words)\n[pilot budget; cost per claim vs custom quote pricing]\n\n**Cost/Benefit Analysis** (48 words)\n[quantified benefit vs pilot cost; payback < 1 quarter]\n\nMetrics cited: cycle_time_days Q2 2025 21.6 (benchmark 23.9, assured.com); reopen_rate_pct Q2 2025 3.4%.\nShortlist: tractable (recommended), ccc_intelligent_solutions (alternative). Sources: [7 URLs]."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "unknown_proposal",
+            "proposal_id": "prp_does_not_exist"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_section",
+      "goal": "Set the content of a single DPC section in a draft proposal while enforcing the one-page word budget.",
+      "behavior": "Preconditions: proposal status must be draft (else proposal_locked refusal); section_key must be one of the nine DPC sections (else unknown_section refusal); content must stay within the section's cap and keep the running total ≤ 550 words (else section_over_budget refusal, no state change). On success sets sections[section_key]=content, updates updated_at, and returns the section's word count and running total. The rendered result is read back via get_proposal.",
+      "parameters": [
+        {
+          "name": "proposal_id",
+          "type": "string",
+          "description": "Proposal id returned by create_proposal.",
+          "default": null
+        },
+        {
+          "name": "section_key",
+          "type": "string",
+          "description": "One of the nine DPC section keys.",
+          "default": null
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Section content; must satisfy the per-section and total word caps.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proposal_id": "prp_3b7d90ea",
+            "section": "executive_summary",
+            "words": 58,
+            "total_words": 538,
+            "status": "draft"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "section_over_budget",
+            "section": "executive_summary",
+            "words": 61,
+            "cap": 60
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_metric_ref",
+      "goal": "Snapshot a Metric's values (carrier value, benchmark, source, period) into the proposal's metric_refs so the submitted business case cites stable KPI evidence.",
+      "behavior": "Preconditions: proposal status must be draft (else proposal_locked refusal); metric_name must be cycle_time_days|reopen_rate_pct (else unknown_metric refusal); period must be a seeded period (else unknown_period refusal). Snapshots the current Metric payload into metric_refs; the stored values are fixed at call time and are independent copies of the reference data. Returns the updated metric_refs. Read back via get_proposal.",
+      "parameters": [
+        {
+          "name": "proposal_id",
+          "type": "string",
+          "description": "Proposal id returned by create_proposal.",
+          "default": null
+        },
+        {
+          "name": "metric_name",
+          "type": "string",
+          "description": "KPI name to snapshot: cycle_time_days | reopen_rate_pct.",
+          "default": null
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "Seeded quarter label to snapshot.",
+          "default": "Q2 2025"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proposal_id": "prp_3b7d90ea",
+            "metric_refs": [
+              {
+                "metric_name": "cycle_time_days",
+                "period": "Q2 2025",
+                "carrier_value": 21.6,
+                "benchmark_value": 23.9,
+                "benchmark_source": "Industry average; policyholders expect ~11 days (assured.com/blog/claims-cycle-time-benchmarks); typical range 10-30 days (matterport.com/blog/claims-cycle-time)"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "proposal_locked",
+            "proposal_id": "prp_3b7d90ea"
+          }
+        }
+      ]
+    },
+    {
+      "name": "shortlist_vendor",
+      "goal": "Add a tracked vendor to the proposal shortlist with a recommended or alternative position, defining the Options section's recommendation.",
+      "behavior": "Preconditions: proposal status must be draft (else proposal_locked refusal); vendor_id must be tracked (else untracked_vendor refusal); the vendor must not already be in the shortlist (else duplicate_shortlist refusal). Adds {vendor_id, position} to shortlist; position defaults to recommended and also accepts alternative; updates updated_at. Returns the updated shortlist. Read back via get_proposal.",
+      "parameters": [
+        {
+          "name": "proposal_id",
+          "type": "string",
+          "description": "Proposal id returned by create_proposal.",
+          "default": null
+        },
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Tracked vendor slug to shortlist.",
+          "default": null
+        },
+        {
+          "name": "position",
+          "type": "string",
+          "description": "Shortlist position: recommended | alternative.",
+          "default": "recommended"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proposal_id": "prp_3b7d90ea",
+            "shortlist": [
+              {
+                "vendor_id": "tractable",
+                "position": "recommended"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "duplicate_shortlist",
+            "vendor_id": "tractable"
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_proposal",
+      "goal": "Validate a complete one-page business case and transition it to in_review, returning a submission receipt so the analyst knows exactly which checks passed; unmet requirements are listed when submission cannot proceed.",
+      "behavior": "Preconditions: proposal exists and status is draft (a proposal already in_review or approved cannot be resubmitted). Validates the full submission contract: the eight required sections are non-empty (executive_summary, problem_statement, options, implementation_plan, benefits, risks, resourcing_financial_analysis, cost_benefit_analysis; background_and_context is optional); options contains an explicit 'Recommendation:' line naming a shortlisted vendor; shortlist has at least two vendors; metric_refs has at least one snapshot; every shortlisted vendor has at least one Finding with a verifiable source; total ≤ 550 words and per-section caps hold. If all checks pass, sets status=in_review, updates updated_at, and returns the receipt with checks all true. If any check fails, status remains draft and no proposal state changes; the response lists every unmet item.",
+      "parameters": [
+        {
+          "name": "proposal_id",
+          "type": "string",
+          "description": "Proposal id returned by create_proposal.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proposal_id": "prp_3b7d90ea",
+            "title": "AI-Driven Claim Triage Pilot",
+            "status": "in_review",
+            "submitted_at": "2025-07-08T15:30:00Z",
+            "checks": {
+              "required_sections_filled": true,
+              "recommendation_present": true,
+              "shortlist_ok": true,
+              "metric_refs_ok": true,
+              "vendor_evidence_ok": true,
+              "word_count_ok": true
+            },
+            "total_words": 538,
+            "page_footprint": "1 page",
+            "next_step": "Executive review queue"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "proposal_id": "prp_3b7d90ea",
+            "status": "draft",
+            "error": "incomplete_proposal",
+            "checks": {
+              "required_sections_filled": false,
+              "recommendation_present": false,
+              "shortlist_ok": false,
+              "metric_refs_ok": false,
+              "vendor_evidence_ok": false,
+              "word_count_ok": false
+            },
+            "missing_items": [
+              "options section missing Recommendation line naming a shortlisted vendor",
+              "shortlist has fewer than 2 vendors",
+              "no metric_refs snapshots",
+              "shortlisted vendor ccc_intelligent_solutions has no Finding with a verifiable source"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_proposals",
+      "goal": "List all proposals (id, title, status, updated_at) so the analyst can select one to view, edit, or submit.",
+      "behavior": "Returns the summary list ordered by updated_at descending. No mutation.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proposals": [
+              {
+                "id": "prp_3b7d90ea",
+                "title": "AI-Driven Claim Triage Pilot",
+                "status": "in_review",
+                "updated_at": "2025-07-08T15:30:00Z"
+              },
+              {
+                "id": "prp_5c2e71fb",
+                "title": "AI-Driven Claim Triage Pilot",
+                "status": "draft",
+                "updated_at": "2025-07-08T14:40:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

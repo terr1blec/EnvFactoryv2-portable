@@ -1,10 +1,11 @@
 import logging
 import os
+from copy import deepcopy
 from functools import lru_cache
 
+from src.gen.grade_gen.grade import GradeFCN, compile_grade_fcn
 from src.rewards.penalty import calculate_penalty, parse_tool_calls
 from src.rewards.tool_reward_rule import compute_tool_reward_rule
-from src.tools.tool_grade import GradeFCN, compile_grade_fcn
 from src.tools.tool_parser import get_tool_parser
 from src.utils.parser import to_JSON
 
@@ -27,12 +28,20 @@ def compile_grade_fcn_cache(code: str) -> GradeFCN:
     return compile_grade_fcn(code)
 
 
-def get_state(extra_info: dict) -> dict:
-    """Return rollout final state."""
-    state = to_JSON(extra_info.get("rollout_state", {}))
+def get_state(extra_info: dict, key: str = "rollout_state") -> dict:
+    """Load one environment-state mapping from reward metadata."""
+    state = to_JSON(extra_info.get(key, {}))
     if not isinstance(state, dict):
         return {}
     return {env: to_JSON(cfg) for env, cfg in state.items()}
+
+
+def get_grade_states(extra_info: dict) -> tuple[dict, dict]:
+    """Return initial state and a full final state from sparse rollout output."""
+    initial_state = get_state(extra_info, "initial_state")
+    final_state = deepcopy(initial_state)
+    final_state.update(get_state(extra_info))
+    return initial_state, final_state
 
 
 def compute_tool_reward_fcn(
@@ -71,10 +80,13 @@ def compute_tool_reward_fcn(
     try:
         grade_fcn = compile_grade_fcn_cache(code)
         trajectory = get_tool_parser(tool_format).reconstruct_trajectory(solution_str)
-        state = get_state(extra_info)
-        if not state:
-            logger.warning("⚠️ compute_tool_reward_fcn: rollout_state missing; grading without env state")
-        report = grade_fcn.evaluate(trajectory, state)
+        initial_state, final_state = get_grade_states(extra_info)
+        if not get_state(extra_info):
+            logger.warning(
+                "⚠️ compute_tool_reward_fcn: rollout_state missing; "
+                "using initial_state as final_state"
+            )
+        report = grade_fcn.evaluate(trajectory, initial_state, final_state)
 
         gt_calls = to_JSON(ground_truth)
         sol_calls, n_fail = parse_tool_calls(solution_str, tool_format)

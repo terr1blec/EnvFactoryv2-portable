@@ -1,0 +1,1480 @@
+{
+  "name": "WearLab",
+  "description": "A simulated cosmetic wear-testing laboratory that runs 12-hour clinical wear studies for lipsticks and liquid foundations. The study coordinator seeds a product/panelist cohort, advances through timed T0-T12 checkpoints, captures standardized images, tissue-transfer documentation, CIELAB colorimetry, VAS diaries, and blinded expert grades, and finally generates a COLIPA-structured product review whose claims are scored against hidden product wear parameters.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "Study",
+      "fields": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Unique study identifier, e.g. study_ws_001."
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Identifier of the product under test."
+        },
+        {
+          "name": "panelist_ids",
+          "type": "list[string]",
+          "description": "Enrolled cohort; sized 2-8, with at least 4 required for report statistics."
+        },
+        {
+          "name": "wear_day",
+          "type": "integer",
+          "description": "Repeat-cycle index: 1 is the primary cycle, 2 an optional verification repeat. Defaults to 1."
+        },
+        {
+          "name": "checkpoint_schedule",
+          "type": "list[string]",
+          "description": "Ordered checkpoint labels; default [T0,T2,T4,T6,T8,T10,T12]."
+        },
+        {
+          "name": "current_checkpoint",
+          "type": "string",
+          "description": "The active checkpoint label during data collection, e.g. T4."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle status: draft, active, data_collection, analysis, report_ready, submitted. Advances only through the documented tools."
+        },
+        {
+          "name": "activity_defaults",
+          "type": "dict",
+          "description": "Default meal/drink/contact events attached to each checkpoint; applied automatically unless overridden by schedule_activity."
+        },
+        {
+          "name": "hypotheses",
+          "type": "list[string]",
+          "description": "Free-text notes appended by record_hypothesis; never interpreted by the environment."
+        }
+      ]
+    },
+    {
+      "name": "Product",
+      "fields": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Product identifier, e.g. prod_lip_01."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g. Velvet Matte."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Product class: lipstick or foundation."
+        },
+        {
+          "name": "shade",
+          "type": "string",
+          "description": "Shade name, e.g. Crimson."
+        },
+        {
+          "name": "finish",
+          "type": "string",
+          "description": "Lipstick finish: matte, satin, or glossy; glossy products transfer more easily."
+        },
+        {
+          "name": "formula_type",
+          "type": "string",
+          "description": "Foundation formula: liquid, cushion, or powder; liquid is the core oxidation-testing formula."
+        },
+        {
+          "name": "reference_lab",
+          "type": "dict",
+          "description": "L*a*b* of the applied shade at T0 on an opacity chart; used as the reference for transfer stain delta_e."
+        },
+        {
+          "name": "true_fade_rate",
+          "type": "float",
+          "description": "Hidden fractional pigment loss per hour from sebum/abrasion baseline, range 0.002-0.02 h^-1; drives all fading outputs and is never returned directly."
+        },
+        {
+          "name": "true_oxidation_max",
+          "type": "float",
+          "description": "Hidden asymptotic delta_e from oxidation/darkening; real foundation 120-min delta_e ranges about 1 to 8."
+        },
+        {
+          "name": "true_oxidation_tau",
+          "type": "float",
+          "description": "Hidden first-order time constant for oxidation; darkening is fastest in the first 2 hours."
+        },
+        {
+          "name": "true_transfer_propensity",
+          "type": "float",
+          "description": "Hidden fraction of remaining pigment removed by one standard tissue press, range 0.05-0.30."
+        },
+        {
+          "name": "true_film_strength",
+          "type": "float",
+          "description": "Hidden 0-1 resistance to cracking/feathering; low values cause sharp coverage drops after oily meals."
+        }
+      ]
+    },
+    {
+      "name": "Panelist",
+      "fields": [
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Panelist identifier, e.g. pnl_01."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Panelist display name."
+        },
+        {
+          "name": "fitzpatrick",
+          "type": "string",
+          "description": "Fitzpatrick skin phototype I-VI."
+        },
+        {
+          "name": "ita_band",
+          "type": "string",
+          "description": "Visible ITA band computed from baseline lab: very_light, light, intermediate, tan, brown, or dark."
+        },
+        {
+          "name": "baseline_lab",
+          "type": "dict",
+          "description": "Bare-skin L*a*b* at the test site measured before application."
+        },
+        {
+          "name": "sebum_level",
+          "type": "integer",
+          "description": "Hidden 0-3 oiliness; multiplies base fade rate and accelerates foundation darkening. Never returned directly."
+        },
+        {
+          "name": "lip_moisture",
+          "type": "integer",
+          "description": "Hidden 0-3 lip moisture; low values cause patchy evenness after T4. Never returned directly."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Panelist lifecycle: enrolled, active, or withdrawn. Withdrawn panelists are excluded from cohort statistics."
+        },
+        {
+          "name": "diary_honesty",
+          "type": "float",
+          "description": "Hidden 0.7-1.0 self-assessment reliability multiplier applied to VAS scores. Never returned directly."
+        }
+      ]
+    },
+    {
+      "name": "Checkpoint",
+      "fields": [
+        {
+          "name": "checkpoint_id",
+          "type": "string",
+          "description": "Unique checkpoint identifier, e.g. cp_ws001_T4."
+        },
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Owning study identifier."
+        },
+        {
+          "name": "wear_day",
+          "type": "integer",
+          "description": "Wear-day repeat cycle for this checkpoint."
+        },
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Panelist associated with this checkpoint series."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Checkpoint label T0,T2,T4,T6,T8,T10,T12; offsets are 0,2,4,6,8,10,12 hours."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "State machine scheduled -> current -> captured -> analyzed."
+        },
+        {
+          "name": "elapsed_h",
+          "type": "float",
+          "description": "Hours since product application at this checkpoint."
+        },
+        {
+          "name": "activity_events",
+          "type": "list[dict]",
+          "description": "Meal/drink/contact events that occurred before this checkpoint; each applies mechanical removal and slight oxidation acceleration."
+        },
+        {
+          "name": "captures",
+          "type": "dict",
+          "description": "Flags indicating whether image, color, transfer, diary, and expert captures have been completed at this checkpoint."
+        }
+      ]
+    },
+    {
+      "name": "ColorMeasurement",
+      "fields": [
+        {
+          "name": "measurement_id",
+          "type": "string",
+          "description": "Unique measurement identifier, e.g. m_ws001_pnl_03_T4."
+        },
+        {
+          "name": "checkpoint_id",
+          "type": "string",
+          "description": "Checkpoint this measurement belongs to."
+        },
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Panelist measured."
+        },
+        {
+          "name": "site",
+          "type": "string",
+          "description": "Measurement site: cheek_left, cheek_right, forehead, lower_lip, or upper_lip."
+        },
+        {
+          "name": "lab",
+          "type": "dict",
+          "description": "L*, a*, b* values from the spectrophotometer under D65/2-degree geometry."
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "Specular component mode: SCI or SCE."
+        },
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "Spectrophotometer used, e.g. spec_01."
+        },
+        {
+          "name": "valid",
+          "type": "boolean",
+          "description": "False if the instrument calibration was overdue at capture time; invalid measurements are excluded from reports."
+        },
+        {
+          "name": "n_repeats",
+          "type": "integer",
+          "description": "Number of readings averaged; real protocols use 3 per site. Defaults to 3."
+        }
+      ]
+    },
+    {
+      "name": "TransferTest",
+      "fields": [
+        {
+          "name": "transfer_id",
+          "type": "string",
+          "description": "Unique transfer-test identifier, e.g. tr_ws001_pnl_03_T4."
+        },
+        {
+          "name": "checkpoint_id",
+          "type": "string",
+          "description": "Checkpoint where the tissue press was performed."
+        },
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Panelist whose site was pressed."
+        },
+        {
+          "name": "tissue_lot_id",
+          "type": "string",
+          "description": "Tissue batch used; lot absorbency affects weight gain and area."
+        },
+        {
+          "name": "pressure_g",
+          "type": "float",
+          "description": "Press force in grams; defaults to 500."
+        },
+        {
+          "name": "duration_s",
+          "type": "float",
+          "description": "Press duration in seconds; defaults to 5."
+        },
+        {
+          "name": "weight_before_mg",
+          "type": "float",
+          "description": "Tissue weight before the press in mg."
+        },
+        {
+          "name": "weight_after_mg",
+          "type": "float",
+          "description": "Tissue weight after the press in mg."
+        },
+        {
+          "name": "transfer_area_pct",
+          "type": "float",
+          "description": "Percent of the pressed area covered by transferred pigment, from image analysis of the tissue."
+        },
+        {
+          "name": "transfer_delta_e",
+          "type": "float",
+          "description": "CIELAB delta_e between the transferred stain color on tissue and the product reference lab."
+        },
+        {
+          "name": "visual_grade",
+          "type": "string",
+          "description": "Qualitative transfer grade: none, faint, moderate, or heavy."
+        }
+      ]
+    },
+    {
+      "name": "ImageCapture",
+      "fields": [
+        {
+          "name": "image_id",
+          "type": "string",
+          "description": "Unique image identifier, e.g. img_ws001_pnl_03_T4_c."
+        },
+        {
+          "name": "checkpoint_id",
+          "type": "string",
+          "description": "Checkpoint at which the photo was taken."
+        },
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Panelist photographed."
+        },
+        {
+          "name": "light_mode",
+          "type": "string",
+          "description": "standard or cross_polarized; cross-polarized eliminates specular reflections and supports coverage analysis."
+        },
+        {
+          "name": "view",
+          "type": "string",
+          "description": "center, left, or right view per the clinical photography protocol."
+        },
+        {
+          "name": "quality",
+          "type": "string",
+          "description": "good or degraded; degraded results from unverified/uncalibrated camera lighting."
+        },
+        {
+          "name": "analysis",
+          "type": "dict",
+          "description": "Optional image-analysis metrics such as coverage_pct and evenness_note, present when cross-polarized analysis is enabled."
+        }
+      ]
+    },
+    {
+      "name": "DiaryEntry",
+      "fields": [
+        {
+          "name": "entry_id",
+          "type": "string",
+          "description": "Unique diary entry identifier."
+        },
+        {
+          "name": "checkpoint_id",
+          "type": "string",
+          "description": "Checkpoint of the self-assessment."
+        },
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Panelist who completed the diary."
+        },
+        {
+          "name": "vas",
+          "type": "dict",
+          "description": "0-100 visual analogue scale items: comfort, color_intensity, shine, dryness, and overall_liking."
+        },
+        {
+          "name": "activity_log",
+          "type": "list[string]",
+          "description": "Self-reported events such as ate, drank hot beverage, exercised, or touched face."
+        },
+        {
+          "name": "honesty_weighted",
+          "type": "float",
+          "description": "Hidden stored score: true perception times the panelist's diary_honesty plus noise. Never returned directly."
+        }
+      ]
+    },
+    {
+      "name": "ExpertGrade",
+      "fields": [
+        {
+          "name": "grade_id",
+          "type": "string",
+          "description": "Unique expert-grade identifier."
+        },
+        {
+          "name": "checkpoint_id",
+          "type": "string",
+          "description": "Checkpoint being graded."
+        },
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Panelist being graded."
+        },
+        {
+          "name": "expert_id",
+          "type": "string",
+          "description": "Blinded expert identifier, e.g. exp_01."
+        },
+        {
+          "name": "wear_score",
+          "type": "integer",
+          "description": "Anchored 0-9 score; 0 means complete product loss, 9 means full even color."
+        },
+        {
+          "name": "evenness",
+          "type": "integer",
+          "description": "Anchored 0-9 evenness score."
+        },
+        {
+          "name": "coverage",
+          "type": "integer",
+          "description": "Anchored 0-9 coverage score."
+        },
+        {
+          "name": "cracking",
+          "type": "integer",
+          "description": "Anchored 0-9 cracking score; higher is worse."
+        },
+        {
+          "name": "transfer_visible",
+          "type": "integer",
+          "description": "Anchored 0-9 visible-transfer score."
+        },
+        {
+          "name": "expert_strictness",
+          "type": "float",
+          "description": "Hidden 0.8-1.2 multiplier on anchored scores representing inter-rater variability. Never returned directly."
+        }
+      ]
+    },
+    {
+      "name": "Instrument",
+      "fields": [
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "Instrument identifier, e.g. spec_01, cam_01, or bal_01."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Device class: spectrophotometer, camera_rig, or precision_balance."
+        },
+        {
+          "name": "specs",
+          "type": "dict",
+          "description": "Real device configuration; for spectrophotometers includes spectral range, geometry, apertures, illuminants, observers, and repeatability spec."
+        },
+        {
+          "name": "calibration_due_h",
+          "type": "float",
+          "description": "Hours remaining until calibration expires; resets on calibrate_instrument."
+        },
+        {
+          "name": "drift",
+          "type": "float",
+          "description": "Hidden growing offset applied to readings after calibration expiry. Never returned directly."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "operational or needs_calibration."
+        }
+      ]
+    },
+    {
+      "name": "TissueLot",
+      "fields": [
+        {
+          "name": "tissue_lot_id",
+          "type": "string",
+          "description": "Tissue lot identifier, e.g. lot_A2."
+        },
+        {
+          "name": "stock",
+          "type": "integer",
+          "description": "Remaining tissue sheets; depletes one sheet per transfer test."
+        },
+        {
+          "name": "absorbency",
+          "type": "float",
+          "description": "Hidden 0.9-1.1 multiplier on weight gain and transfer area. Never returned directly."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Manufacturer lot label, visible to the caller."
+        }
+      ]
+    },
+    {
+      "name": "Report",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Unique report identifier, e.g. rep_ws001."
+        },
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Study this report summarizes."
+        },
+        {
+          "name": "sections",
+          "type": "dict",
+          "description": "COLIPA sections keyed by IV.1.1 through IV.1.10: identification, objective, test_schedule, methodology, statistics, results, discussion, conclusion, signatures, summary."
+        },
+        {
+          "name": "endpoints",
+          "type": "dict",
+          "description": "Computed claim metrics: color_retention_8h_pct, transfer_resistance_grade, and oxidation_stability_grade."
+        },
+        {
+          "name": "data_completeness",
+          "type": "float",
+          "description": "Fraction of required captures present, 0-1."
+        },
+        {
+          "name": "valid",
+          "type": "boolean",
+          "description": "True when completeness is at least 0.75, statistics are present, all COLIPA sections are present, and no invalid measurement was used."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: draft -> complete -> submitted."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "view_dashboard",
+      "description": "Returns study status, current checkpoint, elapsed hours, per-checkpoint capture flags, instrument calibration-due warnings, tissue stock, and cohort completion. No state changes and no failure conditions.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_id": "study_ws_001",
+            "status": "active",
+            "current_checkpoint": "T4",
+            "elapsed_h": 4,
+            "capture_flags": {},
+            "calibration_warnings": [],
+            "tissue_stock": {},
+            "cohort_completion": 0.75
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_study",
+      "description": "Creates a Study in draft status binding the product, panelist cohort, and checkpoint schedule. Preconditions: product_id exists, every panelist exists, and at least 2 panelists are supplied. Effect: creates the draft Study with default activity events and no measurements. Refused if fewer than 2 panelists or if product/panelists are unknown, leaving state unchanged. Returns the new Study.",
+      "parameters": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Identifier of the product to test.",
+          "default": null
+        },
+        {
+          "name": "panelist_ids",
+          "type": "list[string]",
+          "description": "Panelist identifiers to enroll in the study.",
+          "default": null
+        },
+        {
+          "name": "wear_day",
+          "type": "integer",
+          "description": "Repeat-cycle index; default 1.",
+          "default": 1
+        },
+        {
+          "name": "checkpoint_schedule",
+          "type": "list[string]",
+          "description": "Ordered checkpoint labels; default T0,T2,T4,T6,T8,T10,T12.",
+          "default": [
+            "T0",
+            "T2",
+            "T4",
+            "T6",
+            "T8",
+            "T10",
+            "T12"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_id": "study_ws_001",
+            "product_id": "prod_lip_01",
+            "panelist_ids": [
+              "pnl_01",
+              "pnl_02"
+            ],
+            "wear_day": 1,
+            "checkpoint_schedule": [
+              "T0",
+              "T2",
+              "T4",
+              "T6",
+              "T8",
+              "T10",
+              "T12"
+            ],
+            "current_checkpoint": "T0",
+            "status": "draft",
+            "activity_defaults": {
+              "T4": [
+                "hot_beverage"
+              ],
+              "T6": [
+                "meal_dry",
+                "snack"
+              ],
+              "T10": [
+                "meal_oily",
+                "hot_beverage"
+              ]
+            },
+            "hypotheses": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "study not created; product/panelist unknown or fewer than 2 panelists"
+          }
+        }
+      ]
+    },
+    {
+      "name": "enroll_panelist",
+      "description": "Registers an existing reference panelist with the study by recording the measured baseline bare-skin L*a*b* at the test site, computes ITA band from L* and b*, and assigns hidden sebum/moisture/diary-honesty values. Precondition: panelist_id is not already registered. Effect: creates Panelist with status enrolled and returns the visible ITA band. Refused on duplicate, leaving state unchanged.",
+      "parameters": [
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Panelist to register.",
+          "default": null
+        },
+        {
+          "name": "site",
+          "type": "string",
+          "description": "Test site for baseline measurement, e.g. cheek_left or lower_lip.",
+          "default": null
+        },
+        {
+          "name": "lab",
+          "type": "dict",
+          "description": "Bare-skin L*a*b* measured after 30-min acclimation.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "panelist_id": "pnl_09",
+            "site": "cheek_left",
+            "baseline_lab": {
+              "L": 63.5,
+              "a": 8.9,
+              "b": 14.2
+            },
+            "fitzpatrick": "II",
+            "ita_band": "light",
+            "status": "enrolled"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "panelist already registered"
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_panelist",
+      "description": "Returns the panelist profile: Fitzpatrick type, ITA band, baseline lab, status, and qualitative skin notes such as sebum visible on blotting paper. Never returns numeric sebum, lip moisture, or diary honesty. No state changes.",
+      "parameters": [
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Panelist to view.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "panelist_id": "pnl_01",
+            "fitzpatrick": "II",
+            "ita_band": "light",
+            "baseline_lab": {
+              "L": 63.5,
+              "a": 8.9,
+              "b": 14.2
+            },
+            "status": "enrolled",
+            "skin_notes": "sebum visible on blotting paper"
+          }
+        }
+      ]
+    },
+    {
+      "name": "apply_product",
+      "description": "Applies the product at T0 to the test site at protocol dosage: 2 mg/cm2 over a 4x4 cm area for foundation, or thin even layers with blot-and-set for lipstick. Effect: creates the panelist's T0 baseline ColorMeasurement as the mean of 3 valid readings, makes the T0 baseline available for derived metrics, and moves the study from draft into the active/data-collection lifecycle on first application. Precondition: study exists, product/panelist are enrolled, and T0 has not already been applied. Refused otherwise, leaving state unchanged. Returns the T0 baseline lab.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Target study.",
+          "default": null
+        },
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Panelist being treated.",
+          "default": null
+        },
+        {
+          "name": "site",
+          "type": "string",
+          "description": "Application site, e.g. cheek_left for foundation or lower_lip for lipstick.",
+          "default": null
+        },
+        {
+          "name": "layers",
+          "type": "integer",
+          "description": "Number of lipstick layers applied; only meaningful for lipstick, default 1.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "panelist_id": "pnl_03",
+            "site": "cheek_left",
+            "baseline_lab": {
+              "L": 75.81,
+              "a": 12.41,
+              "b": 21.83
+            },
+            "applied": "prod_fnd_01"
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances the study to the next checkpoint in the schedule. Applies wear dynamics for the elapsed hours: oxidation proceeds first-order toward the hidden oxidation maximum with most darkening in the first 2 h, fading proceeds from sebum and scheduled activity events, and meal/drink events apply mechanical pigment removal. Precondition: the current checkpoint's mandatory capture_image is complete, or a skip was confirmed (a skip permanently lowers completeness). Effect: moves current_checkpoint forward, applies hidden wear state for each panelist, and updates checkpoint statuses. Refused if the mandatory image is missing and no skip is confirmed. Returns a TimeReport with per-panelist qualitative change bands.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Study to advance.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_id": "study_ws_001",
+            "new_checkpoint": "T4",
+            "elapsed_h": 4,
+            "per_panelist": [
+              {
+                "panelist_id": "pnl_01",
+                "change": "L* trending lower; darkening"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "advance refused; mandatory image capture missing at current checkpoint"
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_activity",
+      "description": "Declares a meal/drink/contact event at the current checkpoint, overriding or supplementing the default protocol events. Each event applies mechanical pigment removal (oily meals remove the most lipstick pigment) and slightly accelerates oxidation. Effect: records the event in the named checkpoint's activity_events; default events still occur unless overridden. Invalid event values are refused with state unchanged. Returns confirmation with a qualitative wear note.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Target study.",
+          "default": null
+        },
+        {
+          "name": "event",
+          "type": "string",
+          "description": "Event type: hot_beverage, meal_dry, meal_oily, snack, exercise, or face_touch.",
+          "default": null
+        },
+        {
+          "name": "at_checkpoint",
+          "type": "string",
+          "description": "Checkpoint label at which to record the event, e.g. T6.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_id": "study_ws_001",
+            "event": "meal_oily",
+            "at_checkpoint": "T10",
+            "note": "oily meal will remove more pigment and accelerate oxidation"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "unknown event type or checkpoint"
+          }
+        }
+      ]
+    },
+    {
+      "name": "capture_image",
+      "description": "Captures standardized photography at the current checkpoint. If the camera rig was not recently calibrated and verify_rig is false, the image quality is degraded; if verify_rig is true, the rig is verified/calibrated before capture so quality is good. Standard-light images enable color analysis; cross-polarized images enable coverage analysis. Effect: creates an ImageCapture and marks the checkpoint's image flag. Refused if the checkpoint is not current or the panelist has no applied product. Returns the image record including analysis for cross-polarized captures.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Target study.",
+          "default": null
+        },
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Panelist to photograph.",
+          "default": null
+        },
+        {
+          "name": "light_mode",
+          "type": "string",
+          "description": "standard or cross_polarized; default standard.",
+          "default": "standard"
+        },
+        {
+          "name": "view",
+          "type": "string",
+          "description": "center, left, or right; default center.",
+          "default": "center"
+        },
+        {
+          "name": "verify_rig",
+          "type": "boolean",
+          "description": "If true, verifies/calibrates the camera rig before capture so quality is good; default false.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "image_id": "img_ws001_pnl_03_T4_c",
+            "checkpoint": "T4",
+            "panelist_id": "pnl_03",
+            "light_mode": "cross_polarized",
+            "view": "center",
+            "quality": "good",
+            "analysis": {
+              "coverage_pct": 64.0,
+              "evenness_note": "patchy inner-lip loss"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "measure_color",
+      "description": "Takes a spectrophotometer reading at the requested site: mean of 3 readings, D65/2-degree, SCI or SCE mode. If the instrument calibration is overdue, the reading is valid:false and hidden drift offsets the returned L*a*b* values; otherwise the reading is valid. Effect: creates a ColorMeasurement and marks the checkpoint's color flag. Returns the measurement with a calibration note and qualitative band. Unknown instruments or sites are refused with state unchanged.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Target study.",
+          "default": null
+        },
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Panelist to measure.",
+          "default": null
+        },
+        {
+          "name": "site",
+          "type": "string",
+          "description": "Measurement site, e.g. cheek_left, upper_lip.",
+          "default": null
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "SCI or SCE; default SCE.",
+          "default": "SCE"
+        },
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "Spectrophotometer identifier; default spec_01.",
+          "default": "spec_01"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "measurement_id": "m_ws001_pnl_03_T4",
+            "checkpoint": "T4",
+            "panelist_id": "pnl_03",
+            "site": "cheek_left",
+            "lab": {
+              "L": 73.42,
+              "a": 13.1,
+              "b": 22.55
+            },
+            "mode": "SCE",
+            "instrument_id": "spec_01",
+            "n_repeats": 3,
+            "valid": true,
+            "calibration_note": "Calibration valid; 1.2 h remaining.",
+            "qualitative": "L* slightly lower than T0; b* up — darkening signature."
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_transfer_test",
+      "description": "Performs the destructive tissue press at the current checkpoint: presses a tissue sheet at the given pressure and duration, weighs it before and after, images the tissue for area analysis, and measures the stain color. Effect: creates a TransferTest, consumes one tissue sheet from the chosen lot, and removes pigment from the test site equal to remaining_pigment times hidden transfer propensity times a pressure factor, so later L* readings trend upward and chroma drops. Preconditions: tissue stock is greater than zero, the checkpoint is current, and the panelist has fewer than 4 transfer tests that day. Refused when tissue stock is 0 or the limit is reached, leaving state unchanged. Returns the full TransferTest record.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Target study.",
+          "default": null
+        },
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Panelist whose site is pressed.",
+          "default": null
+        },
+        {
+          "name": "pressure_g",
+          "type": "float",
+          "description": "Press force in grams; default 500.",
+          "default": 500
+        },
+        {
+          "name": "duration_s",
+          "type": "float",
+          "description": "Press duration in seconds; default 5.",
+          "default": 5
+        },
+        {
+          "name": "tissue_lot_id",
+          "type": "string",
+          "description": "Tissue lot to use; if omitted, the best-stocked lot is chosen.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transfer_id": "tr_ws001_pnl_03_T4",
+            "checkpoint": "T4",
+            "panelist_id": "pnl_03",
+            "tissue_lot_id": "lot_C3",
+            "pressure_g": 500,
+            "duration_s": 5,
+            "weight_before_mg": 210.4,
+            "weight_after_mg": 217.8,
+            "weight_gain_mg": 7.4,
+            "transfer_area_pct": 18.3,
+            "transfer_delta_e": 9.8,
+            "visual_grade": "moderate",
+            "destructive_note": "Pigment removed from site; later L* readings will trend upward."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "transfer refused; tissue stock is 0 or panelist transfer limit reached"
+          }
+        }
+      ]
+    },
+    {
+      "name": "collect_diary",
+      "description": "Collects the panelist's VAS self-assessment on 0-100 items (comfort, color_intensity, shine, dryness, overall_liking) plus the self-reported activity log. Effect: stores a DiaryEntry whose underlying perception is true perception times the panelist's hidden diary_honesty plus noise, and marks the checkpoint's diary flag. Returns the raw self-reported entry without exposing honesty weighting.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Target study.",
+          "default": null
+        },
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Panelist completing the diary.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_id": "de_ws001_pnl_03_T4",
+            "checkpoint": "T4",
+            "panelist_id": "pnl_03",
+            "vas": {
+              "comfort": 82,
+              "color_intensity": 78,
+              "shine": 55,
+              "dryness": 20,
+              "overall_liking": 81
+            },
+            "activity_log": [
+              "ate",
+              "hot_beverage"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "expert_grade",
+      "description": "Has a blinded expert grade the panelist's site on anchored 0-9 scales: wear_score, evenness, coverage, cracking, and transfer_visible. Precondition: at least one captured image exists at the current checkpoint. Effect: creates an ExpertGrade whose stored grade is the anchored score times the expert's hidden strictness, and marks the checkpoint's expert flag. Refused without an image, leaving state unchanged. Returns the grade record.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Target study.",
+          "default": null
+        },
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Panelist being graded.",
+          "default": null
+        },
+        {
+          "name": "expert_id",
+          "type": "string",
+          "description": "Expert identifier, e.g. exp_01.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grade_id": "g_ws001_pnl_03_T4",
+            "checkpoint": "T4",
+            "panelist_id": "pnl_03",
+            "expert_id": "exp_01",
+            "wear_score": 7,
+            "evenness": 6,
+            "coverage": 7,
+            "cracking": 1,
+            "transfer_visible": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "expert_grade refused; no captured image at this checkpoint"
+          }
+        }
+      ]
+    },
+    {
+      "name": "calibrate_instrument",
+      "description": "Calibrates an instrument: spectrophotometer against a white tile, camera rig against a color chart with fixed white balance, balance against calibration weights. Effect: resets calibration_due_h to the device default (spec_01 and bal_01: 8 h; cam_01: 6 h), clears hidden drift, sets status to operational, and consumes a small protocol budget. Returns the new calibration-due horizon.",
+      "parameters": [
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "Instrument to calibrate, e.g. spec_01, cam_01, or bal_01.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "instrument_id": "spec_01",
+            "status": "operational",
+            "calibration_due_h": 8.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "order_tissue",
+      "description": "Orders tissue sheets; the arriving lot is drawn from a distribution of hidden absorbency 0.9-1.1. Effect: assigns a TissueLot (or increments stock on an existing lot) and returns the assigned lot id and visible label only; absorbency is never shown. High-absorbency lots inflate measured transfer weight and area.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Target study.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of tissue sheets to order; default 20.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tissue_lot_id": "lot_D9",
+            "stock": 20,
+            "note": "manufacturer lot label"
+          }
+        }
+      ]
+    },
+    {
+      "name": "analyze_checkpoint",
+      "description": "Computes derived metrics for a checkpoint versus the panelist's T0 baseline: delta_e_ab (CIE76/CIE94/CIEDE2000), delta_l, delta_a, delta_b, delta_c, delta_h, chroma retention percent, ITA at baseline and current, delta_ita, and time-to-JND (the first checkpoint where delta_e is at least 2.3). Precondition: at least one valid color measurement exists at this checkpoint. Effect: marks the checkpoint analyzed and stores the derived metrics. Refused without a valid measurement, leaving state unchanged. Returns metrics with a qualitative interpretation.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Target study.",
+          "default": null
+        },
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Panelist whose checkpoint is analyzed.",
+          "default": null
+        },
+        {
+          "name": "formula",
+          "type": "string",
+          "description": "Color-difference formula: cie76, cie94, or ciede2000; default cie76.",
+          "default": "cie76"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "checkpoint": "T4",
+            "panelist_id": "pnl_03",
+            "baseline_lab": {
+              "L": 75.81,
+              "a": 12.41,
+              "b": 21.83
+            },
+            "current_lab": {
+              "L": 73.42,
+              "a": 13.1,
+              "b": 22.55
+            },
+            "delta": {
+              "dL": -2.39,
+              "da": 0.69,
+              "db": 0.72
+            },
+            "delta_e_cie76": 2.61,
+            "delta_c": -0.95,
+            "delta_h": 0.97,
+            "chroma_retention_pct": 98.9,
+            "ita_0": 58.2,
+            "ita_t": 53.1,
+            "delta_ita": -5.1,
+            "jnd_crossed": true,
+            "interpretation": "darkening dominant (ΔL* < 0, ΔITA° < 0); ΔE 2.61 > JND 2.3"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "analyze_checkpoint refused; no valid color measurement at this checkpoint"
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_series",
+      "description": "Returns the longitudinal table for one panelist or, when panelist_id is omitted, the cohort-mean table. For each checkpoint it includes L, a, b, delta_e, retention_pct, transfer_area_pct, diary_overall, and wear_score. No state changes.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Target study.",
+          "default": null
+        },
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Optional panelist; when omitted, returns the cohort-mean series.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_id": "study_ws_001",
+            "endpoint": "cohort_mean",
+            "series": [
+              {
+                "checkpoint": "T0",
+                "L": 76.4,
+                "a": 12.0,
+                "b": 21.5,
+                "delta_e": 0.0,
+                "retention_pct": 100.0,
+                "transfer_area_pct": null,
+                "diary_overall": 88,
+                "wear_score": 9.0
+              },
+              {
+                "checkpoint": "T2",
+                "L": 75.6,
+                "a": 12.6,
+                "b": 22.1,
+                "delta_e": 1.4,
+                "retention_pct": 99.1,
+                "transfer_area_pct": 6.2,
+                "diary_overall": 86,
+                "wear_score": 8.4
+              },
+              {
+                "checkpoint": "T4",
+                "L": 73.8,
+                "a": 13.1,
+                "b": 22.6,
+                "delta_e": 2.7,
+                "retention_pct": 98.7,
+                "transfer_area_pct": 17.9,
+                "diary_overall": 81,
+                "wear_score": 7.1
+              },
+              {
+                "checkpoint": "T6",
+                "L": 72.9,
+                "a": 13.3,
+                "b": 22.8,
+                "delta_e": 3.6,
+                "retention_pct": 95.2,
+                "transfer_area_pct": 24.6,
+                "diary_overall": 74,
+                "wear_score": 5.8
+              },
+              {
+                "checkpoint": "T8",
+                "L": 72.5,
+                "a": 13.4,
+                "b": 22.9,
+                "delta_e": 4.0,
+                "retention_pct": 91.8,
+                "transfer_area_pct": 30.1,
+                "diary_overall": 70,
+                "wear_score": 4.9
+              },
+              {
+                "checkpoint": "T10",
+                "L": 73.0,
+                "a": 13.2,
+                "b": 22.6,
+                "delta_e": 3.9,
+                "retention_pct": 88.4,
+                "transfer_area_pct": 36.8,
+                "diary_overall": 63,
+                "wear_score": 3.7
+              },
+              {
+                "checkpoint": "T12",
+                "L": 73.6,
+                "a": 13.0,
+                "b": 22.2,
+                "delta_e": 3.5,
+                "retention_pct": 84.7,
+                "transfer_area_pct": 41.3,
+                "diary_overall": 58,
+                "wear_score": 2.9
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_hypothesis",
+      "description": "Appends free-text notes to the study's hypotheses log. The environment never interprets the text. No side effects beyond the log. Returns a confirmation showing the updated hypotheses list.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Target study.",
+          "default": null
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Free-text hypothesis note.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_id": "study_ws_001",
+            "hypotheses": [
+              "oxidation may dominate early fading; transfer tests will confound later color readings"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "generate_report",
+      "description": "Assembles the COLIPA-structured report from collected data, including identification, objective, test schedule, methodology, statistics, results, discussion, conclusion, signatures, and summary, and computes the claim endpoints color_retention_8h_pct, transfer_resistance_grade, and oxidation_stability_grade. Preconditions: completeness is at least 0.75, at least 4 valid panelists exist, T0 plus at least 4 later checkpoints per panelist have valid color, at least 3 transfer tests exist, at least 4 VAS diaries exist, at least 3 expert grades exist, statistics are present, and no invalid measurement is included. Effect: creates or updates the Report, marks it valid when all conditions are met, and sets the study to report_ready. Refused when completeness is below 0.75 or an invalid measurement would be included, leaving status unchanged. Returns the Report with the valid flag and any missing sections.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Target study.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "rep_ws001",
+            "study_id": "study_ws_001",
+            "valid": true,
+            "completeness": 0.86,
+            "sections": {
+              "identification": {
+                "title": "Wear-test clinical evaluation — prod_fnd_01 Silk Luminous 02 Fair",
+                "lab": "Independent Cosmetic Testing Laboratory",
+                "product": "prod_fnd_01",
+                "report_date": "day_12"
+              },
+              "objective": "Substantiate 8-hour wear, transfer resistance, and oxidation stability claims.",
+              "test_schedule": "Single 12-hour cycle, checkpoints T0–T12; 6 panelists.",
+              "methodology": "2 mg/cm² over 4×4 cm cheek site; D65/2° SCE spectrophotometry, mean of 3; tissue press 500 g × 5 s; cross-polarized photography; VAS diary; blinded 0–9 expert grading.",
+              "statistics": "Mean ± SD across 6 panelists; n=3 repeats per site.",
+              "results": {
+                "color_retention_8h_pct": {
+                  "mean": 91.8,
+                  "sd": 3.4
+                },
+                "transfer_resistance_grade": {
+                  "mean": 5.4,
+                  "sd": 0.8
+                },
+                "oxidation_stability_grade": {
+                  "mean": 6.1,
+                  "sd": 1.0
+                },
+                "time_to_jnd_h": 3.5
+              },
+              "discussion": "Darkening dominates through T6 (ΔE 3.6 > JND 2.3); fading accelerates after meal events; transfer area grows monotonically.",
+              "conclusion": "Supports an 8-hour wear claim with moderate transfer resistance and moderate oxidation stability.",
+              "signatures": [
+                "Dr. Reyes",
+                "Dr. Okafor"
+              ],
+              "summary": "8h retention 91.8±3.4%; transfer resistance grade 5.4±0.8; oxidation stability grade 6.1±1.0."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "cannot generate valid report: completeness below 0.75 or invalid measurement included",
+            "missing_sections": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_review",
+      "description": "Final evaluation that compares the report's claim endpoints against the product's hidden true parameters. Success requires the report to be valid and all three claim accuracies to pass: reported 8 h retention within 5 percentage points of hidden truth, transfer grade within plus or minus 1 grade, and oxidation grade within plus or minus 1 grade. Effect: marks the report and study as submitted and returns a scorecard with per-dimension accuracy, report_valid, overall verdict (excellent, good, fair, or poor), and a success boolean.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Target study.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_id": "study_ws_001",
+            "product_id": "prod_fnd_01",
+            "reported": {
+              "color_retention_8h_pct": 91.8,
+              "transfer_resistance_grade": 5.4,
+              "oxidation_stability_grade": 6.1
+            },
+            "truth": {
+              "true_retention_8h_pct": 89.5,
+              "true_transfer_grade": 5.0,
+              "true_oxidation_grade": 6.0
+            },
+            "accuracy": {
+              "wear_claim": "pass",
+              "transfer_claim": "pass",
+              "oxidation_claim": "pass"
+            },
+            "report_valid": true,
+            "overall_verdict": "good",
+            "success": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "report_valid": false,
+            "reason": "no valid report to submit"
+          }
+        }
+      ]
+    }
+  ]
+}

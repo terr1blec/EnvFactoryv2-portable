@@ -1,0 +1,1850 @@
+{
+  "name": "CNAProgramCompareKY",
+  "description": "A consumer-side nurse-aide training comparison and contact CRM for the London–Somerset Kentucky region. Users discover real Programs, Institutions, Cohorts, Prerequisites, and Exam/State requirements; track prerequisite readiness on Progress Plans; apply to Cohorts; and manage Contacts, Interactions, and Follow-ups.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "Institution",
+      "role": "Provider that sponsors at least one nurse aide training program in the region.",
+      "visibility": "direct",
+      "lifecycle": "Created in seed data; listed by list_institutions and read by get_institution; referenced by programs and by search_programs/compare_programs joins.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Slug identifier, e.g. scc."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g. Somerset Community College."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Enum: college | hospital | long_term_care_facility."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Street address of the institution."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Institution city."
+        },
+        {
+          "name": "county",
+          "type": "string",
+          "description": "Kentucky county, e.g. Pulaski, Rockcastle, Whitley."
+        },
+        {
+          "name": "zip",
+          "type": "string",
+          "description": "Postal code."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Public phone line or apply-in-person note."
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Institution website URL."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Contextual notes such as KCTCS affiliation."
+        }
+      ]
+    },
+    {
+      "name": "Program",
+      "role": "The core comparable resource: a nurse aide course offering at one campus or site.",
+      "visibility": "direct",
+      "lifecycle": "Created in seed data; discovered by search_programs; fully read by get_program; compared by compare_programs; its prerequisites and cohorts feed progress plans and applications.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique program id, e.g. scc-naa100-laurel-south."
+        },
+        {
+          "name": "institution_id",
+          "type": "string",
+          "description": "Foreign key to Institution."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Course name, e.g. NAA 100 – Nursing Assistant Skills I."
+        },
+        {
+          "name": "campus",
+          "type": "string",
+          "description": "Campus or site name, e.g. Laurel Campus South."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Program city."
+        },
+        {
+          "name": "county",
+          "type": "string",
+          "description": "Program county, e.g. Laurel."
+        },
+        {
+          "name": "cost_range_min",
+          "type": "integer",
+          "description": "Low end of tuition cost range in USD; 0 for employer-sponsored or funded programs."
+        },
+        {
+          "name": "cost_range_max",
+          "type": "integer",
+          "description": "High end of tuition cost range in USD."
+        },
+        {
+          "name": "cost_notes",
+          "type": "string",
+          "description": "Cost clarifications, e.g. exam not included or materials provided."
+        },
+        {
+          "name": "hours_total",
+          "type": "integer",
+          "description": "Total clock hours; Kentucky baseline is 75."
+        },
+        {
+          "name": "hours_theory",
+          "type": "integer",
+          "description": "Theory clock hours, e.g. 59."
+        },
+        {
+          "name": "hours_clinical",
+          "type": "integer",
+          "description": "Supervised clinical clock hours; Kentucky baseline is at least 16."
+        },
+        {
+          "name": "length_weeks",
+          "type": "integer",
+          "description": "Program length in weeks, e.g. 8; null for rolling self-paced programs."
+        },
+        {
+          "name": "schedule_type",
+          "type": "string",
+          "description": "Enum: day | evening | weekend | self_paced | hybrid."
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "Enum: in_person | hybrid | online_self_paced."
+        },
+        {
+          "name": "clinical_setting",
+          "type": "string",
+          "description": "Where clinical hours occur, e.g. Area nursing homes."
+        },
+        {
+          "name": "state_approved",
+          "type": "boolean",
+          "description": "True when the program is Kentucky state-approved; defaults true."
+        },
+        {
+          "name": "funding_notes",
+          "type": "string",
+          "description": "Funding arrangements, e.g. AHEC-funded free cohort or paid trainee position."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Additional program context."
+        },
+        {
+          "name": "non_compliant",
+          "type": "boolean",
+          "description": "Derived flag: true when hours_total < 75 or hours_clinical < 16; returned by get_program."
+        }
+      ]
+    },
+    {
+      "name": "Prerequisite",
+      "role": "A required admission or training condition for a program, used both for comparison and progress tracking.",
+      "visibility": "indirect",
+      "lifecycle": "Created in seed data; read through list_program_prerequisites and get_program; materialized into progress_items when a Progress Plan is created.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique prerequisite id."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Foreign key to Program."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Enum: age | education | health_screening | background_check | supplies | completion | exam | employment | enrollment."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Verbatim requirement text, e.g. 2-step TB skin test required."
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "description": "Whether the requirement is mandatory; defaults true."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Authoritative page citation."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Additional prerequisite context."
+        }
+      ]
+    },
+    {
+      "name": "Cohort",
+      "role": "A concrete training session with a start date; it is the unit that applicants apply to and whose seats are tracked.",
+      "visibility": "direct",
+      "lifecycle": "Created in seed data; listed by list_cohorts, read by get_cohort, joined by search_programs/get_program/get_progress_plan/compare_programs; create_application decrements seats and can move it to waitlist.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique cohort id."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Foreign key to Program."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human label, e.g. Spring 8-week AM/PM."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Announced start date, ISO date."
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Announced or derived end date, ISO date."
+        },
+        {
+          "name": "application_deadline",
+          "type": "string",
+          "description": "Registration deadline; when present determines future visibility."
+        },
+        {
+          "name": "seats_capacity",
+          "type": "integer",
+          "description": "Total seats, e.g. Rockcastle caps at 10."
+        },
+        {
+          "name": "seats_remaining",
+          "type": "integer",
+          "description": "Open seats; decremented by successful create_application calls; defaults to capacity."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Enum: open | waitlist | full | closed | started | completed; moves to waitlist at zero seats and to started/completed by elapsed dates."
+        },
+        {
+          "name": "meeting_pattern",
+          "type": "string",
+          "description": "Meeting cadence, e.g. Meets one day a week."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Cohort-specific notes."
+        }
+      ]
+    },
+    {
+      "name": "Contact",
+      "role": "A person or office users reach for program questions; the anchor of the lightweight CRM.",
+      "visibility": "direct",
+      "lifecycle": "Created in seed data; listed by list_contacts, read by get_contact, created/updated by create_contact/update_contact, associated with Interactions, and joined by get_application/list_follow_ups.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique contact id."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Foreign key to Program."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Contact name, e.g. Christy Crabtree."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Role, e.g. Nurse Aide instructor / testing coordinator."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone number."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address."
+        },
+        {
+          "name": "office_location",
+          "type": "string",
+          "description": "Office or division, e.g. SCC Health Sciences Division."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Citation for the contact."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Additional contact notes."
+        }
+      ]
+    },
+    {
+      "name": "Interaction",
+      "role": "A logged outreach event with a Contact, optionally generating a pending Follow-up for the CRM to-do view.",
+      "visibility": "direct",
+      "lifecycle": "Created by log_interaction; read by list_interactions/get_contact/get_application; consumed by list_follow_ups and completed by complete_follow_up.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique interaction id."
+        },
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Foreign key to Contact."
+        },
+        {
+          "name": "interaction_type",
+          "type": "string",
+          "description": "Enum: phone_call | email | in_person | text | other."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "Enum: outbound (default) | inbound."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Datetime in Kentucky local time (America/New_York), ISO 8601."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Free-text summary."
+        },
+        {
+          "name": "follow_up_at",
+          "type": "string",
+          "description": "Optional scheduled follow-up datetime."
+        },
+        {
+          "name": "follow_up_status",
+          "type": "string",
+          "description": "Enum: none | pending | done; pending when follow_up_at is set, done after complete_follow_up."
+        }
+      ]
+    },
+    {
+      "name": "ProgressPlan",
+      "role": "A user's prerequisite checklist for a target program, used before applying to measure readiness.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_progress_plan; updated indirectly through update_prerequisite_status; read by get_progress_plan.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique plan id."
+        },
+        {
+          "name": "applicant_name",
+          "type": "string",
+          "description": "Name of the user/applicant."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Foreign key to Program."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation datetime, Kentucky local."
+        },
+        {
+          "name": "readiness",
+          "type": "boolean",
+          "description": "Derived: true iff every progress_item for a required prerequisite is completed or waived."
+        }
+      ]
+    },
+    {
+      "name": "ProgressItem",
+      "role": "One prerequisite's status inside a Progress Plan; supports the readiness calculation.",
+      "visibility": "internal",
+      "lifecycle": "Materialized by create_progress_plan; updated by update_prerequisite_status; read by get_progress_plan.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique progress item id."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Foreign key to ProgressPlan."
+        },
+        {
+          "name": "prerequisite_id",
+          "type": "string",
+          "description": "Foreign key to Prerequisite."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Enum: not_started (default) | in_progress | completed | waived."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last status update datetime, Kentucky local."
+        }
+      ]
+    },
+    {
+      "name": "Application",
+      "role": "A user's application to a specific cohort (or to a program without a fixed cohort) and its admission lifecycle.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_application; updated by update_application_status; listed by list_applications; read by get_application; its cohort seat state is changed by create_application.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique application id."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Foreign key to Program."
+        },
+        {
+          "name": "cohort_id",
+          "type": "string",
+          "description": "Foreign key to Cohort; nullable when applying to a program without a fixed cohort."
+        },
+        {
+          "name": "applicant_name",
+          "type": "string",
+          "description": "Name of the applicant."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Application submission datetime, Kentucky local; defaults to now."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Enum: draft | applied | awaiting_documents | scheduled | accepted | enrolled | denied | withdrawn."
+        },
+        {
+          "name": "decision_date",
+          "type": "string",
+          "description": "Date of decision when accepted/denied/enrolled."
+        },
+        {
+          "name": "decision_notes",
+          "type": "string",
+          "description": "Notes attached to a decision."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-form application notes."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_institutions",
+      "goal": "Enumerate all training providers so users can start comparison or later pass institution_id to search_programs.",
+      "behavior": "Returns all seeded institutions sorted by name. No parameters and no refusals.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "institutions": [
+              {
+                "id": "scc",
+                "name": "Somerset Community College",
+                "type": "college",
+                "city": "Somerset",
+                "county": "Pulaski",
+                "phone": "(877) 629-9722",
+                "website": "https://somerset.kctcs.edu"
+              },
+              {
+                "id": "rockcastle-regional",
+                "name": "Rockcastle Regional Hospital & Respiratory Care Center",
+                "type": "hospital",
+                "city": "Mt. Vernon",
+                "county": "Rockcastle",
+                "phone": "(888) 515-ROCK"
+              },
+              {
+                "id": "corbin-hnr",
+                "name": "Corbin Health & Rehabilitation Center",
+                "type": "long_term_care_facility",
+                "city": "Corbin",
+                "county": "Whitley",
+                "phone": "Apply in person"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_institution",
+      "goal": "Retrieve one institution with its programs so users can see everything the provider offers before deep-diving into a program.",
+      "behavior": "Requires institution_id. Returns the full institution object plus an array of its program summaries. Returns not_found if the id is unknown.",
+      "parameters": [
+        {
+          "name": "institution_id",
+          "type": "string",
+          "description": "Slug id of the institution, e.g. scc.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "scc",
+            "name": "Somerset Community College",
+            "type": "college",
+            "address": "808 Monticello St",
+            "city": "Somerset",
+            "county": "Pulaski",
+            "zip": "42501",
+            "phone": "(877) 629-9722",
+            "website": "https://somerset.kctcs.edu",
+            "programs": [
+              {
+                "id": "scc-naa100-laurel-south",
+                "name": "NAA 100 – Nursing Assistant Skills I",
+                "campus": "Laurel Campus South",
+                "city": "London",
+                "county": "Laurel",
+                "cost_range": {
+                  "min": 700,
+                  "max": 800
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "not_found",
+            "message": "Institution not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_programs",
+      "goal": "Let users compare programs by city/county/cost/format/schedule and by upcoming start; each result includes the program's next start and a contact phone.",
+      "behavior": "Filters seeded programs by the optional filters. When max_cost is given, includes programs whose cost_range_min is <= max_cost. Joins the earliest open/waitlist future cohort as next_start; for programs with no fixed cohort, next_start is 'rolling (self-paced)' and the program is still returned when upcoming_start_after is supplied. The joined contact phone is the program's primary contact. Returns summaries; an unknown format or schedule_type enum value returns invalid_filter.",
+      "parameters": [
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Filter by program city.",
+          "default": null
+        },
+        {
+          "name": "county",
+          "type": "string",
+          "description": "Filter by program county.",
+          "default": null
+        },
+        {
+          "name": "max_cost",
+          "type": "integer",
+          "description": "Maximum tuition low-end cost in USD.",
+          "default": null
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "Enum filter: in_person | hybrid | online_self_paced.",
+          "default": null
+        },
+        {
+          "name": "schedule_type",
+          "type": "string",
+          "description": "Enum filter: day | evening | weekend | self_paced | hybrid.",
+          "default": null
+        },
+        {
+          "name": "upcoming_start_after",
+          "type": "string",
+          "description": "ISO date; only show programs with a next start after this date or rolling self-paced programs.",
+          "default": null
+        },
+        {
+          "name": "institution_id",
+          "type": "string",
+          "description": "Filter by institution id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "id": "scc-naa100-mccreary",
+              "name": "NAA 100 – McCreary Center",
+              "city": "Whitley City",
+              "cost_range": {
+                "min": 0,
+                "max": 0,
+                "notes": "AHEC-funded; paid $15/hr to attend"
+              },
+              "next_start": "2025-04-17",
+              "format": "hybrid",
+              "contact_phone": "859-218-6164"
+            },
+            {
+              "id": "rockcastle-srna",
+              "name": "SRNA Class",
+              "city": "Mt. Vernon",
+              "cost_range": {
+                "min": 0,
+                "max": 0,
+                "notes": "Employer-sponsored; materials provided"
+              },
+              "next_start": "rolling (self-paced)",
+              "format": "online_self_paced",
+              "contact_phone": "(888) 515-ROCK"
+            }
+          ]
+        },
+        {
+          "label": "refusal_invalid_filter",
+          "return": {
+            "error": "invalid_filter",
+            "message": "Unknown format or schedule_type value."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_program",
+      "goal": "Return the full program record used for deep comparison: cost range, hours, compliance flag, prerequisites, next cohort, and contacts.",
+      "behavior": "Requires program_id. Returns the program's institution, cost_range, hours, length, format, clinical setting, prerequisites, the earliest open/waitlist future cohort as next_cohort, and contacts. If hours_total < 75 or hours_clinical < 16, sets non_compliant true. Returns not_found for unknown program_id.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program id, e.g. scc-naa100-laurel-south.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "scc-naa100-laurel-south",
+            "name": "NAA 100 – Nursing Assistant Skills I",
+            "institution": {
+              "id": "scc",
+              "name": "Somerset Community College"
+            },
+            "campus": "Laurel Campus South",
+            "city": "London",
+            "county": "Laurel",
+            "cost_range": {
+              "min": 700,
+              "max": 800,
+              "currency": "USD",
+              "exam_included": false,
+              "notes": "Exam not included: $95 full SRNA exam, $40 written, $55 oral written (administered at SCC)"
+            },
+            "hours": {
+              "total": 75,
+              "theory": 59,
+              "clinical": 16
+            },
+            "length_weeks": 8,
+            "format": "hybrid",
+            "schedule_type": "hybrid",
+            "clinical_setting": "Area nursing homes",
+            "non_compliant": false,
+            "prerequisites": [
+              {
+                "category": "education",
+                "description": "Diploma or G.E.D.",
+                "required": true,
+                "source": "caregiverlist.com – SCC Laurel Campus South"
+              },
+              {
+                "category": "health_screening",
+                "description": "2-step TB skin test required",
+                "required": true,
+                "source": "SCC program page"
+              },
+              {
+                "category": "background_check",
+                "description": "Background check/drug screen required",
+                "required": true,
+                "source": "SCC program page"
+              }
+            ],
+            "next_cohort": {
+              "id": "mccreary-apr17",
+              "start_date": "2025-04-17",
+              "status": "open",
+              "seats_remaining": 8
+            },
+            "contacts": [
+              {
+                "id": "c-christy",
+                "name": "Christy Crabtree",
+                "role": "Nurse Aide Instructor",
+                "phone": "606-451-6841",
+                "email": "christy.crabtree@kctcs.edu"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "not_found",
+            "message": "Program not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_program_prerequisites",
+      "goal": "Let users see the admission requirements for a program, with state-baseline categories first, before creating a progress plan.",
+      "behavior": "Requires program_id. Returns the program's prerequisites grouped by category; groups are ordered age, education, health_screening, background_check, then remaining categories in source order. Returns not_found for unknown program_id.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "program_id": "scc-naa100-laurel-south",
+            "groups": [
+              {
+                "category": "age",
+                "items": [
+                  {
+                    "id": "pre-age",
+                    "description": "Minimum 16 years old",
+                    "required": true,
+                    "source": "KBN",
+                    "notes": null
+                  }
+                ]
+              },
+              {
+                "category": "education",
+                "items": [
+                  {
+                    "id": "pre-educ",
+                    "description": "Diploma or G.E.D.",
+                    "required": true,
+                    "source": "caregiverlist.com – SCC Laurel Campus South",
+                    "notes": null
+                  }
+                ]
+              },
+              {
+                "category": "health_screening",
+                "items": [
+                  {
+                    "id": "pre-tb",
+                    "description": "2-step TB skin test required",
+                    "required": true,
+                    "source": "SCC program page",
+                    "notes": null
+                  }
+                ]
+              },
+              {
+                "category": "background_check",
+                "items": [
+                  {
+                    "id": "pre-bg",
+                    "description": "Background check/drug screen required",
+                    "required": true,
+                    "source": "SCC program page",
+                    "notes": null
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "not_found",
+            "message": "Program not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cohorts",
+      "goal": "Show available training start dates for a program, honoring the registration-window visibility rule.",
+      "behavior": "Requires program_id. Returns cohorts sorted by start_date, applying date-based status transitions: a cohort whose start_date has passed is started; one whose end_date has passed is completed. By default only future cohorts are returned; if status is provided, results are filtered and can include started/completed. Returns not_found for unknown program_id.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program id.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Optional cohort status filter; defaults to all future cohorts.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "program_id": "scc-naa100-mccreary",
+            "cohorts": [
+              {
+                "id": "mccreary-apr17",
+                "label": "Spring 8-week AM/PM",
+                "start_date": "2025-04-17",
+                "end_date": "2025-06-12",
+                "application_deadline": "2025-04-10",
+                "seats_capacity": 10,
+                "seats_remaining": 8,
+                "status": "open",
+                "meeting_pattern": "Meets one day a week",
+                "notes": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "not_found",
+            "message": "Program not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_cohort",
+      "goal": "Read a single cohort's seat and status state, used before applying or comparing start dates.",
+      "behavior": "Requires cohort_id. Applies date-based status transitions from start_date/end_date before returning the cohort with program_id and seats_remaining. Returns not_found for unknown cohort_id.",
+      "parameters": [
+        {
+          "name": "cohort_id",
+          "type": "string",
+          "description": "Cohort id, e.g. mccreary-apr17.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "mccreary-apr17",
+            "program_id": "scc-naa100-mccreary",
+            "label": "Spring 8-week AM/PM",
+            "start_date": "2025-04-17",
+            "end_date": "2025-06-12",
+            "application_deadline": "2025-04-10",
+            "seats_capacity": 10,
+            "seats_remaining": 8,
+            "status": "open",
+            "meeting_pattern": "Meets one day a week",
+            "notes": null
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "not_found",
+            "message": "Cohort not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_state_requirements",
+      "goal": "Anchor all comparisons in the actual Kentucky SRNA regulatory baseline.",
+      "behavior": "No parameters. Returns the Kentucky minimum-hour, exam, registry, renewal, in-service, and background-check reference data.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "minimum_hours": 75,
+            "minimum_clinical_hours": 16,
+            "regulation": "907 KAR 1:450",
+            "exam": "Written + skills, administered by KCTCS; registry: KY Nurse Aide Registry (KY Board of Nursing)",
+            "renewal": "8 hours of nursing duties every 24 months",
+            "in_service": "12 hours annually (LTC)",
+            "background": "KRS 216.789; KY Nurse Aide Abuse Registry / Adult Caregiver Misconduct Registry check"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_exam_options",
+      "goal": "Provide the exam fee schedule used when estimating total program cost, since exam fees are always separate from tuition.",
+      "behavior": "No parameters. Returns SCC-administered exam fees, KCTCS-wide fees from the Ashland site, and the scheduling contact.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sites": [
+              {
+                "site": "SCC",
+                "full_srna_exam": 95,
+                "written": 40,
+                "oral_written": 55
+              },
+              {
+                "site": "KCTCS (Ashland)",
+                "both": 115,
+                "written": 40,
+                "skills": 75
+              }
+            ],
+            "scheduling_contact": "nurseaidetesting@kctcs.edu"
+          }
+        }
+      ]
+    },
+    {
+      "name": "compare_programs",
+      "goal": "Side-by-side comparison of 2-4 programs so users can make a cost/hours/start/contact decision.",
+      "behavior": "Requires program_ids (2-4 distinct ids). Returns one comparison row per program with cost_range, hours, length, format, next_start, top_prerequisite_gap, and primary_contact. More than 4 ids returns too_many; any unknown id returns not_found. For SCC programs the cost_range keeps exam_included false and notes that exam is not included.",
+      "parameters": [
+        {
+          "name": "program_ids",
+          "type": "list",
+          "description": "List of 2-4 program ids to compare.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "comparison": [
+              {
+                "program_id": "scc-naa100-laurel-south",
+                "name": "NAA 100 – Nursing Assistant Skills I",
+                "cost_range": {
+                  "min": 700,
+                  "max": 800,
+                  "exam_included": false
+                },
+                "hours_total": 75,
+                "length_weeks": 8,
+                "format": "hybrid",
+                "next_start": "2025-04-17",
+                "top_prerequisite_gap": "2-step TB skin test required",
+                "primary_contact": "Christy Crabtree"
+              },
+              {
+                "program_id": "rockcastle-srna",
+                "name": "SRNA Class",
+                "cost_range": {
+                  "min": 0,
+                  "max": 0,
+                  "exam_included": false
+                },
+                "hours_total": 75,
+                "length_weeks": null,
+                "format": "online_self_paced",
+                "next_start": "rolling (self-paced)",
+                "top_prerequisite_gap": "High school diploma or equivalent is required",
+                "primary_contact": "Rockcastle Regional"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_too_many",
+          "return": {
+            "error": "too_many",
+            "message": "At most 4 programs can be compared."
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "not_found",
+            "message": "One or more programs not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_progress_plan",
+      "goal": "Create a prerequisite checklist for a target program and prepare it for readiness tracking.",
+      "behavior": "Requires applicant_name and program_id. Creates a progress plan and materializes every required prerequisite of the program as a progress_item with status not_started. Initial readiness is false until items are completed/waived. Returns the plan with its items. Returns not_found for unknown program_id.",
+      "parameters": [
+        {
+          "name": "applicant_name",
+          "type": "string",
+          "description": "User/applicant name.",
+          "default": null
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plan": {
+              "id": "plan-1",
+              "applicant_name": "Alex Jones",
+              "program_id": "scc-naa100-laurel-south",
+              "created_at": "2025-03-01T09:00:00-05:00",
+              "readiness": false
+            },
+            "items": [
+              {
+                "id": "pi-1",
+                "prerequisite_id": "pre-educ",
+                "status": "not_started",
+                "updated_at": null
+              },
+              {
+                "id": "pi-2",
+                "prerequisite_id": "pre-tb",
+                "status": "not_started",
+                "updated_at": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "not_found",
+            "message": "Program not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_prerequisite_status",
+      "goal": "Let users mark progress toward prerequisites and recompute plan readiness.",
+      "behavior": "Requires plan_id, prerequisite_id, and a valid status. Updates only the progress_item that belongs to that plan and that prerequisite. A completed or waived item contributes to readiness; readiness is true only when every required item is completed or waived. Returns the plan, the updated item, and the new readiness. Unknown plan/prerequisite_id returns not_found; an invalid status value returns invalid_status.",
+      "parameters": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Progress plan id.",
+          "default": null
+        },
+        {
+          "name": "prerequisite_id",
+          "type": "string",
+          "description": "Prerequisite id that belongs to the plan.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Enum: not_started | in_progress | completed | waived.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plan_id": "plan-1",
+            "item": {
+              "id": "pi-2",
+              "prerequisite_id": "pre-tb",
+              "status": "completed",
+              "updated_at": "2025-03-02T10:00:00-05:00"
+            },
+            "readiness": false
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "not_found",
+            "message": "Plan or prerequisite not found."
+          }
+        },
+        {
+          "label": "refusal_invalid_status",
+          "return": {
+            "error": "invalid_status",
+            "message": "Status must be not_started, in_progress, completed, or waived."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_progress_plan",
+      "goal": "Read current prerequisite statuses, derived readiness, and the next available cohort for the plan's program.",
+      "behavior": "Requires plan_id. Returns the plan, each progress_item's status, the derived readiness boolean, and the earliest open/waitlist future cohort of the program (or null if none). Returns not_found for unknown plan_id.",
+      "parameters": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Progress plan id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plan": {
+              "id": "plan-1",
+              "applicant_name": "Alex Jones",
+              "program_id": "scc-naa100-laurel-south",
+              "created_at": "2025-03-01T09:00:00-05:00",
+              "readiness": false
+            },
+            "items": [
+              {
+                "prerequisite_id": "pre-educ",
+                "status": "not_started"
+              },
+              {
+                "prerequisite_id": "pre-tb",
+                "status": "completed"
+              }
+            ],
+            "next_cohort": {
+              "id": "mccreary-apr17",
+              "start_date": "2025-04-17",
+              "status": "open"
+            }
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "not_found",
+            "message": "Progress plan not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_application",
+      "goal": "Apply to a cohort (or a program without a fixed cohort) and, when seats are available, consume one seat.",
+      "behavior": "Requires program_id, applicant_name; cohort_id and notes are optional; submitted_at defaults to now in Kentucky local time. If cohort_id is given, the cohort must be open or waitlist and not started/completed. If the cohort is open with seats_remaining > 0, decrement seats_remaining by 1; if the decrement makes it 0, set cohort status waitlist. If the cohort is already waitlist, the application is recorded without decrementing. Creates the application with status applied. Returns the application and the updated cohort. Unknown ids return not_found; full/closed/completed return cohort_full_or_closed; started returns cohort_started, all with no state change.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program id.",
+          "default": null
+        },
+        {
+          "name": "cohort_id",
+          "type": "string",
+          "description": "Optional cohort id; omitted when applying to a program without a fixed cohort.",
+          "default": null
+        },
+        {
+          "name": "applicant_name",
+          "type": "string",
+          "description": "Applicant name.",
+          "default": null
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Submission datetime; defaults to current Kentucky time.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Optional application notes.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app-101",
+            "status": "applied",
+            "submitted_at": "2025-03-01T09:15:00-05:00",
+            "program_id": "scc-naa100-mccreary",
+            "cohort_id": "mccreary-apr17",
+            "cohort_after": {
+              "id": "mccreary-apr17",
+              "seats_remaining": 7,
+              "status": "open"
+            }
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "not_found",
+            "message": "Program or cohort not found."
+          }
+        },
+        {
+          "label": "refusal_cohort_full_or_closed",
+          "return": {
+            "error": "cohort_full_or_closed",
+            "message": "This cohort is full, closed, or completed."
+          }
+        },
+        {
+          "label": "refusal_cohort_started",
+          "return": {
+            "error": "cohort_started",
+            "message": "This cohort has already started."
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_application_status",
+      "goal": "Advance or withdraw an application through its lifecycle while enforcing valid transitions.",
+      "behavior": "Requires application_id and the target status. Allowed transitions: draft->applied->awaiting_documents->scheduled->accepted->enrolled, and from applied/awaiting_documents/scheduled also denied or withdrawn. Records decision_date and decision_notes when supplied. Returns the updated application. Unknown id returns not_found; an invalid transition returns invalid_transition and leaves the application unchanged.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Target application status.",
+          "default": null
+        },
+        {
+          "name": "decision_date",
+          "type": "string",
+          "description": "Optional decision date.",
+          "default": null
+        },
+        {
+          "name": "decision_notes",
+          "type": "string",
+          "description": "Optional notes for the decision.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application": {
+              "id": "app-101",
+              "program_id": "scc-naa100-mccreary",
+              "cohort_id": "mccreary-apr17",
+              "applicant_name": "Alex Jones",
+              "submitted_at": "2025-03-01T09:15:00-05:00",
+              "status": "accepted",
+              "decision_date": "2025-03-10",
+              "decision_notes": "Conditional on TB test",
+              "notes": null
+            }
+          }
+        },
+        {
+          "label": "refusal_invalid_transition",
+          "return": {
+            "error": "invalid_transition",
+            "message": "Cannot move application to that status."
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "not_found",
+            "message": "Application not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_applications",
+      "goal": "List a user's applications, optionally by status or program, for tracking the pipeline.",
+      "behavior": "Returns all applications sorted by submitted_at descending. Filters by optional status and optional program_id. No refusals.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Optional application status filter.",
+          "default": null
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Optional program filter.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "applications": [
+              {
+                "id": "app-101",
+                "program_id": "scc-naa100-mccreary",
+                "cohort_id": "mccreary-apr17",
+                "applicant_name": "Alex Jones",
+                "submitted_at": "2025-03-01T09:15:00-05:00",
+                "status": "applied"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_application",
+      "goal": "Drill into one application with its program, cohort, and the program-related contact interactions.",
+      "behavior": "Requires application_id. Returns the application, its program, its cohort (or null), and all interactions logged with the program's contacts. Returns not_found for unknown application_id.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application": {
+              "id": "app-101",
+              "program_id": "scc-naa100-mccreary",
+              "cohort_id": "mccreary-apr17",
+              "applicant_name": "Alex Jones",
+              "submitted_at": "2025-03-01T09:15:00-05:00",
+              "status": "applied",
+              "decision_date": null,
+              "decision_notes": null,
+              "notes": null
+            },
+            "program": {
+              "id": "scc-naa100-mccreary",
+              "name": "NAA 100 – McCreary Center",
+              "city": "Whitley City"
+            },
+            "cohort": {
+              "id": "mccreary-apr17",
+              "start_date": "2025-04-17",
+              "status": "open",
+              "seats_remaining": 7
+            },
+            "interactions": [
+              {
+                "id": "int-42",
+                "contact_id": "c-christy",
+                "summary": "Asked about fall 8-week class schedule",
+                "occurred_at": "2025-03-01T10:20:00-05:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "not_found",
+            "message": "Application not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_contacts",
+      "goal": "List program contacts with their pending follow-up counts for the CRM.",
+      "behavior": "Returns all contacts, optionally filtered by program_id. Each contact includes a pending_follow_ups count derived from interactions with follow_up_status pending. No refusals; unknown program_id returns an empty list.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Optional program filter.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contacts": [
+              {
+                "id": "c-christy",
+                "program_id": "scc-naa100-laurel-south",
+                "name": "Christy Crabtree",
+                "role": "Nurse Aide Instructor",
+                "phone": "606-451-6841",
+                "email": "christy.crabtree@kctcs.edu",
+                "office_location": "SCC Health Sciences Division",
+                "pending_follow_ups": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_contact",
+      "goal": "View one contact and the full history of interactions with them.",
+      "behavior": "Requires contact_id. Returns the contact plus its interactions sorted descending by occurred_at. Returns not_found for unknown contact_id.",
+      "parameters": [
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Contact id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contact": {
+              "id": "c-christy",
+              "program_id": "scc-naa100-laurel-south",
+              "name": "Christy Crabtree",
+              "role": "Nurse Aide Instructor",
+              "phone": "606-451-6841",
+              "email": "christy.crabtree@kctcs.edu",
+              "office_location": "SCC Health Sciences Division",
+              "source": "SCC program page",
+              "notes": null
+            },
+            "interactions": [
+              {
+                "id": "int-42",
+                "contact_id": "c-christy",
+                "interaction_type": "phone_call",
+                "direction": "outbound",
+                "occurred_at": "2025-03-01T10:20:00-05:00",
+                "summary": "Asked about fall 8-week class schedule",
+                "follow_up_at": "2025-03-08T10:00:00-05:00",
+                "follow_up_status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "not_found",
+            "message": "Contact not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_contact",
+      "goal": "Add a program contact to the CRM, e.g. an instructor or coordinator.",
+      "behavior": "Requires program_id and name; other mutable fields are optional. Returns the created contact. Unknown program_id returns not_found; a blank name returns missing_name.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program id.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Contact name.",
+          "default": null
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Contact role.",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Contact phone.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email.",
+          "default": null
+        },
+        {
+          "name": "office_location",
+          "type": "string",
+          "description": "Office or division.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Extra notes.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contact": {
+              "id": "c-new",
+              "program_id": "scc-naa100-laurel-south",
+              "name": "Jane Advisor",
+              "role": "Advisor",
+              "phone": null,
+              "email": null,
+              "office_location": null,
+              "source": null,
+              "notes": null
+            }
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "not_found",
+            "message": "Program not found."
+          }
+        },
+        {
+          "label": "refusal_missing_name",
+          "return": {
+            "error": "missing_name",
+            "message": "Contact name is required."
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_contact",
+      "goal": "Update mutable contact details while preserving the contact's program and interaction history.",
+      "behavior": "Requires contact_id. Updates any supplied mutable field: name, role, phone, email, office_location, notes. Returns the updated contact. Returns not_found for unknown contact_id.",
+      "parameters": [
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Contact id.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Updated name.",
+          "default": null
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Updated role.",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Updated phone.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Updated email.",
+          "default": null
+        },
+        {
+          "name": "office_location",
+          "type": "string",
+          "description": "Updated office location.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Updated notes.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contact": {
+              "id": "c-new",
+              "program_id": "scc-naa100-laurel-south",
+              "name": "Jane Advisor",
+              "role": "Admissions Advisor",
+              "phone": "606-555-0100",
+              "email": "jane.advisor@kctcs.edu",
+              "office_location": "Laurel Campus South",
+              "source": null,
+              "notes": "Updated office"
+            }
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "not_found",
+            "message": "Contact not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "log_interaction",
+      "goal": "Record a phone call, email, or other outreach with a program contact, optionally creating a follow-up task.",
+      "behavior": "Requires contact_id, interaction_type, and summary. direction defaults to outbound; occurred_at defaults to now in Kentucky local time. If follow_up_at is supplied, the interaction's follow_up_status becomes pending; otherwise it remains none. Returns the created interaction. Unknown contact_id returns not_found.",
+      "parameters": [
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Contact id.",
+          "default": null
+        },
+        {
+          "name": "interaction_type",
+          "type": "string",
+          "description": "Enum: phone_call | email | in_person | text | other.",
+          "default": null
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "Enum: outbound (default) | inbound.",
+          "default": "outbound"
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Interaction datetime; defaults to current Kentucky time.",
+          "default": null
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Free-text summary.",
+          "default": null
+        },
+        {
+          "name": "follow_up_at",
+          "type": "string",
+          "description": "Optional scheduled follow-up datetime.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "interaction_id": "int-42",
+            "contact_id": "c-christy",
+            "interaction_type": "phone_call",
+            "direction": "outbound",
+            "occurred_at": "2025-03-01T10:20:00-05:00",
+            "summary": "Asked about fall 8-week class schedule",
+            "follow_up_at": "2025-03-08T10:00:00-05:00",
+            "follow_up_status": "pending"
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "not_found",
+            "message": "Contact not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_interactions",
+      "goal": "Read the chronological interaction history with one contact.",
+      "behavior": "Requires contact_id; optional since date filters older interactions. Returns interactions sorted descending by occurred_at. No refusals.",
+      "parameters": [
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Contact id.",
+          "default": null
+        },
+        {
+          "name": "since",
+          "type": "string",
+          "description": "Optional ISO date filter; only interactions on or after this date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "interactions": [
+              {
+                "id": "int-42",
+                "contact_id": "c-christy",
+                "interaction_type": "phone_call",
+                "direction": "outbound",
+                "occurred_at": "2025-03-01T10:20:00-05:00",
+                "summary": "Asked about fall 8-week class schedule",
+                "follow_up_at": "2025-03-08T10:00:00-05:00",
+                "follow_up_status": "pending"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_follow_ups",
+      "goal": "Serve as the CRM to-do view: all pending follow-ups due within a window, grouped by contact and program.",
+      "behavior": "Returns pending follow-up interactions due before due_before (default: now + 7 days). The optional status filter defaults to pending. Each result carries the interaction id as follow_up_id, the contact name, program label, due datetime, and summary.",
+      "parameters": [
+        {
+          "name": "due_before",
+          "type": "string",
+          "description": "ISO datetime; defaults to now + 7 days.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Follow-up status filter; defaults to pending.",
+          "default": "pending"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "follow_up_id": "int-42",
+              "contact": "Christy Crabtree",
+              "program": "NAA 100 – Laurel Campus South",
+              "due": "2025-03-08T10:00:00-05:00",
+              "summary": "Asked about fall 8-week class schedule"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "complete_follow_up",
+      "goal": "Mark a pending follow-up as done so it leaves the CRM to-do view.",
+      "behavior": "Requires follow_up_id, which is the interaction id of a pending follow-up. Sets follow_up_status to done. Unknown id returns not_found; an interaction that is not pending returns not_pending and is unchanged.",
+      "parameters": [
+        {
+          "name": "follow_up_id",
+          "type": "string",
+          "description": "Interaction id with follow_up_status pending.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "interaction": {
+              "id": "int-42",
+              "contact_id": "c-christy",
+              "interaction_type": "phone_call",
+              "direction": "outbound",
+              "occurred_at": "2025-03-01T10:20:00-05:00",
+              "summary": "Asked about fall 8-week class schedule",
+              "follow_up_at": "2025-03-08T10:00:00-05:00",
+              "follow_up_status": "done"
+            }
+          }
+        },
+        {
+          "label": "refusal_not_found",
+          "return": {
+            "error": "not_found",
+            "message": "Follow-up not found."
+          }
+        },
+        {
+          "label": "refusal_not_pending",
+          "return": {
+            "error": "not_pending",
+            "message": "This interaction has no pending follow-up."
+          }
+        }
+      ]
+    }
+  ]
+}

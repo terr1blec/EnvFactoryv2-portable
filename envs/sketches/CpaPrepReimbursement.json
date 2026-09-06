@@ -1,0 +1,1601 @@
+{
+  "name": "CpaPrepReimbursement",
+  "description": "A single environment reproducing the CPA review purchase and firm reimbursement journey: compare Becker/UWorld packages, buy and activate a FAR prep course, then submit the purchase amount through an Expensify-style policy/report/approval/reimbursement workflow.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "Vendor",
+      "role": "Identifies the CPA review provider whose catalog, trial, guarantee, and financing rules apply to products and purchases.",
+      "visibility": "direct",
+      "lifecycle": "Created by seed data; listed by list_vendors; referenced by list_products, get_product, compare_products, create_order, pay_order, and activate_purchase.",
+      "fields": [
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Provider key, either becker or uworld."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g. Becker CPA Review."
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Vendor website URL."
+        },
+        {
+          "name": "free_trial_days",
+          "type": "integer",
+          "description": "Length of the vendor's free trial in days."
+        },
+        {
+          "name": "pass_guarantee_text",
+          "type": "string",
+          "description": "Vendor pass-guarantee offer as shown on the course page."
+        },
+        {
+          "name": "financing_options",
+          "type": "list[string]",
+          "description": "Financing plans offered by the vendor, e.g. Becker Flex Pay 6/12/24-month or UWorld Affirm."
+        }
+      ]
+    },
+    {
+      "name": "Product",
+      "role": "The purchasable CPA review package; supplies price, access window, discount code, features, and pass-guarantee for ordering and activation.",
+      "visibility": "direct",
+      "lifecycle": "Created by seed data; listed and inspected by list_products, get_product, and compare_products; consumed by create_order and activate_purchase.",
+      "fields": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Environment product key, e.g. becker-pro or uworld-far-plus."
+        },
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Owning vendor id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Package name, e.g. Pro, FAR+, Elite-Unlimited."
+        },
+        {
+          "name": "package_type",
+          "type": "string",
+          "description": "full or single_section."
+        },
+        {
+          "name": "exam_sections",
+          "type": "list[string]",
+          "description": "Exam sections covered, e.g. [AUD, FAR, REG] or [FAR]."
+        },
+        {
+          "name": "access_months",
+          "type": "string",
+          "description": "Access window as a string, e.g. 24, 6, 18, 36, or unlimited for StudyPass."
+        },
+        {
+          "name": "list_price_cents",
+          "type": "integer",
+          "description": "Catalog list price in cents."
+        },
+        {
+          "name": "sale_price_cents",
+          "type": "integer",
+          "description": "Current sale price in cents, or null when no sale is active."
+        },
+        {
+          "name": "discount_code",
+          "type": "string",
+          "description": "Optional vendor discount code usable at order creation, e.g. ELITE2299."
+        },
+        {
+          "name": "textbooks",
+          "type": "string",
+          "description": "print_ebook, ebook_only, or none."
+        },
+        {
+          "name": "features",
+          "type": "list[string]",
+          "description": "Feature flags such as video_lectures, mcq_bank, task_based_simulations, ai_assistant, mock_exams, live_classes, tutoring."
+        },
+        {
+          "name": "pass_guarantee",
+          "type": "boolean",
+          "description": "Whether the package carries a monetary pass guarantee."
+        },
+        {
+          "name": "included_bonuses",
+          "type": "list[string]",
+          "description": "Bonus items bundled with the package, e.g. CPE subscription, mock exams, boot camps."
+        }
+      ]
+    },
+    {
+      "name": "Customer",
+      "role": "Fernando, the candidate and firm employee whose identity is used for purchasing and reimbursement.",
+      "visibility": "internal",
+      "lifecycle": "Pre-seeded; customer_id is consumed by create_order and list_orders; email is consumed by create_expense and create_report.",
+      "fields": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer key, e.g. CUST-fernando."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email used as the Expensify employeeEmail, Fernando's firm email."
+        }
+      ]
+    },
+    {
+      "name": "VendorAccount",
+      "role": "The account at a vendor used to activate course access and authenticate into the course platform.",
+      "visibility": "indirect",
+      "lifecycle": "Created by create_vendor_account; consumed by activate_purchase and referenced by resulting entitlements.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Vendor account id returned by create_vendor_account."
+        },
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Vendor this account belongs to."
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Owner customer id."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Login email, unique per vendor."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp when the account was created."
+        }
+      ]
+    },
+    {
+      "name": "Order",
+      "role": "Records a single package purchase, captures pricing components, and becomes the source amount for the reimbursement expense.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_order, paid by pay_order, read by get_order/list_orders, and cancelled or refunded by cancel_order.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order key, e.g. ORD-1042."
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Buying customer id."
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Purchased product id."
+        },
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Vendor of the purchased product."
+        },
+        {
+          "name": "list_price_cents",
+          "type": "integer",
+          "description": "Product list price copied onto the order."
+        },
+        {
+          "name": "discount_cents",
+          "type": "integer",
+          "description": "Discount from sale price or discount code."
+        },
+        {
+          "name": "processing_fee_cents",
+          "type": "integer",
+          "description": "Financing processing fee, nonzero only for Becker Flex Pay."
+        },
+        {
+          "name": "total_cents",
+          "type": "integer",
+          "description": "Computed list_price - discount + processing_fee."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "card, flex_pay, or affirm."
+        },
+        {
+          "name": "financing_plan",
+          "type": "string",
+          "description": "Financing plan such as 6-month, 12-month, or 24-month when applicable."
+        },
+        {
+          "name": "discount_code_used",
+          "type": "string",
+          "description": "Discount code applied at creation, if any."
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "Optional reason recorded when the order is cancelled or refunded."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "created, paid, cancelled, or refunded."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 order creation timestamp."
+        },
+        {
+          "name": "paid_at",
+          "type": "string",
+          "description": "ISO-8601 payment timestamp, set by pay_order."
+        }
+      ]
+    },
+    {
+      "name": "Entitlement",
+      "role": "Represents activated course access for the FAR section and exposes the access window and extension state.",
+      "visibility": "direct",
+      "lifecycle": "Created with status active by activate_purchase; read by get_entitlement/list_entitlements; changed to extension_requested by request_access_extension; blocks refunds while active.",
+      "fields": [
+        {
+          "name": "entitlement_id",
+          "type": "string",
+          "description": "Entitlement key, e.g. ENT-778."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order that produced the entitlement."
+        },
+        {
+          "name": "vendor_account_id",
+          "type": "string",
+          "description": "Vendor account used for activation."
+        },
+        {
+          "name": "section",
+          "type": "string",
+          "description": "Exam section, FAR in this environment."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, extension_requested, expired, or pending."
+        },
+        {
+          "name": "access_start",
+          "type": "string",
+          "description": "ISO-8601 purchase date; access begins at purchase, not activation."
+        },
+        {
+          "name": "access_end",
+          "type": "string",
+          "description": "ISO-8601 access expiry, derived from the product access window or an approved extension exam date."
+        },
+        {
+          "name": "activated_at",
+          "type": "string",
+          "description": "ISO-8601 activation timestamp."
+        },
+        {
+          "name": "extension_exam_date",
+          "type": "string",
+          "description": "Exam registration date recorded when an access extension is granted."
+        }
+      ]
+    },
+    {
+      "name": "Policy",
+      "role": "The firm's reimbursement policy; provides valid categories, tags, employees, approval routing, and tax defaults for expenses and reports.",
+      "visibility": "direct",
+      "lifecycle": "Pre-seeded; listed by list_policies and inspected by get_policy; categories/tags/employees are consumed by create_expense, create_report, submit_report, and approve_report.",
+      "fields": [
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "Expensify policy id, e.g. 0123456789ABCDEF."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Policy display name, e.g. Meridian & Co LLP Policy."
+        },
+        {
+          "name": "output_currency",
+          "type": "string",
+          "description": "ISO 4217 currency code, USD."
+        },
+        {
+          "name": "plan",
+          "type": "string",
+          "description": "team or corporate."
+        },
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "Policy owner email."
+        },
+        {
+          "name": "categories",
+          "type": "list[dict]",
+          "description": "Enabled/disabled categories with optional maxExpenseAmount, areCommentsRequired, and glCode."
+        },
+        {
+          "name": "tags",
+          "type": "list[dict]",
+          "description": "Valid tags with name, glCode, and enabled flag."
+        },
+        {
+          "name": "employees",
+          "type": "list[dict]",
+          "description": "Policy members with email, role, and submitsTo."
+        },
+        {
+          "name": "tax",
+          "type": "dict",
+          "description": "Tax rates and default rateID."
+        }
+      ]
+    },
+    {
+      "name": "Expense",
+      "role": "Records the reimbursable course purchase amount in cents and attaches it to a report for reimbursement.",
+      "visibility": "indirect",
+      "lifecycle": "Created by create_expense, optionally attached to a report via report_id, and observed through report totals and report exports.",
+      "fields": [
+        {
+          "name": "transaction_id",
+          "type": "string",
+          "description": "Expensify transactionID returned by create_expense."
+        },
+        {
+          "name": "employee_email",
+          "type": "string",
+          "description": "Employee who owns the expense."
+        },
+        {
+          "name": "merchant",
+          "type": "string",
+          "description": "Merchant name, e.g. Becker CPA Review."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Expense amount in cents."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency code, USD."
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Expense date in yyyy-mm-dd format."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Policy category name; must be enabled when provided."
+        },
+        {
+          "name": "tag",
+          "type": "string",
+          "description": "Policy tag name, or null."
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Optional comment, required when the category requires comments."
+        },
+        {
+          "name": "reimbursable",
+          "type": "boolean",
+          "description": "Whether the expense is reimbursable; defaults true."
+        },
+        {
+          "name": "billable",
+          "type": "boolean",
+          "description": "Whether the expense is billable; defaults false."
+        },
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Report this expense is attached to, or null."
+        },
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "Policy that validates the expense."
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Optional unique custom external identifier."
+        }
+      ]
+    },
+    {
+      "name": "Report",
+      "role": "The expense report that advances through OPEN, SUBMITTED, APPROVED, and REIMBURSED states and is the object of approval and reimbursement.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_report, advanced by submit_report/approve_report/mark_reimbursed, and read through export_report/download_file.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Report key with R prefix, e.g. R006AseGxMka."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Report title supplied at creation."
+        },
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "Owning policy id."
+        },
+        {
+          "name": "employee_email",
+          "type": "string",
+          "description": "Report owner's employee email."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN, SUBMITTED, APPROVED, REIMBURSED, or ARCHIVED."
+        },
+        {
+          "name": "total_cents",
+          "type": "integer",
+          "description": "Computed sum of attached expense amounts."
+        },
+        {
+          "name": "fields",
+          "type": "dict",
+          "description": "Optional custom report fields recorded at creation."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 report creation timestamp."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_vendors",
+      "goal": "Discover available CPA review vendors and their trial, guarantee, and financing policies; vendor_id from the result feeds catalog and purchase tools.",
+      "behavior": "Returns the seeded vendors with their catalog metadata. No preconditions and no side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "vendors": [
+              {
+                "vendor_id": "becker",
+                "name": "Becker CPA Review",
+                "website": "https://www.becker.com",
+                "free_trial_days": 14,
+                "pass_guarantee_text": "Pro/Pro+ $1,000 Pass Guarantee ($250 per exam part)",
+                "financing_options": [
+                  "Flex Pay 6-month",
+                  "Flex Pay 12-month",
+                  "Flex Pay 24-month"
+                ]
+              },
+              {
+                "vendor_id": "uworld",
+                "name": "UWorld Roger CPA Review",
+                "website": "https://accounting.uworld.com",
+                "free_trial_days": 7,
+                "pass_guarantee_text": "Elite-Unlimited+ up to $1,000 back ($250 per section)",
+                "financing_options": [
+                  "Affirm"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_products",
+      "goal": "List CPA review packages with optional vendor, section, and package-type filters so product_id can be chosen for comparison, detail, or purchase.",
+      "behavior": "Returns products matching the supplied filters. A missing or unknown filter is treated as no constraint; products whose exam_sections include section are returned when section is given. No side effects.",
+      "parameters": [
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Filter by vendor_id, e.g. becker or uworld.",
+          "default": null
+        },
+        {
+          "name": "section",
+          "type": "string",
+          "description": "Filter products that cover this exam section, e.g. FAR.",
+          "default": null
+        },
+        {
+          "name": "package_type",
+          "type": "string",
+          "description": "Filter by full or single_section.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "products": [
+              {
+                "product_id": "uworld-far-plus",
+                "vendor_id": "uworld",
+                "name": "FAR+",
+                "package_type": "single_section",
+                "exam_sections": [
+                  "FAR"
+                ],
+                "access_months": "unlimited",
+                "textbooks": "print_ebook",
+                "list_price_cents": 99900,
+                "sale_price_cents": 79900,
+                "features": [
+                  "video_lectures",
+                  "mcq_bank",
+                  "task_based_simulations",
+                  "ai_assistant",
+                  "study_planner",
+                  "mock_exams",
+                  "flashcards",
+                  "mobile_app",
+                  "live_classes"
+                ]
+              },
+              {
+                "product_id": "becker-far-single",
+                "vendor_id": "becker",
+                "name": "Financial (FAR) Exam Review",
+                "package_type": "single_section",
+                "exam_sections": [
+                  "FAR"
+                ],
+                "access_months": "24",
+                "textbooks": "print_ebook",
+                "list_price_cents": 84900,
+                "sale_price_cents": 84900,
+                "features": [
+                  "video_lectures",
+                  "mcq_bank",
+                  "task_based_simulations",
+                  "study_planner",
+                  "flashcards",
+                  "mobile_app"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_product",
+      "goal": "Return full product detail, including pass guarantee, discount code, and included bonuses, for a product_id discovered from list_products.",
+      "behavior": "Returns the full product object. If product_id is unknown, returns PRODUCT_NOT_FOUND and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Product to inspect, e.g. uworld-far-plus.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "product": {
+              "product_id": "uworld-far-plus",
+              "vendor_id": "uworld",
+              "name": "FAR+",
+              "package_type": "single_section",
+              "exam_sections": [
+                "FAR"
+              ],
+              "access_months": "unlimited",
+              "textbooks": "print_ebook",
+              "list_price_cents": 99900,
+              "sale_price_cents": 79900,
+              "discount_code": null,
+              "features": [
+                "video_lectures",
+                "mcq_bank",
+                "task_based_simulations",
+                "ai_assistant",
+                "study_planner",
+                "mock_exams",
+                "flashcards",
+                "mobile_app",
+                "live_classes"
+              ],
+              "pass_guarantee": false,
+              "included_bonuses": [
+                "2 full FAR mock exams",
+                "FAR Boot Camps"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseCode": 404,
+            "responseMessage": "PRODUCT_NOT_FOUND"
+          }
+        }
+      ]
+    },
+    {
+      "name": "compare_products",
+      "goal": "Show a side-by-side comparison of 2-4 products so the candidate can choose a FAR package before purchase.",
+      "behavior": "Builds a comparison matrix keyed by product_id with price, access, features, textbooks, pass guarantee, and bonuses. Requires 2-4 existing product_ids; otherwise returns PRODUCT_NOT_FOUND or TOO_MANY_PRODUCTS.",
+      "parameters": [
+        {
+          "name": "product_ids",
+          "type": "list[string]",
+          "description": "2-4 product_ids to compare.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "comparison": [
+              {
+                "attribute": "Price (sale)",
+                "becker-pro": "$2,499",
+                "uworld-far-plus": "$799",
+                "becker-far-single": "$849"
+              },
+              {
+                "attribute": "Access",
+                "becker-pro": "Unlimited (36-mo horizon)",
+                "uworld-far-plus": "3-yr StudyPass",
+                "becker-far-single": "24 months"
+              },
+              {
+                "attribute": "MCQs",
+                "becker-pro": "9,500+",
+                "uworld-far-plus": "9,000+ (all sections)",
+                "becker-far-single": "FAR library"
+              },
+              {
+                "attribute": "Textbooks",
+                "becker-pro": "Print + digital",
+                "uworld-far-plus": "Print + eBook",
+                "becker-far-single": "Print + digital"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseCode": 400,
+            "responseMessage": "TOO_MANY_PRODUCTS"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_order",
+      "goal": "Create a pending order for a product, applying sale prices and valid discount codes, and produce the order_id later consumed by pay_order.",
+      "behavior": "Requires an existing customer_id and product_id. Auto-applies the product sale price as discount_cents when present. A supplied discount_code is accepted only if it is valid for the product, unused on another non-cancelled order, and not combined with a separate sale offer; otherwise returns INVALID_DISCOUNT_CODE or DISCOUNT_COMBINATION_NOT_ALLOWED. For flex_pay, enforces vendor financing availability; 24-month is limited to becker-advantage and Concierge flex_pay is refused without a down-payment/phone order. Creates the order with status created, paid_at null, processing_fee_cents 0, and total_cents = list_price - discount.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Buying customer, e.g. CUST-fernando.",
+          "default": null
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Product to buy, e.g. uworld-far-plus.",
+          "default": null
+        },
+        {
+          "name": "discount_code",
+          "type": "string",
+          "description": "Optional promo code, e.g. ELITE2299.",
+          "default": null
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "card, flex_pay, or affirm.",
+          "default": "card"
+        },
+        {
+          "name": "financing_plan",
+          "type": "string",
+          "description": "Required for flex_pay when chosen at creation, e.g. 6-month, 12-month, 24-month.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "ORD-1042",
+            "customer_id": "CUST-fernando",
+            "product_id": "uworld-far-plus",
+            "vendor_id": "uworld",
+            "list_price_cents": 99900,
+            "discount_cents": 20000,
+            "processing_fee_cents": 0,
+            "total_cents": 79900,
+            "payment_method": "card",
+            "financing_plan": null,
+            "discount_code_used": null,
+            "cancellation_reason": null,
+            "status": "created",
+            "created_at": "2026-03-02T14:00:00Z",
+            "paid_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseCode": 400,
+            "responseMessage": "INVALID_DISCOUNT_CODE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "pay_order",
+      "goal": "Process payment for an order, add Flex Pay processing fees, and produce a paid order whose total_cents becomes the reimbursement amount.",
+      "behavior": "Requires the order to exist with status created. If payment_method is card, card_token is required and a declined token returns PAYMENT_DECLINED. If payment_method is flex_pay, flex_pay_plan or the order's existing financing_plan must be valid for the product; the order gets processing_fee_cents 11900 and total_cents is recomputed. Affirm requires no token. On success, status becomes paid, paid_at is set, and the updated order is returned. Paying an already-paid or cancelled order returns ORDER_NOT_PAYABLE; refusals leave state unchanged.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order to pay, from create_order.",
+          "default": null
+        },
+        {
+          "name": "card_token",
+          "type": "string",
+          "description": "Card token required when payment_method=card.",
+          "default": null
+        },
+        {
+          "name": "flex_pay_plan",
+          "type": "string",
+          "description": "Optional Flex Pay plan override, e.g. 6-month, 12-month.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "ORD-1042",
+            "customer_id": "CUST-fernando",
+            "product_id": "uworld-far-plus",
+            "vendor_id": "uworld",
+            "list_price_cents": 99900,
+            "discount_cents": 20000,
+            "processing_fee_cents": 0,
+            "total_cents": 79900,
+            "payment_method": "card",
+            "financing_plan": null,
+            "discount_code_used": null,
+            "cancellation_reason": null,
+            "status": "paid",
+            "created_at": "2026-03-02T14:00:00Z",
+            "paid_at": "2026-03-02T14:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseCode": 400,
+            "responseMessage": "ORDER_NOT_PAYABLE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_order",
+      "goal": "Verify an order's totals, payment method, status, and timestamps; order_id comes from create_order or list_orders.",
+      "behavior": "Returns the order object, including the live computed total_cents after any processing fee. Unknown order_id returns ORDER_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "ORD-1042",
+            "customer_id": "CUST-fernando",
+            "product_id": "uworld-far-plus",
+            "vendor_id": "uworld",
+            "list_price_cents": 99900,
+            "discount_cents": 20000,
+            "processing_fee_cents": 0,
+            "total_cents": 79900,
+            "payment_method": "card",
+            "financing_plan": null,
+            "discount_code_used": null,
+            "cancellation_reason": null,
+            "status": "paid",
+            "created_at": "2026-03-02T14:00:00Z",
+            "paid_at": "2026-03-02T14:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseCode": 404,
+            "responseMessage": "ORDER_NOT_FOUND"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_orders",
+      "goal": "Return a customer's order history, optionally filtered by status, for audit and identifier discovery.",
+      "behavior": "Returns all orders for customer_id, filtered by status when given. Unknown customer returns an empty list.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer whose orders to list.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Optional status filter: created, paid, cancelled, or refunded.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "orders": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_order",
+      "goal": "Recovery path: cancel an unpaid order or refund a recently paid order, while preserving the no-refund-with-active-entitlement rule.",
+      "behavior": "For a created order, sets status cancelled and records optional reason. For a paid order, sets status refunded only if within 10 days of paid_at and no active or extension_requested entitlement exists; otherwise returns REFUND_WINDOW_EXPIRED or ENTITLEMENT_EXISTS. Already cancelled/refunded orders return ORDER_NOT_CANCELLABLE. Refusals leave state unchanged.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order to cancel or refund.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Optional cancellation or refund reason recorded on the order.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "ORD-1042",
+            "status": "cancelled",
+            "cancellation_reason": "Changed mind",
+            "paid_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseCode": 400,
+            "responseMessage": "REFUND_WINDOW_EXPIRED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_vendor_account",
+      "goal": "Register the vendor account used to activate course access, producing vendor_account_id for activate_purchase.",
+      "behavior": "Creates a VendorAccount for vendor_id/customer_id/email. The email must be unique per vendor; a duplicate returns ACCOUNT_EXISTS. Unknown vendor returns VENDOR_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Vendor for the account, e.g. uworld.",
+          "default": null
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer who owns the account.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Login email used for activation.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "account_id": "ACC-221",
+            "vendor_id": "uworld",
+            "customer_id": "CUST-fernando",
+            "email": "fernando.ortiz@meridian-cpa.com",
+            "created_at": "2026-03-02T14:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseCode": 400,
+            "responseMessage": "ACCOUNT_EXISTS"
+          }
+        }
+      ]
+    },
+    {
+      "name": "activate_purchase",
+      "goal": "Activate a paid order's FAR access on a vendor account and create the entitlement with access dates derived from the purchase.",
+      "behavior": "Requires the order to exist and be paid, the vendor account to exist and belong to the same vendor, and no entitlement already created for the order; otherwise returns ORDER_NOT_FOUND, ORDER_NOT_PAID, ACCOUNT_VENDOR_MISMATCH, or ENTITLEMENT_EXISTS. Creates a FAR entitlement with status active, access_start set to order.paid_at, access_end set to access_start plus the product access window (24 months for Becker single-part, 6 months for UWorld FAR, 3 years for StudyPass products), and activated_at now.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Paid order to activate, from pay_order.",
+          "default": null
+        },
+        {
+          "name": "vendor_account_id",
+          "type": "string",
+          "description": "Vendor account to attach, from create_vendor_account.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entitlement_id": "ENT-778",
+            "order_id": "ORD-1042",
+            "vendor_account_id": "ACC-221",
+            "section": "FAR",
+            "status": "active",
+            "access_start": "2026-03-02T14:05:00Z",
+            "access_end": "2029-03-02T14:05:00Z",
+            "activated_at": "2026-03-02T14:12:00Z",
+            "extension_exam_date": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseCode": 400,
+            "responseMessage": "ORDER_NOT_PAID"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_entitlement",
+      "goal": "Verify an entitlement's status, section, and access window, using an entitlement_id from activation or listing.",
+      "behavior": "Returns the entitlement object. Unknown entitlement_id returns ENTITLEMENT_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "entitlement_id",
+          "type": "string",
+          "description": "Entitlement to inspect.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entitlement_id": "ENT-778",
+            "order_id": "ORD-1042",
+            "vendor_account_id": "ACC-221",
+            "section": "FAR",
+            "status": "active",
+            "access_start": "2026-03-02T14:05:00Z",
+            "access_end": "2029-03-02T14:05:00Z",
+            "activated_at": "2026-03-02T14:12:00Z",
+            "extension_exam_date": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseCode": 404,
+            "responseMessage": "ENTITLEMENT_NOT_FOUND"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_entitlements",
+      "goal": "List a customer's entitlements, optionally filtered by status, to verify activation effects across vendors.",
+      "behavior": "Returns entitlements whose order belongs to customer_id, filtered by status when given. Unknown customer returns an empty list.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer whose entitlements to list.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Optional status filter, e.g. active.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entitlements": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_access_extension",
+      "goal": "Extend StudyPass access through a registered exam date when a UWorld unlimited entitlement is expiring or expired.",
+      "behavior": "Requires an existing UWorld unlimited/StudyPass entitlement, because Becker unlimited reactivation is handled outside this tool. exam_registration_date must be a valid future date after the current access_end; otherwise returns EXTENSION_NOT_ELIGIBLE or EXAM_DATE_INVALID. On success, sets status extension_requested, records extension_exam_date, and replaces access_end with exam_registration_date.",
+      "parameters": [
+        {
+          "name": "entitlement_id",
+          "type": "string",
+          "description": "StudyPass entitlement to extend.",
+          "default": null
+        },
+        {
+          "name": "exam_registration_date",
+          "type": "string",
+          "description": "Future exam date in yyyy-mm-dd format.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entitlement_id": "ENT-778",
+            "section": "FAR",
+            "status": "extension_requested",
+            "access_start": "2026-03-02T14:05:00Z",
+            "access_end": "2026-08-15T00:00:00Z",
+            "extension_exam_date": "2026-08-15"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseCode": 400,
+            "responseMessage": "EXTENSION_NOT_ELIGIBLE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_policies",
+      "goal": "Discover the firm's expense policies and obtain policy_id for policy detail and report creation.",
+      "behavior": "Returns the policyList with id, name, outputCurrency, type, owner, and role. If user_email is supplied, only policies where that user is a member are returned.",
+      "parameters": [
+        {
+          "name": "user_email",
+          "type": "string",
+          "description": "Optional email to filter policies by membership.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policyList": [
+              {
+                "outputCurrency": "USD",
+                "owner": "admin@meridian-cpa.com",
+                "role": "admin",
+                "name": "Meridian & Co LLP Policy",
+                "id": "0123456789ABCDEF",
+                "type": "corporate"
+              }
+            ],
+            "responseCode": 200
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_policy",
+      "goal": "Return policy categories, tags, employees, tax, and report fields so report and expense calls use valid category/tag and approval routing values.",
+      "behavior": "Returns policyInfo keyed by policy_id with categories, tags, employees, and tax. Unknown policy_id returns POLICY_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "Policy to inspect, from list_policies.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "responseCode": 200,
+            "policyInfo": {
+              "0123456789ABCDEF": {
+                "categories": [
+                  {
+                    "name": "Professional Development",
+                    "enabled": true,
+                    "maxExpenseAmount": 500000,
+                    "areCommentsRequired": true,
+                    "glCode": ""
+                  },
+                  {
+                    "name": "Exam & Licensing Fees",
+                    "enabled": true,
+                    "maxExpenseAmount": 250000,
+                    "areCommentsRequired": false,
+                    "glCode": ""
+                  },
+                  {
+                    "name": "Transportation",
+                    "enabled": true,
+                    "maxExpenseAmount": 250000,
+                    "areCommentsRequired": false,
+                    "glCode": ""
+                  },
+                  {
+                    "name": "Meals",
+                    "enabled": true,
+                    "maxExpenseAmount": 100000,
+                    "areCommentsRequired": true,
+                    "glCode": ""
+                  },
+                  {
+                    "name": "Lodging",
+                    "enabled": true,
+                    "maxExpenseAmount": 400000,
+                    "areCommentsRequired": false,
+                    "glCode": ""
+                  },
+                  {
+                    "name": "Technology",
+                    "enabled": true,
+                    "maxExpenseAmount": 200000,
+                    "areCommentsRequired": false,
+                    "glCode": ""
+                  },
+                  {
+                    "name": "Office Supplies",
+                    "enabled": true,
+                    "maxExpenseAmount": 100000,
+                    "areCommentsRequired": false,
+                    "glCode": ""
+                  },
+                  {
+                    "name": "Other",
+                    "enabled": false,
+                    "maxExpenseAmount": null,
+                    "areCommentsRequired": false,
+                    "glCode": ""
+                  }
+                ],
+                "tags": [
+                  {
+                    "glCode": "",
+                    "name": "CPA Program",
+                    "enabled": true
+                  },
+                  {
+                    "glCode": "",
+                    "name": "Client:Acme",
+                    "enabled": true
+                  },
+                  {
+                    "glCode": "",
+                    "name": "Client:Globex",
+                    "enabled": true
+                  }
+                ],
+                "tax": {
+                  "default": "id_TAX_OPTION_0",
+                  "rates": [
+                    {
+                      "rate": 0,
+                      "name": "Standard 0%",
+                      "rateID": "id_TAX_OPTION_0"
+                    }
+                  ]
+                },
+                "employees": [
+                  {
+                    "email": "fernando.ortiz@meridian-cpa.com",
+                    "role": "user",
+                    "submitsTo": "maria.lopez@meridian-cpa.com"
+                  },
+                  {
+                    "email": "maria.lopez@meridian-cpa.com",
+                    "role": "admin"
+                  },
+                  {
+                    "email": "admin@meridian-cpa.com",
+                    "role": "admin"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseCode": 404,
+            "responseMessage": "POLICY_NOT_FOUND"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_expense",
+      "goal": "Record a reimbursable expense in cents, validate it against the policy, and attach it to an existing report when report_id is supplied.",
+      "behavior": "Each transaction must have a yyyy-mm-dd created date and a positive amount. Validates policy_id membership, category/tag existence and enabled state, comment requirements, maxExpenseAmount, and unique external_id. A provided report_id must belong to the same employee/policy; the report's total_cents is recomputed. Returns transactionList with transactionID for each created expense. Refusals create no expenses.",
+      "parameters": [
+        {
+          "name": "employee_email",
+          "type": "string",
+          "description": "Employee owning the expenses, e.g. fernando.ortiz@meridian-cpa.com.",
+          "default": null
+        },
+        {
+          "name": "transaction_list",
+          "type": "list[dict]",
+          "description": "List of expense objects: created, currency, merchant, amount, external_id, category, tag, billable, reimbursable, comment, report_id, policy_id, tax.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "responseCode": 200,
+            "transactionList": [
+              {
+                "amount": 79900,
+                "merchant": "UWorld Roger CPA Review",
+                "created": "2026-03-02",
+                "transactionID": "6720309558248016",
+                "currency": "USD"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseMessage": "Malformed date '16-01-01'. Expected format is yyyy-MM-dd",
+            "responseCode": 410
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_report",
+      "goal": "Create an OPEN expense report for the employee, optionally with inline expenses, and receive the report_id consumed by submit/approve/export.",
+      "behavior": "Requires an existing policy where employee_email is a member. Creates the report with status OPEN and total_cents 0, then validates and attaches any inline expenses. Unknown policy returns POLICY_NOT_FOUND; an employee not on the policy returns NOT_AUTHORIZED.",
+      "parameters": [
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "Policy under which the report is created, from list_policies.",
+          "default": null
+        },
+        {
+          "name": "employee_email",
+          "type": "string",
+          "description": "Report owner, e.g. fernando.ortiz@meridian-cpa.com.",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Report title.",
+          "default": null
+        },
+        {
+          "name": "fields",
+          "type": "dict",
+          "description": "Optional custom report fields, e.g. reason.",
+          "default": null
+        },
+        {
+          "name": "expenses",
+          "type": "list[dict]",
+          "description": "Optional inline expenses, each with date, currency, merchant, and amount.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "responseCode": 200,
+            "reportName": "Q1 CPA Course Reimbursement",
+            "reportID": "R006AseGxMka"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseMessage": "Not authorized to authenticate as user user@domain.com",
+            "responseCode": 500
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_report",
+      "goal": "Advance a report from OPEN to SUBMITTED after confirming it has expenses and satisfies policy category rules.",
+      "behavior": "Requires the report to exist and be OPEN. Revalidates that the report has at least one expense and every attached expense uses a valid enabled category, satisfies maxExpenseAmount, and provides comments when required. On success, sets status SUBMITTED. On violation, returns POLICY_VIOLATION and leaves the report OPEN.",
+      "parameters": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Report to submit, from create_report.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "responseCode": 200,
+            "reportID": "R006AseGxMka",
+            "status": "SUBMITTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseCode": 400,
+            "responseMessage": "POLICY_VIOLATION"
+          }
+        }
+      ]
+    },
+    {
+      "name": "approve_report",
+      "goal": "Advance a SUBMITTED report to APPROVED when the approver matches the report owner's submitsTo manager.",
+      "behavior": "Requires the report to exist and be SUBMITTED. The approver_email must equal the report owner's submitsTo value in the policy; otherwise APPROVER_NOT_AUTHORIZED. On success, sets status APPROVED.",
+      "parameters": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Report to approve.",
+          "default": null
+        },
+        {
+          "name": "approver_email",
+          "type": "string",
+          "description": "Manager email from the policy employees, e.g. maria.lopez@meridian-cpa.com.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "responseCode": 200,
+            "reportID": "R006AseGxMka",
+            "status": "APPROVED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseCode": 403,
+            "responseMessage": "APPROVER_NOT_AUTHORIZED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mark_reimbursed",
+      "goal": "Reproduce the Report Status Updater: mark APPROVED reports REIMBURSED and report skipped non-APPROVED reports.",
+      "behavior": "Accepts report_ids and a payment_source of 1-100 characters. Every APPROVED report becomes REIMBURSED; non-APPROVED reports are unchanged and returned in skippedReports. Returns 200 when all reports are reimbursed and 207 on partial success. Unknown reports are returned in failedReports, or REPORT_NOT_FOUND when no valid report remains.",
+      "parameters": [
+        {
+          "name": "report_ids",
+          "type": "list[string]",
+          "description": "Reports to reimburse, e.g. [R006AseGxMka].",
+          "default": null
+        },
+        {
+          "name": "payment_source",
+          "type": "string",
+          "description": "Reimbursement payment source, e.g. ADP.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "responseCode": 200,
+            "reportIDs": [
+              "R006AseGxMka",
+              "R00bCluvcO4T"
+            ]
+          }
+        },
+        {
+          "label": "partial_success",
+          "return": {
+            "responseCode": 207,
+            "reportIDs": [
+              "R00bCluvcO4T"
+            ],
+            "skippedReports": [
+              {
+                "reason": "Report is in status 'Open'",
+                "reportID": "R006AseGxMka"
+              }
+            ],
+            "failedReports": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseCode": 404,
+            "responseMessage": "REPORT_NOT_FOUND"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_report",
+      "goal": "Create an export file of reports and return the filename consumed by download_file.",
+      "behavior": "Accepts report_ids or a start_date/end_date range, an optional report_state filter, and a file_extension. Generates a file and returns filename, responseMessage OK, and responseCode 200. Invalid state or extension values are refused.",
+      "parameters": [
+        {
+          "name": "report_ids",
+          "type": "list[string]",
+          "description": "Optional reports to export.",
+          "default": null
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Optional start date for a date-range export.",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Optional end date for a date-range export.",
+          "default": null
+        },
+        {
+          "name": "report_state",
+          "type": "string",
+          "description": "Optional filter: OPEN, SUBMITTED, APPROVED, REIMBURSED, or ARCHIVED.",
+          "default": null
+        },
+        {
+          "name": "file_extension",
+          "type": "string",
+          "description": "csv, json, xml, or xlsx.",
+          "default": "csv"
+        },
+        {
+          "name": "file_basename",
+          "type": "string",
+          "description": "Optional base name; an auto-generated name is used when omitted.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filename": "is_reconciliation_5429137734434770049.csv",
+            "responseMessage": "OK",
+            "responseCode": 200
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseCode": 400,
+            "responseMessage": "INVALID_REPORT_STATE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "download_file",
+      "goal": "Download a previously exported report file by filename returned from export_report.",
+      "behavior": "Returns the exported file content for file_name. Unknown or unreadable files are refused.",
+      "parameters": [
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Filename returned by export_report.",
+          "default": null
+        },
+        {
+          "name": "file_system",
+          "type": "string",
+          "description": "File system location; defaults to integrationServer.",
+          "default": "integrationServer"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filename": "is_reconciliation_5429137734434770049.csv",
+            "content": "Merchant,Original Amount,Category,Report number,Expense number\nBecker CPA Review,84900,Exam & Licensing Fees,R001,..."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "responseCode": 404,
+            "responseMessage": "FILE_NOT_FOUND"
+          }
+        }
+      ]
+    }
+  ]
+}

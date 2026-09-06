@@ -1,0 +1,1537 @@
+{
+  "name": "ArtTherapyEnrollment",
+  "description": "A purchase-and-progress environment for the Therapeutic Arts Institute's self-paced Art Therapy Basics course ($149, 12 CE hours), reproducing the Thinkific API v2 course surface, Stripe Checkout/PaymentIntent/Refund purchase surface, and ATCB/NBCC continuing-education tracking with certificate verification.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "User",
+      "role": "The learner who purchases and completes the course; owns enrollments, completions, and certificates.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_user, discovered by search_users, and referenced by create_checkout_session, create_enrollment, mark_content_complete, get_enrollment_progress, generate_certificate, and get_ce_summary.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Thinkific user id, auto-assigned integer."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name of the learner."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Surname of the learner."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Unique email address used for search and Stripe receipts."
+        },
+        {
+          "name": "phone_number",
+          "type": "string",
+          "description": "Optional contact number; null when not supplied."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp set to the environment clock on creation."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp updated with the record."
+        }
+      ]
+    },
+    {
+      "name": "Product",
+      "role": "The single purchasable course; its chapters and contents form the curriculum and its price drives the Stripe charge amount.",
+      "visibility": "direct",
+      "lifecycle": "Discovered through list_products, then referenced by list_product_chapters, create_checkout_session, create_enrollment, get_enrollment_progress, generate_certificate, and get_ce_summary.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Thinkific product id, e.g. 39871234."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Course name, 'Art Therapy Basics'."
+        },
+        {
+          "name": "subtitle",
+          "type": "string",
+          "description": "Short course subtitle."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Catalog blurb describing the self-paced course and CE award."
+        },
+        {
+          "name": "product_type",
+          "type": "string",
+          "description": "Fixed enum value 'course'."
+        },
+        {
+          "name": "price",
+          "type": "string",
+          "description": "Displayed price as a string, '149.00'."
+        },
+        {
+          "name": "keywords",
+          "type": "string",
+          "description": "Comma-separated catalog keywords."
+        },
+        {
+          "name": "published",
+          "type": "boolean",
+          "description": "True for the seeded course."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Chapter",
+      "role": "A curriculum module inside the product; organizes the 12 video lessons into six sections.",
+      "visibility": "direct",
+      "lifecycle": "Discovered through list_product_chapters; contains contents listed by list_chapter_contents.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Thinkific chapter id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Module title."
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "Order within the product, 1..6."
+        },
+        {
+          "name": "product_id",
+          "type": "integer",
+          "description": "Owning product id."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Content",
+      "role": "A single video lesson within a chapter; each lesson is 60 minutes and all 12 must be completed for the certificate.",
+      "visibility": "direct",
+      "lifecycle": "Discovered through list_chapter_contents; marked complete by mark_content_complete; read by list_completions and get_enrollment_progress.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Thinkific content id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Lesson title."
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "Order within its chapter."
+        },
+        {
+          "name": "contentable_type",
+          "type": "string",
+          "description": "Enum value 'Video' for all lessons."
+        },
+        {
+          "name": "contentable_id",
+          "type": "integer",
+          "description": "Id of the underlying media object."
+        },
+        {
+          "name": "chapter_id",
+          "type": "integer",
+          "description": "Owning chapter id."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Duration in minutes; 60 for every lesson."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Enrollment",
+      "role": "The grant of course access after a paid checkout; gates all progress and certificate actions.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_enrollment after payment, listed by list_enrollments, revoked by delete_enrollment, and consumed as a prerequisite by mark_content_complete, get_enrollment_progress, and generate_certificate.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Thinkific enrollment id."
+        },
+        {
+          "name": "user_id",
+          "type": "integer",
+          "description": "Learner id."
+        },
+        {
+          "name": "product_id",
+          "type": "integer",
+          "description": "Course id."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 update timestamp."
+        },
+        {
+          "name": "activated_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp set on creation."
+        },
+        {
+          "name": "expired_at",
+          "type": "string",
+          "description": "Nullable timestamp; null for self-paced access."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True until delete_enrollment sets it to false."
+        },
+        {
+          "name": "is_expired",
+          "type": "boolean",
+          "description": "Always false; expiration is not used for this course."
+        }
+      ]
+    },
+    {
+      "name": "Completion",
+      "role": "A recorded fact that a learner finished one video lesson; the atomic unit of progress.",
+      "visibility": "direct",
+      "lifecycle": "Created by mark_content_complete, listed by list_completions, deleted by delete_completion, and consumed by get_enrollment_progress.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Thinkific completion id."
+        },
+        {
+          "name": "user_id",
+          "type": "integer",
+          "description": "Learner id."
+        },
+        {
+          "name": "content_id",
+          "type": "integer",
+          "description": "Completed lesson id."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 completion timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "CheckoutSession",
+      "role": "The Stripe one-time payment transaction representing the purchase of the course.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_checkout_session, completed by complete_checkout, expired by expire_checkout_session, and read by get_checkout_session; a completed, paid session is the prerequisite for create_enrollment.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Stripe checkout session id, cs_test_..."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "Fixed value 'checkout_session'."
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "Fixed value 'payment' for one-time purchase."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Enum: open | complete | expired."
+        },
+        {
+          "name": "payment_status",
+          "type": "string",
+          "description": "Enum: unpaid | paid | no_payment_required; paid only after complete_checkout succeeds."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Simulated hosted checkout URL."
+        },
+        {
+          "name": "client_reference_id",
+          "type": "string",
+          "description": "Thinkific user_id of the buyer, used as one join key with the enrollment."
+        },
+        {
+          "name": "customer_email",
+          "type": "string",
+          "description": "Buyer email."
+        },
+        {
+          "name": "amount_total",
+          "type": "integer",
+          "description": "Charge amount in cents, 14900."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Fixed value 'usd'."
+        },
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "Stripe PaymentIntent id, pi_..., created with the session."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Contains product_id and user_id as strings, the other join keys with the enrollment."
+        },
+        {
+          "name": "success_url",
+          "type": "string",
+          "description": "Thank-you page URL."
+        },
+        {
+          "name": "cancel_url",
+          "type": "string",
+          "description": "Course page URL."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix seconds of creation."
+        },
+        {
+          "name": "expires_at",
+          "type": "integer",
+          "description": "Unix seconds after which the session expires."
+        }
+      ]
+    },
+    {
+      "name": "PaymentIntent",
+      "role": "The underlying Stripe charge for a checkout session; its succeeded state is required for refunds.",
+      "visibility": "direct",
+      "lifecycle": "Created with create_checkout_session, moved to succeeded or requires_payment_method by complete_checkout, read by get_payment_intent, and consumed by create_refund.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Stripe PaymentIntent id, pi_..."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "Fixed value 'payment_intent'."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Charge amount in cents, 14900."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Fixed value 'usd'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Enum: requires_payment_method | requires_confirmation | requires_action | processing | succeeded | canceled."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "Stripe test token, e.g. pm_card_visa or pm_card_declined."
+        },
+        {
+          "name": "receipt_email",
+          "type": "string",
+          "description": "Buyer email for receipts."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Contains the owning session_id."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix seconds of creation."
+        }
+      ]
+    },
+    {
+      "name": "Refund",
+      "role": "Money returned after a completed purchase; the first step of the recovery path.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_refund after a succeeded PaymentIntent and followed by delete_enrollment to revoke access.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Stripe Refund id, re_..."
+        },
+        {
+          "name": "object",
+          "type": "string",
+          "description": "Fixed value 'refund'."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Refunded amount in cents; defaults to the full 14900."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Fixed value 'usd'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Enum: pending | succeeded | failed | canceled; becomes succeeded immediately for card refunds."
+        },
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "The refunded PaymentIntent id."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Default 'requested_by_customer'."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix seconds of creation."
+        }
+      ]
+    },
+    {
+      "name": "Certificate",
+      "role": "The workspace-issued 12-CE completion credential awarded at 100% progress; the only source of CE hours in the learner summary.",
+      "visibility": "direct",
+      "lifecycle": "Issued by generate_certificate at course completion, verified by verify_certificate by id, and reported by get_ce_summary.",
+      "fields": [
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Identifier in the TAI-CERT-2026-#### scheme, auto-incremented."
+        },
+        {
+          "name": "user_id",
+          "type": "integer",
+          "description": "Learner id the certificate belongs to."
+        },
+        {
+          "name": "product_id",
+          "type": "integer",
+          "description": "Course id completed."
+        },
+        {
+          "name": "product_name",
+          "type": "string",
+          "description": "Course name, 'Art Therapy Basics'."
+        },
+        {
+          "name": "ce_hours",
+          "type": "integer",
+          "description": "CE hours awarded, 12."
+        },
+        {
+          "name": "completion_percent",
+          "type": "number",
+          "description": "Completed percentage at issuance, 100.0."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp set to the environment clock at issuance."
+        },
+        {
+          "name": "verification_url",
+          "type": "string",
+          "description": "Stable public verification URL using the certificate_id."
+        },
+        {
+          "name": "user",
+          "type": "dict",
+          "description": "Learner identity snapshot returned with the certificate: id, first_name, last_name, email."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_products",
+      "goal": "Discover the purchasable catalog so the agent can choose a product_id for checkout, enrollment, progress, and certificates.",
+      "behavior": "Returns all Product records as a Thinkific list envelope, optionally filtered by name or product_type, with pagination in meta. The seeded catalog contains one product.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Optional product name filter; null returns all.",
+          "default": null
+        },
+        {
+          "name": "product_type",
+          "type": "string",
+          "description": "Optional product type filter, e.g. course; null returns all.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum items per page.",
+          "default": 25
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "id": 39871234,
+                "name": "Art Therapy Basics",
+                "subtitle": "A 12-hour foundational course in art therapy",
+                "description": "Self-paced introductory course covering the history, theory, materials, methods, populations, and ethical practice of art therapy. Successful completion awards 12 continuing education hours.",
+                "product_type": "course",
+                "price": "149.00",
+                "keywords": "art therapy, continuing education, CE, self-paced",
+                "published": true,
+                "created_at": "2026-05-01T14:30:00.000Z",
+                "updated_at": "2026-05-01T14:30:00.000Z"
+              }
+            ],
+            "meta": {
+              "pagination": {
+                "limit": 25,
+                "page": 1,
+                "total": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_product_chapters",
+      "goal": "Given a product_id, return its curriculum chapters in order so contents can be navigated and completed.",
+      "behavior": "Returns the chapters belonging to the product as a Thinkific list envelope, ordered by position. If the product id is unknown, refuses UNKNOWN_PRODUCT.",
+      "parameters": [
+        {
+          "name": "product_id",
+          "type": "integer",
+          "description": "Id of the product whose chapters are listed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "id": 55660101,
+                "name": "Introduction to Art Therapy",
+                "position": 1,
+                "product_id": 39871234,
+                "created_at": "2026-05-01T14:30:00.000Z",
+                "updated_at": "2026-05-01T14:30:00.000Z"
+              }
+            ],
+            "meta": {
+              "pagination": {
+                "limit": 25,
+                "page": 1,
+                "total": 6
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_PRODUCT",
+            "message": "Product 123 was not found.",
+            "product_id": 123
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_chapter_contents",
+      "goal": "Given a chapter_id, return its video lessons so the agent can mark specific contents complete.",
+      "behavior": "Returns the contents belonging to the chapter as a Thinkific list envelope, including contentable_type, contentable_id, chapter_id, and duration_minutes. If the chapter id is unknown, refuses UNKNOWN_CHAPTER.",
+      "parameters": [
+        {
+          "name": "chapter_id",
+          "type": "integer",
+          "description": "Id of the chapter whose contents are listed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "id": 99200101,
+                "name": "Welcome & Course Overview",
+                "position": 1,
+                "contentable_type": "Video",
+                "contentable_id": 88110001,
+                "chapter_id": 55660101,
+                "duration_minutes": 60
+              },
+              {
+                "id": 99200102,
+                "name": "What Is Art Therapy?",
+                "position": 2,
+                "contentable_type": "Video",
+                "contentable_id": 88110002,
+                "chapter_id": 55660101,
+                "duration_minutes": 60
+              }
+            ],
+            "meta": {
+              "pagination": {
+                "limit": 25,
+                "page": 1,
+                "total": 2
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_CHAPTER",
+            "message": "Chapter 123 was not found.",
+            "chapter_id": 123
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_user",
+      "goal": "Register a new learner for the purchase workflow; the returned user id is used by checkout, enrollment, completions, and CE tools.",
+      "behavior": "Creates a User with the environment clock timestamp. The email must be unique and valid; otherwise refuses EMAIL_TAKEN or INVALID_EMAIL. Returns the full user record.",
+      "parameters": [
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Unique learner email.",
+          "default": null
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Learner given name.",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Learner surname.",
+          "default": null
+        },
+        {
+          "name": "phone_number",
+          "type": "string",
+          "description": "Optional contact number; null when not supplied.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 31231412,
+            "first_name": "Jordan",
+            "last_name": "Avery",
+            "email": "jordan.avery@example.com",
+            "phone_number": null,
+            "created_at": "2026-08-15T14:00:00.000Z",
+            "updated_at": "2026-08-15T14:00:00.000Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "EMAIL_TAKEN",
+            "message": "jordan.avery@example.com is already registered.",
+            "email": "jordan.avery@example.com"
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_users",
+      "goal": "Find an existing learner by email so the agent can reuse the user_id or verify an account before checkout.",
+      "behavior": "Returns a user list envelope filtered by email; when no user matches, items is empty. Pagination uses limit and page.",
+      "parameters": [
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Learner email to search by.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum items per page.",
+          "default": 25
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "id": 31231412,
+                "first_name": "Jordan",
+                "last_name": "Avery",
+                "email": "jordan.avery@example.com",
+                "phone_number": null,
+                "created_at": "2026-08-15T14:00:00.000Z",
+                "updated_at": "2026-08-15T14:00:00.000Z"
+              }
+            ],
+            "meta": {
+              "pagination": {
+                "limit": 25,
+                "page": 1,
+                "total": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_checkout_session",
+      "goal": "Open the $149 one-time Stripe Checkout for a user and product; the returned session_id and payment_intent are later used by completion, enrollment, and refund.",
+      "behavior": "Requires an existing user and product; otherwise refuses UNKNOWN_USER or UNKNOWN_PRODUCT. Creates a Checkout Session with status open, payment_status unpaid, mode payment, amount_total 14900, currency usd, client_reference_id equal to the supplied user_id, and metadata containing product_id and user_id. Also creates the linked PaymentIntent and returns the session.",
+      "parameters": [
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Thinkific user id as a string; stored in client_reference_id and metadata.",
+          "default": null
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Product id as a string; stored in metadata.",
+          "default": null
+        },
+        {
+          "name": "customer_email",
+          "type": "string",
+          "description": "Buyer email used on the hosted page and receipt.",
+          "default": null
+        },
+        {
+          "name": "success_url",
+          "type": "string",
+          "description": "Thank-you URL for the course.",
+          "default": null
+        },
+        {
+          "name": "cancel_url",
+          "type": "string",
+          "description": "Course page URL for cancellation.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "cs_test_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6",
+            "object": "checkout_session",
+            "mode": "payment",
+            "status": "open",
+            "payment_status": "unpaid",
+            "url": "https://checkout.stripe.com/c/pay/cs_test_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6",
+            "client_reference_id": "31231412",
+            "customer_email": "jordan.avery@example.com",
+            "amount_total": 14900,
+            "currency": "usd",
+            "payment_intent": "pi_3QrAbCdEfGhIjKlMnOpQrStUv",
+            "metadata": {
+              "product_id": "39871234",
+              "user_id": "31231412"
+            },
+            "success_url": "https://therapeuticartsinstitute.com/thank-you?session_id={CHECKOUT_SESSION_ID}",
+            "cancel_url": "https://therapeuticartsinstitute.com/course/art-therapy-basics",
+            "created": 1767225600,
+            "expires_at": 1767312000
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_USER",
+            "message": "User 31231499 was not found.",
+            "user_id": 31231499
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_checkout_session",
+      "goal": "Read the current status of a checkout session, for example after a payment attempt or after expiry.",
+      "behavior": "Returns the Checkout Session for the supplied id, including status, payment_status, and payment_intent. If the session id does not exist, refuses UNKNOWN_SESSION.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Stripe checkout session id returned by create_checkout_session.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "cs_test_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6",
+            "object": "checkout_session",
+            "mode": "payment",
+            "status": "complete",
+            "payment_status": "paid",
+            "payment_intent": "pi_3QrAbCdEfGhIjKlMnOpQrStUv",
+            "amount_total": 14900,
+            "currency": "usd",
+            "client_reference_id": "31231412",
+            "customer_email": "jordan.avery@example.com",
+            "created": 1767225600,
+            "expires_at": 1767312000
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_SESSION",
+            "message": "Session cs_test_unknown was not found.",
+            "session_id": "cs_test_unknown"
+          }
+        }
+      ]
+    },
+    {
+      "name": "expire_checkout_session",
+      "goal": "Abandon an unpaid checkout before completion, moving the session to the terminal expired state.",
+      "behavior": "Only allowed when the session status is open. Sets status to expired, leaves payment_status unpaid, and returns the updated session. If the session does not exist, refuses UNKNOWN_SESSION; if it is not open, refuses SESSION_NOT_OPEN.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Stripe checkout session id returned by create_checkout_session.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "cs_test_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6",
+            "object": "checkout_session",
+            "mode": "payment",
+            "status": "expired",
+            "payment_status": "unpaid",
+            "payment_intent": "pi_3QrAbCdEfGhIjKlMnOpQrStUv",
+            "amount_total": 14900,
+            "currency": "usd",
+            "client_reference_id": "31231412",
+            "customer_email": "jordan.avery@example.com",
+            "created": 1767225600,
+            "expires_at": 1767312000
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "SESSION_NOT_OPEN",
+            "message": "Session cs_test_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6 is not open.",
+            "session_id": "cs_test_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6"
+          }
+        }
+      ]
+    },
+    {
+      "name": "complete_checkout",
+      "goal": "Simulate the buyer confirming the hosted Stripe page so the session becomes complete and paid, satisfying the enrollment prerequisite.",
+      "behavior": "Requires the session status to be open; otherwise refuses SESSION_EXPIRED or SESSION_NOT_OPEN for unknown/invalid states, and UNKNOWN_SESSION for an unknown id. With a non-declined payment_method, sets the session to complete/paid and the linked PaymentIntent to succeeded, returning the updated session. With payment_method pm_card_declined, leaves the session open/unpaid, sets the PaymentIntent to requires_payment_method, and returns the PaymentIntent object so the failed charge is observable; the agent may retry with another card or expire the session.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Stripe checkout session id returned by create_checkout_session.",
+          "default": null
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "Stripe test token; pm_card_visa succeeds, pm_card_declined declines.",
+          "default": "pm_card_visa"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "cs_test_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6",
+            "object": "checkout_session",
+            "mode": "payment",
+            "status": "complete",
+            "payment_status": "paid",
+            "payment_intent": "pi_3QrAbCdEfGhIjKlMnOpQrStUv",
+            "amount_total": 14900,
+            "currency": "usd",
+            "client_reference_id": "31231412",
+            "customer_email": "jordan.avery@example.com",
+            "created": 1767225600,
+            "expires_at": 1767312000
+          }
+        },
+        {
+          "label": "payment_declined",
+          "return": {
+            "id": "pi_3QrAbCdEfGhIjKlMnOpQrStUv",
+            "object": "payment_intent",
+            "amount": 14900,
+            "currency": "usd",
+            "status": "requires_payment_method",
+            "payment_method": "pm_card_declined",
+            "receipt_email": "jordan.avery@example.com",
+            "created": 1767225600,
+            "metadata": {
+              "session_id": "cs_test_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "SESSION_EXPIRED",
+            "message": "Session cs_test_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6 has expired.",
+            "session_id": "cs_test_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_payment_intent",
+      "goal": "Read the underlying Stripe charge for a session; also confirms a succeeded charge before a refund.",
+      "behavior": "Returns the PaymentIntent for the supplied pi_ id, including status and payment_method. If the id does not exist, refuses UNKNOWN_PAYMENT_INTENT.",
+      "parameters": [
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "Stripe PaymentIntent id returned by create_checkout_session or complete_checkout.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "pi_3QrAbCdEfGhIjKlMnOpQrStUv",
+            "object": "payment_intent",
+            "amount": 14900,
+            "currency": "usd",
+            "status": "succeeded",
+            "payment_method": "pm_card_visa",
+            "receipt_email": "jordan.avery@example.com",
+            "created": 1767225600,
+            "metadata": {
+              "session_id": "cs_test_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_PAYMENT_INTENT",
+            "message": "PaymentIntent pi_unknown was not found.",
+            "payment_intent_id": "pi_unknown"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_refund",
+      "goal": "Return money for a completed purchase, the first step of the recovery workflow that ends with enrollment revocation.",
+      "behavior": "Requires the referenced PaymentIntent to be succeeded; otherwise refuses PAYMENT_NOT_SUCCEEDED. Refunds the supplied amount, defaulting to the full 14900 cents, and refuses REFUND_EXCEEDS_BALANCE if the charge is already fully refunded or the amount exceeds the charged amount. Card refunds become status succeeded immediately and the refund is returned.",
+      "parameters": [
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "Id of the succeeded PaymentIntent to refund.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Refund amount in cents; default is the full charge.",
+          "default": 14900
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Refund reason.",
+          "default": "requested_by_customer"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "re_1QrAbCdEfGhIjKlMnOpQrStUv",
+            "object": "refund",
+            "amount": 14900,
+            "currency": "usd",
+            "status": "succeeded",
+            "payment_intent": "pi_3QrAbCdEfGhIjKlMnOpQrStUv",
+            "reason": "requested_by_customer",
+            "created": 1767226000
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PAYMENT_NOT_SUCCEEDED",
+            "message": "PaymentIntent pi_3QrAbCdEfGhIjKlMnOpQrStUv is not succeeded.",
+            "payment_intent_id": "pi_3QrAbCdEfGhIjKlMnOpQrStUv"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_enrollment",
+      "goal": "Grant the learner course access after a paid checkout; the enrollment gates all progress and certificate workflows.",
+      "behavior": "Succeeds only when a Checkout Session exists for the same user and product with status complete and payment_status paid; otherwise refuses ENROLLMENT_REQUIRES_PAYMENT and creates no enrollment. Unknown user or product refuses UNKNOWN_USER or UNKNOWN_PRODUCT. If an active enrollment already exists for the pair, returns that enrollment unchanged (idempotent).",
+      "parameters": [
+        {
+          "name": "user_id",
+          "type": "integer",
+          "description": "Thinkific user id of the learner.",
+          "default": null
+        },
+        {
+          "name": "product_id",
+          "type": "integer",
+          "description": "Thinkific product id of the course.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 87654321,
+            "user_id": 31231412,
+            "product_id": 39871234,
+            "created_at": "2026-08-15T18:05:00.000Z",
+            "updated_at": "2026-08-15T18:05:00.000Z",
+            "activated_at": "2026-08-15T18:05:00.000Z",
+            "expired_at": null,
+            "is_active": true,
+            "is_expired": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ENROLLMENT_REQUIRES_PAYMENT",
+            "message": "User 31231412 has no completed, paid checkout session for product 39871234.",
+            "user_id": 31231412,
+            "product_id": 39871234
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_enrollments",
+      "goal": "List enrollments, optionally filtered by user or product, to verify access and discover enrollment IDs.",
+      "behavior": "Returns an enrollment list envelope, ordered by creation. Each record exposes is_active, so revoked enrollments are observable. Pagination uses limit and page.",
+      "parameters": [
+        {
+          "name": "user_id",
+          "type": "integer",
+          "description": "Optional learner id filter; null returns enrollments for all users.",
+          "default": null
+        },
+        {
+          "name": "product_id",
+          "type": "integer",
+          "description": "Optional product id filter; null returns enrollments for all products.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum items per page.",
+          "default": 25
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "id": 87654321,
+                "user_id": 31231412,
+                "product_id": 39871234,
+                "created_at": "2026-08-15T18:05:00.000Z",
+                "updated_at": "2026-08-15T18:05:00.000Z",
+                "activated_at": "2026-08-15T18:05:00.000Z",
+                "expired_at": null,
+                "is_active": true,
+                "is_expired": false
+              }
+            ],
+            "meta": {
+              "pagination": {
+                "limit": 25,
+                "page": 1,
+                "total": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_enrollment",
+      "goal": "Revoke course access, normally after a refund, so the learner can no longer complete contents or earn a certificate.",
+      "behavior": "Sets the enrollment's is_active to false and returns the updated enrollment. If the enrollment id does not exist, refuses UNKNOWN_ENROLLMENT.",
+      "parameters": [
+        {
+          "name": "enrollment_id",
+          "type": "integer",
+          "description": "Enrollment id returned by create_enrollment or list_enrollments.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 87654321,
+            "user_id": 31231412,
+            "product_id": 39871234,
+            "created_at": "2026-08-15T18:05:00.000Z",
+            "updated_at": "2026-08-15T18:10:00.000Z",
+            "activated_at": "2026-08-15T18:05:00.000Z",
+            "expired_at": null,
+            "is_active": false,
+            "is_expired": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_ENROLLMENT",
+            "message": "Enrollment 123 was not found.",
+            "enrollment_id": 123
+          }
+        }
+      ]
+    },
+    {
+      "name": "mark_content_complete",
+      "goal": "Record that a learner finished one video lesson, advancing progress toward the certificate.",
+      "behavior": "Requires an active enrollment in the product that owns the content; otherwise refuses NOT_ENROLLED. Unknown user or content refuses UNKNOWN_USER or UNKNOWN_CONTENT. Completions are unique per (user, content); a duplicate returns the existing completion without creating a new record.",
+      "parameters": [
+        {
+          "name": "user_id",
+          "type": "integer",
+          "description": "Thinkific user id of the learner.",
+          "default": null
+        },
+        {
+          "name": "content_id",
+          "type": "integer",
+          "description": "Thinkific content id of the completed lesson.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 55667788,
+            "user_id": 31231412,
+            "content_id": 99200101,
+            "created_at": "2026-08-16T20:15:00.000Z",
+            "updated_at": "2026-08-16T20:15:00.000Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_ENROLLED",
+            "message": "User 31231412 is not enrolled in the product containing content 99200101.",
+            "user_id": 31231412,
+            "content_id": 99200101
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_completions",
+      "goal": "Audit completed lessons, optionally filtered by user or content, to read progress and verify completion deletion.",
+      "behavior": "Returns a completion list envelope with pagination fields. No completions match when items is empty.",
+      "parameters": [
+        {
+          "name": "user_id",
+          "type": "integer",
+          "description": "Optional learner id filter; null returns completions for all users.",
+          "default": null
+        },
+        {
+          "name": "content_id",
+          "type": "integer",
+          "description": "Optional content id filter; null returns completions for all contents.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum items per page.",
+          "default": 25
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "id": 55667788,
+                "user_id": 31231412,
+                "content_id": 99200101,
+                "created_at": "2026-08-16T20:15:00.000Z",
+                "updated_at": "2026-08-16T20:15:00.000Z"
+              }
+            ],
+            "meta": {
+              "pagination": {
+                "limit": 25,
+                "page": 1,
+                "total": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_completion",
+      "goal": "Undo a mistaken lesson completion so progress is recalculated downward.",
+      "behavior": "Removes the completion record and returns it. If the completion id does not exist, refuses UNKNOWN_COMPLETION.",
+      "parameters": [
+        {
+          "name": "completion_id",
+          "type": "integer",
+          "description": "Completion id returned by mark_content_complete or list_completions.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 55667788,
+            "user_id": 31231412,
+            "content_id": 99200101,
+            "created_at": "2026-08-16T20:15:00.000Z",
+            "updated_at": "2026-08-16T20:15:00.000Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_COMPLETION",
+            "message": "Completion 123 was not found.",
+            "completion_id": 123
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_enrollment_progress",
+      "goal": "Report derived completion progress in lessons, minutes, and CE hours for an enrolled user and product.",
+      "behavior": "Requires an active enrollment; otherwise refuses NOT_ENROLLED. Unknown user or product refuses UNKNOWN_USER or UNKNOWN_PRODUCT. total_contents is the number of contents in the product (12), completed_contents is the count of unique completions, percent_complete = completed/total*100, course_complete is true only when completed_contents equals total_contents, minutes_completed = completed_contents * 60, and ce_hours_earned = minutes_completed / 60.",
+      "parameters": [
+        {
+          "name": "user_id",
+          "type": "integer",
+          "description": "Thinkific user id of the learner.",
+          "default": null
+        },
+        {
+          "name": "product_id",
+          "type": "integer",
+          "description": "Thinkific product id of the course.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "user_id": 31231412,
+            "product_id": 39871234,
+            "product_name": "Art Therapy Basics",
+            "total_contents": 12,
+            "completed_contents": 12,
+            "percent_complete": 100.0,
+            "course_complete": true,
+            "minutes_completed": 720,
+            "ce_hours_earned": 12
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_ENROLLED",
+            "message": "User 31231412 is not enrolled in product 39871234.",
+            "user_id": 31231412,
+            "product_id": 39871234
+          }
+        }
+      ]
+    },
+    {
+      "name": "generate_certificate",
+      "goal": "Issue the 12-CE-hour completion certificate at 100% progress; the issued certificate feeds CE summary and public verification.",
+      "behavior": "Requires an active enrollment and course_complete=true; otherwise refuses NOT_ENROLLED or COURSE_NOT_COMPLETE. Idempotent per (user, product): if a certificate already exists, returns the existing one. Assigns the next TAI-CERT-YYYY-#### identifier and the environment-clock issued_at.",
+      "parameters": [
+        {
+          "name": "user_id",
+          "type": "integer",
+          "description": "Thinkific user id of the learner.",
+          "default": null
+        },
+        {
+          "name": "product_id",
+          "type": "integer",
+          "description": "Thinkific product id of the course.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificate_id": "TAI-CERT-2026-0001",
+            "user": {
+              "id": 31231412,
+              "first_name": "Jordan",
+              "last_name": "Avery",
+              "email": "jordan.avery@example.com"
+            },
+            "product_id": 39871234,
+            "product_name": "Art Therapy Basics",
+            "ce_hours": 12,
+            "completion_percent": 100.0,
+            "issued_at": "2026-08-20T09:00:00.000Z",
+            "verification_url": "https://therapeuticartsinstitute.com/verify/TAI-CERT-2026-0001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "COURSE_NOT_COMPLETE",
+            "message": "User 31231412 has not completed product 39871234.",
+            "user_id": 31231412,
+            "product_id": 39871234
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_ce_summary",
+      "goal": "Show the learner's CE standing against ATCB and NBCC renewal requirements.",
+      "behavior": "Totals CE hours only from issued certificates. For ATCB, renewal_cycle_years is 5, required_ce is 30, earned_toward_renewal is the sum of issued certificate CE hours, and remaining is 30 minus earned. For NBCC, recertification_cycle_years is 5, required_clock_hours is 100, earned_toward_recertification is the same certificate sum, and remaining is 100 minus earned. If no certificate exists, the courses list is empty and earned values are 0. Refuses UNKNOWN_USER if the user does not exist.",
+      "parameters": [
+        {
+          "name": "user_id",
+          "type": "integer",
+          "description": "Thinkific user id of the learner.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "user_id": 31231412,
+            "total_ce_hours_earned": 12,
+            "courses": [
+              {
+                "product_id": 39871234,
+                "name": "Art Therapy Basics",
+                "ce_hours": 12,
+                "certificate_id": "TAI-CERT-2026-0001",
+                "completed": true
+              }
+            ],
+            "atcb": {
+              "renewal_cycle_years": 5,
+              "required_ce": 30,
+              "earned_toward_renewal": 12,
+              "remaining": 18
+            },
+            "nbcc": {
+              "recertification_cycle_years": 5,
+              "required_clock_hours": 100,
+              "earned_toward_recertification": 12,
+              "remaining": 88
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_USER",
+            "message": "User 123 was not found.",
+            "user_id": 123
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_certificate",
+      "goal": "Publicly verify a certificate by its identifier.",
+      "behavior": "If the certificate exists, returns the certificate details with valid true. If not found, refuses UNKNOWN_CERTIFICATE.",
+      "parameters": [
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Certificate id returned by generate_certificate or get_ce_summary, e.g. TAI-CERT-2026-0001.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificate_id": "TAI-CERT-2026-0001",
+            "valid": true,
+            "certificate": {
+              "certificate_id": "TAI-CERT-2026-0001",
+              "learner_name": "Jordan Avery",
+              "course": "Art Therapy Basics",
+              "ce_hours": 12,
+              "issued_at": "2026-08-20T09:00:00.000Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_CERTIFICATE",
+            "message": "No certificate found for TAI-CERT-2026-9999.",
+            "certificate_id": "TAI-CERT-2026-9999"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1324 @@
+{
+  "name": "HouseholdSavingsPlanner",
+  "description": "Multi-sheet household budget and low-risk savings planner using frozen 2026-08-24 rate sources; sizes an emergency fund, models a CD ladder and I Bonds, and enforces that all certificate/I-Bond funding comes only from surplus above the emergency-fund target.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "BudgetLine",
+      "role": "One monthly income or expense row used to compute budget totals, the 50/30/20 buckets, surplus, and the emergency-fund target.",
+      "visibility": "direct",
+      "lifecycle": "Created, updated, and deleted by add_budget_line, update_budget_line, and delete_budget_line; observed by get_budget and summarize_budget.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Auto-assigned row identifier, e.g. B-001."
+        },
+        {
+          "name": "line_type",
+          "type": "string",
+          "description": "income or expense."
+        },
+        {
+          "name": "bucket",
+          "type": "string",
+          "description": "needs, wants, or savings for expenses; income for income lines."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Category from the 50/30/20 category list in section 6.1."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text line item label."
+        },
+        {
+          "name": "monthly_amount",
+          "type": "float",
+          "description": "Monthly amount in dollars, >= 0, 2 decimal places."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Optional free text, default empty string."
+        }
+      ]
+    },
+    {
+      "name": "EmergencyFund",
+      "role": "Single-row emergency-fund state: target amount, current HYSA balance, months covered, and the only surplus pool that may fund CDs or I Bonds.",
+      "visibility": "direct",
+      "lifecycle": "Updated by set_emergency_fund_goal; increased by mature_cd transfer and redeem_ibond; decreased by plan_cd_rung and purchase_ibond; observed by get_emergency_fund_status and get_plan_summary.",
+      "fields": [
+        {
+          "name": "goal_months",
+          "type": "integer",
+          "description": "Months of essential expenses to hold, 3-6 inclusive, default 6."
+        },
+        {
+          "name": "target_amount",
+          "type": "float",
+          "description": "monthly_needs_expenses * goal_months, recomputed after budget or goal changes."
+        },
+        {
+          "name": "hy_account_balance",
+          "type": "float",
+          "description": "Current FDIC-insured high-yield savings balance in dollars; increases from CD/I Bond redemption and decreases when CD/I Bond purchases are funded."
+        },
+        {
+          "name": "hy_apy",
+          "type": "float",
+          "description": "HYSA annual percentage yield from the frozen rate card, default 0.034."
+        },
+        {
+          "name": "months_covered",
+          "type": "float",
+          "description": "hy_account_balance divided by monthly needs expenses."
+        },
+        {
+          "name": "available_surplus",
+          "type": "float",
+          "description": "hy_account_balance minus target_amount; the only pool allowed to fund CD rungs and I Bonds."
+        }
+      ]
+    },
+    {
+      "name": "CdAccount",
+      "role": "A CD ladder rung with locked APY, monthly compounding, maturity date, and early-withdrawal penalty tier.",
+      "visibility": "direct",
+      "lifecycle": "Created by plan_cd_rung as planned; opened by simulate_month; matured at maturity_date; renewed or transferred by mature_cd; early-withdrawal outcome projected by simulate_cd_early_withdrawal; observed by get_cd_ladder and get_plan_summary.",
+      "fields": [
+        {
+          "name": "rung_id",
+          "type": "string",
+          "description": "Auto-assigned rung identifier, e.g. C-001."
+        },
+        {
+          "name": "institution",
+          "type": "string",
+          "description": "Bank or credit union from the frozen CD rate card in section 6.2."
+        },
+        {
+          "name": "term_months",
+          "type": "integer",
+          "description": "CD term in months; must be a term offered by the institution in section 6.2."
+        },
+        {
+          "name": "principal",
+          "type": "float",
+          "description": "Amount funded at opening, greater than 0 and never above available_surplus."
+        },
+        {
+          "name": "apy",
+          "type": "float",
+          "description": "Fixed APY locked from the rate card at opening, decimal."
+        },
+        {
+          "name": "issue_date",
+          "type": "string",
+          "description": "Environment clock date when the rung is created."
+        },
+        {
+          "name": "maturity_date",
+          "type": "string",
+          "description": "issue_date plus term_months."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "planned, open, matured, or closed_early; planned becomes open on the first month advance."
+        },
+        {
+          "name": "projected_interest",
+          "type": "float",
+          "description": "Interest at maturity under monthly compounding: principal * ((1 + monthly_rate)^term_months - 1)."
+        },
+        {
+          "name": "penalty_months",
+          "type": "integer",
+          "description": "Months of interest forfeited on early withdrawal from the section 6.4 penalty schedule."
+        },
+        {
+          "name": "funding_source",
+          "type": "string",
+          "description": "Always surplus; the emergency fund is never a funding source."
+        }
+      ]
+    },
+    {
+      "name": "IBondHolding",
+      "role": "A Series I Savings Bond holding with issue-month rate lock, semiannual compounding, redemption penalty, and annual limit tracking.",
+      "visibility": "direct",
+      "lifecycle": "Created by purchase_ibond; advanced and rate-reset by simulate_month; projected by project_ibond_value; redeemed by redeem_ibond; matured at 360 months; observed by get_ibond_holdings and get_plan_summary.",
+      "fields": [
+        {
+          "name": "bond_id",
+          "type": "string",
+          "description": "Auto-assigned bond identifier, e.g. I-001."
+        },
+        {
+          "name": "issue_month",
+          "type": "string",
+          "description": "First day of the issue month, at or after the environment clock month."
+        },
+        {
+          "name": "purchase_amount",
+          "type": "float",
+          "description": "Dollar amount purchased, >= 25.00; contributes to the annual per-SSN limit."
+        },
+        {
+          "name": "fixed_rate",
+          "type": "float",
+          "description": "Fixed rate locked from the section 6.5 announcement window covering the issue month."
+        },
+        {
+          "name": "semi_annual_inflation_rate",
+          "type": "float",
+          "description": "Semiannual inflation rate used at issue; reset every 6 months from the latest announced rate."
+        },
+        {
+          "name": "composite_rate",
+          "type": "float",
+          "description": "fixed_rate + (2 * semiannual_inflation_rate) + (fixed_rate * semiannual_inflation_rate), floored at 0."
+        },
+        {
+          "name": "current_value",
+          "type": "float",
+          "description": "Penalty-adjusted current value; before 5 years it excludes the last 3 months of interest."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "held, redeemed, or matured."
+        },
+        {
+          "name": "held_months",
+          "type": "integer",
+          "description": "Months elapsed since the issue month."
+        },
+        {
+          "name": "annual_limit_used",
+          "type": "float",
+          "description": "Sum of purchase_amount for the bond's calendar year across all holdings, capped at 10,000.00."
+        }
+      ]
+    },
+    {
+      "name": "RateSnapshot",
+      "role": "Frozen read-only reference data from real published rate sources as of 2026-08-24.",
+      "visibility": "indirect",
+      "lifecycle": "Static data consumed by get_cd_rates, get_fdic_national_rates, get_ibond_rates, get_treasury_yields, plan_cd_rung, purchase_ibond, mature_cd, and simulate_month; never mutated.",
+      "fields": [
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "Frozen snapshot date, 2026-08-24."
+        },
+        {
+          "name": "cd_rates",
+          "type": "list",
+          "description": "Section 6.2 CD rate card: institution, term_months, apy, min_deposit."
+        },
+        {
+          "name": "fdic_national_rates",
+          "type": "list",
+          "description": "Section 6.3 FDIC National Rates and Rate Caps table as of 2026-08-17: product, national_rate, rate_cap."
+        },
+        {
+          "name": "treasury_yields",
+          "type": "list",
+          "description": "Section 6.6 Treasury Constant Maturity yields by tenor as of 2026-08-24."
+        },
+        {
+          "name": "ibond_rates",
+          "type": "list",
+          "description": "Section 6.5 I Bond announcement history: announcement date, fixed rate, semiannual inflation, composite rate."
+        },
+        {
+          "name": "hy_rates",
+          "type": "list",
+          "description": "Section 6.7 HYSA APY by institution."
+        }
+      ]
+    },
+    {
+      "name": "PlanSummary",
+      "role": "Consolidated non-editable deliverable used as the final household plan output.",
+      "visibility": "direct",
+      "lifecycle": "Computed by get_plan_summary from current Budget, EmergencyFund, CDLadder, and IBonds state; no direct user mutation.",
+      "fields": [
+        {
+          "name": "monthly_income",
+          "type": "float",
+          "description": "Total monthly income lines."
+        },
+        {
+          "name": "monthly_expenses",
+          "type": "float",
+          "description": "Total monthly needs + wants + savings expense lines."
+        },
+        {
+          "name": "surplus",
+          "type": "float",
+          "description": "monthly_income minus monthly_expenses."
+        },
+        {
+          "name": "monthly_essential_expenses",
+          "type": "float",
+          "description": "Total needs-bucket expense lines, used for the emergency-fund target."
+        },
+        {
+          "name": "buckets",
+          "type": "dict",
+          "description": "Needs, wants, and savings totals, percentages of income, and 50/30/20 flags."
+        },
+        {
+          "name": "emergency_fund",
+          "type": "dict",
+          "description": "target_amount, hy_account_balance, months_covered, available_surplus, readiness."
+        },
+        {
+          "name": "cd_ladder",
+          "type": "dict",
+          "description": "Ladder principal, projected interest, and maturity schedule."
+        },
+        {
+          "name": "ibonds",
+          "type": "dict",
+          "description": "I Bond principal, current value, and redemption value."
+        },
+        {
+          "name": "total_low_risk_assets",
+          "type": "float",
+          "description": "HYSA balance plus CD rung balances plus I Bond current values."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_budget_line",
+      "goal": "Add a monthly income or expense line so budget totals and the emergency-fund target use the new line; the created id is discovered through get_budget.",
+      "behavior": "Validates line_type, bucket, category from section 6.1, and monthly_amount >= 0. Inserts a row with an auto id and recomputes monthly totals. Income lines must use bucket income; expense lines use needs, wants, or savings, defaulting to needs. Returns the created row and new monthly totals. Refusals are atomic and leave state unchanged.",
+      "parameters": [
+        {
+          "name": "line_type",
+          "type": "string",
+          "description": "income or expense.",
+          "default": null
+        },
+        {
+          "name": "bucket",
+          "type": "string",
+          "description": "needs, wants, or savings for expenses; income for income lines; defaults to needs.",
+          "default": "needs"
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Category from the section 6.1 lists.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text label.",
+          "default": null
+        },
+        {
+          "name": "monthly_amount",
+          "type": "float",
+          "description": "Monthly amount in dollars, >= 0.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Optional note, default empty.",
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "line": {
+              "id": "B-001",
+              "line_type": "expense",
+              "bucket": "needs",
+              "category": "Housing (rent/mortgage)",
+              "description": "Rent",
+              "monthly_amount": 1800.0,
+              "notes": ""
+            },
+            "monthly_totals": {
+              "income": 7500.0,
+              "expenses": 6000.0,
+              "surplus": 1500.0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "INVALID_CATEGORY",
+            "message": "category 'X' is not in the 50/30/20 category list"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_budget_line",
+      "goal": "Correct an existing budget line without deleting it; the line id comes from get_budget.",
+      "behavior": "Finds the line by id. Applies any provided optional fields, revalidates category and amount, recomputes budget totals, and returns the updated row and new totals. Refuses with NOT_FOUND when the id does not exist; invalid values leave state unchanged.",
+      "parameters": [
+        {
+          "name": "line_id",
+          "type": "string",
+          "description": "Budget line id from get_budget.",
+          "default": null
+        },
+        {
+          "name": "line_type",
+          "type": "string",
+          "description": "Optional new direction: income or expense.",
+          "default": null
+        },
+        {
+          "name": "bucket",
+          "type": "string",
+          "description": "Optional new bucket.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Optional new category from section 6.1.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Optional new label.",
+          "default": null
+        },
+        {
+          "name": "monthly_amount",
+          "type": "float",
+          "description": "Optional new monthly amount.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Optional new note.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "line": {
+              "id": "B-001",
+              "line_type": "expense",
+              "bucket": "needs",
+              "category": "Housing (rent/mortgage)",
+              "description": "Rent",
+              "monthly_amount": 1850.0,
+              "notes": ""
+            },
+            "monthly_totals": {
+              "income": 7500.0,
+              "expenses": 6050.0,
+              "surplus": 1450.0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_FOUND",
+            "message": "budget line B-999 does not exist"
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_budget_line",
+      "goal": "Remove a budget line and recompute all downstream monthly totals.",
+      "behavior": "Finds and removes the line by id, then recomputes monthly totals. Refuses with NOT_FOUND when the id does not exist; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "line_id",
+          "type": "string",
+          "description": "Budget line id from get_budget.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deleted_id": "B-001",
+            "monthly_totals": {
+              "income": 7500.0,
+              "expenses": 4200.0,
+              "surplus": 3300.0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_FOUND",
+            "message": "budget line B-999 does not exist"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_budget",
+      "goal": "Discover budget line ids, categories, and amounts for later updates or summary checks.",
+      "behavior": "Returns all budget lines, optionally filtered by bucket. Does not mutate state.",
+      "parameters": [
+        {
+          "name": "bucket",
+          "type": "string",
+          "description": "Optional filter: needs, wants, savings, or income.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filter": {
+              "bucket": null
+            },
+            "lines": [
+              {
+                "id": "B-001",
+                "line_type": "expense",
+                "bucket": "needs",
+                "category": "Housing (rent/mortgage)",
+                "description": "Rent",
+                "monthly_amount": 1800.0,
+                "notes": ""
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "summarize_budget",
+      "goal": "Verify budget totals, 50/30/20 bucket compliance, monthly essential expenses, and the emergency-fund target input.",
+      "behavior": "Computes monthly income, total expenses, surplus, needs/wants/savings totals and percentages of income, monthly needs expenses, and variance flags. Flags are set when needs_pct > 50%, wants_pct > 30%, or savings_pct < 20%. Includes explanatory notes for flagged buckets.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "monthly_income": 7500.0,
+            "monthly_expenses": 6000.0,
+            "monthly_savings": 1500.0,
+            "surplus": 0.0,
+            "buckets": {
+              "needs": {
+                "total": 3600.0,
+                "pct": 0.48,
+                "flag": "ok"
+              },
+              "wants": {
+                "total": 2400.0,
+                "pct": 0.32,
+                "flag": "over_30%"
+              },
+              "savings": {
+                "total": 1500.0,
+                "pct": 0.2,
+                "flag": "ok"
+              }
+            },
+            "monthly_essential_expenses": 3600.0,
+            "notes": [
+              "wants_pct 32% exceeds 30% guideline"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_emergency_fund_goal",
+      "goal": "Set the emergency-fund goal months and optionally the HYSA balance and APY, then recompute target, months covered, and available surplus.",
+      "behavior": "Requires goal_months between 3 and 6. If hy_account_balance or hy_apy is provided, updates that field; otherwise it keeps current values. Recomputes target_amount from current monthly needs expenses, months_covered, and available_surplus. Refuses with GOAL_OUT_OF_RANGE when goal_months is outside 3-6 and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "goal_months",
+          "type": "integer",
+          "description": "Months of essential expenses to hold, 3-6 inclusive.",
+          "default": 6
+        },
+        {
+          "name": "hy_account_balance",
+          "type": "float",
+          "description": "Optional new HYSA balance in dollars.",
+          "default": null
+        },
+        {
+          "name": "hy_apy",
+          "type": "float",
+          "description": "Optional new HYSA APY from the frozen rate card, decimal.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "goal_months": 6,
+            "target_amount": 21600.0,
+            "hy_account_balance": 31000.0,
+            "hy_apy": 0.034,
+            "months_covered": 8.61,
+            "available_surplus": 9400.0,
+            "readiness": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "GOAL_OUT_OF_RANGE",
+            "message": "goal_months must be between 3 and 6"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_emergency_fund_status",
+      "goal": "Observe the emergency-fund target, balance, coverage, available surplus, and readiness after any budget or funding mutation.",
+      "behavior": "Returns the current EmergencyFund row with derived months_covered and available_surplus, plus a readiness flag equal to months_covered >= goal_months. Does not mutate state.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "goal_months": 6,
+            "target_amount": 21600.0,
+            "hy_account_balance": 26000.0,
+            "months_covered": 7.22,
+            "available_surplus": 4400.0,
+            "readiness": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_cd_rates",
+      "goal": "Check current CD rates by institution or term, including the FDIC national rate and rate cap benchmark.",
+      "behavior": "Returns all rows from the frozen section 6.2 CD rate card matching the optional institution and term filters. When term_months is provided, includes the matching FDIC National Rates and Rate Caps row for that product if one exists; otherwise the fdic key is null. Does not mutate state.",
+      "parameters": [
+        {
+          "name": "term_months",
+          "type": "integer",
+          "description": "Optional filter by CD term in months.",
+          "default": null
+        },
+        {
+          "name": "institution",
+          "type": "string",
+          "description": "Optional filter by institution name.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-08-24",
+            "query": {
+              "term_months": 12
+            },
+            "rates": [
+              {
+                "institution": "Capital One 360",
+                "term_months": 12,
+                "apy": 0.04,
+                "min_deposit": 0,
+                "source": "capitalone.com 360 CD disclosures (8/24/2026)"
+              },
+              {
+                "institution": "Marcus",
+                "term_months": 12,
+                "apy": 0.04,
+                "min_deposit": 500,
+                "source": "marcus.com / bankrate.com"
+              },
+              {
+                "institution": "Synchrony",
+                "term_months": 12,
+                "apy": 0.041,
+                "min_deposit": 0,
+                "source": "depositaccounts.com"
+              },
+              {
+                "institution": "Ally",
+                "term_months": 12,
+                "apy": 0.0385,
+                "min_deposit": 0,
+                "source": "bankrate.com"
+              }
+            ],
+            "fdic": {
+              "product": "12 month CD",
+              "national_rate": 0.0171,
+              "rate_cap": 0.0565,
+              "as_of": "2026-08-17"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_fdic_national_rates",
+      "goal": "Check the frozen FDIC National Rates and Rate Caps table used as the bank-rate benchmark.",
+      "behavior": "Returns all rows from the section 6.3 table, optionally filtered by product. Does not mutate state.",
+      "parameters": [
+        {
+          "name": "product",
+          "type": "string",
+          "description": "Optional filter: Savings, Interest Checking, Money Market, or a CD product.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-08-17",
+            "products": [
+              {
+                "product": "Savings",
+                "national_rate": 0.0038,
+                "rate_cap": 0.0438
+              },
+              {
+                "product": "6 month CD",
+                "national_rate": 0.0141,
+                "rate_cap": 0.0553
+              },
+              {
+                "product": "12 month CD",
+                "national_rate": 0.0171,
+                "rate_cap": 0.0565
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_ibond_rates",
+      "goal": "Check the current Series I Savings Bond fixed, inflation, and composite rates, with the TreasuryDirect rule set.",
+      "behavior": "By default returns the latest announcement in section 6.5, with the May 1, 2026 through October 31, 2026 issue window. If announcement_date is provided, returns that announcement's rates and window. Includes the composite formula, worked example, and TreasuryDirect purchase/redemption rules. Does not mutate state.",
+      "parameters": [
+        {
+          "name": "announcement_date",
+          "type": "string",
+          "description": "Optional announcement date from section 6.5, format YYYY-MM-DD; default is latest.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-08-24",
+            "issue_window": {
+              "from": "2026-05-01",
+              "to": "2026-10-31"
+            },
+            "fixed_rate": 0.009,
+            "semiannual_inflation_rate": 0.0167,
+            "composite_rate": 0.0426,
+            "composite_formula": "fixed_rate + (2 * semiannual_inflation_rate) + (fixed_rate * semiannual_inflation_rate)",
+            "example": "0.0090 + 0.0334 + 0.0001503 = 0.0425503 -> 4.26%",
+            "rules": {
+              "minimum_purchase": 25.0,
+              "annual_limit_per_ssn_electronic": 10000.0,
+              "min_hold_months": 12,
+              "penalty_months_under_5_years": 3,
+              "maturity_years": 30,
+              "earns_interest_from": "first day of issue month",
+              "compounding": "semiannual",
+              "rate_reset": "every 6 months from issue date",
+              "state_tax": "exempt",
+              "federal_tax": "taxable (may defer until redemption)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_treasury_yields",
+      "goal": "Check the Treasury Constant Maturity yield curve used as the risk-free benchmark for ladder decisions.",
+      "behavior": "Returns the frozen section 6.6 CMT yields, optionally filtered by tenor. Does not mutate state.",
+      "parameters": [
+        {
+          "name": "tenor",
+          "type": "string",
+          "description": "Optional tenor filter, e.g. 3M, 1Y, 10Y.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-08-24",
+            "yields": [
+              {
+                "tenor": "3M",
+                "yield": 0.0387
+              },
+              {
+                "tenor": "1Y",
+                "yield": 0.0404
+              },
+              {
+                "tenor": "10Y",
+                "yield": 0.047
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "plan_cd_rung",
+      "goal": "Add a ladder rung funded only from available_surplus, locking the current rate-card APY and penalty tier.",
+      "behavior": "Validates that the institution/term pair exists in the frozen rate card and that the term maps to a penalty tier. Require principal > 0 and principal <= available_surplus; the emergency fund must remain untouched. Creates the rung as planned with issue_date equal to the environment clock, computes maturity_date, projected_interest, apy, and penalty_months, and immediately reduces hy_account_balance by principal so the projected available_surplus is reserved. The rung becomes open on the next simulate_month advance. Returns the new rung and the emergency-fund check. Refusals are atomic.",
+      "parameters": [
+        {
+          "name": "institution",
+          "type": "string",
+          "description": "Institution from the section 6.2 rate card.",
+          "default": null
+        },
+        {
+          "name": "term_months",
+          "type": "integer",
+          "description": "Term offered by the institution in section 6.2.",
+          "default": null
+        },
+        {
+          "name": "principal",
+          "type": "float",
+          "description": "Amount to fund, <= available_surplus.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "ok",
+            "rung": {
+              "rung_id": "C-001",
+              "institution": "Synchrony",
+              "term_months": 12,
+              "principal": 5000.0,
+              "apy": 0.041,
+              "issue_date": "2026-08-24",
+              "maturity_date": "2027-08-24",
+              "projected_interest": 205.0,
+              "penalty_months": 3,
+              "status": "planned"
+            },
+            "emergency_fund_check": {
+              "target_amount": 21600.0,
+              "hy_account_balance_after": 26000.0,
+              "available_surplus_after": 4400.0,
+              "emergency_fund_untouched": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "EXCEEDS_SURPLUS",
+            "message": "principal 30000.00 exceeds available_surplus 2000.00; emergency fund target 21600.00 must remain untouched"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_cd_rung",
+      "goal": "Correct a planned or open rung's institution, term, or principal and recompute its schedule and penalty tier.",
+      "behavior": "Finds the rung by id. Applies optional institution, term_months, or principal changes; revalidates the rate card and available_surplus. Increasing principal deducts the additional amount from hy_account_balance; decreasing principal credits the difference back. Recomputes apy, maturity_date, projected_interest, and penalty_months. Refuses with NOT_FOUND, RATE_NOT_AVAILABLE, or EXCEEDS_SURPLUS without changing state.",
+      "parameters": [
+        {
+          "name": "rung_id",
+          "type": "string",
+          "description": "Rung id from plan_cd_rung or get_cd_ladder.",
+          "default": null
+        },
+        {
+          "name": "institution",
+          "type": "string",
+          "description": "Optional new institution.",
+          "default": null
+        },
+        {
+          "name": "term_months",
+          "type": "integer",
+          "description": "Optional new term in months.",
+          "default": null
+        },
+        {
+          "name": "principal",
+          "type": "float",
+          "description": "Optional new principal amount.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rung_id": "C-001",
+            "institution": "Synchrony",
+            "term_months": 12,
+            "principal": 6000.0,
+            "apy": 0.041,
+            "issue_date": "2026-08-24",
+            "maturity_date": "2027-08-24",
+            "projected_interest": 246.0,
+            "penalty_months": 3,
+            "status": "planned",
+            "emergency_fund_check": {
+              "hy_account_balance_after": 25000.0,
+              "available_surplus_after": 3400.0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "EXCEEDS_SURPLUS",
+            "message": "principal increase 2000.00 exceeds available_surplus 1500.00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_cd_ladder",
+      "goal": "Read the ladder's rungs, schedules, projected interest, and totals for planning and final summary.",
+      "behavior": "Returns all ladder rungs, optionally filtered by status, with issue/maturity dates, APY, principal, projected interest, penalty months, and months-to-maturity. Also returns ladder totals. Does not mutate state.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Optional filter by rung status: planned, open, matured, or closed_early.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ladder": [
+              {
+                "rung_id": "C-001",
+                "institution": "Synchrony",
+                "term_months": 12,
+                "principal": 5000.0,
+                "apy": 0.041,
+                "issue_date": "2026-08-24",
+                "maturity_date": "2027-08-24",
+                "status": "planned",
+                "projected_interest": 205.0,
+                "penalty_months": 3,
+                "months_to_maturity": 12
+              }
+            ],
+            "totals": {
+              "count": 1,
+              "principal": 5000.0,
+              "projected_interest": 205.0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "simulate_cd_early_withdrawal",
+      "goal": "Compute the net proceeds and penalty impact of an early CD withdrawal at a chosen month without changing state.",
+      "behavior": "Finds the rung and requires 1 <= withdraw_at_month <= term_months. Computes accrued interest to that month using monthly compounding, the penalty from the rung's penalty tier, net proceeds = principal + accrued interest - penalty, and a flag when the penalty exceeds accrued interest. Returns projected_status closed_early as a projection. Does not mutate state. Refuses with NOT_FOUND or MONTH_OUT_OF_RANGE.",
+      "parameters": [
+        {
+          "name": "rung_id",
+          "type": "string",
+          "description": "Rung id from get_cd_ladder.",
+          "default": null
+        },
+        {
+          "name": "withdraw_at_month",
+          "type": "integer",
+          "description": "Month of early withdrawal, 1 through term_months.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rung_id": "C-001",
+            "withdraw_at_month": 6,
+            "accrued_interest": 101.45,
+            "penalty": 51.25,
+            "net_proceeds": 5050.2,
+            "penalty_exceeds_interest": false,
+            "projected_status": "closed_early"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "MONTH_OUT_OF_RANGE",
+            "message": "withdraw_at_month must be between 1 and 12"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mature_cd",
+      "goal": "Handle a matured rung during its 10-calendar-day grace period by renewing at the current rate or transferring proceeds to the HYSA.",
+      "behavior": "Requires the rung status to be matured; otherwise refuses with NOT_MATURED. With transfer_to_hysa, credits principal plus accrued interest to hy_account_balance and leaves the rung as matured with funds withdrawn. With renew, reopens the same-term rung at the current section 6.2 APY, capitalizes principal plus interest, resets issue_date to maturity_date and computes the new maturity_date, and sets status to open. Returns the action and resulting rung or emergency-fund check.",
+      "parameters": [
+        {
+          "name": "rung_id",
+          "type": "string",
+          "description": "Matured rung id from get_cd_ladder.",
+          "default": null
+        },
+        {
+          "name": "renewal",
+          "type": "string",
+          "description": "renew or transfer_to_hysa; default renew.",
+          "default": "renew"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rung_id": "C-001",
+            "action": "transfer_to_hysa",
+            "proceeds": 5205.0,
+            "status": "matured",
+            "emergency_fund_check": {
+              "hy_account_balance_after": 31205.0,
+              "available_surplus_after": 9605.0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NOT_MATURED",
+            "message": "rung C-001 has not reached maturity_date"
+          }
+        }
+      ]
+    },
+    {
+      "name": "purchase_ibond",
+      "goal": "Buy an I Bond for an issue month, lock the announcement-window rates, and enforce the annual limit and emergency-fund surplus rule.",
+      "behavior": "Requires purchase_amount >= 25.00, annual_limit_used for the issue month's calendar year plus purchase_amount <= 10,000.00, and purchase_amount <= available_surplus. Defaults issue_month to the first day of the environment clock month; a supplied issue_month must be the first of a month at or after the current month. Locks fixed_rate and semiannual_inflation_rate from the section 6.5 announcement covering that issue month, computes composite_rate, creates the bond as held with held_months 0 and current_value equal to purchase_amount, and reduces hy_account_balance by purchase_amount. Returns the bond and emergency-fund check. Refusals are atomic.",
+      "parameters": [
+        {
+          "name": "purchase_amount",
+          "type": "float",
+          "description": "Dollar amount to purchase, >= 25.00.",
+          "default": null
+        },
+        {
+          "name": "issue_month",
+          "type": "string",
+          "description": "First day of issue month at or after the environment clock month; default current month.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "bond": {
+              "bond_id": "I-001",
+              "issue_month": "2026-08-01",
+              "purchase_amount": 5000.0,
+              "fixed_rate": 0.009,
+              "semi_annual_inflation_rate": 0.0167,
+              "composite_rate": 0.0426,
+              "current_value": 5000.0,
+              "status": "held",
+              "held_months": 0,
+              "annual_limit_used": 5000.0
+            },
+            "emergency_fund_check": {
+              "target_amount": 21600.0,
+              "hy_account_balance_after": 26000.0,
+              "available_surplus_after": 4400.0,
+              "emergency_fund_untouched": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "EXCEEDS_SURPLUS",
+            "message": "purchase_amount 30000.00 exceeds available_surplus 2000.00; emergency fund target 21600.00 must remain untouched"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_ibond_holdings",
+      "goal": "Read I Bond holdings, current penalty-adjusted values, redeemability, and annual limit usage.",
+      "behavior": "Returns each bond with issue_month, purchase_amount, fixed_rate, current composite_rate, held_months, penalty-adjusted current_value, redeemable flag (held_months >= 12), and status. Also returns annual_limit_usage per calendar year based on all purchases in that year. Does not mutate state.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "holdings": [
+              {
+                "bond_id": "I-001",
+                "issue_month": "2026-08-01",
+                "purchase_amount": 5000.0,
+                "fixed_rate": 0.009,
+                "composite_rate": 0.0426,
+                "held_months": 0,
+                "current_value": 5000.0,
+                "redeemable": false,
+                "status": "held"
+              }
+            ],
+            "annual_limit_usage": {
+              "2026": 5000.0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "project_ibond_value",
+      "goal": "Project an I Bond's month-by-month gross value, penalty-adjusted redemption value, and maturity using TreasuryDirect rules.",
+      "behavior": "Finds the bond and requires 1 <= months_out <= 360 - held_months. Applies semiannual compounding on six-month anniversaries from issue, 6-month rate resets using the latest announced semiannual inflation rate (or the caller's assumed future rate, labeled in output), a 3-month interest penalty for redemption before 60 months, and terminal maturity at 360 months. The default assumption is the current 1.67% semiannual inflation. Returns the projection schedule. Does not mutate state.",
+      "parameters": [
+        {
+          "name": "bond_id",
+          "type": "string",
+          "description": "Bond id from get_ibond_holdings.",
+          "default": null
+        },
+        {
+          "name": "months_out",
+          "type": "integer",
+          "description": "Months ahead to project, 1 through 360 - held_months.",
+          "default": null
+        },
+        {
+          "name": "assumed_future_inflation_rate",
+          "type": "float",
+          "description": "Optional constant future semiannual inflation rate; default is current 1.67%.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "bond_id": "I-001",
+            "issue_month": "2026-08-01",
+            "purchase_amount": 5000.0,
+            "fixed_rate": 0.009,
+            "composite_rate_at_issue": 0.0426,
+            "assumption": "future semiannual inflation held at 0.0167 (latest announced)",
+            "projection_months": [
+              {
+                "month": 6,
+                "date": "2027-02-01",
+                "value": 5106.5,
+                "redemption_value": 5067.26,
+                "penalty_months": 3
+              },
+              {
+                "month": 12,
+                "date": "2027-08-01",
+                "value": 5215.02,
+                "redemption_value": 5176.22,
+                "penalty_months": 3
+              },
+              {
+                "month": 60,
+                "date": "2031-08-01",
+                "value": 6169.08,
+                "redemption_value": 6169.08,
+                "penalty_months": 0
+              },
+              {
+                "month": 360,
+                "date": "2056-08-01",
+                "value": 23682.44,
+                "redemption_value": 23682.44,
+                "penalty_months": 0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "MONTH_OUT_OF_RANGE",
+            "message": "months_out must be between 1 and 360 - held_months"
+          }
+        }
+      ]
+    },
+    {
+      "name": "redeem_ibond",
+      "goal": "Redeem a held I Bond after the 12-month lockup, forfeiting the last 3 months' interest before 5 years, and credit the net proceeds to the HYSA.",
+      "behavior": "Finds an active bond and requires held_months >= 12, otherwise refuses with LOCKUP_NOT_EXPIRED. Computes the penalty-adjusted redemption value; if held_months < 60, the last 3 months' interest is excluded. Credits the redemption value to hy_account_balance and sets status redeemed. Returns the redemption value, penalty months, and the emergency-fund check. Refusal leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "bond_id",
+          "type": "string",
+          "description": "Bond id from get_ibond_holdings.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "bond_id": "I-001",
+            "redemption_value": 5176.22,
+            "penalty_months": 3,
+            "status": "redeemed",
+            "emergency_fund_check": {
+              "hy_account_balance_after": 31176.22,
+              "available_surplus_after": 9576.22
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "LOCKUP_NOT_EXPIRED",
+            "message": "bond I-001 must be held at least 12 months before redemption"
+          }
+        }
+      ]
+    },
+    {
+      "name": "simulate_month",
+      "goal": "Advance the environment clock, accrue CD interest, apply maturity/renewal rules, and advance I Bond time, rate resets, and thresholds.",
+      "behavior": "Advances the clock by the requested number of months. For each CD rung: a planned rung becomes open, an open rung accrues monthly interest, and any rung reaching maturity is marked matured; a matured rung that was not transferred via mature_cd during its grace period auto-renews to the same term at the current section 6.2 rate on the next month advance. For each I Bond: held_months increments, six-month rate resets apply the latest announced semiannual inflation rate with an explicit label, current_value is recomputed with penalty adjustment, and the 12-month redeemability and 5-year penalty-threshold events are flagged. Returns the new clock date and event/flags lists.",
+      "parameters": [
+        {
+          "name": "months",
+          "type": "integer",
+          "description": "Number of months to advance, default 1.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "clock": "2026-09-24",
+            "cd_events": [
+              {
+                "rung_id": "C-001",
+                "event": "opened"
+              }
+            ],
+            "ibond_events": [
+              {
+                "bond_id": "I-001",
+                "held_months": 1,
+                "rate_reset": false
+              }
+            ],
+            "flags": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_plan_summary",
+      "goal": "Produce the final consolidated plan deliverable after budget, emergency fund, CD ladder, and I Bond decisions.",
+      "behavior": "Aggregates the current Budget, EmergencyFund, CdAccount, and IBondHolding state into the PlanSummary: income, expenses, surplus, bucket percentages and flags, monthly essential expenses, emergency-fund target/balance/coverage/available surplus, ladder principal and projected interest, I Bond principal/current/redemption values, and total low-risk assets. Does not mutate state.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-08-24",
+            "monthly_income": 7500.0,
+            "monthly_expenses": 6000.0,
+            "surplus": 0.0,
+            "monthly_essential_expenses": 3600.0,
+            "buckets": {
+              "needs": {
+                "total": 3600.0,
+                "pct": 0.48,
+                "flag": "ok"
+              },
+              "wants": {
+                "total": 2400.0,
+                "pct": 0.32,
+                "flag": "over_30%"
+              },
+              "savings": {
+                "total": 1500.0,
+                "pct": 0.2,
+                "flag": "ok"
+              }
+            },
+            "emergency_fund": {
+              "target_amount": 21600.0,
+              "hy_account_balance": 26000.0,
+              "months_covered": 7.22,
+              "available_surplus": 4400.0,
+              "readiness": true
+            },
+            "cd_ladder": {
+              "principal": 5000.0,
+              "projected_interest": 205.0,
+              "maturity_schedule": [
+                {
+                  "rung_id": "C-001",
+                  "maturity_date": "2027-08-24",
+                  "principal": 5000.0,
+                  "projected_interest": 205.0
+                }
+              ]
+            },
+            "ibonds": {
+              "principal": 5000.0,
+              "current_value": 5000.0,
+              "redemption_value": 5000.0
+            },
+            "total_low_risk_assets": 36000.0
+          }
+        }
+      ]
+    }
+  ]
+}

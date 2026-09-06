@@ -3,12 +3,15 @@ import json
 import logging
 import os
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, replace
+from copy import deepcopy
+from dataclasses import dataclass, fields, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, Optional, Tuple
+from typing import Callable, Dict, Optional, Tuple, Type, TypeVar
 
 import aiofiles
+import litellm
+import yaml
 from dotenv import load_dotenv
 from openai import APIConnectionError
 
@@ -20,6 +23,7 @@ from agents.items import (
 from agents.result import RunResult
 
 from src.gen.prompts import FINALIZING_PROMPT, TOOL_PARSE_ERROR
+from src.tools.tool_manager import AUTHOR_ENV, CLOCK_ENV
 from src.tools.tool_template import get_template
 from src.utils.litellm import DegenGuardLitellmModel
 from src.utils.mapping import PROVIDER_MAPPING
@@ -28,6 +32,13 @@ from src.utils.pricing import estimate_cost
 
 load_dotenv()
 set_tracing_disabled(True)
+litellm.drop_params = True
+
+ConfigT = TypeVar("ConfigT", bound="GenConfig")
+
+
+class WorldBlocked(Exception):
+    """A world-authoring agent replied <blocked>: the tools cannot make the requested facts true."""
 
 # Configure logging from environment
 LOGGING_LEVEL = os.getenv("LOGGING_LEVEL", "INFO").upper()
@@ -189,6 +200,8 @@ class GenConfig:
     request_timeout: float = 1800.0
     connection_retry_delay: float = 10.0
     connection_max_retries: int = 5
+    max_agent_turns: int = 15
+    can_disable_thinking: bool = True
     # Log configuration
     log_folder: str = "log"
 
@@ -241,15 +254,6 @@ class GenContextManager:
         entry["steps"] += requests
         entry["turns"] += 1
 
-    def reset_session(self, id: str, sub_id: str) -> SQLiteSession:
-        """Close a session but keep its step accounting; return a fresh session."""
-        key = self._key(id, sub_id)
-        steps = self.session_steps.get(key)
-        self.close_session(id, sub_id)
-        if steps is not None:
-            self.session_steps[key] = steps
-        return self.get_session(id, sub_id)
-
     def close_session(self, id: str, sub_id: Optional[str] = None):
         """Close one session (with sub_id) or every session under id (without sub_id)."""
         if sub_id is not None:
@@ -281,7 +285,11 @@ class Gen(ABC):
         self.template = get_template(self.config.model_family)
 
         self.model_settings = self._load_model_setting()
-        self.non_think_model_settings = self._load_model_setting(enable_thinking=False)
+        self.non_think_model_settings = (
+            self._load_model_setting(enable_thinking=False)
+            if self.config.can_disable_thinking
+            else self.model_settings
+        )
 
         self.load_models()
         self.load_agents()
@@ -324,6 +332,20 @@ class Gen(ABC):
         """Load models through litellm entrypoint."""
         self.model = self._load_model(self.config.model_name)
 
+    @staticmethod
+    def load_config(config_cls: Type[ConfigT], path: str | Path, **overrides) -> ConfigT:
+        """Build one Gen config from its YAML definition file, applying keyword overrides."""
+        path = Path(path)
+        payload = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        if not isinstance(payload, dict):
+            raise ValueError(f"{path} must define a YAML mapping of {config_cls.__name__} fields")
+
+        payload.update(overrides)
+        unknown = sorted(set(payload) - {field.name for field in fields(config_cls)})
+        if unknown:
+            raise ValueError(f"{path} sets unknown {config_cls.__name__} fields: {unknown}")
+        return config_cls(**payload)
+
     def _replace_config(self, **overrides) -> GenConfig:
         """Apply per-run config overrides; an unknown key raises TypeError. Agents are not rebuilt."""
         if overrides:
@@ -347,7 +369,14 @@ class Gen(ABC):
         for attempt in range(self.config.connection_max_retries + 1):
             try:
                 return await Runner.run(agent, **kwargs)
-            except (APIConnectionError, ConnectionError) as e:
+            except (
+                APIConnectionError,
+                ConnectionError,
+                litellm.APIConnectionError,
+                litellm.InternalServerError,
+                litellm.RateLimitError,
+                litellm.Timeout,
+            ) as e:
                 if attempt == self.config.connection_max_retries:
                     raise
 
@@ -361,6 +390,39 @@ class Gen(ABC):
                     agent.name, e, "resuming from the session" if resume else "retrying the same request", delay,
                 )
                 await asyncio.sleep(delay)
+
+    async def _run_stage(
+        self,
+        agent: Agent,
+        *,
+        id: str,
+        sub_id: str,
+        context,
+        build_prompt: Callable[[], str],
+        tags: Tuple[str, ...] = (),
+        mailbox_sub_id: Optional[str] = None,
+        max_turns: Optional[int] = None,
+    ) -> dict:
+        """Run one contract-bound agent turn: mailbox or built prompt, run, log, tag checks.
+
+        `mailbox_sub_id` overrides the retry-mailbox key when it differs from the
+        session `sub_id` (the retry decorator deposits under its own `sub_id` kwarg
+        or the agent name). `max_turns` defaults to the config's `max_agent_turns`.
+        """
+        session = self.context_manager.get_session(id=id, sub_id=sub_id)
+        prompt = self.context_manager.get_prompt(id=id, sub_id=mailbox_sub_id or sub_id)
+        if prompt is None:
+            prompt = build_prompt()
+
+        output = await self._run_agent(
+            agent, input=prompt, session=session, context=context,
+            max_turns=self.config.max_agent_turns if max_turns is None else max_turns,
+        )
+        output_json = await self.log(id=id, sub_id=sub_id, agent=agent, output=output)
+
+        for tag in tags:
+            assert tag in output_json, f"Your final output must include the XML tag <{tag}></{tag}>."
+        return output_json
 
     @staticmethod
     def _extract_reasoning_content(item: ReasoningItem) -> str:
@@ -451,6 +513,120 @@ class Gen(ABC):
             "reasoning_content": output_json["reasoning_content"],
         })
         return output_json
+
+    async def _author_world(
+        self, agent: Agent, *, id: str, sub_id: str, context, system_prompt: str, prompt: str,
+        state: Dict[str, dict], envs: list, check: Callable[[Dict[str, dict]], str], max_steps: int,
+    ) -> Tuple[list, Dict[str, dict], list]:
+        """Let an agent edit `state` through the tools of `envs`; `check` returns the error that keeps it working, or "" when the world is acceptable.
+
+        Raises `WorldBlocked` when the agent replies <blocked>reason</blocked> instead of a summary.
+        """
+        context.world_prompt = self.template.build_system(system_prompt, self.tool_manager.filter_tools(envs))
+        session = self.context_manager.get_session(id=id, sub_id=sub_id)
+        trajectory = [{"role": "user", "content": prompt}]
+        state = deepcopy(state)
+        client_ids = {}
+        calls = []
+        error_streak = 0
+        author_ok = 0
+        author_n = 0
+        self.logger.reset_run(id, sub_id, agent)
+
+        def close_clients() -> None:
+            for env, client_id in client_ids.items():
+                state[env] = self.tool_manager.close_client(client_id)
+            client_ids.clear()
+
+        def call_tool(tc) -> str:
+            nonlocal error_streak, author_ok, author_n
+            try:
+                env = self.tool_manager.resolve_server(tc.name)
+            except KeyError:
+                env = None
+            if env not in envs or env not in state:
+                return f"Error calling {tc.name}: unknown tool."
+            if env == AUTHOR_ENV:
+                close_clients()
+                result = self.tool_manager.apply_author_upsert(state, tc.arguments)
+                author_n += 1
+                if str(result).startswith("Error calling"):
+                    error_streak += 1
+                else:
+                    # Only applied upserts are replayable; rejected ones changed nothing
+                    calls.append({"name": tc.name, "arguments": tc.arguments})
+                    error_streak = 0
+                    author_ok += 1
+                return result
+            if env not in client_ids:
+                client_ids[env] = f"{env}-{id}-{sub_id}"
+                self.tool_manager.get_or_create_client(client_ids[env], state[env])
+            before = self.tool_manager.get_config(client_ids[env])
+            result = self.tool_manager.call_tool(client_ids[env], tc.name, tc.arguments)
+            calls.append({"name": tc.name, "arguments": tc.arguments})
+            after = self.tool_manager.get_config(client_ids[env])
+            if env == CLOCK_ENV and after != before:
+                # The world clock moved: every environment follows it before its next call
+                close_clients()
+                try:
+                    advanced = {
+                        other: self.tool_manager.advance_state(other, state[other], after["current_time"])
+                        for other in state if other != CLOCK_ENV
+                    }
+                except Exception as e:
+                    state[env] = before
+                    return f"Error calling {tc.name}: {e}"
+                state.update(advanced)
+            failed = (
+                str(result).startswith("Error calling")
+                or '"error"' in str(result)[:80]
+            )
+            if failed:
+                error_streak += 1
+            else:
+                error_streak = 0
+            if error_streak >= 3 and AUTHOR_ENV in envs:
+                result = (
+                    f"{result}\n\n[Hint] This write path keeps failing. Use author_upsert_row "
+                    "on an existing record table for the fact, or reply "
+                    "<blocked>reason</blocked> if no table can store it. Then set the clock "
+                    "to the required time and summarize."
+                )
+            return result
+
+        try:
+            for _ in range(max_steps):
+                output = await self._run_agent(
+                    agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
+                )
+                output_json = await self.log(
+                    id=id, sub_id=sub_id, agent=agent, output=output, aggregate=True,
+                )
+                prompt, _ = self._handle_agent_output(
+                    trajectory, output.final_output, output_json["reasoning_content"], call_tool,
+                )
+                if prompt is not None:
+                    continue
+                if "blocked" in output_json:
+                    raise WorldBlocked(str(output_json["blocked"]).strip() or "no reason given")
+                close_clients()
+                error = check(state)
+                if not error:
+                    break
+                prompt = error
+                trajectory.append({"role": "user", "content": error})
+            else:
+                close_clients()
+                error = check(state)
+                if error:
+                    raise WorldBlocked(f"{agent.name} ran out of steps: {error}")
+        finally:
+            close_clients()
+            self.logger.flush_run(id, sub_id)
+
+        if author_n:
+            self.logger.logger.info("✍️ author_upsert_row %d/%d succeeded.", author_ok, author_n)
+        return trajectory, state, calls
 
     async def dump_log(self, id: str, *tags: str) -> str:
         """Dump one run's accumulated agent logs to `{timestamp}_{tags}_id{id[:8]}.json` in the log folder."""

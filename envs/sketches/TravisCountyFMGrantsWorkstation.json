@@ -1,0 +1,2019 @@
+{
+  "name": "TravisCountyFMGrantsWorkstation",
+  "description": "Single-user Travis County Fire Marshal's Office workstation for researching FEMA FP&S/AFG and Texas grants, building a smart-detection/IoT pilot cost model, running vendor outreach, and drafting the pilot proposal memo and leadership briefing deck. Environment date is Monday, June 8, 2026, inside the FY2025 FEMA fire-grant application window (closes June 22, 2026 5:00 p.m. ET).",
+  "domain": "general",
+  "entities": [
+    {
+      "name": "StaffProfile",
+      "role": "Workstation identity of the Fire Prevention Specialist/Grants Coordinator; anchors the county mailbox context for all email and outreach.",
+      "visibility": "internal",
+      "lifecycle": "Static reference identity; no tool creates or modifies it. Its email is the default from address for email_send, email_reply, and vendor_request_capability_sheet.",
+      "fields": [
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Workstation username, default fireprevention."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Role-level display name: Fire Prevention Specialist / Grants Coordinator."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "County mailbox fireprevention@traviscountytx.gov."
+        },
+        {
+          "name": "organization",
+          "type": "string",
+          "description": "Travis County Fire Marshal's Office, Emergency Services."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "County exchange phone number."
+        },
+        {
+          "name": "supervisor_email",
+          "type": "string",
+          "description": "Fire Marshal mailbox firemarshal@traviscountytx.gov."
+        }
+      ]
+    },
+    {
+      "name": "EmailMessage",
+      "role": "Mail envelope for inbox, sent, and draft mail; carries FEMA notices and vendor outreach threads.",
+      "visibility": "direct",
+      "lifecycle": "Seeded inbox messages are observed with email_list/email_read. New messages are created by email_send, email_reply, and vendor_request_capability_sheet; sent messages are immutable and appear in Sent Items.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server message id returned by email_read and the creator tools."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Message subject."
+        },
+        {
+          "name": "body",
+          "type": "dict",
+          "description": "Body object with contentType html or text and content string."
+        },
+        {
+          "name": "body_preview",
+          "type": "string",
+          "description": "Short preview of body text."
+        },
+        {
+          "name": "from",
+          "type": "dict",
+          "description": "From mailbox as {emailAddress:{name,address}}."
+        },
+        {
+          "name": "sender",
+          "type": "dict",
+          "description": "Sender mailbox as {emailAddress:{name,address}}."
+        },
+        {
+          "name": "to_recipients",
+          "type": "list",
+          "description": "List of {emailAddress:{name,address}}."
+        },
+        {
+          "name": "cc_recipients",
+          "type": "list",
+          "description": "List of {emailAddress:{name,address}}."
+        },
+        {
+          "name": "bcc_recipients",
+          "type": "list",
+          "description": "List of {emailAddress:{name,address}}."
+        },
+        {
+          "name": "reply_to",
+          "type": "list",
+          "description": "List of {emailAddress:{name,address}}."
+        },
+        {
+          "name": "received_date_time",
+          "type": "string",
+          "description": "ISO-8601 received time."
+        },
+        {
+          "name": "sent_date_time",
+          "type": "string",
+          "description": "ISO-8601 sent time; null for drafts."
+        },
+        {
+          "name": "created_date_time",
+          "type": "string",
+          "description": "ISO-8601 creation time."
+        },
+        {
+          "name": "has_attachments",
+          "type": "boolean",
+          "description": "Whether the message has attachments."
+        },
+        {
+          "name": "attachments",
+          "type": "list",
+          "description": "List of {name,contentType,sizeBytes,contentBytes(base64)}."
+        },
+        {
+          "name": "is_read",
+          "type": "boolean",
+          "description": "Read state."
+        },
+        {
+          "name": "is_draft",
+          "type": "boolean",
+          "description": "Draft state."
+        },
+        {
+          "name": "importance",
+          "type": "string",
+          "description": "low, normal, or high."
+        },
+        {
+          "name": "parent_folder_id",
+          "type": "string",
+          "description": "Folder containing the message."
+        },
+        {
+          "name": "conversation_id",
+          "type": "string",
+          "description": "Conversation thread id used to link outreach email threads."
+        },
+        {
+          "name": "web_link",
+          "type": "string",
+          "description": "Outlook Web Access link to the message."
+        },
+        {
+          "name": "flag",
+          "type": "dict",
+          "description": "Flag object with flagStatus."
+        }
+      ]
+    },
+    {
+      "name": "Vendor",
+      "role": "Smart-detection/IoT supplier under evaluation; status and dates drive the outreach tracker, procurement record, and memo recommendation.",
+      "visibility": "direct",
+      "lifecycle": "Pulled by vendor_get; status advances through vendor_request_capability_sheet (contacted), vendor_log_capability_sheet (capability_received), vendor_log_quote (quote_received), and environment evaluation (evaluated); vendor_tracker recomputes no_response by the 10-day temporal rule.",
+      "fields": [
+        {
+          "name": "vendor_key",
+          "type": "string",
+          "description": "One of siemens, honeywell, bosch, johnson_controls, dryad, pano_ai, ororatech, smoked, technosylva, firescout, n5_sensors, envirovision."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Legal vendor name."
+        },
+        {
+          "name": "brand_product",
+          "type": "string",
+          "description": "Real product line, e.g. Cerberus PRO / Silvanet."
+        },
+        {
+          "name": "technology",
+          "type": "string",
+          "description": "Detection approach, e.g. IoT multi-sensor, AI video, satellite thermal."
+        },
+        {
+          "name": "connectivity",
+          "type": "string",
+          "description": "Connectivity architecture, e.g. IP/cloud, LoRaWAN mesh, cellular/satellite."
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Vendor or product page URL."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Public domain-style outreach inbox."
+        },
+        {
+          "name": "contact_name",
+          "type": "string",
+          "description": "Role-level contact name."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Curated notes about product fit."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: identified, contacted, capability_received, quote_received, evaluated, or no_response."
+        },
+        {
+          "name": "date_contacted",
+          "type": "string",
+          "description": "ISO date of outreach; null until contacted."
+        },
+        {
+          "name": "date_capability_received",
+          "type": "string",
+          "description": "ISO date capability sheet received; null until logged."
+        },
+        {
+          "name": "date_quote_received",
+          "type": "string",
+          "description": "ISO date quote received; null until logged."
+        }
+      ]
+    },
+    {
+      "name": "CapabilitySheet",
+      "role": "Vendor-provided technical datasheet retained as procurement and grant narrative evidence.",
+      "visibility": "indirect",
+      "lifecycle": "Created by vendor_log_capability_sheet, which moves the vendor to capability_received; summary and key specs are consumed by the memo Vendor Evaluation section and the tracker.",
+      "fields": [
+        {
+          "name": "capability_sheet_id",
+          "type": "string",
+          "description": "Unique capability sheet id."
+        },
+        {
+          "name": "vendor_key",
+          "type": "string",
+          "description": "Vendor it belongs to."
+        },
+        {
+          "name": "filename",
+          "type": "string",
+          "description": "Uploaded/datasheet filename."
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "ISO date the sheet was logged."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Short capability summary from the user or datasheet."
+        },
+        {
+          "name": "key_specs",
+          "type": "list",
+          "description": "List of {spec,value}, e.g. {spec:detection_radius_m,value:80}."
+        }
+      ]
+    },
+    {
+      "name": "Quote",
+      "role": "Vendor pricing response; supplies quote_total for vendor_tracker, the cost-model comparison, and the competitive procurement record.",
+      "visibility": "indirect",
+      "lifecycle": "Created by vendor_log_quote, which moves the vendor to quote_received; totals must reconcile with line items and with the cost-model comparison column.",
+      "fields": [
+        {
+          "name": "quote_id",
+          "type": "string",
+          "description": "Unique quote id."
+        },
+        {
+          "name": "vendor_key",
+          "type": "string",
+          "description": "Vendor that provided the quote."
+        },
+        {
+          "name": "quote_number",
+          "type": "string",
+          "description": "Vendor quote/reference number."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Default USD."
+        },
+        {
+          "name": "line_items",
+          "type": "list",
+          "description": "List of {description,qty,unit_price,extended}."
+        },
+        {
+          "name": "total_price",
+          "type": "float",
+          "description": "Total price; must equal sum of line-item extended values."
+        },
+        {
+          "name": "delivery_lead_time_weeks",
+          "type": "integer",
+          "description": "Delivery lead time in weeks."
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "ISO date quote remains valid; must be in the future at logging."
+        },
+        {
+          "name": "warranty_years",
+          "type": "float",
+          "description": "Warranty years, default 1.0."
+        },
+        {
+          "name": "support_terms",
+          "type": "string",
+          "description": "Support/maintenance terms."
+        }
+      ]
+    },
+    {
+      "name": "GrantProgram",
+      "role": "Researched federal/state grant opportunity with deadline, eligibility, and cost-share rules; informs grant strategy and the cost model.",
+      "visibility": "direct",
+      "lifecycle": "Reference data returned by grant_search, grant_get, and grant_check_eligibility; no environment tool performs FEMA GO submission.",
+      "fields": [
+        {
+          "name": "program_key",
+          "type": "string",
+          "description": "Stable key, e.g. afg, fps_prevention, tfs_rvfda."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Program name."
+        },
+        {
+          "name": "agency",
+          "type": "string",
+          "description": "Agency name."
+        },
+        {
+          "name": "opportunity_number",
+          "type": "string",
+          "description": "Grants.gov/FEMA opportunity number."
+        },
+        {
+          "name": "portal",
+          "type": "string",
+          "description": "fema_go, tfs, capcog, tdem, or grants_gov."
+        },
+        {
+          "name": "fy",
+          "type": "string",
+          "description": "Fiscal year, e.g. FY2025."
+        },
+        {
+          "name": "funding_total",
+          "type": "float",
+          "description": "Program funding total when known, otherwise null."
+        },
+        {
+          "name": "application_open",
+          "type": "string",
+          "description": "ISO date application window opens."
+        },
+        {
+          "name": "application_close",
+          "type": "string",
+          "description": "ISO date application window closes."
+        },
+        {
+          "name": "cost_share_pct",
+          "type": "float",
+          "description": "Local match as decimal, e.g. 0.15 for 15%."
+        },
+        {
+          "name": "eligibility",
+          "type": "list",
+          "description": "Eligible applicant types."
+        },
+        {
+          "name": "activity_categories",
+          "type": "list",
+          "description": "Allowable activity categories."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Program guidance URL."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "researching, applicable, drafting, or submitted_out_of_scope."
+        }
+      ]
+    },
+    {
+      "name": "Spreadsheet",
+      "role": "Cost-model workbook containing the 3-year TCO, grant option columns, cost-share math, and vendor comparison totals.",
+      "visibility": "direct",
+      "lifecycle": "Created by sheet_create; read by sheet_read; mutated by sheet_update and sheet_append; consumed by memo budget tables and deck budget slide.",
+      "fields": [
+        {
+          "name": "spreadsheet_id",
+          "type": "string",
+          "description": "Workbook id used in sheet_read/update/append."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Workbook title, e.g. CostModel."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Spreadsheet URL."
+        },
+        {
+          "name": "worksheets",
+          "type": "list",
+          "description": "List of Worksheet objects in the workbook."
+        }
+      ]
+    },
+    {
+      "name": "Worksheet",
+      "role": "A tab inside the cost-model workbook; holds the grid of line items, vendor columns, and USER_ENTERED formulas.",
+      "visibility": "indirect",
+      "lifecycle": "Created inside a new spreadsheet; updated by sheet_update/sheet_append; read by sheet_read.",
+      "fields": [
+        {
+          "name": "sheet_id",
+          "type": "integer",
+          "description": "Numeric sheet id."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Sheet tab title, default Sheet1."
+        },
+        {
+          "name": "grid",
+          "type": "list",
+          "description": "List of rows; cells are strings, numbers, or formula strings beginning with =."
+        }
+      ]
+    },
+    {
+      "name": "MemoDocument",
+      "role": "Draft pilot proposal memo; its completeness gate decides when the county narrative is ready for the FEMA GO draft workflow.",
+      "visibility": "direct",
+      "lifecycle": "Created by doc_create; appended by doc_append; read by doc_read. Completion is derived from required sections, a budget table, and at least one evaluated vendor.",
+      "fields": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Document id used by doc_append/doc_read."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Document title."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Document URL."
+        },
+        {
+          "name": "body",
+          "type": "dict",
+          "description": "Docs API body with content list of structural elements."
+        },
+        {
+          "name": "complete",
+          "type": "boolean",
+          "description": "Derived by doc_read; true only when all required memo sections are present and at least one vendor is evaluated."
+        }
+      ]
+    },
+    {
+      "name": "SlideDeck",
+      "role": "Leadership briefing deck for the Fire Marshal and Commissioners Court, mirroring the memo sections.",
+      "visibility": "direct",
+      "lifecycle": "Created by deck_create; slides added by deck_add_slide; text set by deck_set_text; read by deck_read.",
+      "fields": [
+        {
+          "name": "presentation_id",
+          "type": "string",
+          "description": "Presentation id used by deck tools."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Deck title."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Presentation URL."
+        },
+        {
+          "name": "slides",
+          "type": "list",
+          "description": "List of Slide objects."
+        }
+      ]
+    },
+    {
+      "name": "Slide",
+      "role": "A slide in the briefing deck; carries a layout and text page elements that deck_set_text mutates.",
+      "visibility": "indirect",
+      "lifecycle": "Created by deck_create as the title slide or by deck_add_slide with a selected layout; mutated by deck_set_text; observed by deck_read.",
+      "fields": [
+        {
+          "name": "object_id",
+          "type": "string",
+          "description": "Slide object id."
+        },
+        {
+          "name": "layout",
+          "type": "string",
+          "description": "TITLE, TITLE_AND_BODY, SECTION_HEADER, BLANK, ONE_COLUMN_TEXT, or TWO_COLUMNS."
+        },
+        {
+          "name": "page_elements",
+          "type": "list",
+          "description": "List of {object_id,text,element_index} placeholders/text boxes."
+        }
+      ]
+    },
+    {
+      "name": "OutreachTracker",
+      "role": "Vendor outreach status board that exposes the state machine, quote totals, temporal no_response, and procurement readiness.",
+      "visibility": "direct",
+      "lifecycle": "Computed by vendor_tracker from Vendor, CapabilitySheet, Quote, email thread ids, and cost-model warning state.",
+      "fields": [
+        {
+          "name": "vendor_key",
+          "type": "string",
+          "description": "Vendor key."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Current lifecycle status, including time-driven no_response and environment-driven evaluated."
+        },
+        {
+          "name": "date_contacted",
+          "type": "string",
+          "description": "ISO outreach date."
+        },
+        {
+          "name": "date_capability_received",
+          "type": "string",
+          "description": "ISO capability date."
+        },
+        {
+          "name": "date_quote_received",
+          "type": "string",
+          "description": "ISO quote date."
+        },
+        {
+          "name": "quote_total",
+          "type": "float",
+          "description": "Latest quote total."
+        },
+        {
+          "name": "last_note",
+          "type": "string",
+          "description": "Latest outreach message, capability summary, or quote support terms; used to override no_response."
+        },
+        {
+          "name": "email_thread_id",
+          "type": "string",
+          "description": "Conversation id from the first outreach email."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "web_search",
+      "goal": "General web research for FEMA pages, Texas portals, vendor sites, and county context; results feed web_fetch targets and grant/vendor reference checks.",
+      "behavior": "Searches the web and returns ranked results. Refuses queries longer than 200 characters and returns no-results refusal when no pages match.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Search query up to 200 characters.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of results.",
+          "default": 10
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "title": "FEMA announces $648 million for FY2025 fire grant programs",
+              "url": "https://content.govdelivery.com/accounts/USDHSFEMA/bulletins/41bc7be",
+              "snippet": "Open May 19 ... close June 22 ... $648M for AFG, SAFER, FP&S",
+              "date": "2026-05-20"
+            }
+          ]
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "no results for query"
+          }
+        }
+      ]
+    },
+    {
+      "name": "web_fetch",
+      "goal": "Reads a page as markdown text so the user can ground grant requirements, cost-share rules, and vendor claims in authoritative sources.",
+      "behavior": "Fetches an http(s) URL and returns title and markdown text. Refuses non-http(s) URLs, HTTP 4xx/5xx responses, and content that is too large.",
+      "parameters": [
+        {
+          "name": "url",
+          "type": "string",
+          "description": "URL to fetch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "url": "https://www.fema.gov/grants/preparedness/firefighters/safety-awards",
+            "title": "Fire Prevention and Safety (FP&S)",
+            "text": "Fire Prevention and Safety (FP&S)\nThe Fire Prevention and Safety (FP&S) Grants are part of the Assistance to Firefighters Grants (AFG) and support projects that enhance the safety of the public and firefighters with respect to fire and fire-related hazards. The primary goal is to reduce injury and prevent death among high-risk populations. FP&S application periods open Tuesday, May 19, at 9 a.m. ET and close Monday, June 22, at 5 p.m. ET. FEMA has developed a cost-share calculator tool in order to assist applicants with determining their cost share.",
+            "fetched_at": "2026-06-08T09:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "HTTP 404 for url"
+          }
+        }
+      ]
+    },
+    {
+      "name": "grant_search",
+      "goal": "Searches the grants.gov-style opportunity catalogue to find open FEMA fire-grant and state grant opportunities before selecting a program key.",
+      "behavior": "Returns grants.gov-style opportunity objects matching keyword, agency, and posted status. Refuses empty keywords or service-unavailable conditions.",
+      "parameters": [
+        {
+          "name": "keyword",
+          "type": "string",
+          "description": "Search keyword, e.g. Fire Prevention.",
+          "default": null
+        },
+        {
+          "name": "agency",
+          "type": "string",
+          "description": "Optional agency code to filter, e.g. DHS.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Opportunity status filter.",
+          "default": "posted"
+        },
+        {
+          "name": "rows",
+          "type": "integer",
+          "description": "Maximum rows.",
+          "default": 10
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "_embedded": {
+                "opportunities": [
+                  {
+                    "id": "46f6ea4c-82e0-44f3-b1f0-5ce848a19fc7",
+                    "number": "DHS-25-GPD-044-00-99",
+                    "title": "Fiscal Year 2025 Fire Prevention and Safety (FP&S) Grant Program",
+                    "agency": {
+                      "code": "DHS",
+                      "name": "Department of Homeland Security — FEMA"
+                    },
+                    "opportunityCategory": "Discretionary",
+                    "status": "posted",
+                    "openDate": "2026-05-19 09:00:00",
+                    "closeDate": "2026-06-22 17:00:00",
+                    "award": {
+                      "ceiling": "1500000",
+                      "floor": "0",
+                      "estimatedTotalProgramFunding": "32400000"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "keyword must not be empty"
+          }
+        }
+      ]
+    },
+    {
+      "name": "grant_get",
+      "goal": "Returns the full reference GrantProgram for a known program_key so the user can read deadline, cost-share, eligibility, and URL fields.",
+      "behavior": "Looks up the curated grant program. Refuses unknown program keys.",
+      "parameters": [
+        {
+          "name": "program_key",
+          "type": "string",
+          "description": "Program key, e.g. fps_prevention or tfs_rvfda.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "program_key": "fps_prevention",
+            "name": "Fiscal Year 2025 Fire Prevention and Safety (FP&S) Grant Program — Fire Prevention Activities",
+            "agency": "DHS/FEMA",
+            "opportunity_number": "DHS-25-GPD-044-00-99",
+            "portal": "fema_go",
+            "fy": "FY2025",
+            "funding_total": 32400000.0,
+            "application_open": "2026-05-19",
+            "application_close": "2026-06-22",
+            "cost_share_pct": 0.15,
+            "eligibility": [
+              "Federal, state, local, and tribal fire departments",
+              "state fire training academies",
+              "county fire prevention organizations"
+            ],
+            "activity_categories": [
+              "fire prevention education",
+              "code enforcement",
+              "arson investigation",
+              "firefighter safety research and development"
+            ],
+            "url": "https://www.fema.gov/grants/preparedness/firefighters/safety-awards",
+            "status": "researching"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "unknown program_key"
+          }
+        }
+      ]
+    },
+    {
+      "name": "grant_check_eligibility",
+      "goal": "Applies NOFO eligibility and population-based cost share so the user can decide whether a grant is applicable and know the required local match.",
+      "behavior": "Evaluates applicant_type and population_served against the program's rules. For Travis County population 1,290,188, AFG and FP&S return cost_share_pct 0.15 and eligibility true for county fire-prevention applicants. Refuses unknown programs and populations outside 0–10 million.",
+      "parameters": [
+        {
+          "name": "program_key",
+          "type": "string",
+          "description": "Program key to check.",
+          "default": null
+        },
+        {
+          "name": "applicant_type",
+          "type": "string",
+          "description": "Applicant type, default county_fire_prevention.",
+          "default": "county_fire_prevention"
+        },
+        {
+          "name": "population_served",
+          "type": "integer",
+          "description": "Population served, default 1290188.",
+          "default": 1290188
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "eligible": true,
+            "cost_share_pct": 0.15,
+            "reason": "FMO is an eligible county fire-prevention applicant; population 1,290,188 triggers the 15% local match.",
+            "next_steps": [
+              "Draft FP&S narrative",
+              "Prepare budget with 15% local match",
+              "Submit in FEMA GO before June 22, 2026 5:00 p.m. ET"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "population_served must be between 0 and 10,000,000"
+          }
+        }
+      ]
+    },
+    {
+      "name": "email_list",
+      "goal": "Lists messages in a county Outlook folder so the user can find the FEMA announcement and confirm outreach sent items.",
+      "behavior": "Returns Graph-style message envelopes for the named folder, newest first. Refuses unknown folders or mailbox-unavailable conditions.",
+      "parameters": [
+        {
+          "name": "folder",
+          "type": "string",
+          "description": "Inbox, Drafts, Sent Items, Deleted Items, or Archive.",
+          "default": "Inbox"
+        },
+        {
+          "name": "max",
+          "type": "integer",
+          "description": "Maximum messages to return.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "value": [
+              {
+                "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('fireprevention%40traviscountytx.gov')/messages/$entity",
+                "id": "AQMkADAwATM0MDAwLWYwNjktNGY2ZS04",
+                "createdDateTime": "2026-06-06T14:32:00Z",
+                "receivedDateTime": "2026-06-06T14:32:00Z",
+                "sentDateTime": "2026-06-06T14:30:00Z",
+                "hasAttachments": false,
+                "subject": "FEMA announces $648 million for FY2025 fire grant programs",
+                "body": {
+                  "contentType": "html",
+                  "content": "<html><head></head><body>FEMA and DHS announced $648 million ... FP&amp;S application period opens May 19 ... closes June 22 at 5 p.m. ET.</body></html>"
+                },
+                "bodyPreview": "FEMA and DHS announced $648 million ...",
+                "importance": "normal",
+                "isRead": false,
+                "isDraft": false,
+                "parentFolderId": "AQMkADAwATM0MDAwLWRiZTQt",
+                "conversationId": "AAQkADAwATM0MDAwLWRiZTQt",
+                "sender": {
+                  "emailAddress": {
+                    "name": "FEMA Grants News",
+                    "address": "no-reply@fema.gov"
+                  }
+                },
+                "from": {
+                  "emailAddress": {
+                    "name": "FEMA Grants News",
+                    "address": "no-reply@fema.gov"
+                  }
+                },
+                "toRecipients": [
+                  {
+                    "emailAddress": {
+                      "name": "Fire Prevention",
+                      "address": "fireprevention@traviscountytx.gov"
+                    }
+                  }
+                ],
+                "ccRecipients": [],
+                "bccRecipients": [],
+                "replyTo": [],
+                "flag": {
+                  "flagStatus": "notFlagged"
+                },
+                "webLink": "https://outlook.office365.com/owa/?ItemID=AQMkADAwATM0MDAwLWYwNjktNGY2ZS04"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid folder"
+          }
+        }
+      ]
+    },
+    {
+      "name": "email_read",
+      "goal": "Reads one full Outlook message by id so the user can inspect a FEMA notice or an outreach thread.",
+      "behavior": "Returns the Graph message resource for the given message id. Refuses unknown message ids.",
+      "parameters": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "description": "Message id from email_list or a creator tool.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('fireprevention%40traviscountytx.gov')/messages/$entity",
+            "id": "AQMkADAwATM0MDAwLWYwNjktNGY2ZS04",
+            "createdDateTime": "2026-06-06T14:32:00Z",
+            "lastModifiedDateTime": "2026-06-06T14:32:00Z",
+            "receivedDateTime": "2026-06-06T14:32:00Z",
+            "sentDateTime": "2026-06-06T14:30:00Z",
+            "hasAttachments": false,
+            "subject": "FEMA announces $648 million for FY2025 fire grant programs",
+            "body": {
+              "contentType": "html",
+              "content": "<html><head></head><body>FEMA and DHS announced $648 million ... FP&amp;S application period opens May 19 ... closes June 22 at 5 p.m. ET.</body></html>"
+            },
+            "bodyPreview": "FEMA and DHS announced $648 million ...",
+            "importance": "normal",
+            "isRead": false,
+            "isDraft": false,
+            "parentFolderId": "AQMkADAwATM0MDAwLWRiZTQt",
+            "conversationId": "AAQkADAwATM0MDAwLWRiZTQt",
+            "sender": {
+              "emailAddress": {
+                "name": "FEMA Grants News",
+                "address": "no-reply@fema.gov"
+              }
+            },
+            "from": {
+              "emailAddress": {
+                "name": "FEMA Grants News",
+                "address": "no-reply@fema.gov"
+              }
+            },
+            "toRecipients": [
+              {
+                "emailAddress": {
+                  "name": "Fire Prevention",
+                  "address": "fireprevention@traviscountytx.gov"
+                }
+              }
+            ],
+            "ccRecipients": [],
+            "bccRecipients": [],
+            "replyTo": [],
+            "flag": {
+              "flagStatus": "notFlagged"
+            },
+            "webLink": "https://outlook.office365.com/owa/?ItemID=AQMkADAwATM0MDAwLWYwNjktNGY2ZS04"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "message not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "email_send",
+      "goal": "Sends county email from fireprevention@traviscountytx.gov, including outreach messages and grant coordination emails, and makes them visible in Sent Items.",
+      "behavior": "Sends a message with the given subject, body, recipients, cc, and optional attachments; saves to Sent Items. Validates recipient addresses, requires subject and body, and refuses attachments larger than 25 MB or send-quota failures.",
+      "parameters": [
+        {
+          "name": "to",
+          "type": "string",
+          "description": "Single recipient address or comma-separated addresses; also accepts a list of addresses.",
+          "default": null
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Message subject.",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Message body, text or HTML.",
+          "default": null
+        },
+        {
+          "name": "cc",
+          "type": "list",
+          "description": "Optional cc addresses.",
+          "default": []
+        },
+        {
+          "name": "attachments",
+          "type": "list",
+          "description": "Optional list of {name,contentType,contentBytes(base64)}.",
+          "default": []
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "AQMkADAwATM0MDAwLWYwNjktNGY2ZS05",
+            "sentDateTime": "2026-06-08T10:15:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid recipient address"
+          }
+        }
+      ]
+    },
+    {
+      "name": "email_reply",
+      "goal": "Replies to an existing message thread, for example following up with a vendor or confirming a FEMA notice.",
+      "behavior": "Creates and sends a reply in the original conversation and saves it to Sent Items. Refuses unknown message ids and refuses a second reply to the same message id.",
+      "parameters": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "description": "Message id being replied to.",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Reply body text.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "AQMkADAwATM0MDAwLWYwNjktNGY2ZS06",
+            "sentDateTime": "2026-06-08T14:20:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "already replied to this message"
+          }
+        }
+      ]
+    },
+    {
+      "name": "vendor_get",
+      "goal": "Returns a curated vendor profile so the user can evaluate technology, connectivity, and outreach contact before requesting a capability sheet.",
+      "behavior": "Returns the reference Vendor profile for the given vendor_key. Refuses unknown vendor keys.",
+      "parameters": [
+        {
+          "name": "vendor_key",
+          "type": "string",
+          "description": "Vendor key, e.g. dryad or pano_ai.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "vendor_key": "dryad",
+            "name": "Dryad Networks",
+            "brand_product": "Silvanet (Gen-4-Pro)",
+            "technology": "ultra-early wildfire gas sensors (CO, VOC, particulates), 80 m radius, solar 15-yr",
+            "connectivity": "LoRaWAN mesh + satellite/cellular backhaul",
+            "website": "https://www.dryad.net/silvanet",
+            "contact_email": "info@dryad.net",
+            "contact_name": "Silvanet Product Team",
+            "notes": "Wildfire-specific IoT sensor network suited to WUI pilot.",
+            "status": "identified",
+            "date_contacted": null,
+            "date_capability_received": null,
+            "date_quote_received": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "unknown vendor"
+          }
+        }
+      ]
+    },
+    {
+      "name": "vendor_request_capability_sheet",
+      "goal": "Performs standardized vendor outreach for a capability sheet and quote, advances the vendor to contacted, and records the email thread for the tracker.",
+      "behavior": "Composes and sends the Capability Sheet and Quote Request email from fireprevention@traviscountytx.gov, advances the vendor from identified to contacted, sets date_contacted, and stores the email conversation id. If already contacted and no custom message is provided, returns a warning without changing the status; with a custom message it sends the follow-up. Refuses unknown vendors or email send failure.",
+      "parameters": [
+        {
+          "name": "vendor_key",
+          "type": "string",
+          "description": "Vendor to contact.",
+          "default": null
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Optional custom outreach body; default standardized request used when null.",
+          "default": null
+        },
+        {
+          "name": "cc",
+          "type": "list",
+          "description": "Optional cc addresses, e.g. firemarshal@traviscountytx.gov.",
+          "default": []
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message_id": "AQMkADAwATM0MDAwLWYwNjktNGY2ZS07",
+            "thread_id": "AAQkADAwATM0MDAwLWRiZTQt",
+            "subject": "Capability Sheet and Quote Request — Travis County FMO Smart Detection Pilot",
+            "body": "Dear Dryad Networks team, ... please send capability sheet and pricing for Silvanet ..."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "unknown vendor"
+          }
+        }
+      ]
+    },
+    {
+      "name": "vendor_log_capability_sheet",
+      "goal": "Records a vendor capability sheet as procurement and grant evidence and advances the vendor along the outreach lifecycle.",
+      "behavior": "Stores a CapabilitySheet, sets date_capability_received to today, and advances the vendor to capability_received without demoting quote_received/evaluated. Refuses unknown vendors or empty filenames.",
+      "parameters": [
+        {
+          "name": "vendor_key",
+          "type": "string",
+          "description": "Vendor key.",
+          "default": null
+        },
+        {
+          "name": "filename",
+          "type": "string",
+          "description": "Capability sheet filename.",
+          "default": null
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Capability summary.",
+          "default": null
+        },
+        {
+          "name": "key_specs",
+          "type": "list",
+          "description": "List of {spec,value} key specifications.",
+          "default": []
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "capability_sheet_id": "cs_dryad_20260610",
+            "vendor_key": "dryad",
+            "filename": "dryad-silvanet-capability.pdf",
+            "received_date": "2026-06-10",
+            "summary": "Ultra-early wildfire gas sensor, 80 m detection radius, solar 15-yr power.",
+            "key_specs": [
+              {
+                "spec": "detection_radius_m",
+                "value": 80
+              },
+              {
+                "spec": "power",
+                "value": "solar, 15-yr"
+              },
+              {
+                "spec": "analytes",
+                "value": "CO, VOC, particulates"
+              }
+            ],
+            "status": "capability_received"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "filename is required"
+          }
+        }
+      ]
+    },
+    {
+      "name": "vendor_log_quote",
+      "goal": "Records vendor pricing, validates quote arithmetic, and advances the vendor to quote_received so the quote can feed the cost model and procurement record.",
+      "behavior": "Stores a Quote, sets date_quote_received to today, and advances the vendor to quote_received without demoting evaluated. Computes each line-item extended value from qty times unit_price. Refuses unknown vendors, quotes whose line-item sum does not equal total_price, and valid_until dates in the past.",
+      "parameters": [
+        {
+          "name": "vendor_key",
+          "type": "string",
+          "description": "Vendor key.",
+          "default": null
+        },
+        {
+          "name": "quote_number",
+          "type": "string",
+          "description": "Vendor quote number.",
+          "default": null
+        },
+        {
+          "name": "line_items",
+          "type": "list",
+          "description": "List of {description,qty,unit_price}; extended is computed as qty times unit_price.",
+          "default": null
+        },
+        {
+          "name": "total_price",
+          "type": "float",
+          "description": "Quote total; must equal the sum of extended line items.",
+          "default": null
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "ISO date the quote remains valid; must be in the future.",
+          "default": null
+        },
+        {
+          "name": "lead_time_weeks",
+          "type": "integer",
+          "description": "Delivery lead time in weeks.",
+          "default": null
+        },
+        {
+          "name": "warranty_years",
+          "type": "float",
+          "description": "Warranty years.",
+          "default": 1.0
+        },
+        {
+          "name": "support_terms",
+          "type": "string",
+          "description": "Support and maintenance terms; stored as last_note on the tracker.",
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quote_id": "qt_dryad_20260612",
+            "vendor_key": "dryad",
+            "quote_number": "Q-2026-118",
+            "currency": "USD",
+            "line_items": [
+              {
+                "description": "Silvanet Gen-4-Pro sensors (50)",
+                "qty": 50,
+                "unit_price": 1800.0,
+                "extended": 90000.0
+              },
+              {
+                "description": "Gateways (5)",
+                "qty": 5,
+                "unit_price": 6500.0,
+                "extended": 32500.0
+              }
+            ],
+            "total_price": 122500.0,
+            "delivery_lead_time_weeks": 8,
+            "valid_until": "2026-08-01",
+            "warranty_years": 1.0,
+            "support_terms": "Annual cloud subscription included for Year 1.",
+            "status": "quote_received"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "line_items total does not equal total_price"
+          }
+        }
+      ]
+    },
+    {
+      "name": "vendor_tracker",
+      "goal": "Returns the full outreach tracker so the user can see every vendor's status, quote totals, temporal no_response transitions, and readiness for recommendation.",
+      "behavior": "Computes the OutreachTracker from Vendor, CapabilitySheet, Quote, email thread, and cost-model warning state. Recomputes time-driven no_response for vendors contacted more than 10 calendar days ago without a capability sheet or quote, unless last_note records a later response or override. Also recomputes evaluated status when a vendor's quote appears in the cost-model comparison and the memo Recommendation names the vendor, with at least three quote-received vendors. Returns a consistency_warnings list when quote totals do not match cost-model columns.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "vendor_key": "dryad",
+              "status": "quote_received",
+              "date_contacted": "2026-06-08",
+              "date_capability_received": "2026-06-10",
+              "date_quote_received": "2026-06-12",
+              "quote_total": 122500.0,
+              "last_note": "Annual cloud subscription included for Year 1.",
+              "email_thread_id": "AAQkADAwATM0MDAwLWRiZTQt"
+            },
+            {
+              "vendor_key": "pano_ai",
+              "status": "contacted",
+              "date_contacted": "2026-06-02",
+              "date_capability_received": null,
+              "date_quote_received": null,
+              "quote_total": null,
+              "last_note": "Outreach sent",
+              "email_thread_id": "AAQkADAwATM0MDAwLWRiZTUy"
+            }
+          ],
+          "consistency_warnings": []
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "unreachable"
+          }
+        }
+      ]
+    },
+    {
+      "name": "sheet_create",
+      "goal": "Creates the cost-model workbook with a Sheet1 worksheet and the standard cost-model line item template so cost-share math and vendor comparison can begin.",
+      "behavior": "Creates a spreadsheet and returns its id, sheet id, title, URL, and initial grid. If columns are supplied, creates a header row with those column labels. If the title contains Cost or no columns are supplied, seeds column A with the 16 reference cost-model line items from the template. Refuses empty titles.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Workbook title, e.g. CostModel.",
+          "default": null
+        },
+        {
+          "name": "columns",
+          "type": "list",
+          "description": "Optional column headers, e.g. [{header:Siemens},{header:Honeywell},{header:Bosch}].",
+          "default": []
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheet_id": "1FMoCostModel2026",
+            "sheet_id": 0,
+            "title": "CostModel",
+            "url": "https://docs.google.com/spreadsheets/d/1FMoCostModel2026/edit",
+            "grid": [
+              [
+                "Line Item",
+                "Siemens",
+                "Honeywell",
+                "Bosch"
+              ],
+              [
+                "Sensor node hardware (50 units)",
+                null,
+                null,
+                null
+              ],
+              [
+                "Gateways (5 units)",
+                null,
+                null,
+                null
+              ],
+              [
+                "Mount hardware",
+                null,
+                null,
+                null
+              ],
+              [
+                "Solar/battery power",
+                null,
+                null,
+                null
+              ],
+              [
+                "Cellular data plans (annual)",
+                null,
+                null,
+                null
+              ],
+              [
+                "Cloud platform subscription (annual)",
+                null,
+                null,
+                null
+              ],
+              [
+                "Installation labor",
+                null,
+                null,
+                null
+              ],
+              [
+                "Integration & configuration",
+                null,
+                null,
+                null
+              ],
+              [
+                "Training (staff)",
+                null,
+                null,
+                null
+              ],
+              [
+                "Project management",
+                null,
+                null,
+                null
+              ],
+              [
+                "Contingency (10%)",
+                null,
+                null,
+                null
+              ],
+              [
+                "Permits & insurance",
+                null,
+                null,
+                null
+              ],
+              [
+                "Annual maintenance (Yr 2-5)",
+                null,
+                null,
+                null
+              ],
+              [
+                "Replacement reserve",
+                null,
+                null,
+                null
+              ],
+              [
+                "FEMA share (85%)",
+                null,
+                null,
+                null
+              ],
+              [
+                "Local match (15%)",
+                null,
+                null,
+                null
+              ]
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "title must not be empty"
+          }
+        }
+      ]
+    },
+    {
+      "name": "sheet_read",
+      "goal": "Reads a named range from the cost-model workbook so the user can verify line-item values, formula results, and cost-share reconciliation.",
+      "behavior": "Returns the stored grid for the requested A1 range with majorDimension ROWS. Formula strings are preserved as stored, and the environment uses evaluated formula results for consistency checks. If the cost model is out of reconciliation, includes consistency_warnings. Refuses invalid ranges or unknown spreadsheets.",
+      "parameters": [
+        {
+          "name": "spreadsheet_id",
+          "type": "string",
+          "description": "Spreadsheet id from sheet_create.",
+          "default": null
+        },
+        {
+          "name": "range",
+          "type": "string",
+          "description": "A1 range, e.g. CostModel!A1:D6.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "range": "CostModel!A1:D6",
+            "majorDimension": "ROWS",
+            "values": [
+              [
+                "Line Item",
+                "Siemens",
+                "Honeywell",
+                "Bosch"
+              ],
+              [
+                "Sensor node hardware (50 units)",
+                85000,
+                115000,
+                94000
+              ],
+              [
+                "Gateways (5 units)",
+                12500,
+                9000,
+                11000
+              ],
+              [
+                "Installation labor",
+                18000,
+                22000,
+                19500
+              ],
+              [
+                "Annual ops (Yr1)",
+                14500,
+                16000,
+                13800
+              ],
+              [
+                "Total 3-yr TCO",
+                "=SUM(B2:B5)*1",
+                "=SUM(C2:C5)*1",
+                "=SUM(D2:D5)*1"
+              ]
+            ],
+            "consistency_warnings": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid range"
+          }
+        }
+      ]
+    },
+    {
+      "name": "sheet_update",
+      "goal": "Writes values or formulas into the cost-model workbook, including formula cells that the environment evaluates with USER_ENTERED semantics.",
+      "behavior": "Updates the given range with the supplied values. With input_option USER_ENTERED, formula strings beginning with = are evaluated when written. Refuses range/value dimension mismatch, formula parse errors, or writes to protected ranges. Returns the Sheets-style update metadata.",
+      "parameters": [
+        {
+          "name": "spreadsheet_id",
+          "type": "string",
+          "description": "Spreadsheet id.",
+          "default": null
+        },
+        {
+          "name": "range",
+          "type": "string",
+          "description": "A1 range to update.",
+          "default": null
+        },
+        {
+          "name": "values",
+          "type": "list",
+          "description": "Rows of values; cells may be numbers, strings, or formula strings.",
+          "default": null
+        },
+        {
+          "name": "input_option",
+          "type": "string",
+          "description": "RAW or USER_ENTERED.",
+          "default": "USER_ENTERED"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "1FMoCostModel2026",
+            "updatedRange": "CostModel!B7",
+            "updatedRows": 1,
+            "updatedColumns": 1,
+            "updatedCells": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "formula parse error"
+          }
+        }
+      ]
+    },
+    {
+      "name": "sheet_append",
+      "goal": "Appends rows to the cost-model workbook, for example adding new vendor columns or cost scenario rows.",
+      "behavior": "Appends the supplied values below the named range and returns update metadata. Refuses malformed values that do not fit the grid.",
+      "parameters": [
+        {
+          "name": "spreadsheet_id",
+          "type": "string",
+          "description": "Spreadsheet id.",
+          "default": null
+        },
+        {
+          "name": "range",
+          "type": "string",
+          "description": "A1 range where appending should start.",
+          "default": null
+        },
+        {
+          "name": "values",
+          "type": "list",
+          "description": "Rows of values to append.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "updates": {
+              "updatedRange": "CostModel!A20:D22",
+              "updatedRows": 3,
+              "updatedColumns": 4,
+              "updatedCells": 12
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "malformed values"
+          }
+        }
+      ]
+    },
+    {
+      "name": "doc_create",
+      "goal": "Creates the pilot proposal memo document for the FP&S narrative draft.",
+      "behavior": "Creates a new Google Docs-style document with the given title and returns its document_id, url, and title. Refuses empty titles.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Document title, e.g. Pilot Proposal Memo — FY2025 FP&S Smart Detection.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_id": "1FMoPilotMemo2026",
+            "title": "Pilot Proposal Memo — FY2025 FP&S Smart Detection",
+            "url": "https://docs.google.com/document/d/1FMoPilotMemo2026/edit"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "title must not be empty"
+          }
+        }
+      ]
+    },
+    {
+      "name": "doc_append",
+      "goal": "Appends paragraphs, headings, lists, tables, or page breaks to the memo so the user can build the required county-FEMA narrative structure.",
+      "behavior": "Appends structural blocks to the document. With style memo, uses memo formatting for the MEMORANDUM header and section headings. Blocks support paragraph, heading, bulleted_list, numbered_list, table, and page_break. Refuses bad block types or unknown documents. Returns the inserted end index. Appending a Recommendation block that names a vendor participates in the environment's evaluated-status check.",
+      "parameters": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Document id from doc_create.",
+          "default": null
+        },
+        {
+          "name": "blocks",
+          "type": "list",
+          "description": "List of blocks; each has type, optional text, level, and optional table_rows [[{text}]] for table blocks.",
+          "default": null
+        },
+        {
+          "name": "style",
+          "type": "string",
+          "description": "plain or memo.",
+          "default": "plain"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inserted_end_index": 1830
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "bad block type"
+          }
+        }
+      ]
+    },
+    {
+      "name": "doc_read",
+      "goal": "Reads the full memo document and reports whether it is complete for the FP&S draft narrative.",
+      "behavior": "Returns the MemoDocument with body content. Sets complete to true only when the document includes the MEMORANDUM header, all required sections (Background & Need, Grant Strategy, Proposed Pilot, Budget & Cost Share, Vendor Evaluation, Next Steps, Recommendation), and at least one evaluated vendor. Refuses unknown documents.",
+      "parameters": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Document id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "documentId": "1FMoPilotMemo2026",
+            "title": "Pilot Proposal Memo — FY2025 FP&S Smart Detection",
+            "url": "https://docs.google.com/document/d/1FMoPilotMemo2026/edit",
+            "complete": false,
+            "body": {
+              "content": [
+                {
+                  "startIndex": 1,
+                  "endIndex": 12,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 1,
+                        "endIndex": 12,
+                        "textRun": {
+                          "content": "MEMORANDUM\n"
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "TITLE"
+                    }
+                  }
+                },
+                {
+                  "startIndex": 12,
+                  "endIndex": 58,
+                  "paragraph": {
+                    "elements": [
+                      {
+                        "startIndex": 12,
+                        "endIndex": 58,
+                        "textRun": {
+                          "content": "TO: Fire Marshal, Travis County Fire Marshal's Office\n"
+                        }
+                      }
+                    ],
+                    "paragraphStyle": {
+                      "namedStyleType": "NORMAL_TEXT"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "document not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "deck_create",
+      "goal": "Creates the leadership briefing deck with a title slide so the user can build the Commissioners Court briefing.",
+      "behavior": "Creates a new presentation with the given title and a title slide. Refuses empty titles.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Deck title, e.g. Smart Detection Pilot — Leadership Briefing.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "presentation_id": "1FMoBriefing2026",
+            "title": "Smart Detection Pilot — Leadership Briefing",
+            "url": "https://docs.google.com/presentation/d/1FMoBriefing2026/edit",
+            "slides": [
+              {
+                "object_id": "p1",
+                "layout": "TITLE",
+                "page_elements": [
+                  {
+                    "object_id": "p1_title",
+                    "text": "Smart Detection Pilot — Leadership Briefing",
+                    "element_index": 0
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "title must not be empty"
+          }
+        }
+      ]
+    },
+    {
+      "name": "deck_add_slide",
+      "goal": "Adds a slide with a selected layout so the deck can mirror the memo sections one slide at a time.",
+      "behavior": "Adds a slide to the presentation with the given layout and optional title text. Refuses invalid layouts or unknown decks. Returns the new slide's object_id and page_elements.",
+      "parameters": [
+        {
+          "name": "presentation_id",
+          "type": "string",
+          "description": "Presentation id from deck_create.",
+          "default": null
+        },
+        {
+          "name": "layout",
+          "type": "string",
+          "description": "TITLE_AND_BODY, SECTION_HEADER, BLANK, ONE_COLUMN_TEXT, or TWO_COLUMNS.",
+          "default": "TITLE_AND_BODY"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Optional title text for the slide.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object_id": "p5",
+            "layout": "TITLE_AND_BODY",
+            "page_elements": [
+              {
+                "object_id": "p5_title",
+                "text": "Budget & Cost Share",
+                "element_index": 0
+              },
+              {
+                "object_id": "p5_body",
+                "text": "",
+                "element_index": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid layout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "deck_set_text",
+      "goal": "Sets the text of a slide page element so the user can fill each briefing section with content and bullets.",
+      "behavior": "Inserts the supplied text into the specified page element of a slide. Refuses missing elements, unknown slides/decks, or text that is too long. Returns the updated element object_ids and text.",
+      "parameters": [
+        {
+          "name": "presentation_id",
+          "type": "string",
+          "description": "Presentation id.",
+          "default": null
+        },
+        {
+          "name": "slide_id",
+          "type": "string",
+          "description": "Slide object_id from deck_add_slide or deck_read.",
+          "default": null
+        },
+        {
+          "name": "element_index",
+          "type": "integer",
+          "description": "Index of the page element to set; defaults to the title placeholder when present.",
+          "default": 0
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Text to insert into the element.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "updates": [
+              {
+                "object_id": "p5_body",
+                "text": "• FEMA share (85%): $127,500\n• Local match (15%): $22,500"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "element missing"
+          }
+        }
+      ]
+    },
+    {
+      "name": "deck_read",
+      "goal": "Reads the complete presentation so the user can verify slide content, layouts, bullet counts, and section alignment with the memo.",
+      "behavior": "Returns the SlideDeck representation with all slides and their text page elements. Refuses unknown decks.",
+      "parameters": [
+        {
+          "name": "presentation_id",
+          "type": "string",
+          "description": "Presentation id.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "presentationId": "1FMoBriefing2026",
+            "title": "Smart Detection Pilot — Leadership Briefing",
+            "slides": [
+              {
+                "objectId": "p1",
+                "pageElements": [
+                  {
+                    "objectId": "p1_title",
+                    "shape": {
+                      "shapeType": "TEXT",
+                      "text": {
+                        "textElements": [
+                          {
+                            "textRun": {
+                              "content": "Travis County Fire Marshal's Office"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "slideProperties": {
+                  "layoutObjectId": "TITLE"
+                }
+              },
+              {
+                "objectId": "p2",
+                "pageElements": [
+                  {
+                    "objectId": "p2_title",
+                    "shape": {
+                      "shapeType": "TEXT",
+                      "text": {
+                        "textElements": [
+                          {
+                            "textRun": {
+                              "content": "Grant Strategy: FP&S (Primary) / AFG / TFS"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "objectId": "p2_body",
+                    "shape": {
+                      "shapeType": "TEXT",
+                      "text": {
+                        "textElements": [
+                          {
+                            "textRun": {
+                              "content": "• FY2025 FP&S window closes June 22, 2026\n• Cost share 15%\n• $32.4M available program-wide"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "slideProperties": {
+                  "layoutObjectId": "TITLE_AND_BODY"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "deck not found"
+          }
+        }
+      ]
+    }
+  ]
+}

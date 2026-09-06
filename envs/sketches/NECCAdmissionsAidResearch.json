@@ -1,0 +1,993 @@
+{
+  "name": "NECCAdmissionsAidResearch",
+  "description": "A closed, faithful reproduction of the Northeast Community College and studentaid.gov pages a Nebraska prospective student would visit, together with a phone surface and admission/scholarship application tools. The environment supports researching the diesel/ag programs, comparing curriculum and cost, reading financial-aid and placement-test requirements, and submitting an admission and Nebraska Career Scholarship application.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "Page",
+      "role": "A reproduced web page in the closed site map; the primary object returned by navigation and browsing.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at initialization; observed by navigate, read_page, list_links, follow_link, and web_search; current-page state is updated by navigate, follow_link, and go_back; page content is immutable.",
+      "fields": [
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Canonical URL of the page, unique in the site map."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Page h1 heading."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Verbatim markdown body of the reproduced page."
+        },
+        {
+          "name": "links",
+          "type": "list",
+          "description": "Anchor labels and URLs on the page, each as {label, url}; the source for list_links and follow_link."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Tool routing bucket: program, admissions, costs_aid, federal_aid, forms, or catalog."
+        }
+      ]
+    },
+    {
+      "name": "Program",
+      "role": "A Northeast Community College program of study; the source for research comparisons and admission application program choices.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded from program pages at initialization; observed through page content and compare_programs; drives open_application admission options and program-guide documents; not mutated.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Stable program slug, e.g., diesel-technology-agriculture."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g., Diesel Technology: Agriculture, AAS."
+        },
+        {
+          "name": "degree_type",
+          "type": "string",
+          "description": "AAS for associate programs or Apprenticeship for the Ag Diesel Apprenticeship."
+        },
+        {
+          "name": "concentration",
+          "type": "string",
+          "description": "Agriculture or Truck for diesel concentrations; null otherwise."
+        },
+        {
+          "name": "duration_years",
+          "type": "float",
+          "description": "Program length in years; 2 for AAS programs and 2.5 for the apprenticeship."
+        },
+        {
+          "name": "credit_hours",
+          "type": "string",
+          "description": "Credit total or range as printed, e.g., 71.5, 73.5, or 67-68; null for the apprenticeship."
+        },
+        {
+          "name": "classroom_hours",
+          "type": "integer",
+          "description": "Classroom instruction hours, 403 for the apprenticeship; null for AAS programs."
+        },
+        {
+          "name": "delivery_mode",
+          "type": "string",
+          "description": "Verbatim delivery description, e.g., In person; classes Monday-Thursday."
+        },
+        {
+          "name": "lab_hours",
+          "type": "string",
+          "description": "Lab-hours note, e.g., over 1,000 hours; null when not printed."
+        },
+        {
+          "name": "internship_hours",
+          "type": "string",
+          "description": "Internship note, e.g., 360-hour summer internship; null when not printed."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Verbatim program blurb from the page."
+        },
+        {
+          "name": "courses",
+          "type": "list[Course]",
+          "description": "Courses named on the program page."
+        },
+        {
+          "name": "dealer_partners",
+          "type": "list[DealerPartner]",
+          "description": "Advisory-committee members listed as dealer/employer hiring ties."
+        },
+        {
+          "name": "program_guide_url",
+          "type": "string",
+          "description": "URL of the program-guide PDF; null if none."
+        },
+        {
+          "name": "related_programs",
+          "type": "list[string]",
+          "description": "Related-program links displayed on the page."
+        },
+        {
+          "name": "transfer_notes",
+          "type": "string",
+          "description": "Transfer agreement notes, e.g., up to 66 credits to Wayne State College; null if none."
+        },
+        {
+          "name": "admission_notes",
+          "type": "string",
+          "description": "Admission caveat from the page, e.g., limited enrollment or free application."
+        },
+        {
+          "name": "tools_cost_estimate",
+          "type": "string",
+          "description": "Estimated tool cost, e.g., $8,000 - $11,500; mirrors the Tools and Supplies requirement."
+        }
+      ]
+    },
+    {
+      "name": "Course",
+      "role": "A course named in a program's curriculum.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at initialization; observed as part of Program.courses and program page content; not mutated.",
+      "fields": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Course name."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Slug of the owning Program."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Context or source note; null if none."
+        }
+      ]
+    },
+    {
+      "name": "DealerPartner",
+      "role": "An advisory-committee member (dealer or employer) listed on a program page, representing dealer hiring ties.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at initialization; observed through Program.dealer_partners and summarized by compare_programs; not mutated.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Member name, e.g., Nick Weber."
+        },
+        {
+          "name": "organization",
+          "type": "string",
+          "description": "Employer or dealership, e.g., Cornhusker International Trucks."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Slug of the program whose advisory committee lists this member."
+        }
+      ]
+    },
+    {
+      "name": "CostOfAttendance",
+      "role": "Tuition, fees, and the financial-aid cost-of-attendance budget for an academic year and residency.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded from the Tuition and Fees page at initialization; observed on that page and used as the 2026-27 resident cost anchor for program comparisons; not mutated.",
+      "fields": [
+        {
+          "name": "academic_year",
+          "type": "string",
+          "description": "Award year, e.g., 2026-2027."
+        },
+        {
+          "name": "residency",
+          "type": "string",
+          "description": "Nebraska Resident, Border State Resident, or Non-Resident."
+        },
+        {
+          "name": "tuition_per_credit_hour",
+          "type": "number",
+          "description": "Tuition rate per credit hour."
+        },
+        {
+          "name": "fees_per_credit_hour",
+          "type": "number",
+          "description": "Fees rate per credit hour, $21.00 both years."
+        },
+        {
+          "name": "annual_tuition",
+          "type": "number",
+          "description": "Tuition for a 30-credit-hour basis."
+        },
+        {
+          "name": "annual_fees",
+          "type": "number",
+          "description": "Fees for a 30-credit-hour basis, $630."
+        },
+        {
+          "name": "books",
+          "type": "number",
+          "description": "Estimated books cost."
+        },
+        {
+          "name": "housing_and_food",
+          "type": "number",
+          "description": "On-campus housing and food estimate."
+        },
+        {
+          "name": "travel",
+          "type": "number",
+          "description": "Travel cost estimate."
+        },
+        {
+          "name": "miscellaneous",
+          "type": "number",
+          "description": "Miscellaneous cost estimate, $1,125."
+        },
+        {
+          "name": "loan_fees",
+          "type": "number",
+          "description": "Loan fees estimate if applicable."
+        },
+        {
+          "name": "total",
+          "type": "number",
+          "description": "Total cost-of-attendance budget."
+        }
+      ]
+    },
+    {
+      "name": "ToolRequirement",
+      "role": "Program tool/supply requirements from the Tools and Supplies page, including cost and first-day delivery.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at initialization; observed on the tools page; feeds Program.tools_cost_estimate and the tool-delivery admissions deadline; not mutated.",
+      "fields": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program area key from the tools page, e.g., diesel-technology; Diesel AAS concentrations inherit this requirement."
+        },
+        {
+          "name": "estimated_cost",
+          "type": "string",
+          "description": "Estimated cost as printed, e.g., $8,000 - $11,500."
+        },
+        {
+          "name": "required_first_day",
+          "type": "boolean",
+          "description": "True when tools are required on the first day of classes."
+        },
+        {
+          "name": "delivery_instruction",
+          "type": "string",
+          "description": "Printed delivery instruction, e.g., request the vendor to deliver by August 17, 2026."
+        },
+        {
+          "name": "vendors",
+          "type": "list[Vendor]",
+          "description": "Authorized tool vendors for the program."
+        }
+      ]
+    },
+    {
+      "name": "Vendor",
+      "role": "An authorized tool vendor printed on the Tools and Supplies page.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at initialization; observed inside ToolRequirement on the tools page; not mutated.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Vendor name, e.g., CORNWELL TOOLS."
+        },
+        {
+          "name": "contact",
+          "type": "string",
+          "description": "Printed contact, e.g., phone/email."
+        },
+        {
+          "name": "programs",
+          "type": "list[string]",
+          "description": "Program areas served, e.g., Automotive, Auto Body, Diesel."
+        }
+      ]
+    },
+    {
+      "name": "Scholarship",
+      "role": "The Nebraska Career Scholarship rules, dates, approved programs, and maintenance requirements.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded from the scholarship page; observed on the page and through web_search/get_deadlines; drives scholarship application validation and submission messaging; not mutated.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Scholarship name, Nebraska Career Scholarship."
+        },
+        {
+          "name": "award_amount",
+          "type": "string",
+          "description": "Award amount as printed, up to $5,000 per school year."
+        },
+        {
+          "name": "renewable",
+          "type": "string",
+          "description": "Renewal terms, renewable up to three years with funding length by credential type."
+        },
+        {
+          "name": "academic_year",
+          "type": "string",
+          "description": "Award year, 2026-2027."
+        },
+        {
+          "name": "application_open",
+          "type": "string",
+          "description": "Window open date, 2025-10-01."
+        },
+        {
+          "name": "priority_date",
+          "type": "string",
+          "description": "Priority date, 2026-02-01."
+        },
+        {
+          "name": "final_deadline",
+          "type": "string",
+          "description": "Final deadline, 2026-09-15."
+        },
+        {
+          "name": "eligibility",
+          "type": "list[string]",
+          "description": "Eligibility conditions: admission application, first-time/transfer student, Nebraska resident, approved program."
+        },
+        {
+          "name": "approved_programs",
+          "type": "list[string]",
+          "description": "Approved program list of study areas, e.g., Diesel Technology."
+        },
+        {
+          "name": "covered_expenses",
+          "type": "list[string]",
+          "description": "Qualifying expenses: tuition, fees, required tools, books, room/board."
+        },
+        {
+          "name": "maintenance_rules",
+          "type": "list[string]",
+          "description": "Renewal/ongoing eligibility rules, including GPA, pace, program, advisor plan, and work-experience paperwork."
+        },
+        {
+          "name": "contact",
+          "type": "dict",
+          "description": "Financial Aid Office Contact record (department, phone, text_supported, email, purpose)."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "A dated application or enrollment milestone shown by get_deadlines and used by the scholarship window gate.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at initialization; filtered by get_deadlines; the scholarship dates also constrain submit_application; not mutated.",
+      "fields": [
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human-readable deadline label."
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Date in YYYY-MM-DD form; recurring milestones use the printed month and day."
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "Filter bucket: scholarship, admissions, fafsa, or registration."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Optional supporting text; null if none."
+        }
+      ]
+    },
+    {
+      "name": "Contact",
+      "role": "A real campus phone/email line whose scripted call text is returned by phone tools.",
+      "visibility": "direct",
+      "lifecycle": "Seeded from reproduced pages; used by call_phone and send_text; not mutated.",
+      "fields": [
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Department name, e.g., Financial Aid Office."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone line(s) as printed; call_phone accepts each printed line."
+        },
+        {
+          "name": "text_supported",
+          "type": "boolean",
+          "description": "True only for the Admissions/Enrollment line, which supports Call or text."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Department email; null if not printed."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "Page-grounded purpose of the phone line used to compose the script."
+        }
+      ]
+    },
+    {
+      "name": "Application",
+      "role": "In-progress or submitted admission/scholarship application used by the application tools.",
+      "visibility": "direct",
+      "lifecycle": "Created as draft by open_application; filled by fill_form_field; transitioned draft to submitted by submit_application; an internal review process advances submitted applications to under_review, accepted, or rejected.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Generated application ID, e.g., APP-2026-0042."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "admission or scholarship."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft, submitted, under_review, accepted, or rejected."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Chosen Program slug for admission applications; approved program for scholarship applications once entered; null until chosen."
+        },
+        {
+          "name": "fields",
+          "type": "dict",
+          "description": "Entered form values keyed by field name."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 datetime of submission; null while draft."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "navigate",
+      "goal": "Open a known page in the closed site map so the rest of the browser tools operate on a current page.",
+      "behavior": "Resolves url against the fixed site map. Supported URLs include https://northeast.edu/degrees-and-programs/diesel-technology, https://northeast.edu/degrees-and-programs/mechanized-agriculture, https://northeast.edu/degrees-and-programs/ag-diesel-apprenticeship, https://northeast.edu/admissions/enrollment-steps, https://northeast.edu/support-services/academic-support/testing-center/accuplacer, https://northeast.edu/costs-aid/tuition/, https://northeast.edu/costs-aid/financial-aid/, https://northeast.edu/costs-aid/financial-aid/fafsa, https://northeast.edu/costs-aid/scholarships/nebraska-career-scholarship, https://northeast.edu/degrees-and-programs/tools-supplies-requirements.html, https://northeast.edu/academics/catalog, https://studentaid.gov/articles/things-you-need-for-fafsa/, https://northeast.elluciancrmrecruit.com/Apply/Account/Create, and https://my.northeast.edu/. On match, sets the current page, pushes the previous current page onto history, and returns the page's rendered markdown. A URL outside the site map returns UnknownPageError and leaves the current page and history unchanged.",
+      "parameters": [
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Canonical URL to open, e.g., https://northeast.edu/degrees-and-programs/diesel-technology.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "url": "https://northeast.edu/degrees-and-programs/diesel-technology",
+            "title": "Diesel Technology",
+            "content": "# Diesel Technology\n\nNortheast Community College's Diesel Technology Associate of Applied Science Degree program offers students two in-demand concentration options—Agriculture and Truck—both designed to provide the hands-on training and technical knowledge needed to succeed in today's diesel service industry.\n\nEach concentration includes a 360-hour summer internship, giving students the opportunity to apply what they've learned in real-world settings.\n\n## Program Details\n2 years (Ag Concentration: 71.5 credits, Truck Concentration: 73.5 credits)\nClasses Monday-Thursday, In person\nEnrollment in this program is limited and based on the date of completed requirements for acceptance into this program. Complete your application for admission.\n\n[Diesel Technology: Agriculture, Associate of Applied Science (AAS)](https://northeast.edu/_documents/programs/diesel-agriculture-aas.pdf)\n[Diesel Technology: Truck, Associate of Applied Science (AAS)](https://northeast.edu/_documents/programs/diesel-truck-aas.pdf)"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UnknownPageError",
+            "message": "The requested URL was not found on this server."
+          }
+        }
+      ]
+    },
+    {
+      "name": "web_search",
+      "goal": "Find pages in the indexed site by keyword so the user can reach a topic without typing a full URL.",
+      "behavior": "Searches the site map's indexed page content and returns at most 10 results as {title, url, snippet}. Unmatched queries return an empty results list. Does not change current page or history.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Search text, e.g., Nebraska Career Scholarship application deadline.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "title": "Nebraska Career Scholarship - Northeast Community College",
+                "url": "https://northeast.edu/costs-aid/scholarships/nebraska-career-scholarship",
+                "snippet": "Students can begin submitting applications October 1, 2025. Application priority date is February 1, 2026. Final application deadline is September 15, 2026."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_page",
+      "goal": "Re-read the current page's markdown content.",
+      "behavior": "Returns {url, title, content} of the current page. If no page has been opened yet, returns NoPageOpenError. Does not change state.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "url": "https://northeast.edu/costs-aid/tuition/",
+            "title": "Tuition & Fees",
+            "content": "## 2026-2027 Tuition and Fees\nResident Tuition: $112.00/credit hour\nBorder State (IA, SD, WY, CO, KS, MO) Resident Tuition: $112.00/credit hour\nNon-Resident Tuition: $155.00/credit hour\nFees: $21.00/credit hour"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NoPageOpenError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_links",
+      "goal": "List navigable anchors on the current page.",
+      "behavior": "Returns every anchor in the current page's content as {label, url}. If no page has been opened yet, returns NoPageOpenError. Does not change state.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "links": [
+              {
+                "label": "Diesel Technology: Agriculture, AAS",
+                "url": "https://northeast.edu/_documents/programs/diesel-agriculture-aas.pdf"
+              },
+              {
+                "label": "Diesel Technology: Truck, AAS",
+                "url": "https://northeast.edu/_documents/programs/diesel-truck-aas.pdf"
+              },
+              {
+                "label": "Start Your Application",
+                "url": "https://northeast.elluciancrmrecruit.com/Apply/Account/Create"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NoPageOpenError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "follow_link",
+      "goal": "Click an anchor by its visible text from the current page.",
+      "behavior": "Finds the first anchor in the current page whose text contains label. If none, returns LinkNotFoundError. If the target URL is in the site map, sets the current page (application URLs open the matching admission or scholarship application form). If the target URL maps to a program-guide or tool-list PDF, opens that document via open_document. Otherwise returns UnknownPageError and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Substring of the anchor text to click, e.g., Start Your Application.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "doc_id": "diesel-ag-aas",
+            "url": "https://northeast.edu/_documents/programs/diesel-agriculture-aas.pdf",
+            "title": "Diesel Technology: Agriculture, AAS",
+            "content": "Students will learn to repair and test diesel fuel systems, engines, hydraulic systems, electronic control systems, power trains, brakes, electrical systems..."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "LinkNotFoundError",
+            "message": "No link labeled 'Start Your Application' on the current page."
+          }
+        }
+      ]
+    },
+    {
+      "name": "go_back",
+      "goal": "Go back one step in the browser history.",
+      "behavior": "Pops the most recent previous page from history and makes it current, returning that page. If history is empty, returns HistoryEmptyError and leaves state unchanged.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "url": "https://northeast.edu/costs-aid/scholarships/nebraska-career-scholarship",
+            "title": "Nebraska Career Scholarship",
+            "content": "Northeast Community College, in a collaborative effort with the Nebraska Department of Economic Development, is offering scholarships to first-time and transfer students pursuing degrees in programs of study leading to high wage, high skill, and high demand careers. Awards up to $5,000 per school year are available."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "HistoryEmptyError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_document",
+      "goal": "Open a reproduced program-guide or tool-list PDF as text.",
+      "behavior": "Maps doc_id to its real PDF URL and returns parsed document text with title and content. Accepts diesel-ag-aas, diesel-truck-aas, agriculture-mechanized-aas, diesel-tool-list, automotive-aas-tool-list, and financial-aid-checklist. Any other doc_id returns UnknownDocumentError. Does not change browser state.",
+      "parameters": [
+        {
+          "name": "doc_id",
+          "type": "string",
+          "description": "Document identifier, e.g., diesel-ag-aas.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "doc_id": "diesel-ag-aas",
+            "url": "https://northeast.edu/_documents/programs/diesel-agriculture-aas.pdf",
+            "title": "Diesel Technology: Agriculture, AAS",
+            "content": "Students will learn to repair and test diesel fuel systems, engines, hydraulic systems, electronic control systems, power trains, brakes, electrical systems..."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UnknownDocumentError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_deadlines",
+      "goal": "List dated application and enrollment milestones from the reproduced pages.",
+      "behavior": "Returns the Deadline table filtered by scope. The scope parameter is all, scholarship, admissions, fafsa, or registration; all returns every deadline. Does not change state.",
+      "parameters": [
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "Which deadline bucket to show; defaults to all.",
+          "default": "all"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deadlines": [
+              {
+                "label": "NECC Scholarship Application opens (2026-27)",
+                "date": "2025-10-01",
+                "scope": "scholarship",
+                "notes": null
+              },
+              {
+                "label": "NECC Scholarship Application priority date",
+                "date": "2026-02-01",
+                "scope": "scholarship",
+                "notes": null
+              },
+              {
+                "label": "NECC Scholarship Application final deadline",
+                "date": "2026-09-15",
+                "scope": "scholarship",
+                "notes": null
+              },
+              {
+                "label": "FAFSA opens for following academic year",
+                "date": "2025-10-01",
+                "scope": "fafsa",
+                "notes": null
+              },
+              {
+                "label": "Tool delivery by first day of classes",
+                "date": "2026-08-17",
+                "scope": "admissions",
+                "notes": "Request tool vendor to deliver tools to Northeast Community College by August 17, 2026, first day of classes."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "compare_programs",
+      "goal": "Compare two to four NECC programs side by side for curriculum, cost, dealer ties, and transfer or credential outcomes.",
+      "behavior": "Requires 2-4 valid Program ids: diesel-technology-agriculture, diesel-technology-truck, mechanized-agriculture, or ag-diesel-apprenticeship. Returns a comparison object with program, degree, duration, credits, delivery, lab/internship, estimated tools cost, dealer/advisory partner count, and transfer or credential notes. An unknown id returns UnknownProgramError; more than four ids returns TooManyProgramsError. Does not change state.",
+      "parameters": [
+        {
+          "name": "program_ids",
+          "type": "list[string]",
+          "description": "Program slugs to compare, 2 to 4 items.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "comparison": [
+              {
+                "program": "Diesel Technology: Agriculture, AAS",
+                "degree": "AAS",
+                "duration": "2 years",
+                "credits": "71.5",
+                "delivery": "In person, Mon-Thu",
+                "lab": "1,000+ hrs; 360-hr summer internship",
+                "tools_cost": "$8,000 - $11,500",
+                "dealer_partners": 13,
+                "transfer": "up to 66 credits to Wayne State College"
+              },
+              {
+                "program": "Diesel Technology: Truck, AAS",
+                "degree": "AAS",
+                "duration": "2 years",
+                "credits": "73.5",
+                "delivery": "In person, Mon-Thu",
+                "lab": "1,000+ hrs; 360-hr summer internship",
+                "tools_cost": "$8,000 - $11,500",
+                "dealer_partners": 13,
+                "transfer": "up to 66 credits to Wayne State College"
+              },
+              {
+                "program": "Mechanized Agriculture, AAS",
+                "degree": "AAS",
+                "duration": "2 years",
+                "credits": "67-68",
+                "delivery": "In person",
+                "lab": "internship component",
+                "tools_cost": null,
+                "dealer_partners": 20,
+                "transfer": null
+              },
+              {
+                "program": "Ag Diesel Apprenticeship",
+                "degree": "Apprenticeship",
+                "duration": "~2.5 years",
+                "credits": "403 classroom hrs",
+                "delivery": "In-person Norfolk + employer site",
+                "lab": "paid OJT",
+                "tools_cost": null,
+                "dealer_partners": null,
+                "transfer": "National Apprenticeship Credential, EPA 609 MVAC Cert, NSC Forklift Training"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "TooManyProgramsError",
+            "message": "Compare at most 4 programs."
+          }
+        }
+      ]
+    },
+    {
+      "name": "call_phone",
+      "goal": "Call a listed campus phone line and receive the department's scripted information.",
+      "behavior": "Matches phone_number against the contact directory and returns a transcript synthesized from the corresponding page. Accepted lines: (402) 844-7575 Admissions/Enrollment, (402) 844-7285 Financial Aid, (402) 844-7281 and (402) 844-7708 Testing Center, (402) 844-7299 and (402) 844-7121 Apprenticeship, and (402) 844-4357 Northeast Service Center. An unlisted number returns UnknownNumberError. Does not change state.",
+      "parameters": [
+        {
+          "name": "phone_number",
+          "type": "string",
+          "description": "A phone number from the contact directory, e.g., (402) 844-7285.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "phone": "(402) 844-7285",
+            "transcript": "Financial Aid Office. How can I help you?\nThe FAFSA is your annual application for financial aid. Starting October 1 of each year, you can complete the FAFSA for the following academic year at studentaid.gov. Northeast's federal school code is 002556. For the Nebraska Career Scholarship, awards are up to $5,000 per school year and the application opens October 1, 2025, with a priority date of February 1, 2026, and a final deadline of September 15, 2026. You can email finaid@northeast.edu or schedule an appointment at calendly.com/neccfinaid."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UnknownNumberError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_text",
+      "goal": "Text the Admissions/Enrollment line, the only campus line that supports text.",
+      "behavior": "If phone_number is not (402) 844-7575, returns TextNotSupportedError. Otherwise returns a confirmation transcript repeating the message and noting that an enrollment specialist will reply. Does not change browser or application state.",
+      "parameters": [
+        {
+          "name": "phone_number",
+          "type": "string",
+          "description": "Text-supported line; defaults to (402) 844-7575.",
+          "default": "(402) 844-7575"
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Text message content to send.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "phone": "(402) 844-7575",
+            "message": "Can I get help with enrollment steps?",
+            "transcript": "Admissions/Enrollment received your text: Can I get help with enrollment steps? An enrollment specialist will reply."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "TextNotSupportedError",
+            "message": "Only (402) 844-7575 supports text."
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_application",
+      "goal": "Open an admission or scholarship application form and create a draft Application.",
+      "behavior": "Creates a new Application in status draft with a generated application id and makes it the current form. For app_type admission, returns the free admission form fields: First name, Last name, Email, Phone, Date of birth, Social Security number, High school / GED, and Program of study with options Diesel Technology: Agriculture AAS, Diesel Technology: Truck AAS, Mechanized Agriculture AAS, and Ag Diesel Apprenticeship. For app_type scholarship, returns the NECC scholarship application fields: Name, NECC student ID, Nebraska residency confirmation, First-time/Transfer status, Approved program of study, and Email.",
+      "parameters": [
+        {
+          "name": "app_type",
+          "type": "string",
+          "description": "admission or scholarship.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "APP-2026-0043",
+            "type": "admission",
+            "status": "draft",
+            "fields": [
+              {
+                "name": "First name",
+                "required": true
+              },
+              {
+                "name": "Last name",
+                "required": true
+              },
+              {
+                "name": "Email",
+                "required": true
+              },
+              {
+                "name": "Phone",
+                "required": true
+              },
+              {
+                "name": "Date of birth",
+                "required": true
+              },
+              {
+                "name": "Social Security number",
+                "required": true
+              },
+              {
+                "name": "High school / GED",
+                "required": true
+              },
+              {
+                "name": "Program of study",
+                "required": true,
+                "options": [
+                  "Diesel Technology: Agriculture AAS",
+                  "Diesel Technology: Truck AAS",
+                  "Mechanized Agriculture AAS",
+                  "Ag Diesel Apprenticeship"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "fill_form_field",
+      "goal": "Populate a field on the currently open application form.",
+      "behavior": "Validates that the field name exists on the open form, then stores the supplied value in Application.fields. Validates value format where specified: Social Security number must have 9 digits, email must contain @, and for the scholarship application the Approved program of study value must appear in Scholarship.approved_programs. If no form is open returns NoFormOpenError; an unknown field returns UnknownFieldError; a malformed value returns InvalidValueError. On error the application is unchanged.",
+      "parameters": [
+        {
+          "name": "field",
+          "type": "string",
+          "description": "Field name from the open application form.",
+          "default": null
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "Value to store for the field.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "APP-2026-0043",
+            "field": "Email",
+            "value": "steven@example.com",
+            "stored": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidValueError",
+            "message": "Invalid value for Email."
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_application",
+      "goal": "Submit the currently open application after all validation has passed.",
+      "behavior": "Requires an open form; otherwise NoFormOpenError. For admission applications, validates required fields, has no window gate, and sets status to submitted. For scholarship applications, validates required fields, checks that the current date is between 2025-10-01 and 2026-09-15, records whether the submission meets the 2026-02-01 priority date, and verifies Nebraska residency, first-time or transfer status, an approved program, and a submitted admission application on file. On success sets status to submitted and submitted_at, and returns a confirmation with maintenance rules. On any validation failure returns the corresponding error and leaves the Application in draft with no submitted_at.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "APP-2026-0042",
+            "type": "scholarship",
+            "status": "submitted",
+            "submitted_at": "2025-10-15T09:12:00-05:00",
+            "message": "Your Nebraska Career Scholarship application has been submitted. Scholarship recipients will be notified by the Northeast Financial Aid Office via email. To maintain eligibility you must maintain a cumulative GPA of at least 2.000, maintain an enrollment pace of 67% or higher, continue enrollment in an approved program, and complete a career-related work experience prior to your final semester. Recipients must submit the NE Career Scholarship Work Experience Summary and NE Career Timesheet Tracker before the start of the final semester or no final award will be disbursed."
+          }
+        },
+        {
+          "label": "window_closed_refusal",
+          "return": {
+            "error": "WindowClosedError",
+            "message": "Students can begin submitting applications October 1, 2025."
+          }
+        },
+        {
+          "label": "eligibility_refusal",
+          "return": {
+            "error": "EligibilityError",
+            "message": "Eligibility requirements not met."
+          }
+        }
+      ]
+    }
+  ]
+}

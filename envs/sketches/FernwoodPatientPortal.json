@@ -1,0 +1,3509 @@
+{
+  "name": "FernwoodPatientPortal",
+  "description": "A faithful FHIR R4 patient-portal workflow environment for Fernwood Clinic: directory, appointment scheduling, encounters, conditions, lab ordering and results, medications and refills, allergies, insurance, and portal messaging. The seeded portal user is Amy Shaw; clinical resources use FHIR R4 canonical shapes and status machines, and errors follow the OperationOutcome envelope.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "Patient",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always Patient."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id, e.g. pat-amy-shaw or example."
+        },
+        {
+          "name": "identifier",
+          "type": "list",
+          "description": "Business identifiers such as MRN, with system and value."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Active record flag; true by default."
+        },
+        {
+          "name": "name",
+          "type": "list",
+          "description": "HumanName entries; at least one official name with given and family."
+        },
+        {
+          "name": "telecom",
+          "type": "list",
+          "description": "ContactPoint phone or email entries with use and rank."
+        },
+        {
+          "name": "gender",
+          "type": "string",
+          "description": "Administrative gender: male, female, other, or unknown."
+        },
+        {
+          "name": "birthDate",
+          "type": "string",
+          "description": "Birth date in YYYY-MM-DD."
+        },
+        {
+          "name": "deceasedBoolean",
+          "type": "boolean",
+          "description": "Deceased flag; false by default."
+        },
+        {
+          "name": "address",
+          "type": "list",
+          "description": "Postal addresses with use, line, city, state, postalCode, and period."
+        },
+        {
+          "name": "managingOrganization",
+          "type": "dict",
+          "description": "Reference to Organization/{id} for the managing organization."
+        },
+        {
+          "name": "portal_user",
+          "type": "boolean",
+          "description": "Environment flag; true only for Amy Shaw and gates portal tools."
+        }
+      ]
+    },
+    {
+      "name": "Practitioner",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always Practitioner."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id, e.g. practitioner-1."
+        },
+        {
+          "name": "identifier",
+          "type": "list",
+          "description": "Identifiers such as NPI, with system http://hl7.org/fhir/sid/us-npi."
+        },
+        {
+          "name": "name",
+          "type": "list",
+          "description": "HumanName, e.g. Ronald Bone, MD."
+        },
+        {
+          "name": "telecom",
+          "type": "list",
+          "description": "ContactPoint phone or email entries."
+        },
+        {
+          "name": "gender",
+          "type": "string",
+          "description": "Administrative gender."
+        },
+        {
+          "name": "qualification",
+          "type": "list",
+          "description": "Qualifications, e.g. MD from v2-0360."
+        }
+      ]
+    },
+    {
+      "name": "Organization",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always Organization."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id, e.g. acme-lab."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Active flag; true by default."
+        },
+        {
+          "name": "type",
+          "type": "list",
+          "description": "Organization type codings such as prov or govt."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g. Acme Laboratory, Inc."
+        },
+        {
+          "name": "telecom",
+          "type": "list",
+          "description": "ContactPoint entries."
+        },
+        {
+          "name": "address",
+          "type": "list",
+          "description": "Postal addresses."
+        }
+      ]
+    },
+    {
+      "name": "HealthcareService",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always HealthcareService."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id, e.g. hs-gp."
+        },
+        {
+          "name": "providedBy",
+          "type": "dict",
+          "description": "Reference to the providing Organization."
+        },
+        {
+          "name": "category",
+          "type": "list",
+          "description": "Service category codings such as General Practice."
+        },
+        {
+          "name": "type",
+          "type": "list",
+          "description": "Service type codings, often SNOMED."
+        },
+        {
+          "name": "specialty",
+          "type": "list",
+          "description": "Specialty codings such as SNOMED 394814009."
+        },
+        {
+          "name": "location",
+          "type": "list",
+          "description": "References to Location/{id}."
+        },
+        {
+          "name": "availableTime",
+          "type": "list",
+          "description": "Available days and start or end times."
+        }
+      ]
+    },
+    {
+      "name": "Location",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always Location."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id, e.g. 1."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable location name."
+        },
+        {
+          "name": "address",
+          "type": "dict",
+          "description": "Clinic address."
+        },
+        {
+          "name": "physicalType",
+          "type": "dict",
+          "description": "CodeableConcept such as Room."
+        },
+        {
+          "name": "telecom",
+          "type": "list",
+          "description": "ContactPoint entries."
+        }
+      ]
+    },
+    {
+      "name": "Schedule",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always Schedule."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id, e.g. schedule-drbone."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Active flag; true by default."
+        },
+        {
+          "name": "serviceType",
+          "type": "list",
+          "description": "Service types offered."
+        },
+        {
+          "name": "specialty",
+          "type": "list",
+          "description": "Specialties offered."
+        },
+        {
+          "name": "actor",
+          "type": "list",
+          "description": "Practitioner and/or Location references defining who this schedule belongs to."
+        },
+        {
+          "name": "planningHorizon",
+          "type": "dict",
+          "description": "Period bounding the schedule, e.g. current year."
+        }
+      ]
+    },
+    {
+      "name": "Slot",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always Slot."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id, e.g. slot-2026-06-10-0900."
+        },
+        {
+          "name": "serviceCategory",
+          "type": "list",
+          "description": "Service category codings."
+        },
+        {
+          "name": "serviceType",
+          "type": "list",
+          "description": "Service type codings."
+        },
+        {
+          "name": "specialty",
+          "type": "list",
+          "description": "Specialty codings."
+        },
+        {
+          "name": "appointmentType",
+          "type": "list",
+          "description": "v2-0276 codings such as WALKIN, ROUTINE, or FOLLOWUP."
+        },
+        {
+          "name": "schedule",
+          "type": "dict",
+          "description": "Reference to the owning Schedule."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "R4 SlotStatus: free, busy, busy-unavailable, busy-tentative, or entered-in-error; free slots become busy when booked."
+        },
+        {
+          "name": "start",
+          "type": "string",
+          "description": "Slot start instant; start is before end."
+        },
+        {
+          "name": "end",
+          "type": "string",
+          "description": "Slot end instant."
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Optional free-text comment on the slot."
+        }
+      ]
+    },
+    {
+      "name": "Appointment",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always Appointment."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "R4 AppointmentStatus: proposed, pending, booked, arrived, fulfilled, cancelled, noshow, or entered-in-error."
+        },
+        {
+          "name": "class",
+          "type": "dict",
+          "description": "v3-ActCode class, e.g. AMB ambulatory."
+        },
+        {
+          "name": "serviceCategory",
+          "type": "list",
+          "description": "Service category codings."
+        },
+        {
+          "name": "serviceType",
+          "type": "list",
+          "description": "Service type codings."
+        },
+        {
+          "name": "specialty",
+          "type": "list",
+          "description": "Specialty codings."
+        },
+        {
+          "name": "appointmentType",
+          "type": "dict",
+          "description": "v2-0276 appointment type, e.g. FOLLOWUP."
+        },
+        {
+          "name": "reason",
+          "type": "list",
+          "description": "Reasons, possibly CodeableReference to a Condition."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text description."
+        },
+        {
+          "name": "start",
+          "type": "string",
+          "description": "Appointment start instant; copied from the booked Slot."
+        },
+        {
+          "name": "end",
+          "type": "string",
+          "description": "Appointment end instant; copied from the booked Slot."
+        },
+        {
+          "name": "created",
+          "type": "string",
+          "description": "Server-set creation dateTime."
+        },
+        {
+          "name": "note",
+          "type": "list",
+          "description": "Notes with text."
+        },
+        {
+          "name": "patientInstruction",
+          "type": "list",
+          "description": "Patient instructions."
+        },
+        {
+          "name": "basedOn",
+          "type": "list",
+          "description": "References to ServiceRequest care plans."
+        },
+        {
+          "name": "subject",
+          "type": "dict",
+          "description": "Reference to the Patient."
+        },
+        {
+          "name": "participant",
+          "type": "list",
+          "description": "Patient, practitioner (ATND), and location participants, each with required and status fields."
+        }
+      ]
+    },
+    {
+      "name": "Encounter",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always Encounter."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "R4 EncounterStatus: planned, arrived, triaged, in-progress, onleave, finished, cancelled, entered-in-error, or unknown."
+        },
+        {
+          "name": "class",
+          "type": "dict",
+          "description": "Single v3-ActCode object, e.g. AMB ambulatory."
+        },
+        {
+          "name": "type",
+          "type": "list",
+          "description": "SNOMED encounter types."
+        },
+        {
+          "name": "serviceType",
+          "type": "list",
+          "description": "Service type codings."
+        },
+        {
+          "name": "subject",
+          "type": "dict",
+          "description": "Reference to the Patient."
+        },
+        {
+          "name": "participant",
+          "type": "list",
+          "description": "Participants such as the ATND practitioner with period."
+        },
+        {
+          "name": "period",
+          "type": "dict",
+          "description": "Period with start; end is set when the encounter finishes."
+        },
+        {
+          "name": "reasonCode",
+          "type": "list",
+          "description": "Reason codings."
+        },
+        {
+          "name": "diagnosis",
+          "type": "list",
+          "description": "Diagnosis references with use and rank."
+        },
+        {
+          "name": "appointment",
+          "type": "dict",
+          "description": "Reference to the originating Appointment."
+        }
+      ]
+    },
+    {
+      "name": "Condition",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always Condition."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id."
+        },
+        {
+          "name": "clinicalStatus",
+          "type": "dict",
+          "description": "condition-clinical code: active, recurrence, relapse, inactive, remission, or resolved; defaults to active."
+        },
+        {
+          "name": "verificationStatus",
+          "type": "dict",
+          "description": "condition-ver-status code; defaults to confirmed."
+        },
+        {
+          "name": "category",
+          "type": "list",
+          "description": "condition-category codes such as encounter-diagnosis or problem-list-item."
+        },
+        {
+          "name": "severity",
+          "type": "dict",
+          "description": "SNOMED severity, e.g. 24484000 Severe."
+        },
+        {
+          "name": "code",
+          "type": "dict",
+          "description": "ICD-10-CM and/or SNOMED problem code, e.g. E11.9 Type 2 diabetes mellitus without complications."
+        },
+        {
+          "name": "bodySite",
+          "type": "list",
+          "description": "SNOMED body site codings."
+        },
+        {
+          "name": "subject",
+          "type": "dict",
+          "description": "Reference to the Patient."
+        },
+        {
+          "name": "onsetDateTime",
+          "type": "string",
+          "description": "Onset dateTime when known."
+        },
+        {
+          "name": "recordedDate",
+          "type": "string",
+          "description": "Server-set dateTime when the condition was recorded."
+        },
+        {
+          "name": "recorder",
+          "type": "dict",
+          "description": "Reference to the recording Practitioner."
+        },
+        {
+          "name": "asserter",
+          "type": "dict",
+          "description": "Reference to the asserting Practitioner."
+        }
+      ]
+    },
+    {
+      "name": "Observation",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always Observation."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "R4 ObservationStatus: registered, preliminary, final, amended, corrected, cancelled, entered-in-error, or unknown."
+        },
+        {
+          "name": "category",
+          "type": "list",
+          "description": "observation-category codes such as laboratory or vital-signs."
+        },
+        {
+          "name": "code",
+          "type": "dict",
+          "description": "LOINC code, e.g. 2339-0 Glucose Bld-mCnc."
+        },
+        {
+          "name": "subject",
+          "type": "dict",
+          "description": "Reference to the Patient."
+        },
+        {
+          "name": "encounter",
+          "type": "dict",
+          "description": "Reference to the Encounter when present."
+        },
+        {
+          "name": "effectiveDateTime",
+          "type": "string",
+          "description": "Collection time."
+        },
+        {
+          "name": "issued",
+          "type": "string",
+          "description": "Instant when the result was published; set when the result becomes final."
+        },
+        {
+          "name": "performer",
+          "type": "list",
+          "description": "Lab Organization reference, e.g. Organization/acme-lab."
+        },
+        {
+          "name": "valueQuantity",
+          "type": "dict",
+          "description": "UCUM quantity with value, unit, system, and code."
+        },
+        {
+          "name": "referenceRange",
+          "type": "list",
+          "description": "Low/high bounds and normal type from the Reference Data catalogue."
+        },
+        {
+          "name": "interpretation",
+          "type": "list",
+          "description": "Computed L/H interpretation when the value is outside the reference range."
+        }
+      ]
+    },
+    {
+      "name": "DiagnosticReport",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always DiagnosticReport."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "R4 DiagnosticReportStatus, e.g. final on publish."
+        },
+        {
+          "name": "category",
+          "type": "list",
+          "description": "v2-0074 category such as LAB or HM."
+        },
+        {
+          "name": "code",
+          "type": "dict",
+          "description": "LOINC panel or test code, e.g. 58410-2 CBC panel."
+        },
+        {
+          "name": "subject",
+          "type": "dict",
+          "description": "Reference to the Patient."
+        },
+        {
+          "name": "encounter",
+          "type": "dict",
+          "description": "Reference to the Encounter when present."
+        },
+        {
+          "name": "effectiveDateTime",
+          "type": "string",
+          "description": "Effective time of the report."
+        },
+        {
+          "name": "issued",
+          "type": "string",
+          "description": "Instant when the report was published."
+        },
+        {
+          "name": "performer",
+          "type": "list",
+          "description": "Lab Organization reference, e.g. Organization/acme-lab."
+        },
+        {
+          "name": "result",
+          "type": "list",
+          "description": "References to the included final Observations."
+        },
+        {
+          "name": "conclusion",
+          "type": "string",
+          "description": "Conclusion text, e.g. Within normal limits."
+        },
+        {
+          "name": "presentedForm",
+          "type": "list",
+          "description": "Generated PDF placeholder with contentType application/pdf and base64 data."
+        }
+      ]
+    },
+    {
+      "name": "ServiceRequest",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always ServiceRequest."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "R4 ServiceRequestStatus: draft, active, on-hold, revoked, completed, entered-in-error, or unknown."
+        },
+        {
+          "name": "intent",
+          "type": "string",
+          "description": "Intent, e.g. order."
+        },
+        {
+          "name": "category",
+          "type": "list",
+          "description": "SNOMED category such as Laboratory procedure or Diagnostic procedure."
+        },
+        {
+          "name": "code",
+          "type": "dict",
+          "description": "LOINC test or SNOMED procedure code."
+        },
+        {
+          "name": "subject",
+          "type": "dict",
+          "description": "Reference to the Patient."
+        },
+        {
+          "name": "encounter",
+          "type": "dict",
+          "description": "Reference to the Encounter when present."
+        },
+        {
+          "name": "occurrenceDateTime",
+          "type": "string",
+          "description": "When the test should occur; set to now when ordered."
+        },
+        {
+          "name": "authoredOn",
+          "type": "string",
+          "description": "Server-set authored dateTime."
+        },
+        {
+          "name": "requester",
+          "type": "dict",
+          "description": "Reference to the requesting Practitioner."
+        },
+        {
+          "name": "performer",
+          "type": "list",
+          "description": "Lab Organization reference."
+        },
+        {
+          "name": "reasonCode",
+          "type": "list",
+          "description": "Reason codings such as ICD-10 E11.9."
+        }
+      ]
+    },
+    {
+      "name": "MedicationRequest",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always MedicationRequest."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "R4 MedicationRequestStatus: active, on-hold, cancelled, completed, entered-in-error, stopped, draft, or unknown."
+        },
+        {
+          "name": "intent",
+          "type": "string",
+          "description": "Intent, e.g. order."
+        },
+        {
+          "name": "medicationCodeableConcept",
+          "type": "dict",
+          "description": "RxNorm medication coding, e.g. 6809 metformin."
+        },
+        {
+          "name": "subject",
+          "type": "dict",
+          "description": "Reference to the Patient."
+        },
+        {
+          "name": "encounter",
+          "type": "dict",
+          "description": "Reference to the Encounter when present."
+        },
+        {
+          "name": "authoredOn",
+          "type": "string",
+          "description": "Server-set authored dateTime."
+        },
+        {
+          "name": "requester",
+          "type": "dict",
+          "description": "Reference to the prescribing Practitioner."
+        },
+        {
+          "name": "dosageInstruction",
+          "type": "list",
+          "description": "Dosage text, timing, route, and doseAndRate."
+        },
+        {
+          "name": "dispenseRequest",
+          "type": "dict",
+          "description": "Dispense details including numberOfRepeatsAllowed, quantity, and expectedSupplyDuration."
+        },
+        {
+          "name": "priorPrescription",
+          "type": "dict",
+          "description": "Reference to the original MedicationRequest; set on refill requests."
+        }
+      ]
+    },
+    {
+      "name": "Medication",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always Medication."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id."
+        },
+        {
+          "name": "code",
+          "type": "dict",
+          "description": "RxNorm medication code."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, inactive, or entered-in-error; default active."
+        },
+        {
+          "name": "form",
+          "type": "dict",
+          "description": "Dosage form such as Tablet."
+        },
+        {
+          "name": "ingredient",
+          "type": "list",
+          "description": "Ingredients with code and strength."
+        }
+      ]
+    },
+    {
+      "name": "AllergyIntolerance",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always AllergyIntolerance."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id."
+        },
+        {
+          "name": "clinicalStatus",
+          "type": "dict",
+          "description": "allergyintolerance-clinical code: active, inactive, or resolved; defaults to active."
+        },
+        {
+          "name": "verificationStatus",
+          "type": "dict",
+          "description": "allergyintolerance-verification code; defaults to confirmed."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "allergy or intolerance; defaults to allergy."
+        },
+        {
+          "name": "category",
+          "type": "list",
+          "description": "food, medication, environment, or biologic."
+        },
+        {
+          "name": "criticality",
+          "type": "string",
+          "description": "low, high, or unable-to-assess."
+        },
+        {
+          "name": "code",
+          "type": "dict",
+          "description": "SNOMED finding/substance code, e.g. 91936005 Allergy to penicillin."
+        },
+        {
+          "name": "patient",
+          "type": "dict",
+          "description": "Reference to the Patient."
+        },
+        {
+          "name": "recordedDate",
+          "type": "string",
+          "description": "Server-set recorded dateTime."
+        },
+        {
+          "name": "recorder",
+          "type": "dict",
+          "description": "Reference to the recording Practitioner."
+        },
+        {
+          "name": "asserter",
+          "type": "dict",
+          "description": "Reference to the asserting Practitioner."
+        },
+        {
+          "name": "reaction",
+          "type": "list",
+          "description": "Reactions with manifestation, severity, and onset."
+        }
+      ]
+    },
+    {
+      "name": "Coverage",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always Coverage."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id, e.g. 9876B1."
+        },
+        {
+          "name": "identifier",
+          "type": "list",
+          "description": "Insurance member identifiers."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, cancelled, draft, or entered-in-error; default active."
+        },
+        {
+          "name": "type",
+          "type": "dict",
+          "description": "v3-ActCode coverage type, e.g. EHCPOL extended healthcare."
+        },
+        {
+          "name": "policyHolder",
+          "type": "dict",
+          "description": "Policy holder reference."
+        },
+        {
+          "name": "subscriber",
+          "type": "dict",
+          "description": "Subscriber reference."
+        },
+        {
+          "name": "beneficiary",
+          "type": "dict",
+          "description": "Beneficiary reference, usually the Patient."
+        },
+        {
+          "name": "dependent",
+          "type": "string",
+          "description": "Dependent number, e.g. 0."
+        },
+        {
+          "name": "relationship",
+          "type": "dict",
+          "description": "Relationship coding, e.g. self."
+        },
+        {
+          "name": "period",
+          "type": "dict",
+          "description": "Coverage period with start and end."
+        },
+        {
+          "name": "payor",
+          "type": "list",
+          "description": "Payer Organization references."
+        },
+        {
+          "name": "class",
+          "type": "list",
+          "description": "Coverage class codings such as plan, with value and name."
+        }
+      ]
+    },
+    {
+      "name": "Communication",
+      "fields": [
+        {
+          "name": "resourceType",
+          "type": "string",
+          "description": "Discriminator, always Communication."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned logical id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "R4 CommunicationStatus, e.g. completed on send."
+        },
+        {
+          "name": "category",
+          "type": "list",
+          "description": "Portal message category: appointment-reminder, test-results, or general."
+        },
+        {
+          "name": "subject",
+          "type": "dict",
+          "description": "Patient reference."
+        },
+        {
+          "name": "sent",
+          "type": "string",
+          "description": "Server-set sent dateTime."
+        },
+        {
+          "name": "sender",
+          "type": "list",
+          "description": "Sender references, e.g. the Patient or Organization."
+        },
+        {
+          "name": "recipient",
+          "type": "list",
+          "description": "Recipient references, e.g. the Practitioner or Patient."
+        },
+        {
+          "name": "payload",
+          "type": "list",
+          "description": "Payload entries with contentString."
+        },
+        {
+          "name": "read",
+          "type": "boolean",
+          "description": "Portal-only read flag, default false; not part of the FHIR resource."
+        }
+      ]
+    },
+    {
+      "name": "PortalDashboard",
+      "fields": [
+        {
+          "name": "patient",
+          "type": "dict",
+          "description": "Portal patient summary with id, display, birthDate, and gender."
+        },
+        {
+          "name": "upcoming_appointments",
+          "type": "list",
+          "description": "Appointments with status booked or arrived and start at or after now, sorted by start."
+        },
+        {
+          "name": "active_medications",
+          "type": "list",
+          "description": "Active MedicationRequests with medication display, RxNorm code, dosage, and refills remaining."
+        },
+        {
+          "name": "pending_lab_orders",
+          "type": "list",
+          "description": "Active ServiceRequests with code, display, status, and ordered date."
+        },
+        {
+          "name": "recent_results",
+          "type": "list",
+          "description": "Final DiagnosticReports, newest first, with code, issued time, result count, and conclusion."
+        },
+        {
+          "name": "allergies",
+          "type": "list",
+          "description": "Active AllergyIntolerances with code, display, and criticality."
+        },
+        {
+          "name": "coverage",
+          "type": "dict",
+          "description": "Active beneficiary Coverage with period and plan name."
+        },
+        {
+          "name": "unread_messages",
+          "type": "list",
+          "description": "Communications with read=false, with category, sent time, and content."
+        },
+        {
+          "name": "refill_requests",
+          "type": "list",
+          "description": "MedicationRequests created via request_refill, carrying priorPrescription and current refills remaining."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_patient",
+      "description": "GET /Patient/{id}. Reads a Patient resource by id; unknown ids are refused with OperationOutcome code not-found and no state changes.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Logical id of the Patient to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Patient",
+            "id": "example",
+            "identifier": [
+              {
+                "use": "usual",
+                "type": {
+                  "coding": [
+                    {
+                      "system": "http://terminology.hl7.org/CodeSystem/v2-0203",
+                      "code": "MR"
+                    }
+                  ]
+                },
+                "system": "urn:oid:1.2.36.146.595.217.0.1",
+                "value": "12345",
+                "period": {
+                  "start": "2001-05-06"
+                },
+                "assigner": {
+                  "display": "Acme Healthcare"
+                }
+              }
+            ],
+            "active": true,
+            "name": [
+              {
+                "use": "official",
+                "family": "Chalmers",
+                "given": [
+                  "Peter",
+                  "James"
+                ]
+              },
+              {
+                "use": "usual",
+                "given": [
+                  "Jim"
+                ]
+              }
+            ],
+            "telecom": [
+              {
+                "system": "phone",
+                "value": "(03) 5555 6473",
+                "use": "work",
+                "rank": 1
+              },
+              {
+                "system": "phone",
+                "value": "(03) 3410 5613",
+                "use": "mobile",
+                "rank": 2
+              }
+            ],
+            "gender": "male",
+            "birthDate": "1974-12-25",
+            "deceasedBoolean": false,
+            "address": [
+              {
+                "use": "home",
+                "type": "both",
+                "text": "534 Erewhon St PeasantVille, Rainbow, Vic 3999",
+                "line": [
+                  "534 Erewhon St"
+                ],
+                "city": "PleasantVille",
+                "district": "Rainbow",
+                "state": "Vic",
+                "postalCode": "3999",
+                "period": {
+                  "start": "1974-12-25"
+                }
+              }
+            ],
+            "managingOrganization": {
+              "reference": "Organization/1"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "not-found",
+                "diagnostics": "Patient not found."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_patients",
+      "description": "GET /Patient with optional name, birthdate, and gender filters. Returns a Bundle of type searchset with total and entry[].resource, search.mode=match; max_results caps entries.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Token-matched against given and family names.",
+          "default": null
+        },
+        {
+          "name": "birthdate",
+          "type": "string",
+          "description": "Exact birth date in YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "gender",
+          "type": "string",
+          "description": "Administrative gender filter.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum entries in the returned Bundle.",
+          "default": 10
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Bundle",
+            "id": "bundle-search-patients",
+            "type": "searchset",
+            "total": 2,
+            "entry": [
+              {
+                "fullUrl": "https://fhir.fernwoodclinic.org/R4/Patient/pat-amy-shaw",
+                "resource": {
+                  "resourceType": "Patient",
+                  "id": "pat-amy-shaw",
+                  "active": true,
+                  "name": [
+                    {
+                      "use": "official",
+                      "family": "Shaw",
+                      "given": [
+                        "Amy"
+                      ]
+                    }
+                  ],
+                  "gender": "female",
+                  "birthDate": "1987-02-20"
+                },
+                "search": {
+                  "mode": "match"
+                }
+              },
+              {
+                "fullUrl": "https://fhir.fernwoodclinic.org/R4/Patient/example",
+                "resource": {
+                  "resourceType": "Patient",
+                  "id": "example",
+                  "active": true,
+                  "name": [
+                    {
+                      "use": "official",
+                      "family": "Chalmers",
+                      "given": [
+                        "Peter",
+                        "James"
+                      ]
+                    }
+                  ],
+                  "gender": "male",
+                  "birthDate": "1974-12-25"
+                },
+                "search": {
+                  "mode": "match"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_practitioner",
+      "description": "GET /Practitioner/{id}. Reads a Practitioner resource; unknown ids are refused with OperationOutcome code not-found.",
+      "parameters": [
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Logical id of the Practitioner to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Practitioner",
+            "id": "practitioner-1",
+            "identifier": [
+              {
+                "system": "http://hl7.org/fhir/sid/us-npi",
+                "value": "9941339108"
+              }
+            ],
+            "name": [
+              {
+                "use": "official",
+                "family": "Bone",
+                "given": [
+                  "Ronald"
+                ],
+                "suffix": [
+                  "MD"
+                ]
+              }
+            ],
+            "gender": "male",
+            "qualification": [
+              {
+                "code": {
+                  "coding": [
+                    {
+                      "system": "http://terminology.hl7.org/CodeSystem/v2-0360",
+                      "code": "MD"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "not-found",
+                "diagnostics": "Practitioner not found."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_organization",
+      "description": "GET /Organization/{id}. Reads an Organization resource; unknown ids are refused with OperationOutcome code not-found.",
+      "parameters": [
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Logical id of the Organization to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Organization",
+            "id": "acme-lab",
+            "active": true,
+            "type": [
+              {
+                "coding": [
+                  {
+                    "system": "http://terminology.hl7.org/CodeSystem/v3-OrgType",
+                    "code": "prov",
+                    "display": "Healthcare provider"
+                  }
+                ]
+              }
+            ],
+            "name": "Acme Laboratory, Inc"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "not-found",
+                "diagnostics": "Organization not found."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_healthcare_services",
+      "description": "GET /HealthcareService filtered by organization and/or service category. Returns a Bundle searchset of HealthcareService resources.",
+      "parameters": [
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Filter by providedBy Organization reference.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Filter by service category code.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum entries in the returned Bundle.",
+          "default": 10
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Bundle",
+            "type": "searchset",
+            "total": 1,
+            "entry": [
+              {
+                "fullUrl": "https://fhir.fernwoodclinic.org/R4/HealthcareService/hs-gp",
+                "resource": {
+                  "resourceType": "HealthcareService",
+                  "id": "hs-gp",
+                  "providedBy": {
+                    "reference": "Organization/1"
+                  },
+                  "category": [
+                    {
+                      "coding": [
+                        {
+                          "system": "http://terminology.hl7.org/CodeSystem/service-category",
+                          "code": "27",
+                          "display": "General Practice"
+                        }
+                      ]
+                    }
+                  ],
+                  "specialty": [
+                    {
+                      "coding": [
+                        {
+                          "system": "http://snomed.info/sct",
+                          "code": "394814009",
+                          "display": "General practice"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "search": {
+                  "mode": "match"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_schedules",
+      "description": "GET /Schedule by practitioner actor and/or location actor. Returns a Bundle searchset of Schedule resources.",
+      "parameters": [
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Filter by a Practitioner actor on the Schedule.",
+          "default": null
+        },
+        {
+          "name": "location_id",
+          "type": "string",
+          "description": "Filter by a Location actor on the Schedule.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Bundle",
+            "type": "searchset",
+            "total": 1,
+            "entry": [
+              {
+                "fullUrl": "https://fhir.fernwoodclinic.org/R4/Schedule/schedule-drbone",
+                "resource": {
+                  "resourceType": "Schedule",
+                  "id": "schedule-drbone",
+                  "active": true,
+                  "actor": [
+                    {
+                      "reference": "Practitioner/practitioner-1"
+                    },
+                    {
+                      "reference": "Location/1"
+                    }
+                  ],
+                  "planningHorizon": {
+                    "start": "2026-01-01",
+                    "end": "2026-12-31"
+                  }
+                },
+                "search": {
+                  "mode": "match"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_slots",
+      "description": "GET /Slot for a schedule with optional status and start filters; without a start filter the next 14 days of seeded clinic slots are used. Returns free or busy Slots ordered by start, in a Bundle searchset.",
+      "parameters": [
+        {
+          "name": "schedule_id",
+          "type": "string",
+          "description": "Required Schedule id to filter slots by.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Slot status filter, default free.",
+          "default": "free"
+        },
+        {
+          "name": "start",
+          "type": "string",
+          "description": "Start date filter; slots at or after this date. Default is the next 14 days.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum entries in the returned Bundle.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Bundle",
+            "type": "searchset",
+            "total": 1,
+            "entry": [
+              {
+                "fullUrl": "https://fhir.fernwoodclinic.org/R4/Slot/example",
+                "resource": {
+                  "resourceType": "Slot",
+                  "id": "example",
+                  "serviceCategory": [
+                    {
+                      "coding": [
+                        {
+                          "code": "17",
+                          "display": "General Practice"
+                        }
+                      ]
+                    }
+                  ],
+                  "serviceType": [
+                    {
+                      "concept": {
+                        "coding": [
+                          {
+                            "code": "57",
+                            "display": "Immunization"
+                          }
+                        ]
+                      }
+                    }
+                  ],
+                  "specialty": [
+                    {
+                      "coding": [
+                        {
+                          "code": "408480009",
+                          "display": "Clinical immunology"
+                        }
+                      ]
+                    }
+                  ],
+                  "appointmentType": [
+                    {
+                      "coding": [
+                        {
+                          "system": "http://terminology.hl7.org/CodeSystem/v2-0276",
+                          "code": "WALKIN",
+                          "display": "A previously unscheduled walk-in visit"
+                        }
+                      ]
+                    }
+                  ],
+                  "schedule": {
+                    "reference": "Schedule/example"
+                  },
+                  "status": "free",
+                  "start": "2013-12-25T09:15:00Z",
+                  "end": "2013-12-25T09:30:00Z",
+                  "comment": "Assessments should be performed before requesting appointments in this slot."
+                },
+                "search": {
+                  "mode": "match"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "book_appointment",
+      "description": "POST /Appointment. Requires an existing free Slot whose start is in the future; creates an Appointment with status booked, class AMB, start and end copied from the Slot, created now, and participants for patient, attending practitioner (ATND), and location, then flips the Slot status to busy. Returns the Appointment. Refusals: not-found for unknown slot or patient, conflict when the slot is not free, and invalid when the start is in the past; failed calls leave the Slot unchanged.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient who books the appointment.",
+          "default": null
+        },
+        {
+          "name": "slot_id",
+          "type": "string",
+          "description": "Free Slot to book.",
+          "default": null
+        },
+        {
+          "name": "appointment_type",
+          "type": "string",
+          "description": "v2-0276 appointment type.",
+          "default": "FOLLOWUP"
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Optional reason text.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Optional appointment description.",
+          "default": null
+        },
+        {
+          "name": "patient_instruction",
+          "type": "string",
+          "description": "Optional patient instruction.",
+          "default": null
+        },
+        {
+          "name": "service_type",
+          "type": "string",
+          "description": "SNOMED service type code for the appointment.",
+          "default": "394814009"
+        },
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Attending practitioner; defaults to the Schedule actor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Appointment",
+            "id": "appt-2026-06-10-0900",
+            "status": "booked",
+            "class": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+                  "code": "AMB",
+                  "display": "ambulatory"
+                }
+              ]
+            },
+            "specialty": [
+              {
+                "coding": [
+                  {
+                    "system": "http://snomed.info/sct",
+                    "code": "394814009",
+                    "display": "General practice"
+                  }
+                ]
+              }
+            ],
+            "appointmentType": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/v2-0276",
+                  "code": "FOLLOWUP",
+                  "display": "A follow up visit from a previous appointment"
+                }
+              ]
+            },
+            "start": "2013-12-10T09:00:00Z",
+            "end": "2013-12-10T09:30:00Z",
+            "created": "2013-10-10",
+            "subject": {
+              "reference": "Patient/example",
+              "display": "Peter James Chalmers"
+            },
+            "participant": [
+              {
+                "actor": {
+                  "reference": "Patient/example",
+                  "display": "Peter James Chalmers"
+                },
+                "required": true,
+                "status": "accepted"
+              },
+              {
+                "type": [
+                  {
+                    "coding": [
+                      {
+                        "system": "http://terminology.hl7.org/CodeSystem/v3-ParticipationType",
+                        "code": "ATND"
+                      }
+                    ]
+                  }
+                ],
+                "actor": {
+                  "reference": "Practitioner/practitioner-1",
+                  "display": "Ronald Bone, MD"
+                },
+                "required": true,
+                "status": "accepted"
+              },
+              {
+                "actor": {
+                  "reference": "Location/1",
+                  "display": "South Wing, second floor"
+                },
+                "required": true,
+                "status": "accepted"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "conflict",
+                "diagnostics": "This slot is no longer available."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_appointments",
+      "description": "GET /Appointment filtered by patient, date, and/or status. Returns a Bundle searchset of Appointment resources.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient to filter by.",
+          "default": null
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Appointment date filter.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Appointment status filter.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum entries in the returned Bundle.",
+          "default": 10
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Bundle",
+            "type": "searchset",
+            "total": 1,
+            "entry": [
+              {
+                "fullUrl": "https://fhir.fernwoodclinic.org/R4/Appointment/appt-2026-06-10-0900",
+                "resource": {
+                  "resourceType": "Appointment",
+                  "id": "appt-2026-06-10-0900",
+                  "status": "booked",
+                  "start": "2013-12-10T09:00:00Z",
+                  "end": "2013-12-10T09:30:00Z",
+                  "subject": {
+                    "reference": "Patient/example",
+                    "display": "Peter James Chalmers"
+                  }
+                },
+                "search": {
+                  "mode": "match"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_appointment_status",
+      "description": "PUT /Appointment/{id} to change status to arrived, fulfilled, cancelled, or noshow. Enforces the R4 AppointmentStatus transitions: booked to arrived at or after start, booked or arrived to fulfilled only after a linked Encounter is finished, booked to cancelled before start, and booked to noshow at or after start. A successful cancel also flips the Slot back to free. Returns the updated Appointment. Illegal attempts are refused as invalid or conflict and leave the Appointment and Slot unchanged.",
+      "parameters": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Appointment to update.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Target status: arrived, fulfilled, cancelled, or noshow.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Appointment",
+            "id": "appt-2026-06-10-0900",
+            "status": "cancelled",
+            "start": "2013-12-10T09:00:00Z",
+            "end": "2013-12-10T09:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "invalid",
+                "diagnostics": "Illegal appointment status transition."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "start_encounter",
+      "description": "POST /Encounter for a booked Appointment whose start is at or before now. Sets the Appointment status to arrived and creates an Encounter with status arrived, class AMB, subject Patient, appointment reference, ATND practitioner participant, and period.start now. Returns the Encounter. Refused with conflict if the appointment is not booked and invalid if called before the appointment start; failed calls leave the Appointment unchanged.",
+      "parameters": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Booked Appointment to start.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Encounter",
+            "id": "enc-2026-06-10-0900",
+            "status": "arrived",
+            "class": {
+              "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+              "code": "AMB",
+              "display": "ambulatory"
+            },
+            "subject": {
+              "reference": "Patient/pat-amy-shaw",
+              "display": "Amy Shaw"
+            },
+            "appointment": {
+              "reference": "Appointment/appt-2026-06-10-0900"
+            },
+            "participant": [
+              {
+                "type": [
+                  {
+                    "coding": [
+                      {
+                        "system": "http://terminology.hl7.org/CodeSystem/v3-ParticipationType",
+                        "code": "ATND"
+                      }
+                    ]
+                  }
+                ],
+                "individual": {
+                  "reference": "Practitioner/practitioner-1",
+                  "display": "Ronald Bone, MD"
+                }
+              }
+            ],
+            "period": {
+              "start": "2026-06-10T09:02:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "conflict",
+                "diagnostics": "Appointment is not booked."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_encounter_status",
+      "description": "PUT /Encounter/{id} to change status to in-progress, finished, or cancelled. Enforces arrived to in-progress, in-progress to finished (setting period.end to now), and cancellation of any non-finished encounter. Returns the updated Encounter. Refusals are invalid or conflict and leave the Encounter unchanged.",
+      "parameters": [
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Encounter to update.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Target status: in-progress, finished, or cancelled.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Encounter",
+            "id": "enc-2026-06-10-0900",
+            "status": "in-progress",
+            "class": {
+              "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+              "code": "AMB",
+              "display": "ambulatory"
+            },
+            "period": {
+              "start": "2026-06-10T09:02:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "invalid",
+                "diagnostics": "Illegal encounter status transition."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_encounter",
+      "description": "GET /Encounter/{id}. Reads an Encounter resource; unknown ids are refused with OperationOutcome code not-found.",
+      "parameters": [
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Logical id of the Encounter to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Encounter",
+            "id": "enc-2026-06-10-0900",
+            "status": "arrived",
+            "class": {
+              "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+              "code": "AMB",
+              "display": "ambulatory"
+            },
+            "subject": {
+              "reference": "Patient/pat-amy-shaw",
+              "display": "Amy Shaw"
+            },
+            "appointment": {
+              "reference": "Appointment/appt-2026-06-10-0900"
+            },
+            "period": {
+              "start": "2026-06-10T09:02:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "not-found",
+                "diagnostics": "Encounter not found."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_condition",
+      "description": "POST /Condition for a patient using an ICD-10-CM code from the Reference Data catalogue. Creates a Condition with the requested clinicalStatus, verificationStatus confirmed, category, severity, bodySite, onset when supplied, recordedDate now, and recorder acting practitioner. Returns the Condition. Unknown codes are refused as invalid; unknown patients as not-found.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient who has the condition.",
+          "default": null
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "ICD-10-CM code from the catalogue, e.g. E11.9.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Condition category code, default encounter-diagnosis.",
+          "default": "encounter-diagnosis"
+        },
+        {
+          "name": "clinical_status",
+          "type": "string",
+          "description": "condition-clinical status, default active.",
+          "default": "active"
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "Optional SNOMED severity code.",
+          "default": null
+        },
+        {
+          "name": "body_site",
+          "type": "string",
+          "description": "Optional SNOMED body site code.",
+          "default": null
+        },
+        {
+          "name": "onset_date",
+          "type": "string",
+          "description": "Optional onset date.",
+          "default": null
+        },
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Optional originating Encounter reference.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Condition",
+            "id": "cond-0001",
+            "clinicalStatus": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+                  "code": "active"
+                }
+              ]
+            },
+            "verificationStatus": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/condition-ver-status",
+                  "code": "confirmed"
+                }
+              ]
+            },
+            "category": [
+              {
+                "coding": [
+                  {
+                    "system": "http://terminology.hl7.org/CodeSystem/condition-category",
+                    "code": "encounter-diagnosis",
+                    "display": "Encounter Diagnosis"
+                  }
+                ]
+              }
+            ],
+            "code": {
+              "coding": [
+                {
+                  "system": "http://hl7.org/fhir/sid/icd-10-cm",
+                  "code": "E11.9",
+                  "display": "Type 2 diabetes mellitus without complications"
+                }
+              ]
+            },
+            "subject": {
+              "reference": "Patient/pat-amy-shaw"
+            },
+            "recordedDate": "2026-06-10T09:05:00Z",
+            "recorder": {
+              "reference": "Practitioner/practitioner-1"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "invalid",
+                "diagnostics": "Unknown condition code."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_condition_status",
+      "description": "PUT /Condition/{id} to change clinicalStatus among active, recurrence, relapse, inactive, remission, and resolved. Enforces the Condition clinicalStatus transitions: active to inactive, remission, or resolved; inactive to active; and resolved or remission to recurrence or relapse. Returns the updated Condition. Illegal transitions are refused as invalid and leave the Condition unchanged.",
+      "parameters": [
+        {
+          "name": "condition_id",
+          "type": "string",
+          "description": "Condition to update.",
+          "default": null
+        },
+        {
+          "name": "clinical_status",
+          "type": "string",
+          "description": "Target clinical status.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Condition",
+            "id": "cond-0001",
+            "clinicalStatus": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+                  "code": "resolved"
+                }
+              ]
+            },
+            "verificationStatus": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/condition-ver-status",
+                  "code": "confirmed"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "invalid",
+                "diagnostics": "Illegal condition status transition."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "order_lab",
+      "description": "POST /ServiceRequest for a LOINC lab code from the Reference Data catalogue. Creates a ServiceRequest with status active, intent order, category Laboratory procedure or Diagnostic procedure for imaging codes, occurrenceDateTime now, authoredOn now, requester acting practitioner, and performer acme-lab. Returns the ServiceRequest. Unknown LOINC codes are refused as invalid; unknown patients as not-found.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient for whom the test is ordered.",
+          "default": null
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "LOINC code from the catalogue, e.g. 4548-4.",
+          "default": null
+        },
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Optional originating Encounter reference.",
+          "default": null
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Optional ICD-10 reason code.",
+          "default": null
+        },
+        {
+          "name": "performer_id",
+          "type": "string",
+          "description": "Performing lab Organization id.",
+          "default": "acme-lab"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "ServiceRequest",
+            "id": "sr-0004",
+            "status": "active",
+            "intent": "order",
+            "category": [
+              {
+                "coding": [
+                  {
+                    "system": "http://snomed.info/sct",
+                    "code": "108252007",
+                    "display": "Laboratory procedure"
+                  }
+                ]
+              }
+            ],
+            "code": {
+              "coding": [
+                {
+                  "system": "http://loinc.org",
+                  "code": "4548-4",
+                  "display": "Hemoglobin A1c/Hemoglobin.total in Blood"
+                }
+              ]
+            },
+            "subject": {
+              "reference": "Patient/pat-amy-shaw"
+            },
+            "occurrenceDateTime": "2026-06-10T09:06:00Z",
+            "authoredOn": "2026-06-10T09:06:00Z",
+            "requester": {
+              "reference": "Practitioner/practitioner-1"
+            },
+            "performer": [
+              {
+                "reference": "Organization/acme-lab",
+                "display": "Acme Laboratory, Inc"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "invalid",
+                "diagnostics": "Unknown LOINC code."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_lab_result",
+      "description": "POST /Observation for an active ServiceRequest. Creates an Observation with status final, or preliminary when explicitly requested, category laboratory, code from the ServiceRequest, subject and encounter from the ServiceRequest, performer acme-lab, valueQuantity with the UCUM unit from the Reference Data catalogue, referenceRange from the catalogue, interpretation computed from value against referenceRange, and issued now. Does not complete the ServiceRequest. Returns the Observation. Refusals: not-found for unknown request, conflict for a result already posted for that code plus request, and invalid for values outside the code plausible range; no Observation is created on refusal.",
+      "parameters": [
+        {
+          "name": "service_request_id",
+          "type": "string",
+          "description": "ServiceRequest the result belongs to.",
+          "default": null
+        },
+        {
+          "name": "value",
+          "type": "float",
+          "description": "Numeric result value in the code UCUM unit.",
+          "default": null
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "UCUM unit; defaults to the code catalogue unit.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Observation status, default final; preliminary is also accepted.",
+          "default": "final"
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Collection dateTime; defaults to now.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Observation",
+            "id": "blood-glucose",
+            "status": "final",
+            "category": [
+              {
+                "coding": [
+                  {
+                    "system": "http://terminology.hl7.org/CodeSystem/observation-category",
+                    "code": "laboratory",
+                    "display": "Laboratory"
+                  }
+                ],
+                "text": "Laboratory"
+              }
+            ],
+            "code": {
+              "coding": [
+                {
+                  "system": "http://loinc.org",
+                  "code": "2339-0",
+                  "display": "Glucose Bld-mCnc"
+                }
+              ],
+              "text": "Glucose Bld-mCnc"
+            },
+            "subject": {
+              "reference": "Patient/example",
+              "display": "Amy Shaw"
+            },
+            "effectiveDateTime": "2005-07-05",
+            "valueQuantity": {
+              "value": 76.0,
+              "unit": "mg/dL",
+              "system": "http://unitsofmeasure.org"
+            },
+            "referenceRange": [
+              {
+                "low": {
+                  "value": 40.0,
+                  "unit": "mg/dL",
+                  "system": "http://unitsofmeasure.org",
+                  "code": "mg/dL"
+                },
+                "high": {
+                  "value": 109.0,
+                  "unit": "mg/dL",
+                  "system": "http://unitsofmeasure.org",
+                  "code": "mg/dL"
+                },
+                "type": {
+                  "coding": [
+                    {
+                      "system": "http://terminology.hl7.org/CodeSystem/referencerange-meaning",
+                      "code": "normal",
+                      "display": "Normal Range"
+                    }
+                  ],
+                  "text": "Normal Range"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "conflict",
+                "diagnostics": "Result already posted for this request."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_observations",
+      "description": "GET /Observation filtered by patient, optional LOINC code, and optional date. Returns a Bundle searchset ordered by effectiveDateTime descending.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient to filter by.",
+          "default": null
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Optional LOINC code filter.",
+          "default": null
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Optional date filter.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum entries in the returned Bundle.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Bundle",
+            "type": "searchset",
+            "total": 1,
+            "entry": [
+              {
+                "fullUrl": "https://fhir.fernwoodclinic.org/R4/Observation/blood-glucose",
+                "resource": {
+                  "resourceType": "Observation",
+                  "id": "blood-glucose",
+                  "status": "final",
+                  "code": {
+                    "coding": [
+                      {
+                        "system": "http://loinc.org",
+                        "code": "2339-0",
+                        "display": "Glucose Bld-mCnc"
+                      }
+                    ]
+                  },
+                  "valueQuantity": {
+                    "value": 76.0,
+                    "unit": "mg/dL",
+                    "system": "http://unitsofmeasure.org"
+                  }
+                },
+                "search": {
+                  "mode": "match"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_diagnostic_report",
+      "description": "POST /DiagnosticReport for a ServiceRequest. Requires at least one final Observation referencing the ServiceRequest; creates a DiagnosticReport with status final, code from the ServiceRequest, or CBC panel 58410-2 for a panel request, category LAB or HM by code, result references to the final Observations, issued now, performer acme-lab, and a generated PDF presentedForm; then sets the ServiceRequest status to completed. Returns the DiagnosticReport. Refusals: not-found for unknown request, conflict when no final results exist, and invalid when a report was already published for that request; failed calls leave the ServiceRequest unchanged.",
+      "parameters": [
+        {
+          "name": "service_request_id",
+          "type": "string",
+          "description": "ServiceRequest whose final results are reported.",
+          "default": null
+        },
+        {
+          "name": "conclusion",
+          "type": "string",
+          "description": "Optional conclusion text.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "DiagnosticReport",
+            "id": "101",
+            "status": "final",
+            "category": [
+              {
+                "coding": [
+                  {
+                    "system": "http://terminology.hl7.org/CodeSystem/v2-0074",
+                    "code": "HM"
+                  }
+                ]
+              }
+            ],
+            "code": {
+              "coding": [
+                {
+                  "system": "http://loinc.org",
+                  "code": "58410-2",
+                  "display": "Complete blood count (hemogram) panel - Blood by Automated count"
+                },
+                {
+                  "code": "CBC",
+                  "display": "MASTER FULL BLOOD COUNT"
+                }
+              ],
+              "text": "Complete Blood Count"
+            },
+            "subject": {
+              "reference": "Patient/pat2"
+            },
+            "encounter": {
+              "reference": "Encounter/example"
+            },
+            "effectiveDateTime": "2011-03-04T08:30:00+11:00",
+            "issued": "2011-03-04T11:45:33+11:00",
+            "performer": [
+              {
+                "reference": "Organization/acme-lab",
+                "display": "Acme Laboratory, Inc"
+              }
+            ],
+            "result": [
+              {
+                "reference": "Observation/r1"
+              },
+              {
+                "reference": "Observation/r2"
+              },
+              {
+                "reference": "Observation/r3"
+              }
+            ],
+            "presentedForm": [
+              {
+                "contentType": "application/pdf",
+                "language": "en-AU",
+                "data": "<base64>"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "conflict",
+                "diagnostics": "No final results to report."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_diagnostic_report",
+      "description": "GET /DiagnosticReport/{id}. Reads a DiagnosticReport resource; unknown ids are refused with OperationOutcome code not-found.",
+      "parameters": [
+        {
+          "name": "diagnostic_report_id",
+          "type": "string",
+          "description": "Logical id of the DiagnosticReport to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "DiagnosticReport",
+            "id": "101",
+            "status": "final",
+            "category": [
+              {
+                "coding": [
+                  {
+                    "system": "http://terminology.hl7.org/CodeSystem/v2-0074",
+                    "code": "HM"
+                  }
+                ]
+              }
+            ],
+            "code": {
+              "coding": [
+                {
+                  "system": "http://loinc.org",
+                  "code": "58410-2",
+                  "display": "Complete blood count (hemogram) panel - Blood by Automated count"
+                }
+              ]
+            },
+            "subject": {
+              "reference": "Patient/pat2"
+            },
+            "issued": "2011-03-04T11:45:33+11:00",
+            "performer": [
+              {
+                "reference": "Organization/acme-lab",
+                "display": "Acme Laboratory, Inc"
+              }
+            ],
+            "result": [
+              {
+                "reference": "Observation/r1"
+              },
+              {
+                "reference": "Observation/r2"
+              },
+              {
+                "reference": "Observation/r3"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "not-found",
+                "diagnostics": "DiagnosticReport not found."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "prescribe_medication",
+      "description": "POST /MedicationRequest for an RxNorm medication from the Reference Data catalogue. Creates a MedicationRequest with status active, intent order, medicationCodeableConcept RxNorm, authoredOn now, requester acting practitioner, dosageInstruction from the supplied dosage text with oral route 26643006, and dispenseRequest with quantity, days supply, and numberOfRepeatsAllowed. Returns the MedicationRequest. Unknown RxNorm codes are refused as invalid; unknown patients as not-found.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient receiving the medication.",
+          "default": null
+        },
+        {
+          "name": "medication_code",
+          "type": "string",
+          "description": "RxNorm RXCUI from the catalogue, e.g. 6809 for metformin.",
+          "default": null
+        },
+        {
+          "name": "dosage_text",
+          "type": "string",
+          "description": "Dosage instruction text, e.g. 500 mg PO twice daily.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Dispense quantity.",
+          "default": 30
+        },
+        {
+          "name": "quantity_unit",
+          "type": "string",
+          "description": "Dispense unit, e.g. tablet.",
+          "default": "tablet"
+        },
+        {
+          "name": "days_supply",
+          "type": "integer",
+          "description": "Expected supply duration in days.",
+          "default": 30
+        },
+        {
+          "name": "refills",
+          "type": "integer",
+          "description": "Number of repeats allowed, at least 0.",
+          "default": 11
+        },
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Optional originating Encounter reference.",
+          "default": null
+        },
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Prescribing Practitioner; defaults to the acting practitioner.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "MedicationRequest",
+            "id": "medreq-0001",
+            "status": "active",
+            "intent": "order",
+            "medicationCodeableConcept": {
+              "coding": [
+                {
+                  "system": "http://www.nlm.nih.gov/research/umls/rxnorm",
+                  "code": "6809",
+                  "display": "metformin"
+                }
+              ],
+              "text": "metformin"
+            },
+            "subject": {
+              "reference": "Patient/pat-amy-shaw",
+              "display": "Amy Shaw"
+            },
+            "authoredOn": "2026-06-10T09:07:00Z",
+            "requester": {
+              "reference": "Practitioner/practitioner-1",
+              "display": "Ronald Bone, MD"
+            },
+            "dosageInstruction": [
+              {
+                "text": "500 mg PO twice daily",
+                "route": {
+                  "coding": [
+                    {
+                      "system": "http://snomed.info/sct",
+                      "code": "26643006",
+                      "display": "Oral route"
+                    }
+                  ]
+                }
+              }
+            ],
+            "dispenseRequest": {
+              "numberOfRepeatsAllowed": 11,
+              "quantity": {
+                "value": 30,
+                "unit": "tablet",
+                "system": "http://unitsofmeasure.org",
+                "code": "{tablet}"
+              },
+              "expectedSupplyDuration": {
+                "value": 30,
+                "unit": "days",
+                "system": "http://unitsofmeasure.org",
+                "code": "d"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "invalid",
+                "diagnostics": "Unknown RxNorm code."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_medication_status",
+      "description": "PUT /MedicationRequest/{id} to change status among on-hold, active, completed, stopped, and cancelled. Enforces active to on-hold, completed, stopped, or cancelled, and on-hold back to active; completed, stopped, and cancelled are terminal. Returns the updated MedicationRequest. Illegal transitions are refused as invalid and leave the MedicationRequest unchanged.",
+      "parameters": [
+        {
+          "name": "medication_request_id",
+          "type": "string",
+          "description": "MedicationRequest to update.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Target status: on-hold, active, completed, stopped, or cancelled.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "MedicationRequest",
+            "id": "medreq-0001",
+            "status": "on-hold",
+            "intent": "order",
+            "medicationCodeableConcept": {
+              "coding": [
+                {
+                  "system": "http://www.nlm.nih.gov/research/umls/rxnorm",
+                  "code": "6809",
+                  "display": "metformin"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "invalid",
+                "diagnostics": "Illegal medication request status transition."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_refill",
+      "description": "POST /MedicationRequest as a refill. Requires the referenced MedicationRequest to be active with dispenseRequest.numberOfRepeatsAllowed greater than 0. Creates a new active MedicationRequest with the same medication, subject, and dosage, priorPrescription pointing to the original, and numberOfRepeatsAllowed one less than the original; the original is not modified. Returns the new MedicationRequest. Refusals are conflict when no refills remain or when the original is not active.",
+      "parameters": [
+        {
+          "name": "medication_request_id",
+          "type": "string",
+          "description": "Original active MedicationRequest to refill.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "MedicationRequest",
+            "id": "medreq-refill-002",
+            "status": "active",
+            "intent": "order",
+            "medicationCodeableConcept": {
+              "coding": [
+                {
+                  "system": "http://www.nlm.nih.gov/research/umls/rxnorm",
+                  "code": "6809",
+                  "display": "metformin"
+                }
+              ],
+              "text": "metformin"
+            },
+            "subject": {
+              "reference": "Patient/pat-amy-shaw",
+              "display": "Amy Shaw"
+            },
+            "authoredOn": "2026-06-11T14:02:00Z",
+            "requester": {
+              "reference": "Practitioner/practitioner-1",
+              "display": "Ronald Bone, MD"
+            },
+            "priorPrescription": {
+              "reference": "MedicationRequest/medreq-0001"
+            },
+            "dosageInstruction": [
+              {
+                "text": "500 mg PO twice daily"
+              }
+            ],
+            "dispenseRequest": {
+              "numberOfRepeatsAllowed": 10,
+              "quantity": {
+                "value": 60,
+                "unit": "tablet",
+                "system": "http://unitsofmeasure.org",
+                "code": "{tablet}"
+              },
+              "expectedSupplyDuration": {
+                "value": 30,
+                "unit": "days",
+                "system": "http://unitsofmeasure.org",
+                "code": "d"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "conflict",
+                "diagnostics": "No refills remain on this prescription."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_medication_requests",
+      "description": "GET /MedicationRequest filtered by patient and optional status. Returns a Bundle searchset of MedicationRequest resources.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient to filter by.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "MedicationRequest status filter.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Bundle",
+            "type": "searchset",
+            "total": 1,
+            "entry": [
+              {
+                "fullUrl": "https://fhir.fernwoodclinic.org/R4/MedicationRequest/medreq-0001",
+                "resource": {
+                  "resourceType": "MedicationRequest",
+                  "id": "medreq-0001",
+                  "status": "active",
+                  "intent": "order",
+                  "medicationCodeableConcept": {
+                    "coding": [
+                      {
+                        "system": "http://www.nlm.nih.gov/research/umls/rxnorm",
+                        "code": "6809",
+                        "display": "metformin"
+                      }
+                    ]
+                  },
+                  "subject": {
+                    "reference": "Patient/pat-amy-shaw"
+                  }
+                },
+                "search": {
+                  "mode": "match"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_allergy",
+      "description": "POST /AllergyIntolerance for a patient using a SNOMED allergy code from the Reference Data catalogue. Creates an AllergyIntolerance with clinicalStatus active, verificationStatus confirmed, requested type, category, and criticality, recordedDate now, and recorder acting practitioner. Returns the AllergyIntolerance. Unknown codes are refused as invalid; unknown patients as not-found.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient with the allergy.",
+          "default": null
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "SNOMED allergy code from the catalogue, e.g. 91936005.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Allergy category, default medication.",
+          "default": "medication"
+        },
+        {
+          "name": "criticality",
+          "type": "string",
+          "description": "low, high, or unable-to-assess; default high.",
+          "default": "high"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "allergy or intolerance; default allergy.",
+          "default": "allergy"
+        },
+        {
+          "name": "reaction",
+          "type": "dict",
+          "description": "Optional reaction with manifestation and severity.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "AllergyIntolerance",
+            "id": "all-0001",
+            "clinicalStatus": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical",
+                  "code": "active"
+                }
+              ]
+            },
+            "verificationStatus": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/allergyintolerance-verification",
+                  "code": "confirmed"
+                }
+              ]
+            },
+            "type": "allergy",
+            "category": [
+              "medication"
+            ],
+            "criticality": "high",
+            "code": {
+              "coding": [
+                {
+                  "system": "http://snomed.info/sct",
+                  "code": "91936005",
+                  "display": "Allergy to penicillin (finding)"
+                }
+              ]
+            },
+            "patient": {
+              "reference": "Patient/pat-amy-shaw"
+            },
+            "recordedDate": "2026-06-10T09:10:00Z",
+            "recorder": {
+              "reference": "Practitioner/practitioner-1"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "invalid",
+                "diagnostics": "Unknown allergy code."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_allergy_status",
+      "description": "PUT /AllergyIntolerance/{id} to change clinicalStatus to active, inactive, or resolved. Returns the updated AllergyIntolerance. Unknown ids are refused as not-found; invalid status values are refused as invalid.",
+      "parameters": [
+        {
+          "name": "allergy_id",
+          "type": "string",
+          "description": "AllergyIntolerance to update.",
+          "default": null
+        },
+        {
+          "name": "clinical_status",
+          "type": "string",
+          "description": "Target clinical status: active, inactive, or resolved.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "AllergyIntolerance",
+            "id": "all-0001",
+            "clinicalStatus": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical",
+                  "code": "inactive"
+                }
+              ]
+            },
+            "verificationStatus": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/allergyintolerance-verification",
+                  "code": "confirmed"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "invalid",
+                "diagnostics": "Illegal allergy status."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_message",
+      "description": "POST /Communication from the patient to an optional practitioner. Requires non-empty content; creates a Communication with status completed, sent now, sender Patient/{patient_id}, recipient Practitioner when supplied, payload contentString, and portal read=false. Returns the Communication. Empty content is refused as invalid; unknown patient or recipient as not-found.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Sending patient.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Portal message category: appointment-reminder, test-results, or general.",
+          "default": "general"
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Message body; must be non-empty.",
+          "default": null
+        },
+        {
+          "name": "recipient_id",
+          "type": "string",
+          "description": "Optional Practitioner recipient.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Communication",
+            "id": "com-0010",
+            "status": "completed",
+            "category": [
+              {
+                "coding": [
+                  {
+                    "system": "http://example.org/portal-message-category",
+                    "code": "general",
+                    "display": "general"
+                  }
+                ]
+              }
+            ],
+            "subject": {
+              "reference": "Patient/pat-amy-shaw"
+            },
+            "sent": "2026-06-10T09:20:00Z",
+            "sender": [
+              {
+                "reference": "Patient/pat-amy-shaw"
+              }
+            ],
+            "recipient": [
+              {
+                "reference": "Practitioner/practitioner-1",
+                "display": "Ronald Bone, MD"
+              }
+            ],
+            "payload": [
+              {
+                "contentString": "Please call me about my prescription."
+              }
+            ],
+            "read": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "invalid",
+                "diagnostics": "Message content cannot be empty."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_messages",
+      "description": "GET /Communication for a patient inbox. Returns a Bundle searchset of Communications sent by or to the patient, newest first, each including the portal read flag. Portal-only: a patient_id other than Amy Shaw is refused as forbidden.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Portal patient whose messages are listed.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum entries in the returned Bundle.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Bundle",
+            "type": "searchset",
+            "total": 1,
+            "entry": [
+              {
+                "fullUrl": "https://fhir.fernwoodclinic.org/R4/Communication/com-0009",
+                "resource": {
+                  "resourceType": "Communication",
+                  "id": "com-0009",
+                  "status": "completed",
+                  "category": [
+                    {
+                      "coding": [
+                        {
+                          "system": "http://example.org/portal-message-category",
+                          "code": "test-results",
+                          "display": "test results"
+                        }
+                      ]
+                    }
+                  ],
+                  "subject": {
+                    "reference": "Patient/pat-amy-shaw"
+                  },
+                  "sent": "2026-06-10T15:31:00Z",
+                  "sender": [
+                    {
+                      "reference": "Organization/2"
+                    }
+                  ],
+                  "recipient": [
+                    {
+                      "reference": "Patient/pat-amy-shaw"
+                    }
+                  ],
+                  "payload": [
+                    {
+                      "contentString": "Your lab results are ready to view in the portal."
+                    }
+                  ],
+                  "read": false
+                },
+                "search": {
+                  "mode": "match"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "forbidden",
+                "diagnostics": "Portal messaging is only available for the portal user."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "mark_message_read",
+      "description": "PUT /Communication/{id} portal read flag. Sets the portal read field to the supplied boolean and returns the Communication with read updated; other resource fields are unchanged. Unknown ids are refused as not-found.",
+      "parameters": [
+        {
+          "name": "communication_id",
+          "type": "string",
+          "description": "Communication whose read flag is updated.",
+          "default": null
+        },
+        {
+          "name": "read",
+          "type": "boolean",
+          "description": "Target read flag value.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Communication",
+            "id": "com-0009",
+            "status": "completed",
+            "category": [
+              {
+                "coding": [
+                  {
+                    "system": "http://example.org/portal-message-category",
+                    "code": "test-results",
+                    "display": "test results"
+                  }
+                ]
+              }
+            ],
+            "sent": "2026-06-10T15:31:00Z",
+            "payload": [
+              {
+                "contentString": "Your lab results are ready to view in the portal."
+              }
+            ],
+            "read": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "not-found",
+                "diagnostics": "Communication not found."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_portal_dashboard",
+      "description": "GET portal aggregate for the seeded portal patient, Amy Shaw. Composes a PortalDashboard from the patient current resources: upcoming appointments, active medications with refills remaining, pending lab orders, recent final DiagnosticReports, allergies, coverage, unread messages, and refill requests. Does not modify resources. Unknown patient ids are refused with not-found; a patient id other than Amy Shaw is refused as forbidden.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Portal patient id; only pat-amy-shaw is permitted.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "patient": {
+              "id": "pat-amy-shaw",
+              "display": "Amy Shaw",
+              "birthDate": "1987-02-20",
+              "gender": "female"
+            },
+            "upcoming_appointments": [
+              {
+                "id": "appt-2026-06-10-0900",
+                "status": "booked",
+                "start": "2026-06-10T09:00:00-07:00",
+                "end": "2026-06-10T09:30:00-07:00",
+                "practitioner": "Ronald Bone, MD",
+                "location": "South Wing, second floor"
+              }
+            ],
+            "active_medications": [
+              {
+                "id": "medreq-0001",
+                "medication": "metformin",
+                "rxnorm": "6809",
+                "dosage": "500 mg PO twice daily",
+                "refills_remaining": 11
+              }
+            ],
+            "pending_lab_orders": [
+              {
+                "id": "sr-0004",
+                "code": "4548-4",
+                "display": "Hemoglobin A1c/Hemoglobin.total in Blood",
+                "status": "active",
+                "ordered": "2026-06-10"
+              }
+            ],
+            "recent_results": [
+              {
+                "id": "dr-0003",
+                "code": "58410-2",
+                "display": "Complete blood count (hemogram) panel",
+                "status": "final",
+                "issued": "2026-06-10T15:30:00Z",
+                "result_count": 3,
+                "conclusion": "Within normal limits."
+              }
+            ],
+            "allergies": [
+              {
+                "id": "all-0001",
+                "code": "91936005",
+                "display": "Allergy to penicillin (finding)",
+                "criticality": "high"
+              }
+            ],
+            "coverage": {
+              "id": "9876B1",
+              "status": "active",
+              "period": {
+                "start": "2025-05-23",
+                "end": "2026-05-23"
+              },
+              "plan": "Full Coverage: Medical, Dental, Pharmacy, Vision, EHC"
+            },
+            "unread_messages": [
+              {
+                "id": "com-0009",
+                "category": "test-results",
+                "sent": "2026-06-10T15:31:00Z",
+                "content": "Your lab results are ready to view in the portal."
+              }
+            ],
+            "refill_requests": [
+              {
+                "id": "medreq-refill-002",
+                "medication": "metformin",
+                "status": "active",
+                "prior_prescription": "medreq-0001",
+                "refills_remaining": 10
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "forbidden",
+                "diagnostics": "Portal dashboard is only available for the portal user."
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
