@@ -133,13 +133,12 @@ def parse_grade_spec(value: object) -> GradeSpec:
         checks = []
         for index, item in enumerate(raw):
             assert isinstance(item, dict), f"Your {label} {section}[{index}] must be an object."
-            missing = {"id", "description", "tier", "evidence"} - set(item)
+            missing = {"id", "description", "evidence"} - set(item)
             assert not missing, f"Your {label} {section}[{index}] is missing {sorted(missing)}."
             checks.append(
                 CheckSpec(
                     id=item["id"],
                     description=item["description"],
-                    tier=item["tier"],
                     evidence=item["evidence"],
                     requires=item.get("requires", []),
                 )
@@ -181,30 +180,6 @@ def parse_audit(value: object, tag: str) -> dict:
     assert not (payload["accepted"] and feedback), (
         f"Your <{tag}> cannot accept with feedback."
     )
-    if tag == GRADE_AUDIT_TAG:
-        review = payload.get("review")
-        assert isinstance(review, list) and review, (
-            f"Your <{tag}>.review must list a verdict for every GradeSpec check."
-        )
-        for index, item in enumerate(review):
-            assert isinstance(item, dict) and isinstance(item.get("check_id"), str) \
-                and item.get("status") in {"pass", "reject"} \
-                and isinstance(item.get("basis"), str), (
-                f"Your <{tag}>.review[{index}] must contain check_id, "
-                'status "pass" or "reject", and basis strings.'
-            )
-        review_ids = [item["check_id"] for item in review]
-        assert len(review_ids) == len(set(review_ids)), (
-            f"Your <{tag}>.review must contain each check_id exactly once."
-        )
-        rejected = {item["check_id"] for item in review if item["status"] == "reject"}
-        assert payload["accepted"] == (not rejected), (
-            f"Your <{tag}>.accepted must be true exactly when every review status is pass."
-        )
-        assert rejected == set(feedback_ids), (
-            f"Your <{tag}> rejected review items and feedback items must name the "
-            "same check ids."
-        )
     return payload
 
 
@@ -281,6 +256,33 @@ def render_attempts(context: "GradeGenContext") -> str:
             }
         )
     return render_json(rendered)
+
+
+JUDGE_EVIDENCE_LIMIT = 1200 # Longest judge rationale shown per disputed trial
+
+
+def render_mismatch_rationales(context: "GradeGenContext") -> str:
+    """Show the Judge's own rationale for the calibration trials the grade function contradicts."""
+    mismatches = [
+        finding for finding in context.validation_findings
+        if finding.get("kind") == "calibration_mismatch"
+    ]
+    if not mismatches:
+        return "None: the grade function agrees with every calibration label."
+    blocks = []
+    by_key = {trial_key(trial, index): trial for index, trial in enumerate(context.trials)}
+    for finding in mismatches:
+        trial = by_key.get(finding["trial_id"], {})
+        evidence = str(trial.get("judge_evidence") or "").strip() or "(no rationale recorded)"
+        blocks.append(
+            f"## {finding['trial_id']}\n"
+            f"Judge verdict: {'correct' if trial.get('judge_decision') else 'incorrect'}\n"
+            f"Grade function: {finding['problem']}\n"
+            f"Failed constraints: {finding.get('failed_constraints') or 'none'}\n"
+            f"Failed subgoals: {finding.get('failed_subgoals') or 'none'}\n"
+            f"Judge rationale: {truncate_value(evidence, JUDGE_EVIDENCE_LIMIT)}"
+        )
+    return "\n\n".join(blocks)
 
 
 def render_outcomes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
@@ -461,10 +463,6 @@ def validate_audit_scope(context: "GradeGenContext", review: dict) -> None:
             f"Your <{GRADE_AUDIT_TAG}>.feedback[{index}].check_id must be one GradeSpec "
             "check id."
         )
-    reviewed = {item.get("check_id") for item in review.get("review", [])}
-    assert reviewed == known_checks, (
-        f"Your <{GRADE_AUDIT_TAG}>.review must cover every GradeSpec check id exactly once."
-    )
 
 
 def validate_context(context: "GradeGenContext") -> None:

@@ -134,6 +134,21 @@ def parse_structured_output(text: str) -> dict:
     result: dict = {}
     text = text.strip()
 
+    # Repair a misspelled closing tag: "<a>...</b>" -> "<a>...</a>" when </b> closes nothing
+    open_matches = [m for m in re.finditer(OPEN_TAG, text) if m.group(1).lower() not in _HTML_TAG_NAMES]
+    if open_matches:
+        last_open = open_matches[-1]
+        tag = last_open.group(1)
+        if f"</{tag}>" not in text[last_open.end():]:
+            orphans = [
+                m for m in re.finditer(CLOSE_TAG, text[last_open.end():])
+                if m.group(1).lower() not in _HTML_TAG_NAMES
+                and f"<{m.group(1)}>" not in text[:last_open.end() + m.start()]
+            ]
+            if len(orphans) == 1:
+                start = last_open.end() + orphans[0].start()
+                text = text[:start] + f"</{tag}>" + text[last_open.end() + orphans[0].end():]
+
     # Repair a missing closing tag at the END: "<a>..." -> "<a>...</a>"
     open_matches = [m for m in re.finditer(OPEN_TAG, text) if m.group(1).lower() not in _HTML_TAG_NAMES]
     if open_matches:

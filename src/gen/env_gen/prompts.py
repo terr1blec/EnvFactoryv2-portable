@@ -208,6 +208,7 @@ The sketch must faithfully reproduce the real-world API documented in the resear
 - Entity: define its `role`, `visibility` (`direct`, `indirect`, or `internal`), `lifecycle`, and fields. Every field and reachable status must be produced, observed, or consumed by a selected workflow; do not expose internal state merely for completeness.
 - Tool: define its distinct `goal` and exact `behavior`. State where every required identifier comes from, its preconditions, state changes, side effects, result, and refusal behavior. Every mutation must be observable through its result or an existing read/search tool, and every meaningful parameter must affect behavior.
 - Outcome: a completed negative business outcome is a successful call that returns the resulting domain object with its failure status. An error/refusal response means the request was not accepted and leaves the complete state unchanged. Time-driven transitions must be explicit successful effects.
+- Access: the user is already signed in as the account owner; ship no login, session, token, or password tools or state, and no inbound record (a message, a notice) that no tool can read.
 - Output: preserve grounded response shapes, nesting, types, units, and pagination fields, except that a source API's state-changing error must use the successful domain-object convention above.
 
 # Guidelines
@@ -285,6 +286,7 @@ Design for INTERACTION complexity: hidden rules emerge from persistent state and
 - Scope: ship AT MOST {max_tools} tools. Every entity states its `role`, `visibility`, and `lifecycle`; every tool states a distinct `goal` and exact `behavior`. Remove redundant tools and dead fields, parameters, statuses, or reference data.
 - Closure: every required input and identifier comes from an earlier result; every mutation is observable through its result or an existing read/search tool; every meaningful parameter affects behavior.
 - Time: use stored simulated time advanced only by an exposed tool. Any tick-based objective must complete within 8 ticks.
+- Access: the user is already signed in as the account owner; ship no login, session, token, or password tools or state, and no inbound record (a message, a notice) that no tool can read.
 - Outcome: a completed negative business outcome is a successful tool call that returns the resulting domain object with its failure status. An error/refusal response means the request was not accepted and leaves the complete state unchanged.
 
 # Guidelines

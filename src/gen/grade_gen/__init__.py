@@ -43,7 +43,9 @@ from src.gen.grade_gen.state import (
     parse_grade_spec,
     render_attempts,
     render_json,
+    render_mismatch_rationales,
     render_outcomes,
+    trial_key,
     validate_audit_scope,
     validate_context,
 )
@@ -240,6 +242,7 @@ class GradeGen(Gen):
                 implementation=context.grade_fcn,
                 outcomes=render_outcomes(context, grade_fcn),
                 findings=render_json(context.validation_findings),
+                disputes=render_mismatch_rationales(context),
             )
 
         output_json = await self._run_stage(
@@ -250,11 +253,29 @@ class GradeGen(Gen):
         validate_audit_scope(context, review)
         return review
 
+    @staticmethod
+    def _calibration_still_separates(context: GradeGenContext, disputed: set) -> bool:
+        """Whether both Judge outcomes survive among the calibration trials the audit did not dispute."""
+        outcomes = {
+            bool(context.trials[index].get("judge_decision"))
+            for index in context.calibration_indices
+            if trial_key(context.trials[index], index) not in disputed
+        }
+        return outcomes == {True, False}
+
     async def gen(self, context: GradeGenContext, **overrides) -> str:
         """Design, audit, implement, and validate one trustworthy grade function."""
         self._replace_config(**overrides)
         context.config = self.config
         context.trustworthy = False
+        try:
+            return await self._generate(context)
+        finally:
+            tag = f"run_{str(context.run_id).replace(':', '-')}" if context.run_id else ""
+            await self.dump_log(context.id, *((tag,) if tag else ()))
+
+    async def _generate(self, context: GradeGenContext) -> str:
+        """Run the design / audit / implement loop; `gen` persists the agent log."""
         validate_context(context)
 
         # The GradeSpec is settled by static review alone; calibration never reopens it
@@ -290,6 +311,7 @@ class GradeGen(Gen):
             context, sub_id=self._agent_sub_id(context, self.grade_implement_agent),
         )
         implementation_repairs = 0
+        previous_findings: set = set()
         while True:
             # Compile, freeze-check, and score the calibration trials
             grade_fcn = None
@@ -333,18 +355,24 @@ class GradeGen(Gen):
                 )
 
             if context.grade_feedback["accepted"]:
-                # A mismatch the audit cannot pin on the code rejects the task, not the spec
-                mismatches = [
-                    finding for finding in context.validation_findings
+                # The audit found no defect, so a surviving mismatch is one fallible Judge
+                # reading; drop those trials while the rest still separate both outcomes.
+                disputed = {
+                    finding["trial_id"] for finding in context.validation_findings
                     if finding["kind"] == "calibration_mismatch"
-                ]
-                if mismatches:
+                }
+                if disputed:
+                    if not self._calibration_still_separates(context, disputed):
+                        self.logger.logger.info(
+                            "❌ Calibration mismatch with a defect-free implementation: %s",
+                            sorted(disputed),
+                        )
+                        raise ValueError(
+                            "Calibration conflicts with a defect-free implementation"
+                        )
                     self.logger.logger.info(
-                        "❌ Calibration mismatch with a defect-free implementation: %s",
-                        sorted({finding["trial_id"] for finding in mismatches}),
-                    )
-                    raise ValueError(
-                        "Calibration conflicts with a defect-free implementation"
+                        "⚖️ Defect-free implementation contradicts the Judge on %s; "
+                        "grading on the remaining trials", sorted(disputed),
                     )
                 # Heldout trials are scored once, after acceptance, to stay unbiased
                 heldout_findings = evaluate_heldout(context, grade_fcn)
@@ -361,6 +389,14 @@ class GradeGen(Gen):
                     _metric(context.separation),
                 )
                 return context.grade_fcn
+
+            # An audit that repeats its findings verbatim is not converging; more rounds will not fix it
+            findings = {item["check_id"] for item in context.grade_feedback["feedback"]}
+            if not implementation_blocking and findings and findings == previous_findings:
+                raise ValueError(
+                    f"GradeAuditAgent repeated the same findings on {sorted(findings)} without repair"
+                )
+            previous_findings = findings if not implementation_blocking else set()
 
             if implementation_repairs >= self.config.max_repairs:
                 raise ValueError(

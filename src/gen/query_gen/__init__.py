@@ -20,7 +20,7 @@ from src.gen.grade_gen.state import (
     select_calibration_trials,
     select_evidence_envs,
 )
-from src.tools.tool_manager import AUTHOR_ENV, ToolManager
+from src.tools.tool_manager import AUTHOR_ENV, ToolManager, changed_row_tables
 from src.tools.tool_template import render_tools
 from src.utils.decorator import retry
 from src.utils.parser import truncate
@@ -250,7 +250,6 @@ def _valid_judged_attempts(task: Task) -> List[Tuple[int, Attempt]]:
     ]
 
 
-_MUTATION_OPERATORS = ("existing_record", "stale_belief", "withhold", "branch")
 _JUDGE_MAX_TOKENS = 32768
 
 
@@ -286,20 +285,12 @@ def _validate_mutation_output(
     *,
     parent_query: str,
     state: dict,
-    used_operators: list[str] = (),
-) -> tuple[str, str, list[dict]]:
+) -> tuple[str, list[dict]]:
     """Validate a rewritten request and the state citations that prove its trap before it replaces the parent."""
-    operator = output.get("operator")
     query = output.get("query")
     grounding = output.get("grounding")
-    if operator is None and query is None and grounding is None:
-        raise ValueError("Your final output must include <operator>, <query> and <grounding>, or <blocked>.")
-    if not isinstance(operator, str) or operator not in _MUTATION_OPERATORS:
-        raise ValueError("Mutation operator must be one of: " + ", ".join(_MUTATION_OPERATORS) + ".")
-    if operator in used_operators:
-        raise ValueError(
-            f"Mutation operator {operator} was already applied this turn; choose a different one."
-        )
+    if query is None and grounding is None:
+        raise ValueError("Your final output must include <query> and <grounding>, or <blocked>.")
     if not isinstance(query, str) or not query.strip():
         raise ValueError("Mutation query must be the full rewritten request.")
     query = query.strip()
@@ -330,31 +321,22 @@ def _validate_mutation_output(
             raise ValueError(f"Mutation grounding citation {index} needs a non-empty path array.")
         value = _resolve_grounding_path(state, path)
         if "stated" in citation:
-            stated = str(citation["stated"]).strip()
+            # `stated` is what the user asserts wrongly: the query's own wording, never the state's
+            stated = _normalized(str(citation["stated"])).casefold()
+            query_text = _normalized(query).casefold()
             truth = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-            if not stated or _normalized(stated).casefold() not in _normalized(query).casefold():
-                raise ValueError(
-                    f"Mutation grounding citation {index}: the stated value must appear in the query "
-                    "verbatim; copy the query's own wording into `stated`."
-                )
-            if _normalized(stated) == _normalized(truth):
+            if stated == _normalized(truth).casefold():
                 raise ValueError(f"Mutation grounding citation {index}: the stated value must differ from the state.")
+            if not stated or stated not in query_text:
+                # A paraphrase would show the Judge a contradiction the query never made; the
+                # path alone still puts the cited fact in front of it
+                citation.pop("stated")
         values.append(value)
 
-    if operator == "stale_belief" and not any("stated" in citation for citation in grounding):
-        raise ValueError("stale_belief needs one citation carrying the value the user states instead.")
-    if operator == "withhold":
-        withheld = [str(value) for value in values if isinstance(value, (str, int, float)) and str(value).strip()]
-        parent_text, query_text = _normalized(parent_query).casefold(), _normalized(query).casefold()
-        if not any(
-            _normalized(value).casefold() in parent_text and _normalized(value).casefold() not in query_text
-            for value in withheld
-        ):
-            raise ValueError("withhold needs a cited value that the parent request states and the query no longer does.")
-    if operator == "branch" and len({json.dumps(value, sort_keys=True, default=str) for value in values}) < 2:
-        raise ValueError("branch needs citations whose values fall on different sides of the condition.")
-    return operator, query, grounding
+    return query, grounding
 
+
+_DIFFICULTY_TARGET = 0.5 # Pass rate every rewrite aims at: half the solvers succeed
 
 _STATE_MAX_STR = 120 # Longest string body shown in Evolve prompts
 _STATE_MAX_ROWS = 30 # Rows shown per table; the rest are listed by key
@@ -402,7 +384,6 @@ class QueryGen(Gen):
         from src.gen.lifecycle import LifecycleRuntime
         self.lifecycle_runtime = LifecycleRuntime(self.tool_manager)
         self.grade_gen = GradeGen(grade_gen_config)
-        self.grade_gen.logger = self.logger # Grade agents log into the chain's own log file
 
     def load_models(self):
         """Load models and settings through litellm interface."""
@@ -553,11 +534,6 @@ class QueryGen(Gen):
             return "judged incorrect"
         if attempt.termination_reason != "assistant_final":
             return f"no final reply ({attempt.termination_reason})"
-        if attempt.effective_tool_calls < self.config.min_required_steps:
-            return (
-                f"only {attempt.effective_tool_calls} successful unique tool calls "
-                f"(at least {self.config.min_required_steps} required)"
-            )
         return ""
 
     def _render_mutation_feedback(self, task: Task) -> str:
@@ -585,14 +561,16 @@ class QueryGen(Gen):
 
     @staticmethod
     def _render_discrepancies(task: Task, state: dict) -> str:
-        """The stated-vs-state values a mutation planted, so the Judge grades acting on the truth."""
+        """Every state fact a mutation's trap turns on, so the Judge can grade the trap and not only the wording."""
         lines = []
         for citation in task.mutation_grounding:
-            if "stated" not in citation:
-                continue
+            path = ".".join(map(str, citation["path"]))
             truth = _resolve_grounding_path(state, citation["path"])
             truth = truth if isinstance(truth, str) else json.dumps(truth, ensure_ascii=False)
-            lines.append(f"- The request says {citation['stated']!r}; the state holds {'.'.join(map(str, citation['path']))} = {truth!r}.")
+            if "stated" in citation:
+                lines.append(f"- The request says {citation['stated']!r}; the state holds {path} = {truth!r}.")
+            else:
+                lines.append(f"- The state already holds {path} = {truth!r}.")
         return "\n".join(lines) or "None."
 
     def _render_turns(self, turns: List[Turn]) -> str:
@@ -646,6 +624,12 @@ class QueryGen(Gen):
             return await self._mutate(context)
         except Exception as e:
             # A mutation that never validated leaves the solved parent as the turn's hardest task
+            turn = context.current_turn
+            parent = turn.current_task
+            turn.tasks.append(Task(
+                query=parent.query, evolve_step=parent.evolve_step + 1, mode="mutate",
+                covered=list(parent.covered), quality_status="blocked",
+            ))
             self.logger.logger.warning("⚠️ Mutation abandoned, settling the turn: %s", e)
             return QueryGenState.Settling
 
@@ -665,6 +649,8 @@ class QueryGen(Gen):
         """Shared evolve stage: build the mode's prompt, run the agent, validate its contract."""
         turn = context.start_turn()
         task = turn.current_task
+        # A blocked or unchanged repair records no attempts; revise against the last task that was solved
+        evidence_task = next((item for item in reversed(turn.tasks) if item.attempts), task)
         evolve_step = 0 if mode == "propose" else task.evolve_step + 1
         if mode == "propose":
             # A new turn may unlock the next phase's environments
@@ -680,7 +666,6 @@ class QueryGen(Gen):
         history = self._render_turns(context.turns)
         pending = context.current_scenario.pending_phases
         assert pending, f"{mode} requires a pending phase."
-        used_operators = [t.mutation_operator for t in turn.tasks if t.mode == "mutate"]
 
         def build_prompt() -> str:
             # Locked envs pass through the turn untouched and un-rendered
@@ -699,14 +684,14 @@ class QueryGen(Gen):
                     min_required_steps=self.config.min_required_steps,
                     max_required_steps=self.config.max_required_steps,
                 )
-            valid_attempts = _valid_judged_attempts(task)
+            valid_attempts = _valid_judged_attempts(evidence_task)
             if mode == "repair":
                 return EVOLVE_REPAIR_USER_PROMPT.format(
                     context=shared_context,
-                    query=task.query,
+                    query=evidence_task.query,
                     n_total=len(valid_attempts),
-                    errors=self._render_tool_errors(task),
-                    failed_attempts=self._render_attempts(task),
+                    errors=self._render_tool_errors(evidence_task),
+                    failed_attempts=self._render_attempts(evidence_task),
                     min_required_steps=self.config.min_required_steps,
                     max_required_steps=self.config.max_required_steps,
                 )
@@ -717,8 +702,7 @@ class QueryGen(Gen):
                     attempt.judge.decision for _, attempt in valid_attempts
                 ),
                 n_total=len(valid_attempts),
-                feedback=self._render_mutation_feedback(task),
-                used_operators=", ".join(used_operators) or "None",
+                feedback=self._render_mutation_feedback(evidence_task),
                 min_required_steps=self.config.min_required_steps,
                 max_required_steps=self.config.max_required_steps,
             )
@@ -735,16 +719,15 @@ class QueryGen(Gen):
             build_prompt=build_prompt,
         )
         covered = [pending[0].id] if mode == "propose" else list(task.covered)
-        mutation_operator = ""
         mutation_grounding = []
         if mode == "mutate" and "blocked" in output_json:
-            # No unused operator has a provable trap: the solved parent is the turn's hardest task
+            # No provable trap left: the solved parent is the turn's hardest task
             turn.tasks.append(Task(query=task.query, evolve_step=evolve_step, mode=mode, covered=covered, quality_status="blocked"))
             self.logger.logger.info("🛑 Mutation blocked: %s", output_json["blocked"])
             return QueryGenState.Settling
         if mode == "mutate":
-            mutation_operator, query, mutation_grounding = _validate_mutation_output(
-                output_json, parent_query=task.query, state=init_state, used_operators=used_operators,
+            query, mutation_grounding = _validate_mutation_output(
+                output_json, parent_query=task.query, state=init_state,
             )
         elif mode == "repair":
             assert "query" in output_json or "blocked" in output_json, (
@@ -766,26 +749,30 @@ class QueryGen(Gen):
         else:
             query = output_json["query"]
 
+        if mode == "repair":
+            self.logger.logger.info("🩹 Repair rewrote the request\n- was: %s\n- now: %s", evidence_task.query, query)
+
         # Record
         turn.tasks.append(Task(
             query=query,
             evolve_step=evolve_step,
             mode=mode,
             covered=covered,
-            mutation_operator=mutation_operator,
             mutation_grounding=mutation_grounding,
         ))
         return QueryGenState.Solving
 
     @staticmethod
     def _stalls(turn: Turn) -> int:
-        """Consecutive evolve steps since the last one that moved the turn: a repair that became solvable or a mutation that bit."""
-        count = 0
-        for task, parent in zip(reversed(turn.tasks), reversed(turn.tasks[:-1])):
-            moved = task.mutation_effective if task.mode == "mutate" else task.solvable and not parent.solvable
-            if moved:
-                break
-            count += 1
+        """Evolve steps since the last one that brought the pass rate closer to the target difficulty."""
+        count, best = 0, None
+        for task in turn.tasks:
+            distance = abs(task.judge_acc - _DIFFICULTY_TARGET)
+            # A rewrite that never reached a solve, or one no closer than the turn's best, is a stall
+            if task.attempts and (best is None or distance < best):
+                count, best = 0, distance
+            else:
+                count += 1
         return count
 
     async def solve(self, context: QueryGenContext) -> QueryGenState:
@@ -848,20 +835,16 @@ class QueryGen(Gen):
         self._assess_task_quality(task)
         if task.mode == "mutate":
             parent = turn.tasks[-2]
-            # Only a lower pass rate proves the trap bit; eligibility counts swing with call counts
-            task.mutation_effective = task.judge_acc < parent.judge_acc
             self.logger.logger.info(
-                "🧬 Mutation operator %s | judge acc %.2f -> %.2f | eligible %d -> %d | effective %s",
-                task.mutation_operator,
+                "🧬 Mutation | judge acc %.2f -> %.2f | distance to target %.2f -> %.2f | eligible %d -> %d",
                 parent.judge_acc,
                 task.judge_acc,
+                abs(parent.judge_acc - _DIFFICULTY_TARGET),
+                abs(task.judge_acc - _DIFFICULTY_TARGET),
                 len(parent.quality_eligible_indices),
                 len(task.quality_eligible_indices),
-                task.mutation_effective,
             )
         has_gold = task.best_attempt is not None
-        correct = [attempt for _, attempt in _valid_judged_attempts(task) if attempt.judge.decision]
-        has_final = any(attempt.termination_reason == "assistant_final" for attempt in correct)
         if task.quality_status == "accepted" and has_gold:
             await self._grade_for_commit(context, task)
             return await self._commit_turn(context, turn_idx)
@@ -870,8 +853,7 @@ class QueryGen(Gen):
         self.logger.logger.info("🧭 Quality %s | stalls %d/%d", task.quality_status, stalls, self.config.max_stalls)
         if stalls >= self.config.max_stalls:
             return QueryGenState.Settling
-        # Correct but short attempts mean the request is too small; correct attempts without a final reply mean it is too long
-        if task.quality_status == "too_easy" or (task.quality_status == "accepted" and has_final):
+        if task.quality_status == "too_easy":
             return QueryGenState.Mutating
         return QueryGenState.Repairing
 
@@ -909,9 +891,11 @@ class QueryGen(Gen):
         task.quality_eligible_indices = [index for index, _ in eligible]
         task.best_attempt = None
         if eligible:
+            # Length is a preference, not a veto: prefer a solution that reaches the target horizon
             _, task.best_attempt = min(
                 eligible,
                 key=lambda item: (
+                    item[1].effective_tool_calls < self.config.min_required_steps,
                     item[1].rejected_tool_calls + item[1].repeated_tool_calls,
                     item[1].effective_tool_calls,
                     item[1].model_steps,
@@ -954,6 +938,7 @@ class QueryGen(Gen):
         next_phase: Phase,
         final_state: dict,
         turn_idx: int,
+        attempt: int = 0,
     ) -> tuple[dict, AdvanceRecord]:
         """Move every clock to the Event time, then let AdvanceAgent record the Event through the next Phase's tools."""
         effective_at = self.lifecycle_runtime.effective_time(
@@ -977,7 +962,7 @@ class QueryGen(Gen):
         )
 
         def check(state: dict) -> str:
-            if any(state[env] != base[env] for env in envs):
+            if any(changed_row_tables(base[env], state[env]) for env in envs):
                 return ""
             return (
                 f"Nothing changed in {', '.join(envs)}. Record the Event through the "
@@ -986,7 +971,8 @@ class QueryGen(Gen):
 
         authoring_state = {**base, AUTHOR_ENV: {}}
         _, next_state, calls = await self._author_world(
-            agent, id=context.id, sub_id=f"{agent.name}:{turn_idx}", context=context,
+            agent, id=context.id, sub_id=f"{agent.name}:{turn_idx}" + (f":retry{attempt}" if attempt else ""),
+            context=context,
             system_prompt=ADVANCE_AGENT_PROMPT, prompt=prompt, state=authoring_state,
             envs=envs + [AUTHOR_ENV], check=check,
             max_steps=self.config.max_interaction_steps,
@@ -1024,20 +1010,27 @@ class QueryGen(Gen):
             next_state = deepcopy(agent_state)
             advance = None
         else:
-            try:
-                next_state, advance = await self._advance_after(
-                    context,
-                    next_phase,
-                    agent_state,
-                    turn_idx,
-                )
-            except Exception as exc:
-                return self._discard_turn(
-                    context,
-                    turn.best_task,
-                    "advance_blocked" if isinstance(exc, WorldBlocked) else "advance_failed",
-                    evidence=str(exc),
-                )
+            next_state = advance = None
+            # The turn is already paid for: retry a failed advance once in a fresh session before dropping the ladder
+            for attempt in range(2):
+                try:
+                    next_state, advance = await self._advance_after(
+                        context,
+                        next_phase,
+                        agent_state,
+                        turn_idx,
+                        attempt=attempt,
+                    )
+                    break
+                except Exception as exc:
+                    if attempt:
+                        return self._discard_turn(
+                            context,
+                            turn.best_task,
+                            "advance_blocked" if isinstance(exc, WorldBlocked) else "advance_failed",
+                            evidence=str(exc),
+                        )
+                    self.logger.logger.warning("⚠️ Advance failed, retrying once in a fresh session: %s", exc)
 
         self.logger.logger.info(
             "🏁 Finish evolving with best judge acc %.2f, grade status %s, "
@@ -1450,6 +1443,7 @@ class QueryGen(Gen):
         """Persist final artifacts, dump the run log, and close sessions."""
         # Dump the log first so the sample below shares its filename
         name = await self.dump_log(context.id, f"evo_{self.config.evolve_model}", f"sol_{self.config.solve_model}")
+        await self.grade_gen.dump_pending_logs()
 
         all_done = bool(context.phases) and all(
             phase.status == "done" for phase in context.phases

@@ -3,6 +3,7 @@ import json
 import logging
 import os
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, fields, replace
 from datetime import datetime
@@ -53,13 +54,79 @@ logging.basicConfig(
 class GenLogger:
     def __init__(self, log_folder: str | Path):
         self.log_folder = Path(log_folder)
-        self.log_folder.mkdir(parents=True, exist_ok=True)
         self.logs: Dict[str, Dict[str, list]] = {}
         self._usage_pending: Dict[Tuple[str, str], dict] = {}
         self._log_pending: Dict[Tuple[str, str], dict] = {}
+        # Reconciliation: what the provider billed (per model) vs what runs kept
+        self._models: list = []
+        self._logged_totals: Dict[str, dict] = {}
+        self._discarded_reported: Dict[str, dict] = {}
+        self._aborted_reported = 0
+        self._runs_in_flight = 0
 
         # Logger for terminal output
         self.logger = logging.getLogger(__name__)
+
+    def track_model(self, model) -> None:
+        """Follow a model's billed usage so discarded responses can be reconciled."""
+        self._models.append(model)
+
+    @contextmanager
+    def run_in_flight(self):
+        """Mark a run as executing: its tokens are billed before they are logged."""
+        self._runs_in_flight += 1
+        try:
+            yield
+        finally:
+            self._runs_in_flight -= 1
+
+    @staticmethod
+    def _empty_totals() -> dict:
+        return {
+            "requests": 0, "prompt_tokens": 0, "cache_hit_tokens": 0,
+            "completion_tokens": 0, "reasoning_tokens": 0,
+        }
+
+    def _record_logged(self, usage: dict) -> None:
+        """Accumulate one kept run's usage against its model."""
+        totals = self._logged_totals.setdefault(usage["model"], self._empty_totals())
+        for key in ("requests", "prompt_tokens", "completion_tokens", "reasoning_tokens"):
+            totals[key] += usage[key]
+        totals["cache_hit_tokens"] += usage["cache_hit_tokens"] or 0
+
+    def _discarded_delta(self) -> Dict[str, dict]:
+        """Per-model tokens billed but kept by no run, since the last call.
+
+        Billed minus logged: covers degenerate resamples, runs aborted by a turn
+        limit, and the completed turns of a run that later hit a connection error.
+        Empty while any run is executing, since its spend is not yet logged.
+        """
+        if self._runs_in_flight:
+            # A run bills its turns before it logs them; reporting the gap now would
+            # count them as discarded and then again as logged. A later dump takes it.
+            return {}
+
+        billed: Dict[str, dict] = {}
+        for model in self._models:
+            totals = billed.setdefault(model.model, self._empty_totals())
+            for key, value in model.billed.items():
+                totals[key] += value
+
+        delta = {}
+        for name, totals in billed.items():
+            logged = self._logged_totals.get(name, self._empty_totals())
+            reported = self._discarded_reported.setdefault(name, self._empty_totals())
+            # Floored: an untracked logged model must never make spend go negative
+            step = {k: max(0, totals[k] - logged[k] - reported[k]) for k in totals}
+            if step["requests"]:
+                for key, value in step.items():
+                    reported[key] += value
+                delta[name] = step
+        return delta
+
+    def aborted_requests(self) -> int:
+        """Requests killed by the wall-clock guard, whose usage never came back."""
+        return sum(model.aborted_requests for model in self._models)
 
     def add_log(self, id: str, sub_id: str, log: dict) -> None:
         if id not in self.logs:
@@ -74,11 +141,48 @@ class GenLogger:
         if id not in self.logs:
             return
 
+        self._log_discarded(id)
+        self.log_folder.mkdir(parents=True, exist_ok=True)
         log_path = self.log_folder / name
         async with aiofiles.open(log_path, 'w', encoding='utf-8') as f:
             await f.write(json.dumps(self.logs[id], ensure_ascii=True, indent=2))
 
         self.logs.pop(id)
+
+    def _log_discarded(self, id: str) -> None:
+        """Attach the unkept spend since the last dump to this run's log.
+
+        Runs are dumped one id at a time while several execute concurrently, so the
+        delta lands on whichever run dumps next; only the per-batch total is exact.
+        """
+        for model, step in self._discarded_delta().items():
+            usage = {
+                "model": model,
+                **step,
+                "cache_miss_tokens": step["prompt_tokens"] - step["cache_hit_tokens"],
+                "total_tokens": step["prompt_tokens"] + step["completion_tokens"],
+                "cost": estimate_cost(
+                    model, step["prompt_tokens"], step["cache_hit_tokens"], step["completion_tokens"]
+                ),
+            }
+            self.add_log(id, "_discarded", {
+                "agent": "Discarded",
+                "system": "",
+                "input": "Responses the provider billed that no run kept: degenerate resamples, "
+                         "runs aborted by a turn limit, and turns of runs that hit a connection error.",
+                "messages": [],
+                "output": "",
+                "usage": usage,
+            })
+            self._print_usage("Discarded", usage)
+
+        aborted = self.aborted_requests() - self._aborted_reported
+        if aborted:
+            self._aborted_reported += aborted
+            self.logger.warning(
+                "⏱️ %d request(s) timed out before returning usage; their tokens are billed but unmeasurable.",
+                aborted,
+            )
 
     @staticmethod
     def _usage_summary(output: RunResult, agent: Agent) -> dict:
@@ -138,6 +242,7 @@ class GenLogger:
     ) -> dict:
         """Record a token-usage summary for the terminal and structured log."""
         usage_summary = self._usage_summary(output, agent)
+        self._record_logged(usage_summary)
         if pending_key is None:
             self._print_usage(agent.name, usage_summary)
             return usage_summary
@@ -210,7 +315,6 @@ class GenConfig:
 
     def __post_init__(self):
         self.log_folder = Path(self.log_folder)
-        self.log_folder.mkdir(parents=True, exist_ok=True)
 
 
 class GenContextManager:
@@ -306,12 +410,14 @@ class Gen(ABC):
             api_key = os.environ.get("BASE_API")
             base_url = os.environ.get("BASE_URL")
 
-        return DegenGuardLitellmModel(
+        loaded = DegenGuardLitellmModel(
             model = model,
             api_key = api_key,
             base_url = base_url,
             should_replay_reasoning_content = None if replay_reasoning else (lambda ctx: False),
         )
+        self.logger.track_model(loaded)
+        return loaded
 
     def _load_model_setting(self, enable_thinking: bool = True, max_tokens: Optional[int] = None) -> ModelSettings:
         """Load model setting through litellm entrypoint; thinking is on unless explicitly disabled."""
@@ -366,6 +472,12 @@ class Gen(ABC):
         """Runner.run with retries on connection errors; a session run resumes from its persisted turns instead of resending the input."""
         session = kwargs.get("session")
         baseline = len(await session.get_items()) if session else None
+        with self.logger.run_in_flight():
+            return await self._run_agent_attempts(agent, baseline, **kwargs)
+
+    async def _run_agent_attempts(self, agent: Agent, baseline: Optional[int], **kwargs) -> RunResult:
+        """The retry loop behind `_run_agent`; `session` stays in kwargs for Runner.run."""
+        session = kwargs.get("session")
         for attempt in range(self.config.connection_max_retries + 1):
             try:
                 return await Runner.run(agent, **kwargs)
@@ -563,7 +675,6 @@ class Gen(ABC):
                 self.tool_manager.get_or_create_client(client_ids[env], state[env])
             before = self.tool_manager.get_config(client_ids[env])
             result = self.tool_manager.call_tool(client_ids[env], tc.name, tc.arguments)
-            calls.append({"name": tc.name, "arguments": tc.arguments})
             after = self.tool_manager.get_config(client_ids[env])
             if env == CLOCK_ENV and after != before:
                 # The world clock moved: every environment follows it before its next call
@@ -577,6 +688,9 @@ class Gen(ABC):
                     state[env] = before
                     return f"Error calling {tc.name}: {e}"
                 state.update(advanced)
+            if after != before:
+                # Only calls that changed the world are replayable; reads and rejects changed nothing
+                calls.append({"name": tc.name, "arguments": tc.arguments})
             failed = (
                 str(result).startswith("Error calling")
                 or '"error"' in str(result)[:80]
@@ -631,9 +745,15 @@ class Gen(ABC):
     async def dump_log(self, id: str, *tags: str) -> str:
         """Dump one run's accumulated agent logs to `{timestamp}_{tags}_id{id[:8]}.json` in the log folder."""
         name = "_".join((datetime.now().strftime("%Y%m%d_%H%M%S"), *tags, f"id{id[:8]}")) + ".json"
-        await self.logger.dump_log(id, name)
-        self.logger.logger.info("💾 Logs dumped to %s", name)
+        if id in self.logger.logs:
+            await self.logger.dump_log(id, name)
+            self.logger.logger.info("💾 Logs dumped to %s", name)
         return name
+
+    async def dump_pending_logs(self, *tags: str) -> None:
+        """Write every run still in memory. Safe when some ids were already dumped."""
+        for id_ in list(self.logger.logs):
+            await self.dump_log(id_, *tags)
 
     async def log(
         self, id: str, sub_id: str, agent: Agent, output: RunResult, *, aggregate: bool = False

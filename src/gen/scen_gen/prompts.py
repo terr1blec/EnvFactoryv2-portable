@@ -68,7 +68,7 @@ The ISO 8601 timestamp the lifecycle opens at, e.g. 2026-08-04T09:00:00.
 
 PLAN_SCOPE_GUIDELINE_OPEN = """8. Bind every phase to the tool environments that serve it.
    - When one or more existing environments can serve the phase, list their names in its `envs` key, spelled exactly as given.
-   - When none serves the phase, give it a `gap`: the direction for ONE new environment. Name the system a person in this role really uses, the records that hold the persona's own footprint and history, the counterparty records the ladder's Events arrive as (a message, a posting, a decision), and the operations the phase objective needs. Never name an existing environment in a gap.
+   - When none serves the phase, give it a `gap`: the direction for ONE new environment. Name the system a person in this role really uses, the records that hold the persona's own footprint and history, the counterparty records the ladder's Events arrive as (a message, a posting, a decision), the operations the phase objective needs, and the dates its dated inventory (open slots, sessions, listings) must cover. Never name an existing environment in a gap.
    - Phases served by the same new system repeat one direction word for word; distinct systems get distinct directions.
    - Every phase carries exactly one of `envs` or `gap`."""
 
@@ -76,15 +76,15 @@ PLAN_SCOPE_GUIDELINE_SCOPED = """8. Plan STRICTLY within the existing environmen
    - Every phase must be served by one or more existing environments; record their names in its `envs` key, spelled exactly as given.
    - Never choose a phase arc these environments cannot support end to end; pick a smaller, fully supported arc instead of distorting the persona to fit."""
 
-PLAN_PHASE_SCHEMA_OPEN = """[{"id": "submit_application", "objective": "...", "envs": ["EnvName"],
-  "event": {"scheduled_at": "2026-08-04T09:00:00-04:00", "description": "The program office posts its fall application deadline and emails the applicant the document checklist."}},
- {"id": "respond_to_request", "objective": "...", "gap": "Build an environment that ...",
-  "event": {"scheduled_at": "2026-08-06T09:00:00-04:00", "description": "The office emails a request for one missing supporting document."}}, ...]"""
+PLAN_PHASE_SCHEMA_OPEN = """[{"id": "first_outcome", "objective": "...", "envs": ["EnvName"],
+  "event": {"scheduled_at": "2026-08-04T09:00:00-04:00", "description": "A counterparty fact that makes the objective actionable now, stored as a row: a reply, a posting, a delivery, a decision."}},
+ {"id": "second_outcome", "objective": "...", "gap": "Build the ... that holds ...",
+  "event": {"scheduled_at": "2026-08-06T09:00:00-04:00", "description": "The counterparty's answer to the previous Phase's outcome."}}, ...]"""
 
-PLAN_PHASE_SCHEMA_SCOPED = """[{"id": "submit_application", "objective": "...", "envs": ["EnvName"],
-  "event": {"scheduled_at": "2026-08-04T09:00:00-04:00", "description": "The program office posts its fall application deadline and emails the applicant the document checklist."}},
- {"id": "respond_to_request", "objective": "...", "envs": ["EnvName", "AnotherEnv"],
-  "event": {"scheduled_at": "2026-08-06T09:00:00-04:00", "description": "The office emails a request for one missing supporting document."}}, ...]"""
+PLAN_PHASE_SCHEMA_SCOPED = """[{"id": "first_outcome", "objective": "...", "envs": ["EnvName"],
+  "event": {"scheduled_at": "2026-08-04T09:00:00-04:00", "description": "A counterparty fact that makes the objective actionable now, stored as a row: a reply, a posting, a delivery, a decision."}},
+ {"id": "second_outcome", "objective": "...", "envs": ["EnvName", "AnotherEnv"],
+  "event": {"scheduled_at": "2026-08-06T09:00:00-04:00", "description": "The counterparty's answer to the previous Phase's outcome."}}, ...]"""
 
 PLAN_AGENT_USER_PROMPT = """# Persona
 {persona}
@@ -116,13 +116,13 @@ Re-plan for the same persona within these environments. Open where the persona a
 SEED_AGENT_PROMPT = WORLD_AGENT_PROMPT + """
 # Task: Opening World
 You build one environment's opening world for the planned lifecycle, starting from its built-in default world.
-- The opening world holds the persona's footprint in this environment (their account, profile, enrollment, or records, where it models one), the third parties the Scenario and Ladder name, the history that led to this moment, and, when an Opening Event is given, its trace. Only the Phase objectives are absent: everything the NOW phase asks for is still undone.
+- The opening world holds the persona's footprint in this environment (their account, profile, enrollment, or records, where it models one), the third parties the Scenario and Ladder name, the dated inventory the Ladder's phases act on (open slots, sessions, listings within the dates it names), the history that led to this moment, and, when an Opening Event is given, its trace. Only the Phase objectives are absent: everything the NOW phase asks for is still undone.
 - Write the Opening Event as a row in the listed record table that models it (a message, call, note, posting), shaped exactly by the state schema. If no listed table models it, reply blocked rather than substitute a different fact. Never invent table names or probe with dummy rows.
 - Prefer a user tool when it can write the fact without completing the current phase. If a user tool rejects the write twice, switch to author_upsert_row on a listed table.
 - Leave the clock at the Opening Time. Put earlier history in the record's own date fields via author_upsert_row; do not rewind the clock through December just to stamp history. If you did move it earlier, jump it forward to the Opening Time in one set_time before you summarize.
 - Stay consistent with the sibling environments already built: share people, dates, locations, and cross-referenced entities.
 - Later Events on the ladder are Advance's job; do not pre-write them.
-- An environment that opens in a later phase may legitimately stay at its default world; an empty footprint there is not a block.
+- An environment that opens in a later phase needs only the footprint the Scenario places there; an empty footprint there is not a block.
 """
 
 SEED_AGENT_USER_PROMPT = """# Scenario

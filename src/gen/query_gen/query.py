@@ -114,9 +114,7 @@ class Task:
     evolve_step: int = 0
     mode: str = "propose"
     covered: List[str] = field(default_factory=list) # Ids of the phases this task addresses
-    mutation_operator: str = ""
     mutation_grounding: List[dict] = field(default_factory=list)
-    mutation_effective: Optional[bool] = None
 
     attempts: List[Attempt] = field(default_factory=list)
     best_attempt: Optional[Attempt] = None

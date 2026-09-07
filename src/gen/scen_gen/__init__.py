@@ -19,7 +19,6 @@ from src.gen.query_gen import QueryGen, QueryGenConfig, QueryGenContext
 from src.gen.lifecycle.runtime import LifecycleRuntime
 from src.gen.query_gen.instructions import get_world_agent_instructions
 from src.gen.query_gen.query import (
-    WORLD_CLOCK_FIELDS,
     Phase,
     Scenario,
     load_authored_phase,
@@ -32,7 +31,7 @@ from src.gen.scen_gen.prompts import (
     SEED_AGENT_PROMPT, SEED_AGENT_USER_PROMPT,
     MERGE_AGENT_PROMPT, MERGE_AGENT_USER_PROMPT,
 )
-from src.tools.tool_manager import AUTHOR_ENV, CLOCK_ENV, ToolManager
+from src.tools.tool_manager import AUTHOR_ENV, CLOCK_ENV, ToolManager, changed_row_tables
 from src.utils.agent_tools import search, batch_search, extract, get_sub_domains
 from src.utils.decorator import retry
 from src.utils.parser import parse_iso_time, truncate
@@ -68,11 +67,6 @@ def _read_registry(path: str | Path) -> dict:
     except (json.JSONDecodeError, OSError):
         registry = {}
     return registry if isinstance(registry, dict) else {}
-
-
-def _records(env_state: dict) -> dict:
-    """An environment state minus its clock fields."""
-    return {key: value for key, value in env_state.items() if key not in WORLD_CLOCK_FIELDS}
 
 
 @dataclass
@@ -327,7 +321,7 @@ class ScenGen(Gen):
         )
 
         def check(state: dict) -> str:
-            if opens_now and _records(state[env]) == _records(default):
+            if opens_now and not changed_row_tables(default, state[env]):
                 return (
                     "You created no records. The opening world must hold the persona's footprint, the third parties "
                     "the scenario names, and the Opening Event's trace; only the phase objectives are absent. "
@@ -625,9 +619,8 @@ class ScenGen(Gen):
                     except Exception:
                         self.logger.logger.exception("⚠️ Finalize failed for chain %s.", chain.id[:8])
         finally:
-            # Both loggers: ScenGen's own planning agents, and whatever QueryGen never terminated
-            for id_ in list(self.logger.logs):
-                await self.dump_log(id_)
-            for id_ in list(self.query_gen.logger.logs):
-                await self.query_gen.dump_log(id_)
+            # Every nested logger: planning, QueryGen, and GradeGen leftover from an interrupt
+            await self.dump_pending_logs()
+            await self.query_gen.dump_pending_logs()
+            await self.query_gen.grade_gen.dump_pending_logs()
         return chains

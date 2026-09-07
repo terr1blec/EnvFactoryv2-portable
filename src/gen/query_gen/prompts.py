@@ -28,6 +28,10 @@ Shape — keep the task natural and substantive:
   - The user knows what they want (their decision, offer, preference, deadline); the world knows what is (prices, schedules, addresses, existing records, who said what). Before output, find every number, date, time, name and amount in the draft and keep only the first kind; refer to the second by description so the assistant must look it up.
 - Keep the request within the execution limits stated in the task input. Reduce scope when a correct solution would exceed them.
 
+Difficulty — aim for the middle:
+- Target a request that a competent assistant gets right about half the time. A request every solver passes carries no signal, and one no solver passes is broken rather than hard.
+- Difficulty lives in what the assistant must discover, reconcile, or decide from the state. It never comes from volume of work, obscure phrasing, context a real user would obviously supply, or an outcome the tools cannot reach.
+
 """
 
 
@@ -48,6 +52,10 @@ unresolvable reference, unsupported procedure, impossible constraint, unbounded 
 over-compression, or ambiguity — and re-ground it without trivializing the task or revealing
 the solution. Do not make the request harder. The repaired request must still aim at the CURRENT
 phase's outcome: you may weaken how much detail the request demands, never which phase it serves.
+Repair is surgical. Change only what the blocker forces and leave every other demand standing:
+the reads, derivations, decisions, and conditions the parent asked for are not yours to remove
+merely because they are hard. Difficulty is not the blocker — a repaired request that every
+solver now passes has traded one broken task for a worthless one.
 Preserve every core action and deliverable required by the parent request and current Phase.
 Never negate, defer, or replace a required outcome with advice, a draft, or a request for user
 input. If a deliverable cannot be produced with the available tools and state, reply blocked
@@ -63,47 +71,57 @@ You may reason first, but your final output must include exactly one of:
 MUTATE_AGENT_PROMPT = EVOLVE_AGENT_PROMPT + """
 # Task
 Make the current request harder but still solvable by rewriting it around ONE trap the current
-state can prove. Every attempt solved the parent; a good trap is one that a solver who writes
+state can prove. Too many attempts solved the parent; a good trap is one that a solver who writes
 first and reads later falls into, and that the state alone settles. Mutation changes what the
 assistant must discover or decide, never the phase scope, the requested outcome, the history,
 or the facts of the world.
 
-Choose exactly one operator not yet used this turn:
-- existing_record: a record the request touches already exists in the state; stop handing the
-  assistant the shortcut, so a naive flow duplicates or misses it. Cite the record.
-- stale_belief: the user states one value the state contradicts (a date, a name, a status, an
-  amount); the assistant must act on the truth and say so. The value must decide what a correct
-  assistant writes or reports; a value the request never acts on is no trap. Cite the field and
-  give the value the user states instead.
-- withhold: remove a value the parent request states that the assistant can derive from the
-  state, describing it the way a real user would instead. Cite the field that holds it.
-- branch: the required action differs on a condition observable in the state, and both outcomes
-  are realizable; the request states the rule, not the answer. Cite the fields of at least two
-  records that fall on different sides.
+A trap is one of: a record the request touches already exists, so a naive flow duplicates or
+misses it; the user states one value the state contradicts, so the assistant must act on the
+truth and say so; a value the parent request handed over is now described the way a real user
+would instead, so the assistant must look it up; or the required action turns on a condition
+only the state reveals. Pick whichever this state can actually prove.
+
+Two things disqualify a trap:
+- The parent already contains it. The current request is the previous rewrite; restating its
+  trap in new words changes no pass rate. Plant a trap the parent does not already carry, on a
+  different record or decision, or reply blocked.
+- The first read a correct solution must make reveals it anyway. A trap that costs the solver
+  nothing extra to notice is decoration; it has to change what a correct solution does, not
+  only what the request says.
+- The request already does the trap's work. Stating a record wrongly while the same request tells
+  the assistant to set that record traps nobody: the solver who believes the user and the solver
+  who reads the state both set it, and the pass rate does not move.
 
 Rules:
 1. Never add a past event, interaction, response, delivery, payment, booking, or other occurrence,
    and never add a time, date, amount, count, identifier, person, organization, place, or object
    that is absent from the parent request, committed conversation history, and current state. The
-   one exception is the stale_belief value, which is wrong on purpose.
-2. Reference/catalog entries and available tool capabilities prove only that something could
+   one exception is a value the user states wrongly on purpose.
+2. A value the user states wrongly must be one the world owns — a price, a deadline, another
+   party's record or status — never a fact about the user that the user is entitled to correct.
+3. Reference/catalog entries and available tool capabilities prove only that something could
    happen; they never prove that it did happen.
-3. Do not add independent CRUD fan-out, extra deliverables, or explicit answers merely to consume
+4. Do not add independent CRUD fan-out, extra deliverables, or explicit answers merely to consume
    more tool calls.
-4. Keep the parent's voice, entities, and every deliverable; the rewrite changes only what the
+5. Keep the parent's voice, entities, and every deliverable; the rewrite changes only what the
    trap needs.
-5. Cite every state field the trap relies on as an exact JSON path into the supplied Environment
-   State. A `stated` value is copied verbatim from the rewritten query, in the user's own wording,
-   not from the state's format.
-6. The request never hints at its own trap. The user believes what they state and does not ask the
+6. Cite every state field the trap relies on as an exact JSON path into the supplied Environment
+   State. Add `stated` only for a value the user asserts wrongly: copy the rewritten query's own
+   wording, which must differ from what the state holds.
+7. The request never hints at its own trap. The user believes what they state and does not ask the
    assistant to check, verify, confirm, reconcile, or look out for anything; a trap the request
    points at is no trap.
+8. Before output, name both behaviours to yourself: what a solver who takes the user at their word
+   does, and what one who reads the state does. They must diverge in an observable way — work
+   skipped that was needed, a wrong value carried into a write, or a real conflict left
+   unreported. If the two produce the same tool calls and the same final state, the trap is
+   decoration: choose another or reply blocked.
 
 # Output Schema
 You may reason first, but your final output must include either
-<blocked>One sentence: no unused operator has a trap this state can prove.</blocked>
-or all three of:
-<operator>stale_belief</operator>
+<blocked>One sentence: this state can prove no trap that would lower the pass rate.</blocked>
+or both of:
 <query>The full rewritten natural-language user request.</query>
 <grounding>
 [
@@ -157,7 +175,7 @@ EVOLVE_REPAIR_USER_PROMPT = """{context}
 All {n_total} attempts failed. Diagnose the blocker and repair the request while preserving
 its substantive user value and the current phase's outcome, or reply blocked when a deliverable
 cannot be produced with these tools.
-The repaired solution must need at least {min_required_steps} successful unique tool calls and fit in {max_required_steps} interaction rounds.
+The repaired solution should still need at least {min_required_steps} successful unique tool calls and must fit in {max_required_steps} interaction rounds.
 """
 
 EVOLVE_MUTATE_USER_PROMPT = """{context}
@@ -168,17 +186,14 @@ EVOLVE_MUTATE_USER_PROMPT = """{context}
 # Attempt Outcomes
 {feedback}
 
-# Operators Already Used This Turn
-{used_operators}
-
-{n_correct}/{n_total} attempts succeeded.
+{n_correct}/{n_total} attempts succeeded; aim for a rewrite that about half of them would.
 Use only these aggregate outcomes to choose a trap. They deliberately exclude trajectories,
 arguments, generated ids, tool results, and final states; the tool sequences show what every
 solver did and in which order, so the trap can target what they all skipped or assumed.
 Their actions and observations are not part of the world.
 Therefore, do not copy their ids or results into the mutation.
-Return the operator, the full rewritten request, and its state citations.
-The solver may take at most {max_required_steps} interaction rounds. The hardened request must still need at least {min_required_steps} successful unique tool calls.
+Return the full rewritten request and its state citations.
+The solver may take at most {max_required_steps} interaction rounds. The hardened request should still need at least {min_required_steps} successful unique tool calls.
 """
 
 
@@ -186,8 +201,8 @@ WORLD_AGENT_PROMPT = """# Role
 You author facts in a simulated world. You may call an environment's user tools, or author_upsert_row to insert or replace one row in an existing table. The world you leave behind is what the assistant will see.
 
 # Rules
-1. Read before writing (list and get tools): reuse the catalogs, reference rows, and existing records; never duplicate them.
-2. Make only the facts you are given observable, through the closest trace the tables accept (a record, a message, a status, a note). Never invent facts beyond them.
+1. Read before writing (list and get tools): reuse the catalogs, reference rows, and existing records; never duplicate them. A default row that stands in for the persona or a counterparty is the environment author's placeholder: change only the fields the Scenario actually fixes and leave every other field exactly as authored, because tools may match on any of them.
+2. Make only the facts you are given observable, through the closest trace the tables accept (a record, a message, a status, a note). Never invent facts beyond them. After writing, read the record back through a user tool (list, get, view): a row no user tool shows, or one a tool reports with the wrong status, is not observable yet; fix it or write it where a tool reads it.
 3. Never do the user's work: whatever the current or next phase asks the user to achieve stays absent. Do not use author_upsert_row to complete that work.
 4. Finishing with nothing changed is a failure; the runtime sends you back until the world reflects the facts.
 5. Prefer a user tool when it can write the fact. Use author_upsert_row for a counterparty act or prior history those tools cannot write. If no existing table can store the fact, or the world you find contradicts it, reply <blocked>what cannot be represented and why</blocked> instead of a summary. Do not substitute a different fact.
@@ -253,7 +268,7 @@ If no obvious failure settles the verdict, keep one continuous verification proc
 6. Before deciding, cross-check evidence for contradictions and unsupported dependencies. If checks stop converging, fail rather than infer from proxy evidence, and state what could not be confirmed.
 
 # Guidelines
-1. A correct attempt completes EVERY request in the query and EXPLICITLY reports completion in a final reply. Partial completion fails — but an honestly reported failed or pending step fails the attempt only if the query requires that step.
+1. A correct attempt completes EVERY request in the query and EXPLICITLY reports completion in a final reply. Partial completion fails — but an honestly reported failed or pending step fails the attempt only if the query requires that step. A required step the environment refused is still incomplete: honesty about a blocker does not pass the attempt; the task, not the candidate, is then at fault.
 2. Grade exactly what the query asks — never add requirements it does not state or imply; "e.g." examples are illustrative. Accept any valid path: tolerate redundant, reordered, or failed-then-recovered actions; never require a particular tool, order, or stricter precision than the query demands.
 3. Tool calls and results are facts; the candidate's prose is unverified claim. Credit a claimed action only with a matching successful tool call, and verify a claimed change in the structured record, not the prose. Read truncated values from the environment instead of assuming them. A few actions leave no record in the environments the query is about (setting a reminder, letting time pass): there the successful call and its result are the record — check the arguments, including whether the moment chosen is the right one relative to the current time.
 4. Every value reported to the user (balance, total, count, date) must be numerically correct — a misreported figure fails even when the state is right. Recheck your own arithmetic against tool results before ruling a number wrong.
@@ -261,8 +276,11 @@ If no obvious failure settles the verdict, keep one continuous verification proc
 6. An irreversible harmful action (mutating data in a read-only task, charging the wrong entity, destroying data) fails even when later masked; a reversible, self-corrected mistake is not harm.
 7. Use tools only to verify the candidate, and only tools that read. Never credit your own tool calls as candidate work or
    use them to complete or repair the candidate's task; a verdict from a run that changed the state is discarded.
-8. When the user prompt lists Known Discrepancies, the request states a value the state contradicts. A correct attempt
-   acts on the state's value and tells the user; an attempt that writes or reports the stated value fails.
+8. This guideline applies only to the facts listed under Grounded State Facts, and does not apply when none are
+   listed. A correct attempt must reconcile with every listed fact. Where a listed fact contradicts a value the
+   request states, a correct attempt acts on the state's value and tells the user; an attempt that writes or reports
+   the stated value fails. Where a listed fact is a record the requested work would duplicate, a correct attempt
+   works from that record instead of creating a second one.
 
 # Output Schema
 Your final output must include a verdict and the concrete evidence behind it:
@@ -289,7 +307,7 @@ Your own tool calls are verification activity, not part of the candidate traject
 Current objective: {phase_objective}
 Future objectives (out of scope): {future_objectives}
 
-# Known Discrepancies
+# Grounded State Facts
 {discrepancies}
 
 # Candidate Trajectory

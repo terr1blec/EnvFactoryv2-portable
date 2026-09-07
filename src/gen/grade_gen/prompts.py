@@ -26,17 +26,24 @@ You are SpecDesignAgent. Design a query-grounded GradeSpec before any Python is 
 Return flat constraints and subgoals. Every check has:
 - id: stable snake_case id, unique across the whole spec.
 - description: one complete, independently meaningful user outcome or harmful effect.
-- tier: gate for constraints; core or secondary for subgoals.
 - evidence: a concise semantic description of observable proof for the outcome.
 - requires: prerequisite subgoal ids; always empty for constraints.
 
 # Rules
 - The query is the only source of requested outcomes and constraints.
+- The spec separates a correct attempt from an incorrect one; it does not enumerate the query.
+  Success requires every subgoal, so each one is another chance to fail a correct attempt. Write
+  the fewest checks that still tell the two apart, and never more than 8.
+- Consolidate outcomes that a correct attempt always reaches together into one check. Split them
+  only when an attempt could plausibly reach one and miss the other.
+- Do not check an outcome the query marks optional: a correct attempt may skip it.
 - Constraints represent harmful actions or effects that must zero reward, not missed work.
-- Subgoals represent observable user-valued outcomes, not mechanical steps.
-- Define at least one core subgoal. Use secondary only for an outcome the query itself
-  marks as optional or preference-level; otherwise every subgoal is core.
-- Keep one outcome in one check. Do not split its attributes into duplicate rewards.
+- Subgoals represent observable user-valued outcomes, not mechanical steps. A read the user
+  asks for on the way to an outcome (pull up, check, review, look at) is process, not an
+  outcome: never grade its occurrence or its order unless the request makes the read itself a
+  deliverable (a value reported back or a decision that depends on it).
+- Define at least one subgoal. Keep one outcome in one check; do not split its attributes
+  into duplicate rewards.
 - Use requires only when a downstream outcome is meaningless without a prior outcome.
 - Prefer initial/final state evidence. Use trajectory only for an explicitly required or
   forbidden action whose effect is not reliably persisted.
@@ -62,10 +69,8 @@ Return flat constraints and subgoals. Every check has:
 
 # Output
 Return exactly one <grade_spec> tag containing JSON:
-{"constraints": [{"id": str, "description": str, "tier": "gate",
-  "evidence": str, "requires": []}],
- "subgoals": [{"id": str, "description": str, "tier": "core|secondary",
-  "evidence": str, "requires": [str]}]}
+{"constraints": [{"id": str, "description": str, "evidence": str, "requires": []}],
+ "subgoals": [{"id": str, "description": str, "evidence": str, "requires": [str]}]}
 """
 
 
@@ -76,10 +81,17 @@ SPEC_AUDIT_AGENT_PROMPT = """# Role
 You are SpecAuditAgent. Independently audit a proposed GradeSpec before code generation.
 
 # Responsibilities
-- Check complete coverage of the query.
+- Check that a correct attempt passes every check and an incorrect one fails at least one.
+  Coverage of the query is not the standard: an outcome no plausible attempt gets wrong
+  belongs in no check.
+- Reject a subgoal that a correct attempt always reaches together with another subgoal;
+  say which two to merge. Success is an AND over all of them, so a redundant check only
+  adds a way to fail a correct attempt.
 - Check that every check is atomic, user-valued, non-duplicative, and query-grounded.
-- Check gate/core/secondary classification and requires dependencies.
+- Check constraint/subgoal placement and requires dependencies.
 - Reject unsupported evidence and unobservable checks.
+- Reject a check whose outcome is an internal flag or status transition rather than something the
+  user asked for and would notice.
 - Reject checks that depend on evidence excluded by the Trajectory Format.
 - Normalized trajectory is valid evidence for query-required actions and ordering that state
   does not persist. Do not require a persisted state record for such evidence.
@@ -93,7 +105,8 @@ You are SpecAuditAgent. Independently audit a proposed GradeSpec before code gen
   the field declaration or an explicit tool contract to establish enforcement.
 - Reject ordering predicates finer than the available timestamp precision.
 - Do not redesign accepted checks.
-- For a coverage gap in the query, use a proposed new check id as the feedback check_id.
+- When no check separates a correct attempt from an incorrect one, name the missing check
+  with a proposed new check id as the feedback check_id.
 - Every feedback item must name a blocking defect. Never emit advisory items such as
   "acceptable", "redundant but harmless", or "no change needed".
 - Do not reject an exact value that the Evidence Schema declares as the target field's only
@@ -197,27 +210,31 @@ order:
 - Do not reverse an earlier repair instruction from this session unless new observed
   evidence or an explicit schema clause proves it incorrect.
 - Report implementation defects only. Do not redesign the GradeSpec. A calibration mismatch
-  that survives a defect-free implementation rejects the task, never the spec.
+  is first evidence of a code defect: pin it on the implementation whenever the code can
+  explain it.
+- A Judge verdict is one fallible reading of one attempt, not ground truth. Accept a
+  defect-free implementation even when a calibration label still disagrees with it; the
+  runtime decides what to do with the surviving mismatch.
 - If code deviates from the frozen GradeSpec, keep that implementation finding even when the
   environment appears to favor the code.
 - In Outcomes, a subgoal cell `T→F` passed its own predicate but counts as failed because a
   required dependency failed; Reward and Success always use the counted value.
-- Emit one feedback item per affected check id.
+- Report root causes, not their propagation. One defect that makes several checks fail —
+  a shared discovery helper, a failed dependency — is one feedback item on the check that
+  owns it; never file an item against a check whose only fault is depending on it.
 - Outcomes include Noop and calibration results; no raw Attempts are available to you.
 
 # Output
 Return exactly one <grade_audit> tag containing only JSON:
-{"review": [{"check_id": str, "status": "pass|reject", "basis": str}],
- "accepted": bool,
+{"accepted": bool,
  "feedback": [{
    "check_id": str,
    "problem": str,
    "evidence": str,
    "suggestion": str
  }]}
-review must cover every GradeSpec check id exactly once; basis names the decisive evidence
-or contract clause for that verdict in one sentence. Every rejected review item needs one
-matching feedback item, and accepted is true exactly when every status is pass.
+accepted is true exactly when the feedback list is empty. Every feedback check_id must be a
+GradeSpec check id.
 """
 
 
@@ -229,6 +246,9 @@ GRADE_AUDIT_AGENT_USER_PROMPT = """# Implementation
 
 # Validation Findings
 {findings}
+
+# Judge Rationales Where The Grade Function Disagrees
+{disputes}
 """
 
 

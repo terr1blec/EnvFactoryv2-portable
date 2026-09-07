@@ -7,13 +7,11 @@ import threading
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterator, List, Literal, cast
+from typing import Callable, Dict, Iterator, List, cast
 
 from src.utils.code import get_namespace
 from src.utils.diff import diff_dict
 
-
-GradeTier = Literal["gate", "core", "secondary"]
 
 
 class _GradeExecutionTimeout(BaseException):
@@ -50,7 +48,6 @@ def _execution_deadline(seconds: float | None) -> Iterator[None]:
 class CheckSpec:
     id: str
     description: str
-    tier: GradeTier
     evidence: str
     requires: List[str] = field(default_factory=list)
 
@@ -122,6 +119,9 @@ def _validate_requires_graph(
         visit(check_id)
 
 
+MAX_SUBGOALS = 8 # Success is an AND over every subgoal; each extra one is another false-negative surface
+
+
 def validate_grade_spec(spec: GradeSpec) -> None:
     """Validate the flat design-time grade specification."""
     if not isinstance(spec, GradeSpec):
@@ -130,12 +130,13 @@ def validate_grade_spec(spec: GradeSpec) -> None:
         raise ValueError("grade spec constraints must be a list")
     if not isinstance(spec.subgoals, list) or not spec.subgoals:
         raise ValueError("grade spec must define at least one subgoal")
+    if len(spec.subgoals) > MAX_SUBGOALS:
+        raise ValueError(
+            f"grade spec defines {len(spec.subgoals)} subgoals; at most {MAX_SUBGOALS}. "
+            "Consolidate outcomes that always succeed or fail together into one check"
+        )
 
-    def validate_checks(
-        checks: List[CheckSpec],
-        label: str,
-        allowed_tiers: set[str],
-    ) -> None:
+    def validate_checks(checks: List[CheckSpec], label: str) -> None:
         for index, check in enumerate(checks):
             if not isinstance(check, CheckSpec):
                 raise ValueError(f"{label}[{index}] must be a CheckSpec")
@@ -144,11 +145,6 @@ def validate_grade_spec(spec: GradeSpec) -> None:
             if not isinstance(check.description, str) or not check.description.strip():
                 raise ValueError(
                     f"{label}[{index}].description must be a non-empty string"
-                )
-            if check.tier not in allowed_tiers:
-                expected = ", ".join(sorted(allowed_tiers))
-                raise ValueError(
-                    f"{label}[{index}].tier must be one of: {expected}"
                 )
             if not isinstance(check.evidence, str) or not check.evidence.strip():
                 raise ValueError(
@@ -161,15 +157,14 @@ def validate_grade_spec(spec: GradeSpec) -> None:
                 raise ValueError(
                     f"{label}[{index}].requires must be a list of subgoal id strings"
                 )
-            if check.tier == "gate" and check.requires:
-                raise ValueError(
-                    f"{label}[{index}].requires is not allowed on gate checks"
-                )
 
-    validate_checks(spec.constraints, "constraints", {"gate"})
-    validate_checks(spec.subgoals, "subgoals", {"core", "secondary"})
-    if not any(check.tier == "core" for check in spec.subgoals):
-        raise ValueError("grade spec must define at least one core subgoal")
+    validate_checks(spec.constraints, "constraints")
+    validate_checks(spec.subgoals, "subgoals")
+    for index, check in enumerate(spec.constraints):
+        if check.requires:
+            raise ValueError(
+                f"constraints[{index}].requires is not allowed on a constraint"
+            )
 
     ids = [check.id for check in spec.constraints + spec.subgoals]
     if len(ids) != len(set(ids)):
@@ -193,7 +188,7 @@ def _normalize_grade_definitions(
     if required and not value:
         raise ValueError(f"{label} must define at least one item")
 
-    allowed = {"id", "description"} | ({"tier", "requires"} if subgoal else set())
+    allowed = {"id", "description"} | ({"requires"} if subgoal else set())
     definitions = []
     for index, item in enumerate(value):
         if not isinstance(item, dict):
@@ -211,9 +206,6 @@ def _normalize_grade_definitions(
             raise ValueError(f"{label}[{index}].description must be a non-empty string")
         definition = {"id": item_id, "description": description}
         if subgoal:
-            tier = item.get("tier", "core")
-            if tier not in ("core", "secondary"):
-                raise ValueError(f"{label}[{index}].tier must be 'core' or 'secondary'")
             requires = item.get("requires", [])
             if not isinstance(requires, list) or not all(
                 isinstance(dependency, str) and dependency.strip()
@@ -222,7 +214,6 @@ def _normalize_grade_definitions(
                 raise ValueError(
                     f"{label}[{index}].requires must be a list of subgoal id strings"
                 )
-            definition["tier"] = tier
             definition["requires"] = list(requires)
         definitions.append(definition)
 
@@ -297,7 +288,6 @@ def validate_grade_implementation(spec: GradeSpec, grade_fcn: GradeFCN) -> None:
         {
             "id": check.id,
             "description": check.description,
-            "tier": check.tier,
             "requires": list(check.requires),
         }
         for check in spec.subgoals
@@ -332,7 +322,6 @@ def bind_grade_spec(spec: GradeSpec, code: str) -> str:
         {
             "id": check.id,
             "description": check.description,
-            "tier": check.tier,
             "requires": list(check.requires),
         }
         for check in spec.subgoals
@@ -433,8 +422,6 @@ def _normalize_results(
             "passed": by_id[definition["id"]]["passed"],
             "evidence": by_id[definition["id"]]["evidence"],
         }
-        if "tier" in definition:
-            item["tier"] = definition["tier"]
         if "requires" in definition:
             item["requires"] = definition["requires"]
         results.append(item)
@@ -569,40 +556,9 @@ class GradeFCN:
             for item in subgoals:
                 item["counted"] = effective[item["id"]]
 
-            core = [
-                item
-                for item in subgoals
-                if item.get("tier", "core") == "core"
-            ]
-            secondary = [
-                item
-                for item in subgoals
-                if item.get("tier", "core") == "secondary"
-            ]
-            core_pass = sum(effective[item["id"]] for item in core)
-            secondary_pass = sum(effective[item["id"]] for item in secondary)
-
-            if not constraints_ok:
-                reward = 0.0
-            elif core and secondary:
-                reward = (
-                    0.8 * (core_pass / len(core))
-                    + 0.2 * (secondary_pass / len(secondary))
-                )
-            elif core:
-                reward = core_pass / len(core)
-            else:
-                reward = (
-                    secondary_pass / len(secondary)
-                    if secondary
-                    else 0.0
-                )
-
-            success = (
-                constraints_ok
-                and bool(core)
-                and core_pass == len(core)
-            )
+            passed = sum(effective[item["id"]] for item in subgoals)
+            reward = (passed / len(subgoals)) if constraints_ok and subgoals else 0.0
+            success = constraints_ok and bool(subgoals) and passed == len(subgoals)
             return GradeReport(
                 constraints=constraints,
                 subgoals=subgoals,

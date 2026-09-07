@@ -1,7 +1,9 @@
+import asyncio
 import logging
 import re
 from typing import Optional
 
+import litellm
 from agents.extensions.models.litellm_model import LitellmModel
 
 
@@ -51,12 +53,44 @@ def _fix_degenerate_items(items: list, apply: bool) -> bool:
 
 
 class DegenGuardLitellmModel(LitellmModel):
-    """LitellmModel that resamples on degenerate repetition and truncates as a last resort."""
+    """LitellmModel that resamples on degenerate repetition and truncates as a last resort.
+
+    Tracks every response the provider bills us for, including the resampled ones the
+    caller never sees, so discarded spend can be reconciled against what runs logged.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.billed = {
+            "requests": 0, "prompt_tokens": 0, "cache_hit_tokens": 0,
+            "completion_tokens": 0, "reasoning_tokens": 0,
+        }
+        # Requests killed by the wall-clock guard: billed by the provider, but no
+        # usage ever comes back, so they can only be counted, not priced
+        self.aborted_requests = 0
+
+    def _record_billed(self, usage) -> None:
+        """Tally one billed response, kept or discarded."""
+        if usage is None:
+            return
+        self.billed["requests"] += usage.requests
+        self.billed["prompt_tokens"] += usage.input_tokens
+        self.billed["completion_tokens"] += usage.output_tokens
+        self.billed["cache_hit_tokens"] += getattr(usage.input_tokens_details, "cached_tokens", 0) or 0
+        self.billed["reasoning_tokens"] += getattr(usage.output_tokens_details, "reasoning_tokens", 0) or 0
 
     async def get_response(self, *args, **kwargs):
+        # A stalled stream can outlive litellm's own timeout by an hour; enforce it on the wall clock
+        settings = kwargs.get("model_settings") if "model_settings" in kwargs else (args[2] if len(args) > 2 else None)
+        timeout = (getattr(settings, "extra_args", None) or {}).get("timeout")
         response = None
         for attempt in range(_DEGEN_MAX_RETRIES + 1):
-            response = await super().get_response(*args, **kwargs)
+            try:
+                response = await asyncio.wait_for(super().get_response(*args, **kwargs), timeout)
+            except asyncio.TimeoutError as exc:
+                self.aborted_requests += 1
+                raise litellm.Timeout(f"No response within {timeout:.0f}s", model=self.model, llm_provider="litellm") from exc
+            self._record_billed(response.usage)
             if not _fix_degenerate_items(response.output, apply=False):
                 return response
             if attempt < _DEGEN_MAX_RETRIES:

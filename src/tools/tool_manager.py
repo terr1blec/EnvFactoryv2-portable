@@ -69,6 +69,17 @@ def _record_table_kind(name: str, value: Any) -> str | None:
 
 
 
+def changed_row_tables(before: dict, after: dict) -> list[str]:
+    """Record tables whose rows differ; fixed catalogs are excluded, so a taxonomy tweak is not a new record."""
+    return [
+        name for name, value in before.items()
+        if _record_table_kind(name, value)
+        and name not in _AUTHOR_UPDATE_ONLY
+        and not name.endswith(_AUTHOR_UPDATE_ONLY_SUFFIXES)
+        and after.get(name) != value
+    ]
+
+
 class ToolManager:
     """Manage multiple tool clients."""
 

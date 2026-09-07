@@ -286,7 +286,9 @@ _USAGE_FIELDS = (
 def _sum_usage(items):
     """Sum the token usage fields across a list of entries."""
     usage = {field: sum(item['usage'].get(field, 0) for item in items) for field in _USAGE_FIELDS}
-    usage['cost'] = _sum_costs(item['usage'].get('cost') for item in items)
+    costs = [item['usage'].get('cost') for item in items]
+    usage['cost'] = _sum_costs(costs)
+    usage['cost_unpriced'] = sum(1 for cost in costs if cost is None)
     return usage
 
 
@@ -329,7 +331,12 @@ def build_run_outline(run_data, selected_sub_id, selected_agent, subq=''):
 
 def _with_hit_rate(usage):
     usage['cache_hit_rate'] = _cache_hit_rate(usage)
-    usage['cost_str'] = "N/A" if usage.get('cost') is None else f"${usage['cost']:.4f}"
+    # An unpriced entry (unknown model) contributes nothing, so mark the total as a floor
+    unpriced = usage.get('cost_unpriced', 0)
+    usage['cost_str'] = (
+        "N/A" if usage.get('cost') is None
+        else f"${usage['cost']:.4f}" + (f" (+{unpriced} unpriced)" if unpriced else "")
+    )
     return usage
 
 def build_usage_summary(run_data, selected_sub_id, selected_agent, subq=''):
@@ -357,6 +364,7 @@ def build_usage_summary(run_data, selected_sub_id, selected_agent, subq=''):
         }
     overall = {field: sum(g['total'][field] for g in groups.values()) for field in _USAGE_FIELDS}
     overall['cost'] = _sum_costs(g['total']['cost'] for g in groups.values())
+    overall['cost_unpriced'] = sum(g['total']['cost_unpriced'] for g in groups.values())
     return groups, _with_hit_rate(overall)
 
 

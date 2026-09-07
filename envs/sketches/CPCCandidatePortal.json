@@ -1,0 +1,1066 @@
+{
+  "name": "CPCCandidatePortal",
+  "description": "Candidate-side IJCSA Certified Professional Cleaner (CPC) credentialing portal. Abegail Okafor edits a saved DRAFT application for the Spring 2026 cohort, pays the CPC fee invoice, submits with supporting documents, then clears a Credentialing Office document-review HOLD by uploading corrected documents before the application becomes ELIGIBLE with a three-year credential.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "applicant_profile",
+      "role": "Abegail Okafor's fixed portal identity; the canonical name and date of birth used for identity matching against her photo ID and OSHA 10 card, and copied into the application snapshot.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once at sign-in, read by get_dashboard and reflected in cpc_application.applicant_snapshot; never created, updated, or deleted by any tool.",
+      "fields": [
+        {
+          "name": "applicant_id",
+          "type": "string",
+          "description": "Portal key, fixed to PROF-6602."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Legal first name exactly as shown on photo ID and OSHA 10 card; fixed to Abegail."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Legal last name exactly as shown on photo ID and OSHA 10 card; fixed to Okafor."
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "ISO date used for identity matching, fixed to 1995-02-11."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Certification email, abegail.okafor@example.com."
+        },
+        {
+          "name": "phone_day",
+          "type": "string",
+          "description": "Daytime phone, 555-0137."
+        },
+        {
+          "name": "mailing_address",
+          "type": "dict",
+          "description": "Mailing address object containing street, city, state, zip, and country."
+        }
+      ]
+    },
+    {
+      "name": "cpc_cohort",
+      "role": "Reference calendar record for a CPC credentialing cohort; owns the application window, decision target, and credential validity term used to gate submissions and compute credential expiry.",
+      "visibility": "direct",
+      "lifecycle": "Seeded from the cohort_calendar; exposed by list_cohorts and referenced by cpc_application.cohort_id; never mutated by candidate tools.",
+      "fields": [
+        {
+          "name": "cohort_id",
+          "type": "string",
+          "description": "Cohort key, e.g. SPRING-2026."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g. Spring 2026 Certified Professional Cleaner (CPC) Cohort."
+        },
+        {
+          "name": "application_open",
+          "type": "string",
+          "description": "ISO datetime when draft edits and submissions become legal."
+        },
+        {
+          "name": "application_close",
+          "type": "string",
+          "description": "ISO datetime after which draft edits and submissions are refused."
+        },
+        {
+          "name": "decision_target",
+          "type": "string",
+          "description": "Office review target ISO date, e.g. 2026-03-31."
+        },
+        {
+          "name": "credential_valid_years",
+          "type": "integer",
+          "description": "Years a CPC credential remains valid, fixed to 3."
+        }
+      ]
+    },
+    {
+      "name": "cpc_application",
+      "role": "The central credentialing case: applicant snapshot, employment evidence, safety-training claims, supporting documents, fee invoice, and the review ladder from DRAFT through ELIGIBLE or DENIED.",
+      "visibility": "direct",
+      "lifecycle": "Seeded as DRAFT with the fixed applicant snapshot and unpaid invoice; edited by update_application_details while DRAFT; paid by pay_invoice; committed by submit_application; advanced by track_review_status; cleared to UNDER_REVIEW or kept on HOLD by respond_to_message; terminal ELIGIBLE or DENIED.",
+      "fields": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application key, fixed to APP-2026-0218."
+        },
+        {
+          "name": "credential",
+          "type": "string",
+          "description": "Credential code, fixed to CPC."
+        },
+        {
+          "name": "cohort_id",
+          "type": "string",
+          "description": "Owning cohort key, SPRING-2026."
+        },
+        {
+          "name": "applicant_snapshot",
+          "type": "dict",
+          "description": "Snapshot copied from applicant_profile, with name_as_id, date_of_birth, email, phone_day, and mailing_address; contact fields may be changed only while DRAFT."
+        },
+        {
+          "name": "employment_history",
+          "type": "list[dict]",
+          "description": "List of employment_entry objects; replaced atomically by update_application_details while DRAFT."
+        },
+        {
+          "name": "safety_training_claims",
+          "type": "list[dict]",
+          "description": "List of safety_training_claim objects; replaced atomically by update_application_details while DRAFT."
+        },
+        {
+          "name": "claimed_safety_training_hours",
+          "type": "float",
+          "description": "Derived sum of safety_training_claims[].hours, recalculated whenever claims change."
+        },
+        {
+          "name": "documents",
+          "type": "list[dict]",
+          "description": "List of document objects attached by upload_document and retained after submission."
+        },
+        {
+          "name": "invoice",
+          "type": "dict",
+          "description": "Embedded fee_invoice view with line items, amount due, status, payment time, and receipt."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Ladder state: DRAFT, SUBMITTED, UNDER_REVIEW, HOLD, ELIGIBLE, or DENIED."
+        },
+        {
+          "name": "hold_reasons",
+          "type": "list[string]",
+          "description": "Deficiency codes while HOLD: UNREADABLE_OSHA10_CARD or EMPLOYMENT_VERIFICATION_INSUFFICIENT; null when not on HOLD."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO instant set by submit_application."
+        },
+        {
+          "name": "document_review_started_at",
+          "type": "string",
+          "description": "ISO instant when the office began or resumed document review; null before first UNDER_REVIEW."
+        },
+        {
+          "name": "hold_placed_at",
+          "type": "string",
+          "description": "ISO instant of the most recent HOLD placement."
+        },
+        {
+          "name": "response_due_at",
+          "type": "string",
+          "description": "ISO date ten business days after hold_placed_at; the deadline for a DOCUMENT_REVIEW_REQUEST response."
+        },
+        {
+          "name": "decision_at",
+          "type": "string",
+          "description": "ISO instant of the most recent ELIGIBLE or DENIED decision; null before a decision."
+        },
+        {
+          "name": "certificate_number",
+          "type": "string",
+          "description": "Credential number assigned at ELIGIBLE, e.g. CPC-2026-0218-77."
+        },
+        {
+          "name": "credential_expires_at",
+          "type": "string",
+          "description": "ISO date equal to decision_at plus three years; null until ELIGIBLE."
+        },
+        {
+          "name": "attestation",
+          "type": "dict",
+          "description": "Attestation booleans employment_history_truthful, training_claims_truthful, and program_policies_agreed; null until submission."
+        }
+      ]
+    },
+    {
+      "name": "employment_entry",
+      "role": "Cleaning-work history evidence that the office verifies against the employer verification letter; its employer, supervisor, and dates appear in the letter text.",
+      "visibility": "indirect",
+      "lifecycle": "Embedded in cpc_application.employment_history; created or replaced atomically by update_application_details while DRAFT; read through get_cpc_application.",
+      "fields": [
+        {
+          "name": "employer_name",
+          "type": "string",
+          "description": "Cleaning employer legal name."
+        },
+        {
+          "name": "employer_location",
+          "type": "string",
+          "description": "Employer city and state."
+        },
+        {
+          "name": "job_title",
+          "type": "string",
+          "description": "Candidate job title at the employer."
+        },
+        {
+          "name": "employment_from",
+          "type": "string",
+          "description": "ISO start date of employment."
+        },
+        {
+          "name": "employment_to",
+          "type": "string",
+          "description": "ISO end date, or null for current employment."
+        },
+        {
+          "name": "employment_type",
+          "type": "string",
+          "description": "FULL_TIME or PART_TIME."
+        },
+        {
+          "name": "hours_per_week",
+          "type": "integer",
+          "description": "Average weekly hours worked."
+        },
+        {
+          "name": "duties_summary",
+          "type": "string",
+          "description": "Cleaning duties narrative used to assess credential scope."
+        },
+        {
+          "name": "supervisor_name",
+          "type": "string",
+          "description": "Supervisor who must sign the verification letter."
+        }
+      ]
+    },
+    {
+      "name": "safety_training_claim",
+      "role": "Claimed safety-training evidence; each training_type must exist in the training_type_catalog, and the OSHA-10 claim is verified against the uploaded OSHA 10 card.",
+      "visibility": "indirect",
+      "lifecycle": "Embedded in cpc_application.safety_training_claims; created or replaced by update_application_details while DRAFT; read through get_cpc_application; verified during document review.",
+      "fields": [
+        {
+          "name": "training_type",
+          "type": "string",
+          "description": "Catalog training code, e.g. OSHA_10_GENERAL_INDUSTRY."
+        },
+        {
+          "name": "training_title",
+          "type": "string",
+          "description": "Human-readable training title."
+        },
+        {
+          "name": "provider_name",
+          "type": "string",
+          "description": "Training provider."
+        },
+        {
+          "name": "completion_date",
+          "type": "string",
+          "description": "ISO date training was completed."
+        },
+        {
+          "name": "hours",
+          "type": "float",
+          "description": "Claimed training hours."
+        },
+        {
+          "name": "credential_number",
+          "type": "string",
+          "description": "Card or certificate number; required for OSHA_10_GENERAL_INDUSTRY, optional otherwise."
+        }
+      ]
+    },
+    {
+      "name": "document",
+      "role": "Uploaded supporting attachment that the credentialing office reviews; rejected documents create and sustain hold deficiency codes.",
+      "visibility": "direct",
+      "lifecycle": "Created as UPLOADED by upload_document; removed by remove_document while UPLOADED; committed to SUBMITTED by submit_application or a hold response; review_status moved from PENDING to ACCEPTED or REJECTED by a document-review pass.",
+      "fields": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Document key generated on upload, e.g. DOC-6211."
+        },
+        {
+          "name": "doc_type",
+          "type": "string",
+          "description": "Catalog document type: OSHA_10_CARD, EMPLOYMENT_VERIFICATION_LETTER, SAFETY_TRAINING_CERTIFICATE, PHOTO_ID, or OTHER."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Uploaded file name; extension and legibility patterns affect document review."
+        },
+        {
+          "name": "uploaded_at",
+          "type": "string",
+          "description": "ISO instant of upload; used to prove the document is newer than hold_placed_at."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "UPLOADED while removable, SUBMITTED once committed by submission or a hold response."
+        },
+        {
+          "name": "review_status",
+          "type": "string",
+          "description": "PENDING before review, ACCEPTED or REJECTED after a document-review pass."
+        },
+        {
+          "name": "review_note",
+          "type": "string",
+          "description": "Office explanation on REJECTED documents; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "fee_invoice",
+      "role": "Required pre-submission payment instrument embedding the CPC certification fee and personalized certificate fee.",
+      "visibility": "direct",
+      "lifecycle": "Seeded UNPAID for the active application; paid by pay_invoice, which sets PAID, paid_at, and receipt_number; never refunded after a decision.",
+      "fields": [
+        {
+          "name": "invoice_id",
+          "type": "string",
+          "description": "Invoice key, INV-2026-0218."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Owning application key, APP-2026-0218."
+        },
+        {
+          "name": "line_items",
+          "type": "list[dict]",
+          "description": "Line item objects with code and amount: CPC_CERTIFICATION_FEE 88.85 and CERTIFICATE_ISSUANCE_FEE 14.95."
+        },
+        {
+          "name": "amount_due",
+          "type": "float",
+          "description": "Total amount due, 103.80."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "UNPAID before payment and PAID after successful payment."
+        },
+        {
+          "name": "paid_at",
+          "type": "string",
+          "description": "ISO instant set by pay_invoice; null while UNPAID."
+        },
+        {
+          "name": "receipt_number",
+          "type": "string",
+          "description": "Receipt key set by pay_invoice, e.g. RCPT-2026-77104."
+        }
+      ]
+    },
+    {
+      "name": "portal_message",
+      "role": "Inbox correspondence from the IJCSA Credentialing Office that carries every application-ladder event and encodes which requests still require the candidate's response.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with a DOCUMENT_CHECKLIST; created by submit_application, track_review_status, and respond_to_message; listed by list_messages; read and marked read by get_message; answered requests become RESPONDED and later CLOSED after a decision.",
+      "fields": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "description": "Message key assigned by the system, e.g. MSG-8140."
+        },
+        {
+          "name": "from_name",
+          "type": "string",
+          "description": "Sender name, IJCSA Credentialing Office."
+        },
+        {
+          "name": "from_address",
+          "type": "string",
+          "description": "Sender email, credentialing@ijcsa.org."
+        },
+        {
+          "name": "message_type",
+          "type": "string",
+          "description": "Catalog type: DOCUMENT_CHECKLIST, APPLICATION_ACKNOWLEDGED, STATUS_UPDATE, DOCUMENT_REVIEW_REQUEST, ELIGIBILITY_NOTICE, or APPLICATION_DENIED."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Message subject."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Full letter text from the office."
+        },
+        {
+          "name": "posted_at",
+          "type": "string",
+          "description": "ISO instant the message was posted."
+        },
+        {
+          "name": "read",
+          "type": "boolean",
+          "description": "False until get_message opens the message, after which it stays true."
+        },
+        {
+          "name": "requires_response",
+          "type": "boolean",
+          "description": "True only for OPEN DOCUMENT_REVIEW_REQUEST messages."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN, RESPONDED, or CLOSED."
+        },
+        {
+          "name": "related_application_id",
+          "type": "string",
+          "description": "Application this message concerns."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_dashboard",
+      "goal": "Portal entry point: summarize the applicant, the active CPC application, cohort window, status, hold reasons, invoice state, derived training hours, and unread message count without mutating state.",
+      "behavior": "Reads applicant_profile, the active cpc_application, its cohort and invoice, and counts portal_message rows with read equal to false. No mutation and no validation.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "applicant": {
+              "applicant_id": "PROF-6602",
+              "first_name": "Abegail",
+              "last_name": "Okafor",
+              "email": "abegail.okafor@example.com"
+            },
+            "application_summary": {
+              "application_id": "APP-2026-0218",
+              "credential": "CPC",
+              "cohort": {
+                "cohort_id": "SPRING-2026",
+                "name": "Spring 2026 Certified Professional Cleaner (CPC) Cohort",
+                "application_open": "2026-02-03T09:00:00-05:00",
+                "application_close": "2026-02-27T23:59:59-05:00"
+              },
+              "status": "HOLD",
+              "hold_reasons": [
+                "UNREADABLE_OSHA10_CARD",
+                "EMPLOYMENT_VERIFICATION_INSUFFICIENT"
+              ],
+              "claimed_safety_training_hours": 15.0,
+              "invoice": {
+                "amount_due": 103.8,
+                "status": "PAID"
+              }
+            },
+            "unread_messages": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_cpc_application",
+      "goal": "Read the complete active CPC application, including employment evidence, safety-training claims with derived hours, each document's review outcome, invoice, hold details, and certificate fields, so the candidate can verify all review states.",
+      "behavior": "No mutation. Returns the stored cpc_application with applicant_snapshot, employment_history, safety_training_claims, claimed_safety_training_hours, documents, invoice, hold_reasons, review timestamps, attestation, and certificate fields. Terminal or non-hold states return null for hold-specific or decision-specific fields that have not yet occurred.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application": {
+              "application_id": "APP-2026-0218",
+              "credential": "CPC",
+              "cohort_id": "SPRING-2026",
+              "status": "HOLD",
+              "hold_reasons": [
+                "UNREADABLE_OSHA10_CARD",
+                "EMPLOYMENT_VERIFICATION_INSUFFICIENT"
+              ],
+              "hold_placed_at": "2026-03-04T09:15:00-05:00",
+              "response_due_at": "2026-03-18",
+              "applicant_snapshot": {
+                "name_as_id": {
+                  "first_name": "Abegail",
+                  "last_name": "Okafor"
+                },
+                "date_of_birth": "1995-02-11",
+                "email": "abegail.okafor@example.com",
+                "phone_day": "555-0137",
+                "mailing_address": {
+                  "street": "1180 Spring St NW Apt 4B",
+                  "city": "Atlanta",
+                  "state": "GA",
+                  "zip": "30309",
+                  "country": "United States"
+                }
+              },
+              "employment_history": [
+                {
+                  "employer_name": "CleanSlate Commercial Cleaning, LLC",
+                  "employer_location": "Atlanta, GA",
+                  "job_title": "Janitorial Crew Member",
+                  "employment_from": "2022-03-14",
+                  "employment_to": null,
+                  "employment_type": "FULL_TIME",
+                  "hours_per_week": 40,
+                  "duties_summary": "Daily office and restroom cleaning, floor care with auto-scrubber, trash and recycling removal, stocking supplies, hazard communication and SDS compliance.",
+                  "supervisor_name": "Marcus Webb"
+                },
+                {
+                  "employer_name": "BrightPath Facilities Services, Inc.",
+                  "employer_location": "Decatur, GA",
+                  "job_title": "Cleaning Technician",
+                  "employment_from": "2019-06-03",
+                  "employment_to": "2022-02-25",
+                  "employment_type": "PART_TIME",
+                  "hours_per_week": 25,
+                  "duties_summary": "Evening commercial cleaning, hard-surface floor care, restroom sanitation, waste disposal.",
+                  "supervisor_name": "Denise Carter"
+                }
+              ],
+              "safety_training_claims": [
+                {
+                  "training_type": "OSHA_10_GENERAL_INDUSTRY",
+                  "training_title": "OSHA 10-Hour General Industry Outreach Training",
+                  "provider_name": "Georgia Safety Council — Authorized OSHA Outreach Trainer",
+                  "completion_date": "2025-09-18",
+                  "hours": 10.0,
+                  "credential_number": "10H-GI-2025-884512"
+                },
+                {
+                  "training_type": "BLOODBORNE_PATHOGENS",
+                  "training_title": "OSHA Bloodborne Pathogens Training",
+                  "provider_name": "CleanSlate Commercial Cleaning, LLC",
+                  "completion_date": "2025-12-05",
+                  "hours": 2.0,
+                  "credential_number": null
+                },
+                {
+                  "training_type": "HAZARD_COMMUNICATION_GHS_SDS",
+                  "training_title": "Hazard Communication / GHS Safety Data Sheets",
+                  "provider_name": "CleanSlate Commercial Cleaning, LLC",
+                  "completion_date": "2026-01-09",
+                  "hours": 1.0,
+                  "credential_number": null
+                },
+                {
+                  "training_type": "CHEMICAL_HANDLING_SAFETY",
+                  "training_title": "Chemical Handling & Storage Safety",
+                  "provider_name": "CleanSlate Commercial Cleaning, LLC",
+                  "completion_date": "2026-01-23",
+                  "hours": 2.0,
+                  "credential_number": null
+                }
+              ],
+              "claimed_safety_training_hours": 15.0,
+              "documents": [
+                {
+                  "document_id": "DOC-6201",
+                  "doc_type": "OSHA_10_CARD",
+                  "file_name": "osha10_card_photo.png",
+                  "uploaded_at": "2026-02-06T11:20:00-05:00",
+                  "status": "SUBMITTED",
+                  "review_status": "REJECTED",
+                  "review_note": "Image is too blurry to read the name, course designation, and card number. Please upload a legible scan or photo of the OSHA 10-Hour General Industry card."
+                },
+                {
+                  "document_id": "DOC-6202",
+                  "doc_type": "EMPLOYMENT_VERIFICATION_LETTER",
+                  "file_name": "verification_screenshot.jpg",
+                  "uploaded_at": "2026-02-06T11:25:00-05:00",
+                  "status": "SUBMITTED",
+                  "review_status": "REJECTED",
+                  "review_note": "A screenshot is not acceptable. Submit an employer verification letter on company letterhead with a supervisor signature and employment dates."
+                },
+                {
+                  "document_id": "DOC-6203",
+                  "doc_type": "SAFETY_TRAINING_CERTIFICATE",
+                  "file_name": "safety_training_certificates.pdf",
+                  "uploaded_at": "2026-02-06T11:30:00-05:00",
+                  "status": "SUBMITTED",
+                  "review_status": "ACCEPTED",
+                  "review_note": null
+                },
+                {
+                  "document_id": "DOC-6204",
+                  "doc_type": "PHOTO_ID",
+                  "file_name": "abegail_okafor_id.pdf",
+                  "uploaded_at": "2026-02-06T11:32:00-05:00",
+                  "status": "SUBMITTED",
+                  "review_status": "ACCEPTED",
+                  "review_note": null
+                }
+              ],
+              "invoice": {
+                "invoice_id": "INV-2026-0218",
+                "line_items": [
+                  {
+                    "code": "CPC_CERTIFICATION_FEE",
+                    "amount": 88.85
+                  },
+                  {
+                    "code": "CERTIFICATE_ISSUANCE_FEE",
+                    "amount": 14.95
+                  }
+                ],
+                "amount_due": 103.8,
+                "status": "PAID",
+                "paid_at": "2026-02-09T12:10:00-05:00",
+                "receipt_number": "RCPT-2026-77104"
+              },
+              "submitted_at": "2026-02-10T09:41:00-05:00",
+              "document_review_started_at": "2026-02-12T09:00:00-05:00",
+              "decision_at": null,
+              "certificate_number": null,
+              "credential_expires_at": null,
+              "attestation": {
+                "employment_history_truthful": true,
+                "training_claims_truthful": true,
+                "program_policies_agreed": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cohorts",
+      "goal": "Discover the cohort calendar and fee schedule so the candidate can confirm the SPRING-2026 application window and understand the required invoice line items.",
+      "behavior": "Read-only lookup. Returns all seeded cpc_cohort rows and the fee_schedule. No mutation and no filtering parameters.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cohorts": [
+              {
+                "cohort_id": "SPRING-2026",
+                "name": "Spring 2026 Certified Professional Cleaner (CPC) Cohort",
+                "application_open": "2026-02-03T09:00:00-05:00",
+                "application_close": "2026-02-27T23:59:59-05:00",
+                "decision_target": "2026-03-31",
+                "credential_valid_years": 3
+              }
+            ],
+            "fee_schedule": [
+              {
+                "code": "CPC_CERTIFICATION_FEE",
+                "amount": 88.85
+              },
+              {
+                "code": "CERTIFICATE_ISSUANCE_FEE",
+                "amount": 14.95
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_application_details",
+      "goal": "Save and validate draft evidence before payment and submission: atomically replace the employment history and safety-training claims and optionally update snapshot contact fields.",
+      "behavior": "Precondition: the application status is DRAFT and the portal clock is within the SPRING-2026 application window. Replaces employment_history and safety_training_claims atomically, recalculates claimed_safety_training_hours, and applies non-null email, phone_day, and mailing_address values to applicant_snapshot while retaining the fixed name_as_id and date_of_birth. Validates each employment entry has employer_name, job_title, and valid dates; validates each safety_training_claim has a catalog training_type and that an OSHA_10_GENERAL_INDUSTRY claim has hours equal to 10. Failures are atomic. If the status is not DRAFT or the window has closed, no state changes occur. Returns the updated DRAFT application evidence.",
+      "parameters": [
+        {
+          "name": "employment_history",
+          "type": "list[dict]",
+          "description": "Full replacement list of employment_entry objects to save on the draft.",
+          "default": null
+        },
+        {
+          "name": "safety_training_claims",
+          "type": "list[dict]",
+          "description": "Full replacement list of safety_training_claim objects to save on the draft.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Optional replacement for applicant_snapshot.email; if null the current email is kept.",
+          "default": null
+        },
+        {
+          "name": "phone_day",
+          "type": "string",
+          "description": "Optional replacement for applicant_snapshot.phone_day; if null the current phone is kept.",
+          "default": null
+        },
+        {
+          "name": "mailing_address",
+          "type": "dict",
+          "description": "Optional replacement for applicant_snapshot.mailing_address; if null the current address is kept.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application": {
+              "application_id": "APP-2026-0218",
+              "status": "DRAFT",
+              "applicant_snapshot": {
+                "name_as_id": {
+                  "first_name": "Abegail",
+                  "last_name": "Okafor"
+                },
+                "date_of_birth": "1995-02-11",
+                "email": "abegail.okafor@example.com",
+                "phone_day": "555-0137",
+                "mailing_address": {
+                  "street": "1180 Spring St NW Apt 4B",
+                  "city": "Atlanta",
+                  "state": "GA",
+                  "zip": "30309",
+                  "country": "United States"
+                }
+              },
+              "employment_history": [
+                {
+                  "employer_name": "CleanSlate Commercial Cleaning, LLC",
+                  "employer_location": "Atlanta, GA",
+                  "job_title": "Janitorial Crew Member",
+                  "employment_from": "2022-03-14",
+                  "employment_to": null,
+                  "employment_type": "FULL_TIME",
+                  "hours_per_week": 40,
+                  "duties_summary": "Daily office and restroom cleaning, floor care with auto-scrubber, trash and recycling removal, stocking supplies, hazard communication and SDS compliance.",
+                  "supervisor_name": "Marcus Webb"
+                }
+              ],
+              "safety_training_claims": [
+                {
+                  "training_type": "OSHA_10_GENERAL_INDUSTRY",
+                  "training_title": "OSHA 10-Hour General Industry Outreach Training",
+                  "provider_name": "Georgia Safety Council — Authorized OSHA Outreach Trainer",
+                  "completion_date": "2025-09-18",
+                  "hours": 10.0,
+                  "credential_number": "10H-GI-2025-884512"
+                }
+              ],
+              "claimed_safety_training_hours": 10.0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_messages",
+      "goal": "Index the portal inbox so the candidate can find review requests, status updates, and the original document checklist.",
+      "behavior": "No mutation. Returns portal_message summaries ordered newest first, filtered by optional message_type and optional unread_only. Supports pagination field total. Message bodies are not included in the list.",
+      "parameters": [
+        {
+          "name": "message_type",
+          "type": "string",
+          "description": "Optional filter to one message_type catalog code; null returns all types.",
+          "default": null
+        },
+        {
+          "name": "unread_only",
+          "type": "boolean",
+          "description": "When true, return only messages whose read field is false.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "messages": [
+              {
+                "message_id": "MSG-8140",
+                "message_type": "DOCUMENT_REVIEW_REQUEST",
+                "subject": "Document Review — Action Required on Your CPC Application",
+                "posted_at": "2026-03-04T09:15:00-05:00",
+                "requires_response": true,
+                "status": "OPEN",
+                "read": false
+              },
+              {
+                "message_id": "MSG-8125",
+                "message_type": "STATUS_UPDATE",
+                "subject": "Application Received — Under Document Review",
+                "posted_at": "2026-02-12T09:00:00-05:00",
+                "requires_response": false,
+                "status": "CLOSED",
+                "read": true
+              },
+              {
+                "message_id": "MSG-8110",
+                "message_type": "APPLICATION_ACKNOWLEDGED",
+                "subject": "CPC Application Received",
+                "posted_at": "2026-02-10T09:41:00-05:00",
+                "requires_response": false,
+                "status": "CLOSED",
+                "read": true
+              },
+              {
+                "message_id": "MSG-8102",
+                "message_type": "DOCUMENT_CHECKLIST",
+                "subject": "Spring 2026 CPC Cohort — Supporting Documents Checklist",
+                "posted_at": "2026-02-05T10:02:00-05:00",
+                "requires_response": false,
+                "status": "CLOSED",
+                "read": true
+              }
+            ],
+            "total": 4
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_message",
+      "goal": "Read the full text of one portal message, marking it read so the dashboard unread count decreases and the candidate can see detailed rejection notes or hold instructions.",
+      "behavior": "Precondition: a portal_message exists with message_id. Marks the message's read field to true and returns the full message, including the long DOCUMENT_REVIEW_REQUEST body that names rejected documents and restates the response deadline. On an unknown message_id, refuses with MESSAGE_NOT_FOUND and changes no state.",
+      "parameters": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "description": "Identifies which portal message to open; comes from list_messages.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": {
+              "message_id": "MSG-8140",
+              "from_name": "IJCSA Credentialing Office",
+              "from_address": "credentialing@ijcsa.org",
+              "message_type": "DOCUMENT_REVIEW_REQUEST",
+              "subject": "Document Review — Action Required on Your CPC Application",
+              "body": "The credentialing office explains that DOC-6201 and DOC-6202 could not be accepted, tells the candidate to upload a legible OSHA 10 card and a CleanSlate letterhead verification letter signed by Marcus Webb, and sets the response deadline of 2026-03-18.",
+              "posted_at": "2026-03-04T09:15:00-05:00",
+              "read": true,
+              "requires_response": true,
+              "status": "OPEN",
+              "related_application_id": "APP-2026-0218"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "upload_document",
+      "goal": "Attach a supporting document while the application is still DRAFT or while it is on an open document-review HOLD so the candidate can assemble the initial checklist or correct rejected documents.",
+      "behavior": "Precondition: the application is DRAFT or HOLD with an OPEN DOCUMENT_REVIEW_REQUEST; otherwise refuses APPLICATION_LOCKED. Validates doc_type against the document_type_catalog and refuses INVALID_DOC_TYPE for unknown types. Creates a document with status UPLOADED, review_status PENDING, current uploaded_at time, and a new document_id. No extension restriction is imposed at upload; extension and legibility are evaluated during document review. Returns the created document.",
+      "parameters": [
+        {
+          "name": "doc_type",
+          "type": "string",
+          "description": "Catalog document type from document_type_catalog.",
+          "default": null
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Name of the file being uploaded; extension and naming patterns affect review outcomes.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document": {
+              "document_id": "DOC-6211",
+              "doc_type": "OSHA_10_CARD",
+              "file_name": "osha10_general_industry_card_legible.pdf",
+              "uploaded_at": "2026-03-05T08:50:00-05:00",
+              "status": "UPLOADED",
+              "review_status": "PENDING",
+              "review_note": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_document",
+      "goal": "Let the candidate delete an attachment still in UPLOADED status before it is committed by submission or by a hold response.",
+      "behavior": "Precondition: a document with document_id exists and has status UPLOADED. Removes the document from cpc_application.documents. If no such document exists, refuses DOCUMENT_NOT_FOUND; if the document is already SUBMITTED or otherwise committed, refuses DOCUMENT_SUBMITTED and changes nothing.",
+      "parameters": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Identifies which document to remove; comes from upload_document or get_cpc_application.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_id": "DOC-6211",
+            "removed": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "pay_invoice",
+      "goal": "Satisfy the pre-submission CPC fee invoice using the simulated card payment, producing the paid status and receipt required by submit_application.",
+      "behavior": "Precondition: the active application has its embedded fee_invoice in UNPAID status. Marks the invoice PAID, sets paid_at to the current portal instant and receipt_number to a receipt such as RCPT-2026-77104. Refuses INVOICE_NOT_FOUND if no active invoice, INVOICE_ALREADY_PAID if payment already succeeded, and PAYMENT_DECLINED if the simulated processor rejects the payment; refusals leave the invoice UNPAID and unchanged. After a decision no refund is available.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invoice": {
+              "invoice_id": "INV-2026-0218",
+              "application_id": "APP-2026-0218",
+              "amount_due": 103.8,
+              "status": "PAID",
+              "paid_at": "2026-02-09T12:10:00-05:00",
+              "receipt_number": "RCPT-2026-77104"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_application",
+      "goal": "Commit the paid, complete DRAFT to the Spring 2026 cohort, flipping uploaded documents to SUBMITTED and notifying the candidate that the office received the application.",
+      "behavior": "Preconditions, checked in order: the application is DRAFT else APPLICATION_LOCKED; the portal clock is within the SPRING-2026 application_open..application_close window else COHORT_NOT_OPEN or COHORT_WINDOW_CLOSED; the invoice status is PAID else FEES_UNPAID; every checklist document type OSHA_10_CARD, EMPLOYMENT_VERIFICATION_LETTER, SAFETY_TRAINING_CERTIFICATE, and PHOTO_ID is present with status UPLOADED else MISSING_REQUIRED_DOCUMENT; claimed_safety_training_hours is at least 10 and safety_training_claims contains an OSHA_10_GENERAL_INDUSTRY claim with hours equal to 10 and a non-empty credential_number else TRAINING_REQUIREMENT_NOT_MET; and the attestation parameter supplies all three true booleans else ATTESTATION_REQUIRED. On success sets status to SUBMITTED, sets submitted_at, stores attestation, commits every UPLOADED document to SUBMITTED, and creates an APPLICATION_ACKNOWLEDGED portal message. Returns the status, submitted_at, claimed hours, attestation, invoice status, and the new message.",
+      "parameters": [
+        {
+          "name": "attestation",
+          "type": "dict",
+          "description": "Required agreement object with employment_history_truthful, training_claims_truthful, and program_policies_agreed all true.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application": {
+              "application_id": "APP-2026-0218",
+              "status": "SUBMITTED",
+              "submitted_at": "2026-02-10T09:41:00-05:00",
+              "claimed_safety_training_hours": 15.0,
+              "attestation": {
+                "employment_history_truthful": true,
+                "training_claims_truthful": true,
+                "program_policies_agreed": true
+              },
+              "invoice": {
+                "status": "PAID"
+              }
+            },
+            "message": {
+              "message_id": "MSG-8110",
+              "message_type": "APPLICATION_ACKNOWLEDGED",
+              "subject": "CPC Application Received",
+              "posted_at": "2026-02-10T09:41:00-05:00",
+              "requires_response": false,
+              "read": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FEES_UNPAID",
+              "message": "The CPC application invoice must be paid before the application can be submitted."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "respond_to_message",
+      "goal": "Answer an OPEN DOCUMENT_REVIEW_REQUEST after uploading corrected documents, curing the HOLD deficiency codes and sending the application back UNDER_REVIEW.",
+      "behavior": "Precondition: the referenced portal_message exists, is DOCUMENT_REVIEW_REQUEST, has requires_response true and status OPEN, and its related application is HOLD; otherwise refuses with MESSAGE_NOT_FOUND, MESSAGE_NOT_OPEN, or APPLICATION_NOT_ON_HOLD. Refuses HOLD_RESPONSE_DEADLINE_PASSED if the portal clock is after response_due_at. Each supplied document_id must reference an existing document with status UPLOADED; otherwise refuses DOCUMENT_NOT_FOUND or INVALID_DOCUMENT_SELECTION with no state change. To cure UNREADABLE_OSHA10_CARD, a selected OSHA_10_CARD document uploaded after hold_placed_at must exist with a legible accepted file format (pdf, jpg, jpeg, or png eligible for card images, not a rejected screenshot or heic pattern) and an OSHA-10 claim credential context must be present. To cure EMPLOYMENT_VERIFICATION_INSUFFICIENT, a selected EMPLOYMENT_VERIFICATION_LETTER uploaded after hold_placed_at must exist with a pdf/docx file format implying letterhead and signature. The response commits selected documents to SUBMITTED. If all hold_reasons are cured, the answered message becomes RESPONDED, the newly supplied corrected documents become ACCEPTED, hold_reasons become null, status moves to UNDER_REVIEW, document_review_started_at is reset to the response time, and a STATUS_UPDATE portal message is posted. If any deficiency remains, the application stays HOLD, the answered message becomes RESPONDED, and a new OPEN DOCUMENT_REVIEW_REQUEST is posted describing the remaining deficiencies. Returns the answered message, affected documents, application state, and the newly posted message.",
+      "parameters": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "description": "Identifies the OPEN DOCUMENT_REVIEW_REQUEST being answered; comes from list_messages or get_message.",
+          "default": null
+        },
+        {
+          "name": "document_ids",
+          "type": "list[string]",
+          "description": "Documents offered as corrections; must cure every open hold_reason for HOLD to clear.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": {
+              "message_id": "MSG-8140",
+              "status": "RESPONDED"
+            },
+            "documents": [
+              {
+                "document_id": "DOC-6211",
+                "doc_type": "OSHA_10_CARD",
+                "review_status": "ACCEPTED"
+              },
+              {
+                "document_id": "DOC-6212",
+                "doc_type": "EMPLOYMENT_VERIFICATION_LETTER",
+                "review_status": "ACCEPTED"
+              }
+            ],
+            "application": {
+              "application_id": "APP-2026-0218",
+              "status": "UNDER_REVIEW",
+              "hold_reasons": null
+            },
+            "new_message": {
+              "message_id": "MSG-8155",
+              "message_type": "STATUS_UPDATE",
+              "subject": "Corrected Documents Received — Document Review Continuing",
+              "posted_at": "2026-03-09T10:05:00-05:00"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "track_review_status",
+      "goal": "Advance the credentialing office clock after submission so the candidate can observe intake, document-review holds, eligibility, or deadline denial from outside the office.",
+      "behavior": "A single call performs every office transition whose trigger time has passed on the portal clock. From SUBMITTED, once the intake interval has elapsed, it moves the case UNDER_REVIEW, sets document_review_started_at, and posts STATUS_UPDATE. From UNDER_REVIEW, once the document-review interval has elapsed, it records review outcomes on SUBMITTED documents, moves the case HOLD, sets hold_placed_at and response_due_at ten business days later, populates hold_reasons from rejected documents such as UNREADABLE_OSHA10_CARD and EMPLOYMENT_VERIFICATION_INSUFFICIENT, and posts an OPEN DOCUMENT_REVIEW_REQUEST. From HOLD, if response_due_at has passed and the newest DOCUMENT_REVIEW_REQUEST remains OPEN, it moves the case DENIED, posts APPLICATION_DENIED stating fees are forfeited, and closes open response-required messages. From UNDER_REVIEW after a cured response cleared the HOLD, once the clearance review interval has elapsed, it moves the case ELIGIBLE, sets decision_at, certificate_number, and credential_expires_at three years later, posts ELIGIBILITY_NOTICE, and closes response-required messages. If no transition is due, it returns the current state and days_remaining without mutation. Terminal states ELIGIBLE and DENIED remain unchanged on later calls.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "APP-2026-0218",
+            "status": "ELIGIBLE",
+            "days_remaining": 0,
+            "certificate_number": "CPC-2026-0218-77",
+            "decision_at": "2026-03-16T09:00:00-04:00",
+            "credential_expires_at": "2029-03-16",
+            "latest_message": {
+              "message_id": "MSG-8170",
+              "message_type": "ELIGIBILITY_NOTICE",
+              "subject": "CPC Eligibility Approved — Certificate Issued",
+              "posted_at": "2026-03-16T09:00:00-04:00",
+              "requires_response": false,
+              "body": "The credentialing office congratulates Abegail Okafor, assigns certificate CPC-2026-0218-77, states the credential is valid through 2029-03-16, and directs renewal through IJCSA."
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
