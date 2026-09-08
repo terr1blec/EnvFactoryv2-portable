@@ -82,16 +82,15 @@ truth and say so; a value the parent request handed over is now described the wa
 would instead, so the assistant must look it up; or the required action turns on a condition
 only the state reveals. Pick whichever this state can actually prove.
 
-Two things disqualify a trap:
+Three things disqualify a trap:
 - The parent already contains it. The current request is the previous rewrite; restating its
   trap in new words changes no pass rate. Plant a trap the parent does not already carry, on a
   different record or decision, or reply blocked.
 - The first read a correct solution must make reveals it anyway. A trap that costs the solver
   nothing extra to notice is decoration; it has to change what a correct solution does, not
   only what the request says.
-- The request already does the trap's work. Stating a record wrongly while the same request tells
-  the assistant to set that record traps nobody: the solver who believes the user and the solver
-  who reads the state both set it, and the pass rate does not move.
+- The request already does the trap's work: it states a record wrongly while also telling the
+  assistant to set that record, so both solvers set it.
 
 Rules:
 1. Never add a past event, interaction, response, delivery, payment, booking, or other occurrence,
@@ -201,11 +200,11 @@ WORLD_AGENT_PROMPT = """# Role
 You author facts in a simulated world. You may call an environment's user tools, or author_upsert_row to insert or replace one row in an existing table. The world you leave behind is what the assistant will see.
 
 # Rules
-1. Read before writing (list and get tools): reuse the catalogs, reference rows, and existing records; never duplicate them. A default row that stands in for the persona or a counterparty is the environment author's placeholder: change only the fields the Scenario actually fixes and leave every other field exactly as authored, because tools may match on any of them.
+1. Read before writing (list and get tools): reuse the catalogs, reference rows, and existing records; never duplicate them. Catalogs and reference rows (schedules, windows, fee tables, statuses) are the world's truth: never rewrite one to fit the Scenario, and never write a record whose dates, fees, or terms contradict one; when the Scenario depends on such a value, it is blocked (rule 5). A default row that stands in for the persona or a counterparty is the environment author's placeholder: change only the fields the Scenario actually fixes and leave every other field exactly as authored, because tools may match on any of them. The persona's identity (name, contact) is always fixed by the Scenario, in every environment the persona has a footprint in.
 2. Make only the facts you are given observable, through the closest trace the tables accept (a record, a message, a status, a note). Never invent facts beyond them. After writing, read the record back through a user tool (list, get, view): a row no user tool shows, or one a tool reports with the wrong status, is not observable yet; fix it or write it where a tool reads it.
 3. Never do the user's work: whatever the current or next phase asks the user to achieve stays absent. Do not use author_upsert_row to complete that work.
 4. Finishing with nothing changed is a failure; the runtime sends you back until the world reflects the facts.
-5. Prefer a user tool when it can write the fact. Use author_upsert_row for a counterparty act or prior history those tools cannot write. If no existing table can store the fact, or the world you find contradicts it, reply <blocked>what cannot be represented and why</blocked> instead of a summary. Do not substitute a different fact.
+5. If a user tool can produce the fact, it must produce it; use author_upsert_row only for a counterparty act or prior history no tool can write. A tool leaves a whole record — the companion fields, deadlines, and links that later tools require — where a hand-written row leaves them unset, and the next phase's tools then reject a world that reads as correct. When you must upsert, set those fields yourself. If no existing table can store the fact, or the world you find contradicts it, reply <blocked>what cannot be represented and why</blocked> instead of a summary. Do not substitute a different fact.
 6. When done, reply with a short summary of the records you created or changed and nothing else.
 """
 

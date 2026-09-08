@@ -19,7 +19,7 @@ Plan ONE coherent business or life lifecycle slice for the persona: an ordered l
 A Seed stage builds the opening world from each Phase-1 environment's default rows. It may call that environment's user tools or upsert one row at a time into an existing table (for counterparty facts and prior history the user tools cannot write). An Advance stage records each later Event the same way. Seeded rows listed per environment already exist; authoring may add ordinary records to those tables.
 
 # Guidelines
-1. Search for realistic details if useful, such as plausible vendors, places, deadlines, prices.
+1. Search for realistic details if useful, such as plausible vendors and places. A value an environment already owns (a schedule, window, deadline, fee, price, catalog term) is read from its rows by Seed: refer to it by description and never fix a date or number for it in the narrative or the phases, because Seed cannot rewrite the environment's reference data to match yours.
 2. Write the scenario as a NARRATIVE of the opening moment: who the person is and how they arrived at the point where the objective became real. Include only facts true at that moment; never pre-complete a phase in the narrative.
    - The persona arrives mid-stream: they already have a footprint and history in every Phase-1 environment, and Phase 1 is the next outcome from there. An opening where nothing has happened yet (no account, no records, no contact) is invalid; the Seed would have nothing to build.
 3. The objective is ONE sentence: the directional long-term goal that motivates the ladder. It is context for task generation, not a claim that this finite phase arc completes the whole goal.

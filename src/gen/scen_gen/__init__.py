@@ -376,13 +376,14 @@ class ScenGen(Gen):
     @retry("merge_agent")
     async def _merge_gaps(self, context: ScenGenContext) -> None:
         """Merge near-duplicate environment gaps, rewriting each phase's gap to its merged direction."""
-        gap_phases = [item for _chain, item in context.misses]
+        # Phase ids are unique within one ladder only; the batch keys them by chain as well
+        by_id = {f"{chain.id}.{item.id}": item for chain, item in context.misses}
 
         agent = self.merge_agent
 
         def build_prompt() -> str:
             directions = "\n".join(
-                f"{item.id} | {item.objective} | {item.gap}" for item in gap_phases
+                f"{key} | {item.objective} | {item.gap}" for key, item in by_id.items()
             )
             return MERGE_AGENT_USER_PROMPT.format(gap_directions=directions)
 
@@ -392,7 +393,6 @@ class ScenGen(Gen):
         )
         merged = output_json["merged"]
         assert isinstance(merged, list), "<merged> must be a JSON array."
-        by_id = {item.id: item for item in gap_phases}
         covered_ids = []
         for entry in merged:
             ids = entry.get("ids")
@@ -407,7 +407,7 @@ class ScenGen(Gen):
         for entry in merged:
             for phase_id in entry["ids"]:
                 by_id[phase_id].gap = entry["gap"]
-        self.logger.logger.info("🧬 Merged %d gap(s) into %d.", len(gap_phases), len(merged))
+        self.logger.logger.info("🧬 Merged %d gap(s) into %d.", len(by_id), len(merged))
 
     async def _build_gap_envs(self, context: ScenGenContext, chains: int) -> None:
         """Merge the batch's gap directions and build one new environment per distinct gap."""

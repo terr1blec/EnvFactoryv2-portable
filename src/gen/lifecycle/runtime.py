@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from src.gen.query_gen.query import State, WORLD_CLOCK_FIELDS
+from src.gen.query_gen.query import State, WORLD_CLOCK_FIELDS, compare_times
 from src.tools.tool_manager import AUTHOR_ENV, CLOCK_ENV, ToolManager
 from src.utils.parser import parse_iso_time
 
@@ -24,10 +24,7 @@ class LifecycleRuntime:
         right_value = cls._time(right)
         if left_value is None or right_value is None:
             raise ValueError(f"Cannot compare invalid ISO times {left!r} and {right!r}.")
-        if (left_value.tzinfo is None) != (right_value.tzinfo is None):
-            left_value = left_value.replace(tzinfo=None)
-            right_value = right_value.replace(tzinfo=None)
-        return (left_value > right_value) - (left_value < right_value)
+        return compare_times(left_value, right_value)
 
     @classmethod
     def _same_time(cls, actual: str, expected: str) -> bool:

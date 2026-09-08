@@ -567,11 +567,15 @@ class EnvGen(Gen):
         tool_path = self.config.tool_folder / f"{env_name}.py"
         judge_path = self.config.judge_folder / f"{env_name}.json"
 
-        # 1. Save artifacts
-        if context.research_report and context.env_name:
+        # 1. Save artifacts. A rejected run never overwrites the bundle a registered name may already point to
+        publish = success or not tool_path.exists()
+        if not publish:
+            self.logger.logger.warning("⏭️  Rejected %s keeps the existing artifacts at %s", env_name, tool_path)
+
+        if context.research_report and context.env_name and publish:
             report_path.write_text(context.research_report, encoding="utf-8")
             self.logger.logger.info("✅ Research report saved to %s", report_path)
-        elif context.research_report:
+        elif context.research_report and not context.env_name:
             # Pipeline died before Draft named the env (context.env_name still empty).
             # Skip writing under research_folder — a report keyed by context.id can never
             # be matched back to an intended env name, so it would just be dead clutter.
@@ -580,17 +584,17 @@ class EnvGen(Gen):
                 context.id,
             )
 
-        if context.sketch:
+        if context.sketch and publish:
             sketch_path.write_text(
                 json.dumps(context.sketch, ensure_ascii=False, indent=2), encoding="utf-8"
             )
             self.logger.logger.info("✅ Sketch saved to %s", sketch_path)
 
-        if context.code:
+        if context.code and publish:
             tool_path.write_text(context.code, encoding="utf-8")
             self.logger.logger.info("✅ Tool saved to %s", tool_path)
 
-        if context.verdict or context.default_state:
+        if (context.verdict or context.default_state) and publish:
             payload = {
                 "env_name": env_name,
                 "registered": success,

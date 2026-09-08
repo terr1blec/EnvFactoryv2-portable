@@ -428,8 +428,11 @@ def _normalize_results(
     return results
 
 
+FINAL_REPLY = "final_reply" # Event name of the attempt's closing message to the user
+
+
 def normalize_trajectory(trajectory: list) -> list:
-    """Pair tool calls with their results and discard all non-tool content."""
+    """Pair tool calls with their results; of the prose, only the final reply survives, as the last event."""
     if trajectory and all(
         isinstance(event, dict)
         and {"call_id", "name", "arguments", "result"} <= set(event)
@@ -495,6 +498,11 @@ def normalize_trajectory(trajectory: list) -> list:
                     continue
                 normalized[match]["result"] = tool.get("result")
                 pending.remove(match)
+    last = next((message for message in reversed(trajectory or []) if isinstance(message, dict)), None)
+    if last and last.get("role") == "assistant" and not last.get("tools") and str(last.get("content") or "").strip():
+        normalized.append({
+            "call_id": next_call_id, "name": FINAL_REPLY, "arguments": None, "result": str(last["content"]).strip(),
+        })
     return normalized
 
 

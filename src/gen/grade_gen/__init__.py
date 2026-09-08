@@ -83,6 +83,7 @@ class GradeGenContext:
     run_id: str = ""
 
     query: str = ""
+    grounded_facts: str = "" # State facts a mutation's trap turns on, rendered as the Judge saw them
     initial_state: Dict[str, dict] = field(default_factory=dict)
     evidence_schema: str = ""
     trials: List[dict] = field(default_factory=list)

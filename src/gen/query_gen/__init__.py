@@ -305,7 +305,6 @@ def _validate_mutation_output(
     if not isinstance(grounding, list) or not grounding:
         raise ValueError("Mutation grounding must be a non-empty JSON array of state citations.")
 
-    values = []
     for index, citation in enumerate(grounding):
         if not isinstance(citation, dict) or not set(citation) <= {"path", "stated"}:
             raise ValueError(
@@ -323,17 +322,25 @@ def _validate_mutation_output(
         if "stated" in citation:
             # `stated` is what the user asserts wrongly: the query's own wording, never the state's
             stated = _normalized(str(citation["stated"])).casefold()
-            query_text = _normalized(query).casefold()
             truth = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
             if stated == _normalized(truth).casefold():
                 raise ValueError(f"Mutation grounding citation {index}: the stated value must differ from the state.")
-            if not stated or stated not in query_text:
-                # A paraphrase would show the Judge a contradiction the query never made; the
-                # path alone still puts the cited fact in front of it
-                citation.pop("stated")
-        values.append(value)
 
-    return query, grounding
+    return query, _reground(grounding, query=query)
+
+
+def _reground(grounding: list[dict], *, query: str) -> list[dict]:
+    """Keep each citation's `stated` only while the query still makes that claim; the path alone still cites the fact."""
+    query_text = _normalized(query).casefold()
+    kept = []
+    for citation in grounding:
+        citation = dict(citation)
+        stated = _normalized(str(citation.get("stated", ""))).casefold()
+        if "stated" in citation and (not stated or stated not in query_text):
+            # A paraphrase would show the Judge a contradiction the query never made
+            citation.pop("stated")
+        kept.append(citation)
+    return kept
 
 
 _DIFFICULTY_TARGET = 0.5 # Pass rate every rewrite aims at: half the solvers succeed
@@ -750,6 +757,8 @@ class QueryGen(Gen):
             query = output_json["query"]
 
         if mode == "repair":
+            # A repaired mutation keeps its trap's citations; only claims the rewrite dropped fall away
+            mutation_grounding = _reground(evidence_task.mutation_grounding, query=query)
             self.logger.logger.info("🩹 Repair rewrote the request\n- was: %s\n- now: %s", evidence_task.query, query)
 
         # Record
@@ -1377,6 +1386,11 @@ class QueryGen(Gen):
             id=context.id,
             run_id=f"{len(context.turns)}:{task.evolve_step}",
             query=task.query,
+            # The Judge graded a mutation against these facts; the grader must own them the same way
+            grounded_facts=(
+                self._render_discrepancies(task, context.current_turn.init_state)
+                if task.mutation_grounding else ""
+            ),
             initial_state=initial_state,
             evidence_schema=(
                 "# Tools\n"

@@ -14,7 +14,9 @@ evaluate() receives a normalized flat list of tool events. Every event has:
 - call_id values follow execution order as 0, 2, 4, and so on.
 - arguments and result preserve their recorded values and may be serialized strings.
 - A missing side is null.
-- Assistant prose, reasoning, and messages without tool calls are unavailable.
+- When the attempt ended with a message to the user, the last event is that message:
+  {"call_id": int, "name": "final_reply", "arguments": null, "result": str}. It is the only
+  prose available; earlier assistant messages and reasoning are not.
 - This normalization is the only runtime preprocessing; no other helpers exist.
 """
 
@@ -38,15 +40,24 @@ Return flat constraints and subgoals. Every check has:
   only when an attempt could plausibly reach one and miss the other.
 - Do not check an outcome the query marks optional: a correct attempt may skip it.
 - Constraints represent harmful actions or effects that must zero reward, not missed work.
-- Subgoals represent observable user-valued outcomes, not mechanical steps. A read the user
-  asks for on the way to an outcome (pull up, check, review, look at) is process, not an
-  outcome: never grade its occurrence or its order unless the request makes the read itself a
-  deliverable (a value reported back or a decision that depends on it).
+- Subgoals represent observable user-valued outcomes, not mechanical steps. A read or an
+  access step the user asks for on the way to an outcome (pull up, check, review, sign in,
+  open, list) is process, not an outcome, even when the query names it as a first step:
+  never grade its occurrence or its order unless the request makes it a deliverable (a value
+  reported back or a decision that depends on it), and never AND it with a persisted outcome
+  in one subgoal.
 - Define at least one subgoal. Keep one outcome in one check; do not split its attributes
   into duplicate rewards.
+- A check the initial state already satisfies separates nothing, because every attempt earns it.
+  Write it as a constraint when losing it would be harmful; otherwise drop it.
 - Use requires only when a downstream outcome is meaningless without a prior outcome.
 - Prefer initial/final state evidence. Use trajectory only for an explicitly required or
   forbidden action whose effect is not reliably persisted.
+- The final reply is evidence for exactly one thing: a value the query asks to have reported
+  back (a date, an amount, a name, a status), or the state's value where a Grounded State Fact
+  contradicts the request. The check is that the reply carries that value, read from the
+  state; accept every rendering the state and query use for it. Never grade the reply's
+  wording, tone, completeness, or claims of completion: the state proves completion.
 - Describe evidence boundaries, not an implementation algorithm. Accept every
   schema-supported artifact or workflow that proves the same user outcome unless the query
   requires one specific path.
@@ -55,6 +66,10 @@ Return flat constraints and subgoals. Every check has:
 - Every expected value must come from the query or the corresponding initial-state entity.
 - A value the query states explicitly is authoritative for its target field. Never
   substitute or broaden it; if the environment never produces it, the check must fail.
+- The one exception is a Grounded State Fact, when any are listed: there the user is wrong
+  and the state is the truth. A correct attempt acts on the state's value; an attempt that
+  writes the stated value fails. Where a listed fact is a record the requested work would
+  duplicate, a correct attempt works from that record instead of creating a second one.
 - A reference constant in the Evidence Schema is not an enforced domain by itself. Use the
   field declaration or an explicit tool contract to determine whether its values are required.
 - An exact value not stated by the query must be valid for the specific target field under
@@ -92,9 +107,19 @@ You are SpecAuditAgent. Independently audit a proposed GradeSpec before code gen
 - Reject unsupported evidence and unobservable checks.
 - Reject a check whose outcome is an internal flag or status transition rather than something the
   user asked for and would notice.
+- Reject a check whose only proof is that a read or an access step occurred, or that it occurred
+  before a write, unless the query makes that read itself a deliverable (a value reported back, or
+  a decision that depends on it). Call presence and call order are process, not an outcome.
+- Reject a subgoal that ANDs a process step with a persisted outcome. Keep the persisted half.
+- Reject a subgoal the initial state already satisfies; ask for it as a constraint instead when
+  losing it would be harmful.
 - Reject checks that depend on evidence excluded by the Trajectory Format.
-- Normalized trajectory is valid evidence for query-required actions and ordering that state
-  does not persist. Do not require a persisted state record for such evidence.
+- Reject a check on the final reply unless it looks for one value the query asks to have
+  reported back, or the state's value behind a Grounded State Fact; a reply check on wording,
+  completeness, or a completion claim is prose grading.
+- Normalized trajectory is valid evidence for a query-required or forbidden mutating action, or
+  for its ordering, that state does not persist; do not require a persisted state record for such
+  evidence. It is not evidence that the assistant looked something up.
 - Reject evidence that unnecessarily fixes one internal workflow when multiple
   schema-supported artifacts prove the same user outcome.
 - Reject exact values that are neither grounded in the query nor the corresponding
@@ -103,6 +128,9 @@ You are SpecAuditAgent. Independently audit a proposed GradeSpec before code gen
 - Never demand replacing or dropping a value the query states explicitly merely because it
   is absent from a reference constant. A constant is not an enforced domain by itself; use
   the field declaration or an explicit tool contract to establish enforcement.
+- Reject a check that treats a value the query states as expected when a Grounded State Fact
+  lists it: the state's value is the truth there, and the check must fail an attempt that
+  writes the stated value.
 - Reject ordering predicates finer than the available timestamp precision.
 - Do not redesign accepted checks.
 - When no check separates a correct attempt from an incorrect one, name the missing check
@@ -145,8 +173,10 @@ You are GradeImplementAgent. Implement the current GradeSpec as deterministic Py
 
 # Rules
 - Preserve the GradeSpec exactly. Do not add, remove, rename, merge, or reinterpret checks.
-- Use only structured tool calls/results and initial/final state. Never grade assistant prose
-  or keyword-match free-form tool response text.
+- Use only structured tool calls/results and initial/final state. The final_reply event is
+  the one prose allowed, and only where the GradeSpec asks for a reported value: normalize
+  whitespace and case, accept the renderings the GradeSpec names for that value, and never
+  keyword-match anything else in it or in free-form tool response text.
 - Compare initial and final state instead of hardcoding seed objects or generated ids. Locate a
   created entity as a row absent from the initial state, narrowed by ids, enums, or links, never
   by keywords in names or notes.

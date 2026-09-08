@@ -261,7 +261,8 @@ def _event_time(value: str, phase_id: str) -> datetime:
         ) from exc
 
 
-def _compare_event_times(left: datetime, right: datetime) -> int:
+def compare_times(left: datetime, right: datetime) -> int:
+    """Order two lifecycle times; a naive/aware mixture compares on wall-clock values."""
     if (left.tzinfo is None) != (right.tzinfo is None):
         left = left.replace(tzinfo=None)
         right = right.replace(tzinfo=None)
@@ -274,14 +275,14 @@ def validate_event_plan(phases: List[Phase], start_time: str) -> None:
         raise ValueError("A lifecycle needs at least one Phase.")
     previous = _event_time(start_time, phases[0].id)
     first = _event_time(phases[0].event.scheduled_at, phases[0].id)
-    if _compare_event_times(first, previous) != 0:
+    if compare_times(first, previous) != 0:
         raise ValueError("The first Phase Event must equal the Scenario start_time.")
 
     for index, phase in enumerate(phases):
         if not phase.event.description:
             raise ValueError(f"Phase {phase.id!r} needs a non-empty Event description.")
         current = _event_time(phase.event.scheduled_at, phase.id)
-        if index and _compare_event_times(current, previous) <= 0:
+        if index and compare_times(current, previous) <= 0:
             raise ValueError(
                 f"Phase {phase.id!r} Event must be later than the preceding Event."
             )

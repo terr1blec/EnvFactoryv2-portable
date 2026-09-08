@@ -31,6 +31,14 @@ def shared_task_context(ctx) -> str:
 {TRAJECTORY_CONTRACT}"""
 
 
+def query_block(ctx) -> str:
+    """The request under grade, with the state facts its wording deliberately contradicts."""
+    block = f"# Query\n{ctx.query}"
+    if ctx.grounded_facts:
+        block += f"\n\n# Grounded State Facts\n{ctx.grounded_facts}"
+    return block
+
+
 def get_spec_design_agent_instructions(
     context: RunContextWrapper,
     agent: Agent,
@@ -40,8 +48,7 @@ def get_spec_design_agent_instructions(
     ctx = context.context
     return f"""{shared_task_context(ctx)}
 
-# Query
-{ctx.query}
+{query_block(ctx)}
 
 {SPEC_DESIGN_AGENT_PROMPT}"""
 
@@ -55,8 +62,7 @@ def get_spec_audit_agent_instructions(
     ctx = context.context
     return f"""{shared_task_context(ctx)}
 
-# Query
-{ctx.query}
+{query_block(ctx)}
 
 {SPEC_AUDIT_AGENT_PROMPT}"""
 
@@ -85,8 +91,7 @@ def get_grade_audit_agent_instructions(
     ctx = context.context
     return f"""{shared_task_context(ctx)}
 
-# Query
-{ctx.query}
+{query_block(ctx)}
 
 # GradeSpec
 {render_json(asdict(ctx.grade_spec))}
