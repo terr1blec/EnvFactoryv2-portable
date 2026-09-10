@@ -239,8 +239,9 @@ class DeepSeek_V4ToolParser(ToolParser):
         self._dsml_keyword_re = re.compile(
             rf"<{_DSML_TOKEN}\s*(?:(?!(?:tool_calls|invoke|parameter)\b)[A-Za-z_]+\s+)?(name=\"[^\"]*\"[^<>]*)>"
         )
-        self._dsml_prefix_re = re.compile(
-            rf"(</?){_DSML_TOKEN}(?=(?:tool_calls|invoke|parameter)\b)"
+        self._dsml_tag_prefix_re = re.compile(
+            rf"(?P<open></?){_DSML_TOKEN}\s*"
+            rf"(?P<tag>tool_calls|calls|invoke|parameter)\b"
         )
         self._dsml_splice_re = re.compile(rf"(?<=[A-Za-z_]){_DSML_TOKEN}(?=[A-Za-z_])")
         # Bare `</｜DSML｜>` and corrupted-word closers (`</｜｜DSML｜｜alue>`, matching the
@@ -267,7 +268,12 @@ class DeepSeek_V4ToolParser(ToolParser):
             return f"<{'parameter' if 'string=' in attrs else 'invoke'} {attrs}>"
 
         text = self._dsml_keyword_re.sub(_keyword, text)
-        text = self._dsml_prefix_re.sub(r"\1", text)
+        text = self._dsml_tag_prefix_re.sub(
+            lambda m: m.group("open") + (
+                "tool_calls" if m.group("tag") == "calls" else m.group("tag")
+            ),
+            text,
+        )
         text = self._dsml_splice_re.sub("", text)
         if self._dsml_bare_close_re.search(text):
             # A bare </｜DSML｜> closes the innermost open tag.

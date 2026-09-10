@@ -4,8 +4,7 @@ from typing import Optional
 
 # USD per 1M tokens: (cache_hit, cache_miss, output)
 MODEL_PRICING = {
-    "deepseek-v4-flash": (0.007, 0.22, 0.66),
-    "deepseek-v4-pro": (0.022, 0.66, 1.98),
+    "deepseek-v4-flash": (0.003, 0.15, 0.6),
     "glm-5.3-flash": (0.03, 0.15, 0.50),
 }
 
