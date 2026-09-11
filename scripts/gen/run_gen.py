@@ -25,11 +25,24 @@ MAX_CONCURRENT_QUERYGEN_RUNS = 1
 
 async def run_scengen() -> None:
     """Run the full pipeline: ScenGen plans personas, EnvGen fills gaps, QueryGen writes chains."""
+    scen_overrides = {}
+    shared_overrides = {}
+    if seed := os.getenv("SCENGEN_SEED"):
+        scen_overrides["seed"] = int(seed)
+    if os.getenv("DISABLE_ENVGEN") == "1":
+        scen_overrides["enable_env_gen"] = False
+    if environment_config := os.getenv("ENVIRONMENT_CONFIG_PATH"):
+        shared_overrides["environment_config_path"] = environment_config
+        scen_overrides.update(shared_overrides)
     scen_gen = ScenGen(
-        Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml"),
-        query_gen_config=Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml"),
+        Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml", **scen_overrides),
+        query_gen_config=Gen.load_config(
+            QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml", **shared_overrides
+        ),
         grade_gen_config=Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml"),
-        env_gen_config=Gen.load_config(EnvGenConfig, CONFIG_FOLDER / "env_gen.yaml"),
+        env_gen_config=Gen.load_config(
+            EnvGenConfig, CONFIG_FOLDER / "env_gen.yaml", **shared_overrides
+        ),
     )
 
     for batch in range(NUM_BATCHES):

@@ -3,6 +3,14 @@ from functools import wraps
 from typing import Callable
 
 
+class ModelOutputError(RuntimeError):
+    """Model-correctable output failed the bounded validation retry budget."""
+
+
+class ModelOutputValidationError(ValueError):
+    """A parsed model response violates the stage's output contract."""
+
+
 def tool(func: Callable) -> Callable:
     """Mark a decorated method as an agent tool.
     
@@ -14,8 +22,8 @@ def tool(func: Callable) -> Callable:
     return func
 
 
-def retry(agent_name: str):
-    """Enable a decorated async method retry on exception.
+def retry(agent_name: str, *, max_retries: int | None = None):
+    """Retry model-correctable output failures only after a full task was sent.
 
     Args:
         agent_name: Name of the agent to retry.
@@ -34,27 +42,44 @@ def retry(agent_name: str):
     def decorator(func):
         @wraps(func)
         async def wrapper(self, *args, **kwargs):
-            max_retries = self.config.max_retries
+            retry_limit = (
+                self.config.max_retries
+                if max_retries is None
+                else max_retries
+            )
             agent = getattr(self, agent_name)
             keyed = args[0] if args else kwargs["context"]
             sub_id = kwargs.get("sub_id", agent.name)
 
-            for attempt in range(max_retries + 1):
-                try:
-                    return await func(self, *args, **kwargs)
-                except Exception as e:
-                    traceback.print_exc()
+            try:
+                for attempt in range(retry_limit + 1):
+                    try:
+                        return await func(self, *args, **kwargs)
+                    except (AssertionError, ModelOutputValidationError, MaxTurnsExceeded) as e:
+                        get_contract = getattr(self.context_manager, "get_prompt_contract", None)
+                        original = get_contract(keyed.id, sub_id) if get_contract else None
+                        # No task was sent: this is a construction failure, not bad model output.
+                        if not original:
+                            raise
+                        traceback.print_exc()
 
-                    if attempt == max_retries:
-                        raise Exception(f"❌ Max retries reached for agent {agent.name}.")
+                        if attempt == retry_limit:
+                            raise ModelOutputError(f"Max output retries reached for {agent.name}: {e}") from e
 
-                    if isinstance(e, MaxTurnsExceeded):
-                        retry_msg = ("⚠️ Maximum turns reached. Stop and finalize your output now.")
-                    elif isinstance(e, AssertionError):
-                        retry_msg = f"{e}\n"
-                    else:
-                        retry_msg = f"⚠️ Error attempt: {e}. Please retry...\n"
-                    self.context_manager.set_prompt(keyed.id, sub_id, retry_msg)
+                        if isinstance(e, MaxTurnsExceeded):
+                            retry_msg = ("⚠️ Maximum turns reached. Stop and finalize your output now.")
+                        else:
+                            retry_msg = f"{e}\n"
+                        retry_msg += (
+                            "\nCorrect the issue above while preserving the full task "
+                            "contract below.\n\n" + original
+                        )
+                        self.context_manager.set_prompt(keyed.id, sub_id, retry_msg)
+            finally:
+                context_manager = getattr(self, "context_manager", None)
+                clear_contract = getattr(context_manager, "clear_prompt_contract", None)
+                if clear_contract:
+                    clear_contract(keyed.id, sub_id)
 
         return wrapper
     return decorator

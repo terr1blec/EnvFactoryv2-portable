@@ -16,6 +16,7 @@ from src.gen.grade_gen.prompts import (
     TRAJECTORY_CONTRACT,
 )
 from src.gen.grade_gen.state import render_json
+from src.gen.task_contract import OUTCOME_CONTRACT, render_design_note
 
 
 def shared_task_context(ctx) -> str:
@@ -32,10 +33,11 @@ def shared_task_context(ctx) -> str:
 
 
 def query_block(ctx) -> str:
-    """The request under grade, with the state facts its wording deliberately contradicts."""
+    """One shared authorization and evidence contract for every grading role."""
     block = f"# Query\n{ctx.query}"
-    if ctx.grounded_facts:
-        block += f"\n\n# Grounded State Facts\n{ctx.grounded_facts}"
+    block += f"\n\n# Committed Conversation\n{ctx.history or 'None'}"
+    block += f"\n\n# Private Design Note\n{render_design_note(ctx.design_note)}"
+    block += f"\n\n{OUTCOME_CONTRACT}"
     return block
 
 
@@ -75,6 +77,8 @@ def get_grade_implement_agent_instructions(
     del agent
     ctx = context.context
     return f"""{shared_task_context(ctx)}
+
+{query_block(ctx)}
 
 # GradeSpec
 {render_json(asdict(ctx.grade_spec))}

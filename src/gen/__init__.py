@@ -9,6 +9,7 @@ from dataclasses import dataclass, fields, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple, Type, TypeVar
+from uuid import uuid4
 
 import aiofiles
 import litellm
@@ -25,6 +26,7 @@ from agents.result import RunResult
 
 from src.gen.prompts import FINALIZING_PROMPT, TOOL_PARSE_ERROR
 from src.tools.tool_manager import AUTHOR_ENV, CLOCK_ENV
+from src.tools.world_author import WorldAuthor
 from src.tools.tool_template import get_template
 from src.utils.litellm import DegenGuardLitellmModel
 from src.utils.mapping import PROVIDER_MAPPING
@@ -40,6 +42,10 @@ ConfigT = TypeVar("ConfigT", bound="GenConfig")
 
 class WorldBlocked(Exception):
     """A world-authoring agent replied <blocked>: the tools cannot make the requested facts true."""
+
+
+class WorldAuthoringExhausted(RuntimeError):
+    """Operational budget exhaustion, not evidence that a world is impossible."""
 
 # Configure logging from environment
 LOGGING_LEVEL = os.getenv("LOGGING_LEVEL", "INFO").upper()
@@ -322,6 +328,7 @@ class GenContextManager:
 
     def __init__(self):
         self.prompts: Dict[str, list] = {}
+        self.prompt_contracts: Dict[str, str] = {}
         self.sessions: Dict[str, SQLiteSession] = {}
         self.session_steps: Dict[str, int] = {}
 
@@ -339,6 +346,18 @@ class GenContextManager:
             return self.prompts[self._key(id, sub_id)].pop()
         except (KeyError, IndexError):
             return None
+
+    def remember_prompt_contract(self, id: str, sub_id: str, prompt: str) -> None:
+        """Keep the initial full stage prompt while its one-shot mailbox is consumed."""
+        self.prompt_contracts.setdefault(self._key(id, sub_id), prompt)
+
+    def get_prompt_contract(self, id: str, sub_id: str) -> Optional[str]:
+        """Return the full prompt retained for the active retry scope."""
+        return self.prompt_contracts.get(self._key(id, sub_id))
+
+    def clear_prompt_contract(self, id: str, sub_id: str) -> None:
+        """Discard a completed stage's retry contract."""
+        self.prompt_contracts.pop(self._key(id, sub_id), None)
 
     def get_session(self, id: str, sub_id: str) -> SQLiteSession:
         """Get or create a session."""
@@ -365,7 +384,12 @@ class GenContextManager:
         else:
             prefix = f"{id}:"
             targets = {
-                k for k in (*self.sessions, *self.prompts, *self.session_steps)
+                k for k in (
+                    *self.sessions,
+                    *self.prompts,
+                    *self.prompt_contracts,
+                    *self.session_steps,
+                )
                 if k == id or k.startswith(prefix)
             }
 
@@ -374,6 +398,7 @@ class GenContextManager:
             if session is not None:
                 session.close()
             self.prompts.pop(key, None)
+            self.prompt_contracts.pop(key, None)
             self.session_steps.pop(key, None)
 
 
@@ -522,9 +547,15 @@ class Gen(ABC):
         or the agent name). `max_turns` defaults to the config's `max_agent_turns`.
         """
         session = self.context_manager.get_session(id=id, sub_id=sub_id)
-        prompt = self.context_manager.get_prompt(id=id, sub_id=mailbox_sub_id or sub_id)
+        prompt_key = mailbox_sub_id or sub_id
+        prompt = self.context_manager.get_prompt(id=id, sub_id=prompt_key)
         if prompt is None:
             prompt = build_prompt()
+        # The mailbox is deliberately consumed for each run. Keep its initial
+        # contract separately so every validator retry can retain the context.
+        remember_contract = getattr(self.context_manager, "remember_prompt_contract", None)
+        if remember_contract:
+            remember_contract(id, prompt_key, prompt)
 
         output = await self._run_agent(
             agent, input=prompt, session=session, context=context,
@@ -628,94 +659,47 @@ class Gen(ABC):
 
     async def _author_world(
         self, agent: Agent, *, id: str, sub_id: str, context, system_prompt: str, prompt: str,
-        state: Dict[str, dict], envs: list, check: Callable[[Dict[str, dict]], str], max_steps: int,
+        state: Dict[str, dict], envs: list, mode: str, max_steps: int,
+        probe_envs: list | None = None,
     ) -> Tuple[list, Dict[str, dict], list]:
-        """Let an agent edit `state` through the tools of `envs`; `check` returns the error that keeps it working, or "" when the world is acceptable.
-
-        Raises `WorldBlocked` when the agent replies <blocked>reason</blocked> instead of a summary.
-        """
-        context.world_prompt = self.template.build_system(system_prompt, self.tool_manager.filter_tools(envs))
+        """Shared Seed/Advance implementation: construct privately, verify on a clone."""
+        author = WorldAuthor(self.tool_manager, state, envs, mode)
+        # A replan is a new construction, never a continuation of an abandoned candidate.
+        sub_id = f"{sub_id}:{uuid4().hex[:8]}"
+        contract = prompt + f"\n\n# Authoring mode\n{mode}\n\n# Runtime authoring policy\n" + json.dumps(author.policies, ensure_ascii=False)
+        context.world_prompt = self.template.build_system(
+            system_prompt, self.tool_manager.filter_tools([AUTHOR_ENV]),
+        )
         session = self.context_manager.get_session(id=id, sub_id=sub_id)
-        trajectory = [{"role": "user", "content": prompt}]
-        state = deepcopy(state)
-        client_ids = {}
+        trajectory = [{"role": "user", "content": contract}]
         calls = []
-        error_streak = 0
-        author_ok = 0
-        author_n = 0
         self.logger.reset_run(id, sub_id, agent)
 
-        def close_clients() -> None:
-            for env, client_id in client_ids.items():
-                state[env] = self.tool_manager.close_client(client_id)
-            client_ids.clear()
-
-        def call_tool(tc) -> str:
-            nonlocal error_streak, author_ok, author_n
+        def call_tool(tc):
             try:
-                env = self.tool_manager.resolve_server(tc.name)
-            except KeyError:
-                env = None
-            if env not in envs or env not in state:
-                return f"Error calling {tc.name}: unknown tool."
-            if env == AUTHOR_ENV:
-                close_clients()
-                result = self.tool_manager.apply_author_upsert(state, tc.arguments)
-                author_n += 1
-                if str(result).startswith("Error calling"):
-                    error_streak += 1
-                else:
-                    # Only applied upserts are replayable; rejected ones changed nothing
-                    calls.append({"name": tc.name, "arguments": tc.arguments})
-                    error_streak = 0
-                    author_ok += 1
-                return result
-            if env not in client_ids:
-                client_ids[env] = f"{env}-{id}-{sub_id}"
-                self.tool_manager.get_or_create_client(client_ids[env], state[env])
-            before = self.tool_manager.get_config(client_ids[env])
-            result = self.tool_manager.call_tool(client_ids[env], tc.name, tc.arguments)
-            after = self.tool_manager.get_config(client_ids[env])
-            if env == CLOCK_ENV and after != before:
-                # The world clock moved: every environment follows it before its next call
-                close_clients()
-                try:
-                    advanced = {
-                        other: self.tool_manager.advance_state(other, state[other], after["current_time"])
-                        for other in state if other != CLOCK_ENV
-                    }
-                except Exception as e:
-                    state[env] = before
-                    return f"Error calling {tc.name}: {e}"
-                state.update(advanced)
-            if after != before:
-                # Only calls that changed the world are replayable; reads and rejects changed nothing
-                calls.append({"name": tc.name, "arguments": tc.arguments})
-            failed = (
-                str(result).startswith("Error calling")
-                or '"error"' in str(result)[:80]
-            )
-            if failed:
-                error_streak += 1
-            else:
-                error_streak = 0
-            if error_streak >= 3 and AUTHOR_ENV in envs:
-                result = (
-                    f"{result}\n\n[Hint] This write path keeps failing. Use author_upsert_row "
-                    "on an existing record table for the fact, or reply "
-                    "<blocked>reason</blocked> if no table can store it. Then set the clock "
-                    "to the required time and summarize."
-                )
-            return result
+                args = json.loads(tc.arguments) if isinstance(tc.arguments, str) else tc.arguments
+                if not isinstance(args, dict):
+                    raise ValueError("Arguments must be an object")
+                if tc.name == "author_inspect_state":
+                    return json.dumps(author.inspect(**args), ensure_ascii=False)
+                if tc.name != "author_apply_changes":
+                    raise ValueError("Only author_inspect_state and author_apply_changes are available")
+                if set(args) != {"edits"}:
+                    raise ValueError("apply_changes requires only edits")
+                result = author.apply(args["edits"])
+                calls.append({"name": tc.name, "arguments": deepcopy(args),
+                              "version": 2, "mode": mode, "envs": list(envs)})
+                return json.dumps(result)
+            except (ValueError, KeyError, TypeError, IndexError) as exc:
+                return json.dumps({"error": str(exc)})
 
         try:
+            prompt = contract
             for _ in range(max_steps):
                 output = await self._run_agent(
                     agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
                 )
-                output_json = await self.log(
-                    id=id, sub_id=sub_id, agent=agent, output=output, aggregate=True,
-                )
+                output_json = await self.log(id=id, sub_id=sub_id, agent=agent, output=output, aggregate=True)
                 prompt, _ = self._handle_agent_output(
                     trajectory, output.final_output, output_json["reasoning_content"], call_tool,
                 )
@@ -723,24 +707,96 @@ class Gen(ABC):
                     continue
                 if "blocked" in output_json:
                     raise WorldBlocked(str(output_json["blocked"]).strip() or "no reason given")
-                close_clients()
-                error = check(state)
-                if not error:
-                    break
-                prompt = error
-                trajectory.append({"role": "user", "content": error})
+                author.validate()
+                break
             else:
-                close_clients()
-                error = check(state)
-                if error:
-                    raise WorldBlocked(f"{agent.name} ran out of steps: {error}")
+                raise WorldAuthoringExhausted(f"{agent.name} exhausted {max_steps} authoring rounds")
         finally:
-            close_clients()
             self.logger.flush_run(id, sub_id)
 
-        if author_n:
-            self.logger.logger.info("✍️ author_upsert_row %d/%d succeeded.", author_ok, author_n)
-        return trajectory, state, calls
+        # Replay from this exact boundary baseline before any candidate can be published.
+        from src.gen.lifecycle.runtime import replay_author_calls
+        if replay_author_calls(self.tool_manager, state, calls, mode=mode, envs=envs) != author.state:
+            raise ValueError("World authoring replay diverged")
+        await self._verify_authored_world(
+            agent, id=id, sub_id=f"{sub_id}:audit", context=context,
+            author=author, contract=contract, max_steps=max_steps,
+            probe_envs=envs if probe_envs is None else probe_envs,
+        )
+        return trajectory, author.state, calls
+
+    async def _verify_authored_world(
+        self, agent: Agent, *, id: str, sub_id: str, context, author: WorldAuthor,
+        contract: str, max_steps: int,
+        probe_envs: list | None = None,
+    ) -> None:
+        """Independent session; all user-tool effects are confined to disposable clients."""
+        from src.gen.prompts import WORLD_AUDIT_PROMPT
+        # Future/locked environments may be inspected for consistency, but must
+        # never be used to prove discovery that the next Solve cannot perform.
+        envs = list(author.policies) if probe_envs is None else probe_envs
+        inspector = [t for t in self.tool_manager.filter_tools([AUTHOR_ENV])
+                     if t["function"]["name"] == "author_inspect_state"]
+        tools = self.tool_manager.filter_tools([e for e in envs if e not in {AUTHOR_ENV, CLOCK_ENV}])
+        context.world_prompt = self.template.build_system(WORLD_AUDIT_PROMPT, tools + inspector)
+        session = self.context_manager.get_session(id=id, sub_id=sub_id)
+        prompt = contract
+        trajectory = [{"role": "user", "content": prompt}]
+        clients = {}
+        inspected_candidate = False
+        probed_user_tools = False
+        self.logger.reset_run(id, sub_id, agent)
+
+        def call_tool(tc):
+            nonlocal inspected_candidate, probed_user_tools
+            try:
+                args = json.loads(tc.arguments) if isinstance(tc.arguments, str) else tc.arguments
+                if tc.name == "author_inspect_state":
+                    value = author.inspect(**args)
+                    if args.get("snapshot", "candidate") == "candidate" and "value" in value:
+                        inspected_candidate = True
+                    return json.dumps(value, ensure_ascii=False)
+                env = self.tool_manager.resolve_server(tc.name)
+                if env not in envs or env in {AUTHOR_ENV, CLOCK_ENV}:
+                    raise ValueError("Unknown validation tool")
+                if env not in clients:
+                    clients[env] = f"{env}-{id}-{sub_id}"
+                    self.tool_manager.get_or_create_client(clients[env], deepcopy(author.state[env]))
+                result = self.tool_manager.call_tool(clients[env], tc.name, args)
+                if not str(result).startswith("Error calling"):
+                    probed_user_tools = True
+                return result
+            except (ValueError, KeyError, TypeError, IndexError) as exc:
+                return json.dumps({"error": str(exc)})
+
+        try:
+            for _ in range(max_steps):
+                output = await self._run_agent(
+                    agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
+                )
+                result = await self.log(id=id, sub_id=sub_id, agent=agent, output=output, aggregate=True)
+                prompt, _ = self._handle_agent_output(
+                    trajectory, output.final_output, result["reasoning_content"], call_tool,
+                )
+                if prompt is not None:
+                    continue
+                valid = result.get("valid")
+                evidence = str(result.get("evidence") or "").strip()
+                if valid in (True, "true", "True") and evidence and inspected_candidate and probed_user_tools:
+                    return
+                if valid in (False, "false", "False") and evidence:
+                    raise WorldBlocked(f"World audit rejected {author.mode}: {evidence}")
+                prompt = (
+                    "A pass requires inspecting actual candidate state and probing required discovery through "
+                    "available user tools. These probes are necessary, not sufficient: verify the full contract. "
+                    "Return <valid>true or false</valid> and <evidence>specific verified facts or defect</evidence>."
+                )
+                trajectory.append({"role": "user", "content": prompt})
+            raise WorldAuthoringExhausted(f"{agent.name} exhausted world validation rounds")
+        finally:
+            for client in clients.values():
+                self.tool_manager.close_client(client)  # intentionally discard probe effects
+            self.logger.flush_run(id, sub_id)
 
     async def dump_log(self, id: str, *tags: str) -> str:
         """Dump one run's accumulated agent logs to `{timestamp}_{tags}_id{id[:8]}.json` in the log folder."""

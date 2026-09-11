@@ -143,11 +143,15 @@ def _v2_task_and_attempts(
         or task.get("grade_trustworthy") is not True
     ):
         return None
-    if task.get("quality_status") != "accepted":
+    status = task.get("quality_status")
+    witnessed = bool(task.get("design_note")) and task.get("validity_status") == "valid"
+    if task.get("design_note") and not witnessed:
+        return None
+    if status != "accepted" and (require_trust or not witnessed or status not in {"too_easy", "too_hard"}):
         return None
     attempts = task.get("attempts") or []
     eligible = task.get("quality_eligible_indices")
-    if not isinstance(eligible, list) or not eligible:
+    if not isinstance(eligible, list):
         return None
     selected = []
     for index in eligible:
@@ -157,6 +161,8 @@ def _v2_task_and_attempts(
             return None
         selected.append(attempts[index])
     best = task.get("best_attempt")
+    if not require_trust and witnessed and task.get("witness") == best and best is not None:
+        selected.append(best)
     if best is None or not any(best == attempt for attempt in selected):
         return None
     return task, selected

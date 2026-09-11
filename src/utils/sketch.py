@@ -52,8 +52,13 @@ def _render_sketches_by_domain(sketches: List[dict], notes: Optional[Dict[str, s
     return "\n\n".join(sections)
 
 
-def load_sketches_from_config(config_path: Path, sketch_folder: Path, notes: Optional[Dict[str, str]] = None) -> str:
-    """Render the sketches of environments registered in the environment config; `notes` adds one line per env."""
+def load_sketches_from_config(
+    config_path: Path,
+    sketch_folder: Path,
+    notes: Optional[Dict[str, str]] = None,
+    env_names: Optional[List[str]] = None,
+) -> str:
+    """Render registered environment sketches, optionally restricted by name."""
     config_path = Path(config_path)
     sketch_folder = Path(sketch_folder)
     try:
@@ -65,7 +70,10 @@ def load_sketches_from_config(config_path: Path, sketch_folder: Path, notes: Opt
         registry = {}
 
     sketches: List[dict] = []
-    for env_name in registry:
+    selected = registry if env_names is None else {
+        name: registry[name] for name in env_names if name in registry
+    }
+    for env_name in selected:
         sketch_path = sketch_folder / f"{env_name}.json"
         if not sketch_path.exists():
             logger.warning("⚠️ Skipping %s: sketch not found at %s", env_name, sketch_path)

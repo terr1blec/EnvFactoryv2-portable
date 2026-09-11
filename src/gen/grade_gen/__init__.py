@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 from agents import Agent
 
 from src.gen import Gen, GenConfig
+from src.gen.task_contract import DesignNote
 from src.gen.grade_gen.instructions import (
     get_grade_audit_agent_instructions,
     get_grade_implement_agent_instructions,
@@ -45,9 +46,9 @@ from src.gen.grade_gen.state import (
     render_json,
     render_mismatch_rationales,
     render_outcomes,
-    trial_key,
     validate_audit_scope,
     validate_context,
+    validate_design_alignment,
 )
 from src.utils.decorator import retry
 from src.utils.parser import strip_code_fences
@@ -83,7 +84,8 @@ class GradeGenContext:
     run_id: str = ""
 
     query: str = ""
-    grounded_facts: str = "" # State facts a mutation's trap turns on, rendered as the Judge saw them
+    design_note: Optional[DesignNote] = None
+    history: str = ""
     initial_state: Dict[str, dict] = field(default_factory=dict)
     evidence_schema: str = ""
     trials: List[dict] = field(default_factory=list)
@@ -175,7 +177,9 @@ class GradeGen(Gen):
             self.spec_design_agent, id=context.id, sub_id=sub_id, context=context,
             tags=(SPEC_DESIGN_TAG,), build_prompt=build_prompt,
         )
-        return parse_grade_spec(output_json[SPEC_DESIGN_TAG])
+        spec = parse_grade_spec(output_json[SPEC_DESIGN_TAG])
+        validate_design_alignment(context, spec)
+        return spec
 
     @retry("spec_audit_agent")
     async def _audit_spec(
@@ -253,16 +257,6 @@ class GradeGen(Gen):
         review = parse_audit(output_json[GRADE_AUDIT_TAG], GRADE_AUDIT_TAG)
         validate_audit_scope(context, review)
         return review
-
-    @staticmethod
-    def _calibration_still_separates(context: GradeGenContext, disputed: set) -> bool:
-        """Whether both Judge outcomes survive among the calibration trials the audit did not dispute."""
-        outcomes = {
-            bool(context.trials[index].get("judge_decision"))
-            for index in context.calibration_indices
-            if trial_key(context.trials[index], index) not in disputed
-        }
-        return outcomes == {True, False}
 
     async def gen(self, context: GradeGenContext, **overrides) -> str:
         """Design, audit, implement, and validate one trustworthy grade function."""
@@ -356,24 +350,14 @@ class GradeGen(Gen):
                 )
 
             if context.grade_feedback["accepted"]:
-                # The audit found no defect, so a surviving mismatch is one fallible Judge
-                # reading; drop those trials while the rest still separate both outcomes.
+                # Agreement is a trust gate, not something static approval can waive.
                 disputed = {
                     finding["trial_id"] for finding in context.validation_findings
-                    if finding["kind"] == "calibration_mismatch"
+                    if finding["kind"] in {"calibration_mismatch", "check_mismatch"}
                 }
                 if disputed:
-                    if not self._calibration_still_separates(context, disputed):
-                        self.logger.logger.info(
-                            "❌ Calibration mismatch with a defect-free implementation: %s",
-                            sorted(disputed),
-                        )
-                        raise ValueError(
-                            "Calibration conflicts with a defect-free implementation"
-                        )
-                    self.logger.logger.info(
-                        "⚖️ Defect-free implementation contradicts the Judge on %s; "
-                        "grading on the remaining trials", sorted(disputed),
+                    raise ValueError(
+                        f"Unresolved calibration disagreement on {sorted(disputed)}"
                     )
                 # Heldout trials are scored once, after acceptance, to stay unbiased
                 heldout_findings = evaluate_heldout(context, grade_fcn)
@@ -383,6 +367,17 @@ class GradeGen(Gen):
                         sorted({finding["trial_id"] for finding in heldout_findings}),
                     )
                     raise ValueError("Grade function failed heldout validation")
+                learner_outcomes = {
+                    bool(trial["judge_decision"])
+                    for trial in context.trials
+                    if trial.get("provenance", "learner") == "learner"
+                }
+                if learner_outcomes != {False, True}:
+                    self.logger.logger.warning(
+                        "⚠️ Grade function accepted but untrusted: learner trials "
+                        "do not contain both positive and negative outcomes."
+                    )
+                    return context.grade_fcn
                 context.trustworthy = True
                 self.logger.logger.info(
                     "✅ Grade function accepted | consistency %s | separation %s",

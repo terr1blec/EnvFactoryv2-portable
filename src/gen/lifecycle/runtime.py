@@ -1,10 +1,30 @@
 from __future__ import annotations
 
 from datetime import datetime
+from copy import deepcopy
 
 from src.gen.query_gen.query import State, WORLD_CLOCK_FIELDS, compare_times
 from src.tools.tool_manager import AUTHOR_ENV, CLOCK_ENV, ToolManager
 from src.utils.parser import parse_iso_time
+from src.tools.world_author import WorldAuthor
+
+
+def replay_author_calls(manager, state, calls, *, mode, envs):
+    """Version 2 records use exactly the live scoped executor; reads never replay."""
+    author = WorldAuthor(manager, state, envs, mode)
+    for call in calls:
+        scope = call.get("envs")
+        if (call.get("version") != 2 or call.get("name") != "author_apply_changes"
+                or call.get("mode") != mode or not isinstance(scope, list)
+                or not all(isinstance(env, str) for env in scope)
+                or len(scope) != len(set(scope)) or set(scope) != set(envs)):
+            raise ValueError("Invalid version 2 authoring record or scope")
+        args = call.get("arguments")
+        if not isinstance(args, dict) or set(args) != {"edits"}:
+            raise ValueError("Invalid version 2 authoring arguments")
+        author.apply(args["edits"])
+    author.validate()
+    return deepcopy(author.state)
 
 
 class LifecycleRuntime:
@@ -65,9 +85,14 @@ class LifecycleRuntime:
             for env, env_state in state.items()
         }
 
-    def apply_boundary(self, state: State, calls: list[dict], effective_at: str) -> State:
+    def apply_boundary(self, state: State, calls: list[dict], effective_at: str,
+                       *, version: int = 1, envs: list[str] | None = None) -> State:
         """Replay one Advance: move the clocks, then re-execute its recorded tool calls."""
         candidate = self.advance_clocks(state, effective_at)
+        if version == 2:
+            return replay_author_calls(self.tool_manager, candidate, calls, mode="advance", envs=envs or [])
+        if version != 1 or any(isinstance(call, dict) and call.get("version", 1) != 1 for call in calls):
+            raise ValueError("Unsupported or mixed authoring record version")
         client_ids = {}
 
         def flush_clients() -> None:
@@ -82,7 +107,9 @@ class LifecycleRuntime:
                 name = call["name"]
                 if self.tool_manager.is_author_tool(name):
                     flush_clients()
-                    self.tool_manager.apply_author_upsert(candidate, call.get("arguments", {}))
+                    result = self.tool_manager.apply_author_upsert(candidate, call.get("arguments", {}))
+                    if str(result).startswith("Error calling"):
+                        raise ValueError(f"Invalid legacy authoring call: {result}")
                     continue
                 env = self.tool_manager.resolve_server(name)
                 if env in {CLOCK_ENV, AUTHOR_ENV}:
@@ -92,7 +119,9 @@ class LifecycleRuntime:
                 if env not in client_ids:
                     client_ids[env] = f"{env}-replay-{id(candidate)}"
                     self.tool_manager.get_or_create_client(client_ids[env], candidate[env])
-                self.tool_manager.call_tool(client_ids[env], name, call.get("arguments", {}))
+                result = self.tool_manager.call_tool(client_ids[env], name, call.get("arguments", {}))
+                if str(result).startswith("Error calling"):
+                    raise ValueError(f"Invalid legacy boundary call: {result}")
         finally:
             flush_clients()
         return candidate

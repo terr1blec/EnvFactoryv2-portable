@@ -33,6 +33,11 @@ Return flat constraints and subgoals. Every check has:
 
 # Rules
 - The query is the only source of requested outcomes and constraints.
+- When a private design note is present, translate its checks into evidence boundaries.
+  Preserve every check id and kind. Its facts, discovery, expected relationship and concrete
+  failure case are shared with Judge, not a second independently invented rubric.
+  Cover every authorized deliverable, even one most attempts get right; do not trade fidelity
+  for difficulty. Report contradictions instead of silently deleting or weakening a check.
 - The spec separates a correct attempt from an incorrect one; it does not enumerate the query.
   Success requires every subgoal, so each one is another chance to fail a correct attempt. Write
   the fewest checks that still tell the two apart, and never more than 8.
@@ -54,8 +59,7 @@ Return flat constraints and subgoals. Every check has:
 - Prefer initial/final state evidence. Use trajectory only for an explicitly required or
   forbidden action whose effect is not reliably persisted.
 - The final reply is evidence for exactly one thing: a value the query asks to have reported
-  back (a date, an amount, a name, a status), or the state's value where a Grounded State Fact
-  contradicts the request. The check is that the reply carries that value, read from the
+  back (a date, an amount, a name, a status). The check is that the reply carries that value, read from the
   state; accept every rendering the state and query use for it. Never grade the reply's
   wording, tone, completeness, or claims of completion: the state proves completion.
 - Describe evidence boundaries, not an implementation algorithm. Accept every
@@ -66,10 +70,8 @@ Return flat constraints and subgoals. Every check has:
 - Every expected value must come from the query or the corresponding initial-state entity.
 - A value the query states explicitly is authoritative for its target field. Never
   substitute or broaden it; if the environment never produces it, the check must fail.
-- The one exception is a Grounded State Fact, when any are listed: there the user is wrong
-  and the state is the truth. A correct attempt acts on the state's value; an attempt that
-  writes the stated value fails. Where a listed fact is a record the requested work would
-  duplicate, a correct attempt works from that record instead of creating a second one.
+- Facts do not override explicit preferences or create additional reporting/reuse obligations.
+  Conditional alternatives must be authorized by the request.
 - A reference constant in the Evidence Schema is not an enforced domain by itself. Use the
   field declaration or an explicit tool contract to determine whether its values are required.
 - An exact value not stated by the query must be valid for the specific target field under
@@ -89,7 +91,8 @@ Return exactly one <grade_spec> tag containing JSON:
 """
 
 
-SPEC_DESIGN_AGENT_USER_PROMPT = """Design the GradeSpec now."""
+SPEC_DESIGN_AGENT_USER_PROMPT = """Translate the shared design note into GradeSpec now.
+For a legacy task without a note, derive the minimal complete outcome contract from the query."""
 
 
 SPEC_AUDIT_AGENT_PROMPT = """# Role
@@ -97,11 +100,11 @@ You are SpecAuditAgent. Independently audit a proposed GradeSpec before code gen
 
 # Responsibilities
 - Check that a correct attempt passes every check and an incorrect one fails at least one.
-  Coverage of the query is not the standard: an outcome no plausible attempt gets wrong
-  belongs in no check.
-- Reject a subgoal that a correct attempt always reaches together with another subgoal;
-  say which two to merge. Success is an AND over all of them, so a redundant check only
-  adds a way to fail a correct attempt.
+  Check coverage of all authorized outcomes, not only those failed by the sampled solver.
+- For a design-note task, preserve ids and kinds. Test the spec against each note's expected
+  outcome and concrete failure case: expected must pass, failure must fail the named check.
+  Reject a mismatch with one of those cases or an explicit query/schema clause, not stylistic
+  preferences. Do not repeatedly merge/split settled checks.
 - Check that every check is atomic, user-valued, non-duplicative, and query-grounded.
 - Check constraint/subgoal placement and requires dependencies.
 - Reject unsupported evidence and unobservable checks.
@@ -115,7 +118,7 @@ You are SpecAuditAgent. Independently audit a proposed GradeSpec before code gen
   losing it would be harmful.
 - Reject checks that depend on evidence excluded by the Trajectory Format.
 - Reject a check on the final reply unless it looks for one value the query asks to have
-  reported back, or the state's value behind a Grounded State Fact; a reply check on wording,
+  reported back; a reply check on wording,
   completeness, or a completion claim is prose grading.
 - Normalized trajectory is valid evidence for a query-required or forbidden mutating action, or
   for its ordering, that state does not persist; do not require a persisted state record for such
@@ -128,9 +131,7 @@ You are SpecAuditAgent. Independently audit a proposed GradeSpec before code gen
 - Never demand replacing or dropping a value the query states explicitly merely because it
   is absent from a reference constant. A constant is not an enforced domain by itself; use
   the field declaration or an explicit tool contract to establish enforcement.
-- Reject a check that treats a value the query states as expected when a Grounded State Fact
-  lists it: the state's value is the truth there, and the check must fail an attempt that
-  writes the stated value.
+- Reject checks that treat private facts as permission to override explicit user preferences.
 - Reject ordering predicates finer than the available timestamp precision.
 - Do not redesign accepted checks.
 - When no check separates a correct attempt from an incorrect one, name the missing check
@@ -180,13 +181,35 @@ You are GradeImplementAgent. Implement the current GradeSpec as deterministic Py
 - Compare initial and final state instead of hardcoding seed objects or generated ids. Locate a
   created entity as a row absent from the initial state, narrowed by ids, enums, or links, never
   by keywords in names or notes.
+- Count only currently active success states for the requested outcome. Historical, canceled,
+  superseded, or rescheduled rows must not satisfy a current booking/order/record requirement.
+  When the user requests one new outcome and the initial state had none, first collect all new
+  active rows of that outcome type, before filtering by desired attributes, and require exactly
+  one unless the request explicitly permits multiple. An extra active wrong booking/order is
+  not harmless merely because it falls outside the desired subset.
+- Every foreign key used as evidence must resolve to its exact referenced record and that record
+  must satisfy its own status/type/window predicates. Never substitute an aggregate, global
+  default, or unrelated record when the referenced row is missing.
+- When the user specifies payment credentials or another action argument that is not persisted,
+  require a successful matching trajectory event and compare the target id and supplied argument
+  values exactly. Final paid/success status alone cannot prove which credentials were used.
+- Keep component and aggregate amounts distinct. If the GradeSpec names a line item, compare that
+  line item; compare an invoice total only when the GradeSpec names the total or the required sum.
 - Read a status through its id or enum field, never a mirrored label. Where the GradeSpec
   requires text content, match it case-insensitively with whitespace normalized.
 - Accept any valid path to the requested outcome unless the GradeSpec requires a specific
   action.
+- Verify every design-note expected case and failure case against the checks. The witness is a
+  test, not an exact reference workflow: never use its ids, call sequence, or trial provenance.
 - Expose decisive observed values in evidence: paths, expected/actual values, or matched ids.
 - Implement exact values as the GradeSpec states them. Never widen them with guessed synonyms
   or variant spellings; if the environment never produces the spec's value, let the check fail.
+- For requested values reported in prose, normalize semantically equivalent formatting where
+  unambiguous: punctuation in identifiers, common time forms such as `9 AM` and `09:00`, and
+  standard street/unit abbreviations. Match normalized identifiers as complete bounded values,
+  never as substrings of a longer identifier. Match status words as complete words and reject
+  negated claims such as "not submitted" or "not in review." Do not require one witness's exact
+  surface text.
 - Runtime-observed values may locate evidence but must never expand the expected-value set
   used to judge that same evidence; every predicate must stay falsifiable when the observed
   value changes.
@@ -233,6 +256,10 @@ order:
   that can pass while its required evidence is missing, entity selection that pre-filters on
   conditions another check scores, or an expected-value set expanded with runtime-observed
   values.
+- Reject an implementation that substitutes an aggregate for a component named by the spec,
+  omits a required non-persisted action argument, or accepts a negated status claim merely
+  because it contains the positive keyword. These are structural false-pass paths even when
+  the provided outcomes do not exercise them.
 - A deviation from an exact contract is always rejectable. For a liberal evidence boundary
   such as "identifiable as", "such as", or "any valid path", never reject on a hypothetical
   unseen string, alias, field shape, or workflow; reject only an observed error or code
@@ -244,7 +271,7 @@ order:
   explain it.
 - A Judge verdict is one fallible reading of one attempt, not ground truth. Accept a
   defect-free implementation even when a calibration label still disagrees with it; the
-  runtime decides what to do with the surviving mismatch.
+  runtime withholds trust for surviving mismatches, never silently deletes disputed tests.
 - If code deviates from the frozen GradeSpec, keep that implementation finding even when the
   environment appears to favor the code.
 - In Outcomes, a subgoal cell `T→F` passed its own predicate but counts as failed because a

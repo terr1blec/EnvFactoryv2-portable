@@ -343,6 +343,68 @@ class AAPCCPCMeazureSchedulerState(BaseModel):
     hold_seq: int = Field(default=1, ge=1, description="Deterministic counter for new hold ids.")
 
 
+AUTHORING_POLICY = {
+    "seed": ["/profiles/*/first_name", "/profiles/*/last_name", "/profiles/*/email",
+             "/profiles/*/phone", "/profiles/*/address_1", "/profiles/*/city",
+             "/profiles/*/state", "/profiles/*/postal_code", "/emails", "/sessions"],
+    "advance": ["/emails", "/sessions/*/status", "/appointments/*/status", "/authorizations/*/status"],
+    "protected": ["/test_centers", "/preferred_window_from", "/preferred_window_to"],
+    "collections": {"/emails": {"key": "message_id"}, "/sessions": {"key": "session_id"}},
+}
+
+
+def validate_authoring(before: dict, after: dict, mode: str) -> None:
+    """External cancellation must agree with its voucher and inventory; history stays intact."""
+    world = AAPCCPCMeazureScheduler(after)
+    for auth in world.config.authorizations.values():
+        if auth.candidate_profile_id not in world.config.profiles:
+            raise ValueError("Authorization references a missing candidate")
+    for seat in world.config.sessions.values():
+        old = before["sessions"].get(seat.session_id)
+        if old and any(old[field] != getattr(seat, field) for field in
+                       ("test_center_id", "exam_code", "appointment_date", "start_time", "duration_minutes")):
+            raise ValueError("Existing published session dates and terms are authoritative")
+        center = world.config.test_centers.get(seat.test_center_id)
+        if center is None or not world._fits_center_schedule(seat, center):
+            raise ValueError("Seat must fit its published center schedule")
+    for apt in world.config.appointments.values():
+        if apt.authorization_id not in world.config.authorizations or apt.candidate_profile_id not in world.config.profiles:
+            raise ValueError("Appointment references a missing candidate or voucher")
+        auth = world.config.authorizations[apt.authorization_id]
+        seat = world._session_for_appointment(apt)
+        if auth.candidate_profile_id != apt.candidate_profile_id or seat is None:
+            raise ValueError("Appointment must match its voucher owner and seat")
+        if apt.status == "confirmed" and (seat.status != "booked" or auth.status != "scheduled"):
+            raise ValueError("Confirmed appointment requires booked inventory and a scheduled voucher")
+        old = before["appointments"].get(apt.appointment_id)
+        if old and old["status"] == "confirmed" and apt.status == "cancelled":
+            if seat.status not in {"open", "unavailable"} or auth.status != "available":
+                raise ValueError("Cancellation must release the voucher and resolve inventory in the same batch")
+        elif old and old["status"] != apt.status:
+            raise ValueError("Only external cancellation is authorable; rescheduling is user work")
+    addresses = {p.email for p in world.config.profiles.values()}
+    for key, message in after["emails"].items():
+        old = before["emails"].get(key)
+        if mode == "advance" and old is not None and old != message:
+            raise ValueError("Advance must preserve existing email history")
+        if message["mailbox_owner"] not in addresses:
+            raise ValueError("Email mailbox owner must match a candidate")
+        if message["direction"] == "inbound" and message["to"] != message["mailbox_owner"]:
+            raise ValueError("Inbound recipient must match the mailbox owner")
+        if old != message:
+            if message["direction"] != "inbound" or message["read"]:
+                raise ValueError("Authored correspondence must be unread and inbound")
+            if _wall(_parse_dt(message["sent_at"])) > world._now_naive():
+                raise ValueError("Cannot pre-write future correspondence")
+    if mode == "seed":
+        for key, profile in before["profiles"].items():
+            current = after["profiles"][key]
+            old_name = profile["first_name"] + " " + profile["last_name"]
+            if old_name != current["first_name"] + " " + current["last_name"]:
+                if any(old_name in message["body"] for message in after["emails"].values()):
+                    raise ValueError("Rebind identity-bearing email bodies in the same batch")
+
+
 DATABASE_SCHEMA = [
     CandidateProfile,
     ExamAuthorization,

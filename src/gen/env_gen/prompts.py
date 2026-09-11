@@ -209,6 +209,9 @@ The sketch must faithfully reproduce the real-world API documented in the resear
 - Tool: define its distinct `goal` and exact `behavior`. State where every required identifier comes from, its preconditions, state changes, side effects, result, and refusal behavior. Every mutation must be observable through its result or an existing read/search tool, and every meaningful parameter must affect behavior.
 - Outcome: a completed negative business outcome is a successful call that returns the resulting domain object with its failure status. An error/refusal response means the request was not accepted and leaves the complete state unchanged. Time-driven transitions must be explicit successful effects.
 - Access: the user is already signed in as the account owner; ship no login, session, token, or password tools or state, and no inbound record (a message, a notice) that no tool can read.
+- Counterparty discovery: every table that can receive new inbound messages, notices, postings,
+  or decisions needs list/search or an existing related-record navigation route returning their
+  ids. A get-by-id with one default message id is not sufficient for later authored records.
 - Output: preserve grounded response shapes, nesting, types, units, and pagination fields, except that a source API's state-changing error must use the successful domain-object convention above.
 
 # Guidelines
@@ -237,6 +240,7 @@ Your final output must include a JSON sketch in <sketch></sketch> AND a JSON arr
     "name": "EnvironmentName",
     "description": "Summary of this environment.",
     "domain": "One of \"general\", \"resource\", \"social_media\", \"finance\", \"academic\", \"legal\", \"health\", \"business\", \"security\", \"ip\", \"code\", \"energy\", \"environment\", \"agriculture\", \"travel\", \"film\", \"gaming\"",
+    "persona_keywords": ["3-8 short user roles or motivations that naturally fit this workflow"],
     "entities": [
         {
             "name": "EntityName",
@@ -285,6 +289,8 @@ Design for INTERACTION complexity: hidden rules emerge from persistent state and
 - Solvability: an agent that knows the mechanics must be able to win in about 15 calls or fewer. Every reachable nonterminal state must have a legitimate exit, and doing nothing or merely advancing time must not win.
 - Scope: ship AT MOST {max_tools} tools. Every entity states its `role`, `visibility`, and `lifecycle`; every tool states a distinct `goal` and exact `behavior`. Remove redundant tools and dead fields, parameters, statuses, or reference data.
 - Closure: every required input and identifier comes from an earlier result; every mutation is observable through its result or an existing read/search tool; every meaningful parameter affects behavior.
+- Counterparty discovery: inbound record tables need list/search or related-record navigation
+  returning newly authored record ids, not just get-by-id or a fixed default record.
 - Time: use stored simulated time advanced only by an exposed tool. Any tick-based objective must complete within 8 ticks.
 - Access: the user is already signed in as the account owner; ship no login, session, token, or password tools or state, and no inbound record (a message, a notice) that no tool can read.
 - Outcome: a completed negative business outcome is a successful tool call that returns the resulting domain object with its failure status. An error/refusal response means the request was not accepted and leaves the complete state unchanged.
@@ -318,6 +324,7 @@ Your final output must include a JSON sketch in <sketch></sketch> AND a JSON arr
     "name": "EnvironmentName",
     "description": "Summary of this environment.",
     "domain": "One of \"general\", \"resource\", \"social_media\", \"finance\", \"academic\", \"legal\", \"health\", \"business\", \"security\", \"ip\", \"code\", \"energy\", \"environment\", \"agriculture\", \"travel\", \"film\", \"gaming\"",
+    "persona_keywords": ["3-8 short user roles or motivations that naturally fit this workflow"],
     "entities": [
         {
             "name": "EntityName",
@@ -384,6 +391,17 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
 - Keep every record collection a top-level field of the main model keyed by id (`Dict[str, Message]`), never nested inside another entity; give the main model a top-level `current_time` ISO-8601 field that tools stamp new records with.
 - Match constant types to field types: an `int` field takes an int default/constant (`5`, never `5.0`), a `float` field a float.
 - End the schema with `DATABASE_SCHEMA = [Model1, ..., MainModel]`. This attribution (like `TOOL_CLASS`) is REQUIRED by the harness — never remove it, even if feedback calls it dead code.
+- Declare a small module-level `AUTHORING_POLICY` dictionary for Seed/Advance. Keys `seed` and
+  `advance` contain writable JSON-pointer prefixes (e.g. `/profile/first_name`, `/messages`);
+  `protected` contains immutable prefixes. `*` matches one path segment in a policy. All other
+  paths are read-only; never grant the empty root. Seed can rebind designated fixture identity
+  and supporting history; Advance can write external effects, not user outcomes or identity.
+  `collections` maps collection pointers to dictionaries with `key` (row ID field) and optional
+  `counter` (exact JSON pointer to its next numeric ID counter). Counters and clocks are runtime-owned.
+  Add pure `validate_authoring(before: dict, after: dict, mode: str) -> None` that raises ValueError
+  for invalid links, conflicting identity copies, incomplete domain effects or changed committed
+  history. It must not mutate inputs. Keep policy narrow and domain-specific; do not invent
+  generic transition frameworks. Missing policy means author inspection only, not unrestricted edits.
 
 ## 2. Environment class
 - Name it exactly the sketch's `name`; `def __init__(self, config: dict)` builds `self.config = MainModel(**config)`.
@@ -400,6 +418,8 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
 - Reachability: every tool can be called legitimately from a state reachable through exposed tools; every required identifier comes from an earlier result.
 - Lifecycle safety: enforce ownership, prerequisites, transitions, and terminal states without unintended dead ends or bypasses.
 - Observability: every mutation returns the resulting object or is verifiable through an existing read/search tool; returned IDs, statuses, totals, and derived values must match the post-call state.
+- Inbound discovery must include non-default rows authored after initialization. Implement the
+  sketch's list/search or related-record navigation over current state, never hardcoded seed ids.
 - Input semantics: every meaningful parameter affects behavior. Validate the complete request before the first write; malformed nested inputs must return a controlled refusal rather than crash or be silently ignored.
 - Outcome semantics: a completed negative business outcome returns the resulting domain object and counts as success. Reserve error/refusal responses for requests that are not accepted; they and caught exceptions leave the complete state unchanged. Repeating a commit-style call must not duplicate its effect.
 - Closure: every field and reachable status is produced, observable when needed, and consumed by a workflow. Remove dead declarations; implement time-driven transitions only as explicit successful tool effects.
@@ -503,6 +523,8 @@ Each [L*] PASS must be grounded in relevant calls and observations from this att
     - `get_by_id` is not discovery when the ID is not already known.
     - An ID returned by create is sufficient for an entity created and consumed within the same workflow.
     - For an empty but creatable collection, create a record and verify its list/search discovery path.
+    - For inbound/counterparty tables, inspect that discovery enumerates current rows, including
+      non-default messages. A default-id getter cannot establish discoverability of future events.
 
 # Guidelines
 Validate each [G*] guideline with live calls, reusing a related [L*] call sequence when it provides clear evidence for both.

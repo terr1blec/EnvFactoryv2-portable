@@ -23,6 +23,8 @@ from src.gen.grade_gen.state import (  # noqa: E402
 )
 from src.tools.tool_manager import ToolManager  # noqa: E402
 from src.tools.tool_template import render_tools  # noqa: E402
+from src.gen.task_contract import parse_design_note  # noqa: E402
+from src.gen.query_gen.query import load_turn, render_turns  # noqa: E402
 
 
 # Debug target. Change these constants directly when switching checkpoints/tasks.
@@ -46,6 +48,24 @@ def _checkpoint_task(checkpoint: dict) -> tuple[dict, dict]:
     else:
         turn = checkpoint["turns"][TURN_INDEX]
     return turn, turn["tasks"][TASK_INDEX]
+
+
+def _render_history(checkpoint: dict) -> str:
+    """Mirror QueryGen's committed user-visible history for the debug task."""
+    scenarios = checkpoint.get("scenarios") or [checkpoint]
+    turns = [
+        turn
+        for scenario in scenarios[:SCENARIO_INDEX + 1]
+        for turn in scenario.get("turns", [])
+    ]
+    if checkpoint.get("scenarios"):
+        turns = turns[:sum(
+            len(scenario.get("turns", []))
+            for scenario in scenarios[:SCENARIO_INDEX]
+        ) + TURN_INDEX]
+    else:
+        turns = turns[:TURN_INDEX]
+    return render_turns([load_turn(turn) for turn in turns])
 
 
 def _required_envs(checkpoint: dict, task: dict) -> list[str]:
@@ -101,23 +121,45 @@ def _build_context(
     trials = [
         {
             "id": f"attempt_{index}",
+            "provenance": "learner",
             "trajectory": normalize_trajectory(attempt.get("trajectory", [])),
             "final_state": attempt.get("final_state", {}),
             "state_diff": attempt.get("state_diff", []),
             "judge_decision": bool((attempt.get("judge") or {}).get("decision")),
             "judge_evidence": (attempt.get("judge") or {}).get("evidence", ""),
+            "check_results": (attempt.get("judge") or {}).get("check_results", {}),
         }
         for index, attempt in enumerate(attempts)
+        if (attempt.get("judge") or {}).get("termination_reason") not in {"error", "missing_verdict"}
     ]
+    witness = task.get("witness")
+    if task.get("design_note") and witness:
+        trials.append({
+            "id": "witness",
+            "provenance": "witness",
+            "trajectory": normalize_trajectory(witness.get("trajectory", [])),
+            "final_state": witness.get("final_state", {}),
+            "state_diff": witness.get("state_diff", []),
+            "judge_decision": bool((witness.get("judge") or {}).get("decision")),
+            "judge_evidence": (witness.get("judge") or {}).get("evidence", ""),
+            "check_results": (witness.get("judge") or {}).get("check_results", {}),
+        })
+    best_id = f"attempt_{_best_attempt_index(task)}"
     calibration, heldout = select_calibration_trials(
         trials,
-        preferred_positive=_best_attempt_index(task),
+        preferred_positive=next((i for i, trial in enumerate(trials) if trial["id"] == best_id), None),
     )
 
+    note = (
+        parse_design_note(task["design_note"], query=task["query"], state=turn["init_state"])
+        if task.get("design_note") else None
+    )
     available_envs = checkpoint.get("envs") or list((turn.get("init_state") or {}).keys())
     envs = select_evidence_envs(
         available_envs,
-        _required_envs(checkpoint, task),
+        _required_envs(checkpoint, task) + [
+            fact["path"][0] for check in (note.checks if note else []) for fact in check.facts
+        ],
         [trial["trajectory"] for trial in trials],
         builtin_envs=tool_manager.builtin_servers,
     )
@@ -148,6 +190,8 @@ def _build_context(
         id=debug_id,
         run_id=f"debug:{SCENARIO_INDEX}:{TURN_INDEX}:{TASK_INDEX}",
         query=task.get("query", ""),
+        design_note=note,
+        history=_render_history(checkpoint),
         initial_state=initial_state,
         evidence_schema=evidence_schema,
         trials=trials,
@@ -167,6 +211,7 @@ def _result_payload(context: GradeGenContext, error: str) -> dict:
         },
         "id": context.id,
         "query": context.query,
+        "design_note": asdict(context.design_note) if context.design_note else None,
         "calibration_indices": context.calibration_indices,
         "heldout_indices": context.heldout_indices,
         "grade_spec": asdict(context.grade_spec) if context.grade_spec else None,

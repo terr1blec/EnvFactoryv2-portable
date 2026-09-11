@@ -1,8 +1,9 @@
 import asyncio
 import json
+import math
 import traceback
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -13,18 +14,23 @@ from dotenv import load_dotenv
 from agents import Agent, set_tracing_disabled
 
 from src.gen import Gen, GenConfig, WorldBlocked
+from src.gen.task_contract import (
+    parse_design_note,
+    render_design_note,
+    validate_check_results,
+)
 from src.gen.grade_gen import GradeGen, GradeGenConfig, GradeGenContext
 from src.gen.grade_gen.grade import normalize_trajectory
 from src.gen.grade_gen.state import (
+    last_payload,
     render_state_diff,
     select_calibration_trials,
     select_evidence_envs,
 )
-from src.tools.tool_manager import AUTHOR_ENV, ToolManager, changed_row_tables
+from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
-from src.utils.decorator import retry
+from src.utils.decorator import ModelOutputError, ModelOutputValidationError, retry
 from src.utils.parser import truncate
-from src.utils.tool_result import is_tool_error
 from src.gen.query_gen.instructions import (
     get_judge_agent_instructions,
     get_solve_agent_instructions,
@@ -40,6 +46,7 @@ from src.gen.query_gen.query import (
     Attempt,
     load_scenario,
     render_ladder,
+    render_turns,
     validate_scenario_progress,
 )
 from src.gen.query_gen.prompts import (
@@ -54,6 +61,8 @@ from src.gen.query_gen.prompts import (
     MUTATE_AGENT_PROMPT,
     SOLVE_AGENT_PROMPT,
     JUDGE_AGENT_PROMPT, JUDGE_AGENT_USER_PROMPT,
+    CHECK_RESULTS_PROMPT,
+    WITNESS_AUDIT_PROMPT,
 )
 
 load_dotenv()
@@ -64,6 +73,7 @@ class QueryGenState(Enum):
     Proposing = "propose"
     Repairing = "repair"
     Mutating = "mutate"
+    Witnessing = "witness"
     Solving = "solve"
     Settling = "settle"
     Terminated = "terminate"
@@ -85,12 +95,13 @@ class QueryGenConfig(GenConfig):
     max_tool_response_len: int = 1024
     max_interaction_steps: int = 50 # Tool rounds per Solve, Judge, or Advance run
     max_repeated_results: int = 3 # Identical call/result triples tolerated before the futility fuse warns; 2x hard-stops the attempt
-    min_required_steps: int = 15
     max_required_steps: int = 30
 
     # Difficulty evolution
-    max_stalls: int = 2 # Consecutive evolve steps without progress before the turn settles
-    difficulty_threshold: float = 0.99
+    max_candidates: int = 3 # Includes the opening proposal; never reset by apparent progress
+    difficulty_min: float = 0.25
+    difficulty_max: float = 0.75
+    mutate_max_tokens: int = 24576
 
     # File management
     environment_config_path: str = "config/environment_config.json"
@@ -102,23 +113,28 @@ class QueryGenConfig(GenConfig):
         positive = {
             "max_interaction_steps": self.max_interaction_steps,
             "pass_k": self.pass_k,
+            "max_candidates": self.max_candidates,
+            "mutate_max_tokens": self.mutate_max_tokens,
         }
         for name, value in positive.items():
             if value < 1:
                 raise ValueError(f"{name} must be positive.")
         if self.max_repeated_results < 1:
             raise ValueError("max_repeated_results must be positive.")
-        if self.max_stalls < 0:
-            raise ValueError("max_stalls must be non-negative.")
-        if not 0 < self.difficulty_threshold <= 1:
-            raise ValueError("difficulty_threshold must satisfy 0 < value <= 1.")
+        if not 0 < self.difficulty_min <= self.difficulty_max < 1:
+            raise ValueError("Difficulty band must satisfy 0 < difficulty_min <= difficulty_max < 1.")
+        first_accepted = math.ceil(self.pass_k * self.difficulty_min)
+        last_accepted = math.floor(self.pass_k * self.difficulty_max)
+        if first_accepted > last_accepted:
+            raise ValueError(
+                "Difficulty band contains no attainable judge accuracy for pass_k."
+            )
         if not (
-            0 <= self.min_required_steps <= self.max_required_steps
-            <= self.max_interaction_steps
+            1 <= self.max_required_steps <= self.max_interaction_steps
         ):
             raise ValueError(
                 "Step budgets must satisfy "
-                "0 <= min_required_steps <= max_required_steps <= max_interaction_steps."
+                "1 <= max_required_steps <= max_interaction_steps."
             )
         self.environment_config_path = Path(self.environment_config_path)
         self.save_folder = Path(self.save_folder)
@@ -140,6 +156,7 @@ class QueryGenContext:
     scenarios: List[Scenario] = field(default_factory=list)
 
     # Envs
+    planning_envs: List[str] = field(default_factory=list)
     envs: List[str] = field(default_factory=list)
     assistant_tools: List[dict] = field(default_factory=list)
     assistant_prompt: str = ""
@@ -215,7 +232,7 @@ class QueryGenContext:
 
 def _parse_judge_verdict(output: dict) -> Tuple[bool, str]:
     """Parse the Judge contract without turning malformed output into a false verdict."""
-    raw_decision = output.get("decision")
+    raw_decision = last_payload(output.get("decision"))
     if isinstance(raw_decision, bool):
         decision = raw_decision
     else:
@@ -228,7 +245,7 @@ def _parse_judge_verdict(output: dict) -> Tuple[bool, str]:
         )
         decision = normalized == "true"
 
-    evidence = output.get("evidence")
+    evidence = last_payload(output.get("evidence"))
     assert isinstance(evidence, str) and evidence.strip(), (
         "<evidence> must be a non-empty string."
     )
@@ -258,92 +275,15 @@ def _normalized(text: object) -> str:
     return " ".join(str(text).split())
 
 
-def _resolve_grounding_path(state: dict, path: list) -> object:
-    current: object = state
-    for token in path:
-        if isinstance(current, list) and isinstance(token, str) and token.isdigit():
-            token = int(token)
-        if isinstance(current, dict) and isinstance(token, str) and token in current:
-            current = current[token]
-        elif (
-            isinstance(current, list)
-            and isinstance(token, int)
-            and not isinstance(token, bool)
-            and 0 <= token < len(current)
-        ):
-            current = current[token]
-        else:
-            raise ValueError(
-                "Mutation grounding path does not resolve: "
-                + ".".join(str(item) for item in path)
-            )
-    return current
+def _check_obligation(check) -> tuple[str, str, str, str]:
+    """Conservative obligation signature, excluding quotations and grounding details."""
+    return (
+        check.kind,
+        _normalized(check.outcome),
+        _normalized(check.expected),
+        _normalized(check.failure),
+    )
 
-
-def _validate_mutation_output(
-    output: dict,
-    *,
-    parent_query: str,
-    state: dict,
-) -> tuple[str, list[dict]]:
-    """Validate a rewritten request and the state citations that prove its trap before it replaces the parent."""
-    query = output.get("query")
-    grounding = output.get("grounding")
-    if query is None and grounding is None:
-        raise ValueError("Your final output must include <query> and <grounding>, or <blocked>.")
-    if not isinstance(query, str) or not query.strip():
-        raise ValueError("Mutation query must be the full rewritten request.")
-    query = query.strip()
-    if _normalized(query) == _normalized(parent_query):
-        raise ValueError("Mutation query must differ from the parent request.")
-
-    if isinstance(grounding, str):
-        try:
-            grounding = json.loads(grounding)
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"Mutation grounding must be strict JSON: {exc}") from exc
-    if not isinstance(grounding, list) or not grounding:
-        raise ValueError("Mutation grounding must be a non-empty JSON array of state citations.")
-
-    for index, citation in enumerate(grounding):
-        if not isinstance(citation, dict) or not set(citation) <= {"path", "stated"}:
-            raise ValueError(
-                f"Mutation grounding citation {index} must be exactly "
-                '{"path": [...], "stated": "..."} (stated optional); no other keys.'
-            )
-        path = citation.get("path")
-        if (
-            not isinstance(path, list)
-            or not path
-            or any(isinstance(token, bool) or not isinstance(token, (str, int)) for token in path)
-        ):
-            raise ValueError(f"Mutation grounding citation {index} needs a non-empty path array.")
-        value = _resolve_grounding_path(state, path)
-        if "stated" in citation:
-            # `stated` is what the user asserts wrongly: the query's own wording, never the state's
-            stated = _normalized(str(citation["stated"])).casefold()
-            truth = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-            if stated == _normalized(truth).casefold():
-                raise ValueError(f"Mutation grounding citation {index}: the stated value must differ from the state.")
-
-    return query, _reground(grounding, query=query)
-
-
-def _reground(grounding: list[dict], *, query: str) -> list[dict]:
-    """Keep each citation's `stated` only while the query still makes that claim; the path alone still cites the fact."""
-    query_text = _normalized(query).casefold()
-    kept = []
-    for citation in grounding:
-        citation = dict(citation)
-        stated = _normalized(str(citation.get("stated", ""))).casefold()
-        if "stated" in citation and (not stated or stated not in query_text):
-            # A paraphrase would show the Judge a contradiction the query never made
-            citation.pop("stated")
-        kept.append(citation)
-    return kept
-
-
-_DIFFICULTY_TARGET = 0.5 # Pass rate every rewrite aims at: half the solvers succeed
 
 _STATE_MAX_STR = 120 # Longest string body shown in Evolve prompts
 _STATE_MAX_ROWS = 30 # Rows shown per table; the rest are listed by key
@@ -400,6 +340,9 @@ class QueryGen(Gen):
         self.advance_model = self._load_model(self.config.advance_model, replay_reasoning=False)
         # Verdicts are short (p99 under 10k tokens); the cap bounds a degenerate completion
         self.judge_model_settings = self._load_model_setting(max_tokens=min(self.config.max_tokens, _JUDGE_MAX_TOKENS))
+        self.mutate_model_settings = self._load_model_setting(
+            max_tokens=min(self.config.max_tokens, self.config.mutate_max_tokens)
+        )
 
     def load_agents(self):
         """Load and initialize agents using OpenAI Agent SDK."""
@@ -418,7 +361,7 @@ class QueryGen(Gen):
         self.mutate_agent = Agent(
             name="MutateAgent",
             model=self.evolve_model,
-            model_settings=self.model_settings,
+            model_settings=self.mutate_model_settings,
             instructions=MUTATE_AGENT_PROMPT,
         )
         self.solve_agent = Agent(
@@ -492,47 +435,6 @@ class QueryGen(Gen):
 
         return "\n".join(lines)
 
-    def _render_attempts(
-        self, task: Task, max_correct: int = 2, max_failed: int = 2,
-    ) -> str:
-        """Render a bounded set of detailed attempts for Repair diagnostics; the rest keep their verdict line only."""
-        blocks = []
-        correct = failed = 0
-        for index, attempt in _valid_judged_attempts(task):
-            if attempt.judge.decision:
-                show_detail = correct < max_correct
-                correct += 1
-            else:
-                show_detail = failed < max_failed
-                failed += 1
-            verdict = "Correct" if attempt.judge.decision else "Failed"
-            header = f"## Attempt {index} (Judge: {verdict}; Gate: {self._gate_reason(attempt) or 'eligible'})"
-            if not show_detail:
-                blocks.append(header)
-                continue
-            evidence = attempt.judge.evidence
-            if evidence and not isinstance(evidence, str):
-                evidence = json.dumps(evidence, ensure_ascii=False)
-            evidence_line = f"Judge Evidence: {evidence}\n" if evidence else ""
-            blocks.append(f"{header}\n{evidence_line}{self._format_trajectory(attempt.trajectory)}")
-        return "\n\n".join(blocks) if blocks else "No trajectories."
-
-    def _render_tool_errors(self, task: Task, top: int = 3) -> str:
-        """The most frequent (tool, error) pairs across every attempt, so the blocker reads in one line."""
-        counts: Dict[Tuple[str, str], int] = {}
-        for attempt in task.attempts:
-            steps = attempt.trajectory
-            for index, step in enumerate(steps[:-1]):
-                if step.get("role") != "assistant" or steps[index + 1].get("role") != "tool":
-                    continue
-                for call, response in zip(step.get("tools") or [], steps[index + 1].get("tools") or []):
-                    result = response.get("result", "")
-                    if is_tool_error(result):
-                        key = (str(call.get("name")), truncate(str(result), 160))
-                        counts[key] = counts.get(key, 0) + 1
-        ranked = sorted(counts.items(), key=lambda item: -item[1])[:top]
-        return "\n".join(f"- {count}x {name}: {message}" for (name, message), count in ranked) or "None."
-
     def _gate_reason(self, attempt: Attempt) -> str:
         """Why an attempt cannot be the exported gold, or empty when it can."""
         if attempt.judge.termination_reason in {"error", "missing_verdict"}:
@@ -566,40 +468,8 @@ class QueryGen(Gen):
                 rows.append("  tools: " + (" -> ".join(names) or "none"))
         return "\n".join(rows) if rows else "No valid judged attempts."
 
-    @staticmethod
-    def _render_discrepancies(task: Task, state: dict) -> str:
-        """Every state fact a mutation's trap turns on, so the Judge can grade the trap and not only the wording."""
-        lines = []
-        for citation in task.mutation_grounding:
-            path = ".".join(map(str, citation["path"]))
-            truth = _resolve_grounding_path(state, citation["path"])
-            truth = truth if isinstance(truth, str) else json.dumps(truth, ensure_ascii=False)
-            if "stated" in citation:
-                lines.append(f"- The request says {citation['stated']!r}; the state holds {path} = {truth!r}.")
-            else:
-                lines.append(f"- The state already holds {path} = {truth!r}.")
-        return "\n".join(lines) or "None."
-
     def _render_turns(self, turns: List[Turn]) -> str:
-        """Render only the user-visible dialogue from committed turns."""
-        blocks = []
-        for i, turn in enumerate(turns):
-            if not turn.best_task or not turn.best_task.best_attempt:
-                continue
-            reply = next(
-                (
-                    str(step.get("content") or "")
-                    for step in reversed(turn.best_task.best_attempt.trajectory)
-                    if step.get("role") == "assistant" and step.get("content")
-                ),
-                "",
-            )
-            blocks.append(
-                f"## Turn {i+1}\n"
-                f"- [user] {turn.best_task.query}\n"
-                f"- [assistant] {reply or 'No final reply.'}"
-            )
-        return "\n\n".join(blocks) if blocks else "No previous conversation."
+        return render_turns(turns)
 
     def _render_evidence_history(self, turns: List[Turn]) -> str:
         """Render full committed trajectories for agents that verify process evidence."""
@@ -618,9 +488,28 @@ class QueryGen(Gen):
             context, mode="propose", agent=self.propose_agent,
         )
 
-    @retry("repair_agent")
     async def repair(self, context: QueryGenContext) -> QueryGenState:
         """Re-ground the current unsolvable request without trivializing it."""
+        try:
+            return await self._repair(context)
+        except ModelOutputError as e:
+            turn = context.current_turn
+            task = turn.current_task
+            if task is not None:
+                turn.tasks.append(Task(
+                    query=task.query,
+                    evolve_step=len(turn.tasks),
+                    mode="repair",
+                    covered=list(task.covered),
+                    validity_status="unverified",
+                    quality_status="unverified",
+                    validity_evidence=str(e),
+                ))
+            self.logger.logger.warning("⚠️ Repair abandoned, settling the turn: %s", e)
+            return QueryGenState.Settling
+
+    @retry("repair_agent")
+    async def _repair(self, context: QueryGenContext) -> QueryGenState:
         return await self._evolve(
             context, mode="repair", agent=self.repair_agent,
         )
@@ -629,18 +518,19 @@ class QueryGen(Gen):
         """Harden the current too-easy request while keeping it solvable."""
         try:
             return await self._mutate(context)
-        except Exception as e:
+        except ModelOutputError as e:
             # A mutation that never validated leaves the solved parent as the turn's hardest task
             turn = context.current_turn
-            parent = turn.current_task
+            parent = turn.best_task
             turn.tasks.append(Task(
-                query=parent.query, evolve_step=parent.evolve_step + 1, mode="mutate",
-                covered=list(parent.covered), quality_status="blocked",
+                query=parent.query, evolve_step=len(turn.tasks), mode="mutate",
+                covered=list(parent.covered), validity_status="unverified",
+                quality_status="unverified", validity_evidence=str(e),
             ))
             self.logger.logger.warning("⚠️ Mutation abandoned, settling the turn: %s", e)
             return QueryGenState.Settling
 
-    @retry("mutate_agent")
+    @retry("mutate_agent", max_retries=1)
     async def _mutate(self, context: QueryGenContext) -> QueryGenState:
         return await self._evolve(
             context, mode="mutate", agent=self.mutate_agent,
@@ -653,12 +543,18 @@ class QueryGen(Gen):
         mode: str,
         agent: Agent,
     ) -> QueryGenState:
-        """Shared evolve stage: build the mode's prompt, run the agent, validate its contract."""
+        """Co-author a query and checks against an immutable turn snapshot."""
         turn = context.start_turn()
-        task = turn.current_task
-        # A blocked or unchanged repair records no attempts; revise against the last task that was solved
-        evidence_task = next((item for item in reversed(turn.tasks) if item.attempts), task)
-        evolve_step = 0 if mode == "propose" else task.evolve_step + 1
+        if len(turn.tasks) >= self.config.max_candidates:
+            return QueryGenState.Settling
+        task = turn.best_task if mode == "mutate" else turn.current_task
+        if mode == "mutate":
+            assert task is not None and task.solvable, "Mutation requires a retained valid parent."
+        if mode == "repair":
+            assert task is not None and task.validity_status == "defect", (
+                "Repair requires a demonstrated authoring defect, not a low pass rate."
+            )
+        evolve_step = len(turn.tasks)
         if mode == "propose":
             # A new turn may unlock the next phase's environments
             self._prepare_context(context)
@@ -684,131 +580,171 @@ class QueryGen(Gen):
                 tools=render_tools(context.assistant_tools, mode="md"),
                 init_state=render_state(init_state),
                 history=history,
+                seed_notes=json.dumps(
+                    {
+                        env: note
+                        for env, note in context.current_scenario.seed_notes.items()
+                        if env in active or env == "world"
+                    },
+                    ensure_ascii=False,
+                ),
             )
             if mode == "propose":
                 return EVOLVE_PROPOSE_USER_PROMPT.format(
                     context=shared_context,
-                    min_required_steps=self.config.min_required_steps,
                     max_required_steps=self.config.max_required_steps,
                 )
-            valid_attempts = _valid_judged_attempts(evidence_task)
             if mode == "repair":
                 return EVOLVE_REPAIR_USER_PROMPT.format(
                     context=shared_context,
-                    query=evidence_task.query,
-                    n_total=len(valid_attempts),
-                    errors=self._render_tool_errors(evidence_task),
-                    failed_attempts=self._render_attempts(evidence_task),
-                    min_required_steps=self.config.min_required_steps,
+                    query=task.query,
+                    design_note=render_design_note(task.design_note),
+                    defect=task.validity_evidence,
                     max_required_steps=self.config.max_required_steps,
                 )
+            valid_attempts = _valid_judged_attempts(task)
             return EVOLVE_MUTATE_USER_PROMPT.format(
                 context=shared_context,
                 query=task.query,
+                design_note=render_design_note(task.design_note),
+                revisions="\n".join(
+                    f"- {item.evolve_step}: {item.query}\n"
+                    f"  validity={item.validity_status}, accuracy={item.judge_acc}, "
+                    f"checks={render_design_note(item.design_note)}"
+                    for item in turn.tasks if item is not task
+                ) or "None",
                 n_correct=sum(
                     attempt.judge.decision for _, attempt in valid_attempts
                 ),
                 n_total=len(valid_attempts),
-                feedback=self._render_mutation_feedback(evidence_task),
-                min_required_steps=self.config.min_required_steps,
+                feedback=self._render_mutation_feedback(task),
+                separating=", ".join(task.separating_checks) or "None",
                 max_required_steps=self.config.max_required_steps,
             )
 
         # Each revision gets an independent session; retries reuse that session.
-        tags = {"propose": ("query",), "repair": (), "mutate": ()}[mode]
         output_json = await self._run_stage(
             agent,
             id=context.id,
             sub_id=f"{agent.name}:{turn_idx}:{evolve_step}",
             mailbox_sub_id=agent.name,
             context=context,
-            tags=tags,
+            tags=(),
             build_prompt=build_prompt,
         )
-        covered = [pending[0].id] if mode == "propose" else list(task.covered)
-        mutation_grounding = []
-        if mode == "mutate" and "blocked" in output_json:
-            # No provable trap left: the solved parent is the turn's hardest task
-            turn.tasks.append(Task(query=task.query, evolve_step=evolve_step, mode=mode, covered=covered, quality_status="blocked"))
-            self.logger.logger.info("🛑 Mutation blocked: %s", output_json["blocked"])
+        covered = [pending[0].id]
+        if "blocked" in output_json:
+            turn.tasks.append(Task(
+                query=task.query if task else "", evolve_step=evolve_step, mode=mode,
+                covered=covered, quality_status="blocked",
+                validity_evidence=str(output_json["blocked"]),
+            ))
+            self.logger.logger.info("Authoring blocked: %s", output_json["blocked"])
             return QueryGenState.Settling
-        if mode == "mutate":
-            query, mutation_grounding = _validate_mutation_output(
-                output_json, parent_query=task.query, state=init_state,
+        query = output_json.get("query")
+        if not isinstance(query, str) or not query.strip():
+            raise ModelOutputValidationError(
+                "Return <query> and <design_note>, or <blocked>."
             )
-        elif mode == "repair":
-            assert "query" in output_json or "blocked" in output_json, (
-                "Your final output must include the XML tag <query></query> or <blocked></blocked>."
-            )
-            query = output_json.get("query", "")
-            # A repair that changes nothing is a stall: record it and route without spending a solve round
-            if "blocked" in output_json or _normalized(query) == _normalized(task.query):
-                status = "blocked" if "blocked" in output_json else "unchanged"
-                turn.tasks.append(Task(
-                    query=task.query, evolve_step=evolve_step, mode=mode, covered=covered, quality_status=status,
-                ))
-                self.logger.logger.info(
-                    "🛑 Repair %s%s | stalls %d/%d", status,
-                    f": {output_json['blocked']}" if status == "blocked" else "",
-                    self._stalls(turn), self.config.max_stalls,
+        query = query.strip()
+        note = parse_design_note(output_json.get("design_note"), query=query, state=init_state)
+        if mode in {"mutate", "repair"} and task.design_note:
+            before = {check.id: check for check in task.design_note.checks}
+            after = {check.id: check for check in note.checks}
+            changed = {
+                key
+                for key in before.keys() & after.keys()
+                if _check_obligation(after[key]) != _check_obligation(before[key])
+            }
+            added = after.keys() - before.keys()
+            removed = before.keys() - after.keys()
+            if _normalized(query) == _normalized(task.query):
+                raise ModelOutputValidationError(
+                    f"{mode.title()} must update the query."
                 )
-                return QueryGenState.Repairing if self._stalls(turn) < self.config.max_stalls else QueryGenState.Settling
-        else:
-            query = output_json["query"]
-
-        if mode == "repair":
-            # A repaired mutation keeps its trap's citations; only claims the rewrite dropped fall away
-            mutation_grounding = _reground(evidence_task.mutation_grounding, query=query)
-            self.logger.logger.info("🩹 Repair rewrote the request\n- was: %s\n- now: %s", evidence_task.query, query)
-
-        # Record
+            if mode == "mutate":
+                if removed or len(changed | added) != 1:
+                    raise ModelOutputValidationError(
+                        "Mutation must preserve every parent check and add or strengthen exactly one."
+                    )
+            elif added or len(changed | removed) > 1:
+                raise ModelOutputValidationError(
+                    "Repair may change or remove at most one defective check and must preserve all others."
+                )
         turn.tasks.append(Task(
             query=query,
             evolve_step=evolve_step,
             mode=mode,
             covered=covered,
-            mutation_grounding=mutation_grounding,
+            design_note=note,
         ))
-        return QueryGenState.Solving
+        return QueryGenState.Witnessing
+
+    def _next_candidate(self, turn: Turn) -> QueryGenState:
+        if len(turn.tasks) >= self.config.max_candidates:
+            return QueryGenState.Settling
+        if turn.current_task.validity_status == "defect":
+            return QueryGenState.Repairing
+        if turn.best_task is not None:
+            return QueryGenState.Mutating if turn.best_task.quality_status == "too_easy" else QueryGenState.Settling
+        return QueryGenState.Proposing
 
     @staticmethod
-    def _stalls(turn: Turn) -> int:
-        """Evolve steps since the last one that brought the pass rate closer to the target difficulty."""
-        count, best = 0, None
-        for task in turn.tasks:
-            distance = abs(task.judge_acc - _DIFFICULTY_TARGET)
-            # A rewrite that never reached a solve, or one no closer than the turn's best, is a stall
-            if task.attempts and (best is None or distance < best):
-                count, best = 0, distance
-            else:
-                count += 1
-        return count
+    def _make_attempt(result: tuple, initial_state: dict) -> Attempt:
+        trajectory, final_state, termination_reason = result
+        return Attempt(
+            trajectory=trajectory, final_state=final_state,
+            state_diff=render_state_diff(initial_state, final_state),
+            termination_reason=termination_reason,
+            **asdict(measure_trajectory(trajectory)),
+        )
+
+    async def witness(self, context: QueryGenContext) -> QueryGenState:
+        """One independent low-temperature solve, without private note or state in its input."""
+        turn = context.current_turn
+        task = turn.current_task
+        prefix = f"{len(context.turns)}:{task.evolve_step}:witness"
+        task.witness = self._make_attempt(
+            await self._solve_one(context, -1, sub_id=f"{self.solve_agent.name}:{prefix}", witness=True),
+            turn.init_state,
+        )
+        try:
+            await self._judge_one(
+                context, -1, sub_id=f"{self.judge_agent.name}:{prefix}",
+                attempt=task.witness, witness=True,
+            )
+        except Exception as exc:
+            task.witness.judge.termination_reason = "error"
+            task.validity_status = "unverified"
+            task.validity_evidence = f"Witness verification failed: {exc}"
+        else:
+            task.validity_status = task.witness.judge.validity
+            task.validity_evidence = task.witness.judge.evidence
+            if self._gate_reason(task.witness) and task.validity_status == "valid":
+                task.validity_status = "unverified"
+        self.logger.logger.info(
+            "Witness %s | candidate %d | %s",
+            task.validity_status, task.evolve_step, task.validity_evidence,
+        )
+        if task.validity_status == "valid":
+            return QueryGenState.Solving
+        task.quality_status = "invalid" if task.validity_status == "defect" else "unverified"
+        return self._next_candidate(turn)
 
     async def solve(self, context: QueryGenContext) -> QueryGenState:
         """Solve the current task k times, judge each attempt, and select a gold attempt if solvable."""
         turn = context.current_turn
         task = turn.current_task
         turn_idx = len(context.turns)
+        if task.design_note and task.validity_status != "valid":
+            raise ValueError("A design-note task needs a verified witness before sampling.")
 
         # Solve the task
         results = await asyncio.gather(
             *(self._solve_one(context, k, sub_id=f"{self.solve_agent.name}:{turn_idx}:{task.evolve_step}:{k}")
             for k in range(self.config.pass_k))
         )
-        task.attempts = []
-        for trajectory, final_state, termination_reason in results:
-            measured = measure_trajectory(trajectory)
-            task.attempts.append(Attempt(
-                trajectory=trajectory,
-                final_state=final_state,
-                state_diff=render_state_diff(turn.init_state, final_state),
-                termination_reason=termination_reason,
-                model_steps=measured.model_steps,
-                tool_calls=measured.tool_calls,
-                effective_tool_calls=measured.effective_tool_calls,
-                rejected_tool_calls=measured.rejected_tool_calls,
-                repeated_tool_calls=measured.repeated_tool_calls,
-            ))
+        task.attempts = [self._make_attempt(result, turn.init_state) for result in results]
 
         # Judge every attempt with the dynamic Agent-as-Judge
         judge_results = await asyncio.gather(
@@ -842,51 +778,36 @@ class QueryGen(Gen):
         )
 
         self._assess_task_quality(task)
-        if task.mode == "mutate":
-            parent = turn.tasks[-2]
+        parent = turn.best_task
+        keep = task.best_attempt is not None
+        if parent is not None:
+            keep = keep and self.config.difficulty_min <= task.judge_acc < parent.judge_acc
             self.logger.logger.info(
-                "🧬 Mutation | judge acc %.2f -> %.2f | distance to target %.2f -> %.2f | eligible %d -> %d",
-                parent.judge_acc,
-                task.judge_acc,
-                abs(parent.judge_acc - _DIFFICULTY_TARGET),
-                abs(task.judge_acc - _DIFFICULTY_TARGET),
-                len(parent.quality_eligible_indices),
-                len(task.quality_eligible_indices),
+                "Parent ratchet | %.2f -> %.2f | retained=%s",
+                parent.judge_acc, task.judge_acc, keep,
             )
-        has_gold = task.best_attempt is not None
-        if task.quality_status == "accepted" and has_gold:
+        if keep:
+            turn.best_task = task
+        if keep and task.quality_status == "accepted":
             await self._grade_for_commit(context, task)
             return await self._commit_turn(context, turn_idx)
 
-        stalls = self._stalls(turn)
-        self.logger.logger.info("🧭 Quality %s | stalls %d/%d", task.quality_status, stalls, self.config.max_stalls)
-        if stalls >= self.config.max_stalls:
-            return QueryGenState.Settling
-        if task.quality_status == "too_easy":
-            return QueryGenState.Mutating
-        return QueryGenState.Repairing
+        self.logger.logger.info(
+            "Quality %s | candidates %d/%d | separating checks %s",
+            task.quality_status, len(turn.tasks), self.config.max_candidates, task.separating_checks,
+        )
+        return self._next_candidate(turn)
 
     async def settle(self, context: QueryGenContext) -> QueryGenState:
-        """End a stalled turn: commit the hardest task any attempt solved, ungraded, rather than block the ladder."""
+        """Grade the retained valid parent, including easy/SFT-only continuation."""
         turn = context.current_turn
-        solvable = [t for t in turn.tasks if t.solvable]
-        if solvable:
-            # Ties go to the latest revision: a validated trap every solver handled still enriches the turn
-            selected = min(reversed(solvable), key=lambda t: t.judge_acc)
-            if selected.best_attempt is None:
-                # No attempt passed the gate: the shortest correct one carries the dialogue forward
-                selected.best_attempt = min(
-                    (a for _, a in _valid_judged_attempts(selected) if a.judge.decision),
-                    key=lambda a: (a.termination_reason != "assistant_final", a.effective_tool_calls, a.model_steps),
-                )
-            selected.grade_status = "skipped"
-            selected.grade_trustworthy = None
-            turn.best_task = selected
+        selected = turn.best_task
+        if selected is not None and selected.best_attempt is not None:
+            await self._grade_for_commit(context, selected)
             return await self._commit_turn(context, len(context.turns))
 
         self.logger.logger.info(
-            "❌ Abort evolving with quality=%s after %d stalled evolve step(s).",
-            turn.current_task.quality_status, self._stalls(turn),
+            "No verified solution after %d candidate(s).", len(turn.tasks),
         )
         return self._discard_turn(context, turn.current_task, "quality_gate_exhausted")
 
@@ -900,11 +821,9 @@ class QueryGen(Gen):
         task.quality_eligible_indices = [index for index, _ in eligible]
         task.best_attempt = None
         if eligible:
-            # Length is a preference, not a veto: prefer a solution that reaches the target horizon
             _, task.best_attempt = min(
                 eligible,
                 key=lambda item: (
-                    item[1].effective_tool_calls < self.config.min_required_steps,
                     item[1].rejected_tool_calls + item[1].repeated_tool_calls,
                     item[1].effective_tool_calls,
                     item[1].model_steps,
@@ -912,9 +831,17 @@ class QueryGen(Gen):
                 ),
             )
 
-        if task.judge_acc <= 0:
-            task.quality_status = "unsolvable"
-        elif task.judge_acc >= self.config.difficulty_threshold:
+        elif task.validity_status == "valid" and task.witness and not self._gate_reason(task.witness):
+            task.best_attempt = task.witness
+
+        task.separating_checks = [
+            check.id for check in (task.design_note.checks if task.design_note else [])
+            if {attempt.judge.check_results.get(check.id) for _, attempt in _valid_judged_attempts(task)}
+            == {True, False}
+        ]
+        if task.judge_acc < self.config.difficulty_min:
+            task.quality_status = "too_hard"
+        elif task.judge_acc > self.config.difficulty_max:
             task.quality_status = "too_easy"
         else:
             task.quality_status = "accepted"
@@ -949,7 +876,7 @@ class QueryGen(Gen):
         turn_idx: int,
         attempt: int = 0,
     ) -> tuple[dict, AdvanceRecord]:
-        """Move every clock to the Event time, then let AdvanceAgent record the Event through the next Phase's tools."""
+        """Advance clocks once, then author and validate the external event privately."""
         effective_at = self.lifecycle_runtime.effective_time(
             next_phase.event.scheduled_at,
             final_state,
@@ -962,39 +889,26 @@ class QueryGen(Gen):
             effective_at=effective_at,
             objective=next_phase.objective,
             scenario=context.current_scenario.narrative,
-            history=self._render_turns([context.current_turn]),
-            record_tables="\n".join(
-                f"- {env}: {', '.join(self.tool_manager.record_tables(base[env])) or '(none)'}"
-                for env in envs
-            ) or "(none)",
+            history=self._render_turns(context.turns + [context.current_turn]),
             schema=self.tool_manager.get_config_schema(envs, mode="Python") if envs else "(none)",
         )
 
-        def check(state: dict) -> str:
-            if any(changed_row_tables(base[env], state[env]) for env in envs):
-                return ""
-            return (
-                f"Nothing changed in {', '.join(envs)}. Record the Event through the "
-                "environment tools or author_upsert_row, then reply with what you recorded."
-            )
-
-        authoring_state = {**base, AUTHOR_ENV: {}}
         _, next_state, calls = await self._author_world(
             agent, id=context.id, sub_id=f"{agent.name}:{turn_idx}" + (f":retry{attempt}" if attempt else ""),
-            context=context,
-            system_prompt=ADVANCE_AGENT_PROMPT, prompt=prompt, state=authoring_state,
-            envs=envs + [AUTHOR_ENV], check=check,
-            max_steps=self.config.max_interaction_steps,
+            context=context, system_prompt=ADVANCE_AGENT_PROMPT, prompt=prompt, state=base,
+            envs=envs, mode="advance", max_steps=self.config.max_interaction_steps,
+            probe_envs=list(dict.fromkeys(self._active_envs(context) + envs)),
         )
-        next_state.pop(AUTHOR_ENV, None)
         # The record must rebuild the same world from the checkpoint without the agent
-        replayed = self.lifecycle_runtime.apply_boundary(final_state, calls, effective_at)
+        replayed = self.lifecycle_runtime.apply_boundary(final_state, calls, effective_at, version=2, envs=envs)
         if replayed != next_state:
             raise ValueError("Advance replay diverged from the authored state; the environment is not deterministic.")
         return next_state, AdvanceRecord(
             target_phase_id=next_phase.id,
             effective_at=effective_at,
             calls=calls,
+            version=2,
+            envs=envs,
         )
 
     async def _commit_turn(self, context: QueryGenContext, turn_idx: int) -> QueryGenState:
@@ -1058,7 +972,9 @@ class QueryGen(Gen):
 
         # Record the gold attempt's trajectory as assistant memory for the next turn
         gold_task = turn.best_task
-        k_gold = next(k for k, a in enumerate(gold_task.attempts) if a is gold_task.best_attempt)
+        k_gold = "witness" if gold_task.best_attempt is gold_task.witness else next(
+            k for k, a in enumerate(gold_task.attempts) if a is gold_task.best_attempt
+        )
         gold_sub_id = f"{self.solve_agent.name}:{turn_idx}:{gold_task.evolve_step}:{k_gold}"
         gold_session = self.context_manager.get_session(id=context.id, sub_id=gold_sub_id)
         context.assistant_memory = await gold_session.get_items()
@@ -1070,6 +986,16 @@ class QueryGen(Gen):
         """Mechanically replay persisted actions and verify the state chain."""
         validate_scenario_progress(scenario)
         current = deepcopy(scenario.state)
+        if scenario.seed_version == 2:
+            from src.gen.lifecycle.runtime import replay_author_calls
+            opening = replay_author_calls(
+                self.tool_manager, scenario.seed_baseline, scenario.seed_calls,
+                mode="seed", envs=list(scenario.seed_baseline),
+            )
+            if opening != scenario.state:
+                raise ValueError("Seed state does not match deterministic replay")
+        elif scenario.seed_version != 1:
+            raise ValueError("Unsupported Seed record version")
         for index, turn in enumerate(scenario.turns):
             if turn.init_state != current:
                 raise ValueError(
@@ -1079,6 +1005,8 @@ class QueryGen(Gen):
                 expected_state = deepcopy(turn.final_state)
             else:
                 next_phase = scenario.phases[index + 1]
+                if turn.advance.version == 2 and set(turn.advance.envs) != set(next_phase.envs):
+                    raise ValueError("Advance record scope differs from the next phase")
                 expected_time = self.lifecycle_runtime.effective_time(
                     next_phase.event.scheduled_at,
                     turn.final_state,
@@ -1091,6 +1019,8 @@ class QueryGen(Gen):
                     turn.final_state,
                     turn.advance.calls,
                     turn.advance.effective_at,
+                    version=turn.advance.version,
+                    envs=next_phase.envs,
                 )
             if turn.next_state != expected_state:
                 raise ValueError(
@@ -1118,10 +1048,14 @@ class QueryGen(Gen):
         self.context_manager.close_session(context.id)
         return self._route(context)
 
-    async def _solve_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> Tuple[List[dict], Dict[str, dict], str]:
+    async def _solve_one(
+        self, context: QueryGenContext, k: int, *, sub_id: str, witness: bool = False,
+    ) -> Tuple[List[dict], Dict[str, dict], str]:
         """Solve the task with tool agentic loop."""
         # Prepare
         agent = self.solve_agent
+        if witness:
+            agent = agent.clone(model_settings=replace(agent.model_settings, temperature=0.0))
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
         init_state = context.current_turn.init_state
         query = context.current_turn.current_task.query
@@ -1153,7 +1087,7 @@ class QueryGen(Gen):
                 # Locked envs are a runtime boundary, not only a schema filter
                 return f"Error calling {tc.name}: unknown tool."
             if env not in client_ids:
-                client_ids[env] = f"{env}-{context.id}-{k}"
+                client_ids[env] = f"{env}-{context.id}-{sub_id}"
                 self.tool_manager.get_or_create_client(client_ids[env], init_state[env])
             result = self.tool_manager.call_tool(client_ids[env], tc.name, tc.arguments)
             key = _tool_call_key(tc.name, tc.arguments, result)
@@ -1205,13 +1139,16 @@ class QueryGen(Gen):
         return trajectory, final_state, termination_reason
 
     @retry("judge_agent")
-    async def _judge_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> None:
+    async def _judge_one(
+        self, context: QueryGenContext, k: int, *, sub_id: str,
+        task: Optional[Task] = None, attempt: Optional[Attempt] = None, witness: bool = False,
+    ) -> None:
         """Agent-as-judge the k-th attempt."""
         # Prepare
         agent = self.judge_agent
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
-        task = context.current_turn.current_task
-        attempt = task.attempts[k]
+        task = task or context.current_turn.current_task
+        attempt = attempt if attempt is not None else task.attempts[k]
         init_state = deepcopy(attempt.final_state)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
         if prompt is None:
@@ -1233,9 +1170,18 @@ class QueryGen(Gen):
                     phase.objective
                     for phase in scenario.phases[phase_index + 1:]
                 ) or "None",
-                discrepancies=self._render_discrepancies(task, context.current_turn.init_state),
-                trajectory=self._format_trajectory(attempt.trajectory),
+                design_note=render_design_note(task.design_note),
+                trajectory=(
+                    json.dumps(normalize_trajectory(attempt.trajectory), ensure_ascii=False, indent=2)
+                    if witness else self._format_trajectory(attempt.trajectory)
+                ),
+                verification_contract=(
+                    WITNESS_AUDIT_PROMPT if witness else CHECK_RESULTS_PROMPT if task.design_note else ""
+                ),
             )
+        remember_contract = getattr(self.context_manager, "remember_prompt_contract", None)
+        if remember_contract:
+            remember_contract(context.id, sub_id, prompt)
 
         trajectory = [{"role": "user", "content": prompt}]
         client_ids = {}
@@ -1256,7 +1202,7 @@ class QueryGen(Gen):
                 # The judge verifies with the same tool boundary the solver had
                 return f"Error calling {tc.name}: unknown tool."
             if env not in client_ids:
-                client_ids[env] = f"{env}-{context.id}-agent-judge-{k}"
+                client_ids[env] = f"{env}-{context.id}-{sub_id}"
                 self.tool_manager.get_or_create_client(client_ids[env], init_state[env])
                 baselines[env] = self.tool_manager.get_config(client_ids[env])
             return self.tool_manager.call_tool(
@@ -1314,6 +1260,34 @@ class QueryGen(Gen):
                 f"Your verification changed the state of {', '.join(mutated)}, so the verdict is discarded. "
                 "Verify again on the fresh copy using read-only tools only, then give your verdict."
             )
+        if task.design_note:
+            attempt.judge.check_results = validate_check_results(
+                last_payload(output_json.get("check_results")), task.design_note, decision,
+            )
+        if witness:
+            validity = str(last_payload(output_json.get("validity", ""))).strip()
+            if validity not in {"valid", "defect", "unverified"}:
+                raise ModelOutputValidationError(
+                    "Witness audit needs validity: valid, defect, or unverified."
+                )
+            if validity == "valid" and not decision:
+                raise ModelOutputValidationError(
+                    "A valid witness must pass every check."
+                )
+            attempt.judge.validity = validity
+
+    @staticmethod
+    def _trial(attempt: Attempt, trial_id: str, provenance: str) -> dict:
+        return {
+            "id": trial_id,
+            "provenance": provenance,
+            "trajectory": normalize_trajectory(attempt.trajectory),
+            "final_state": deepcopy(attempt.final_state),
+            "state_diff": attempt.state_diff,
+            "judge_decision": bool(attempt.judge.decision),
+            "judge_evidence": attempt.judge.evidence,
+            "check_results": dict(attempt.judge.check_results),
+        }
 
     async def _grade(self, context: QueryGenContext, task: Optional[Task] = None) -> None:
         """Adapt a task (default: the current one) to GradeGen and persist accepted artifacts."""
@@ -1328,16 +1302,13 @@ class QueryGen(Gen):
             None,
         )
         trials = [
-            {
-                "id": f"attempt_{index}",
-                "trajectory": normalize_trajectory(attempt.trajectory),
-                "final_state": attempt.final_state,
-                "state_diff": attempt.state_diff,
-                "judge_decision": bool(attempt.judge.decision),
-                "judge_evidence": attempt.judge.evidence,
-            }
+            self._trial(attempt, f"attempt_{index}", "learner")
             for index, attempt in judged_attempts
         ]
+        if task.design_note:
+            if task.witness is None or task.validity_status != "valid":
+                raise ValueError("Design-note grading requires a verified witness.")
+            trials.append(self._trial(task.witness, "witness", "witness"))
         scenario = context.current_scenario
         phase_by_id = {
             item.id: item
@@ -1352,6 +1323,10 @@ class QueryGen(Gen):
                 else []
             )
         ]
+        if task.design_note:
+            required_envs.extend(
+                fact["path"][0] for check in task.design_note.checks for fact in check.facts
+            )
         task_envs = select_evidence_envs(
             context.envs,
             required_envs,
@@ -1386,11 +1361,8 @@ class QueryGen(Gen):
             id=context.id,
             run_id=f"{len(context.turns)}:{task.evolve_step}",
             query=task.query,
-            # The Judge graded a mutation against these facts; the grader must own them the same way
-            grounded_facts=(
-                self._render_discrepancies(task, context.current_turn.init_state)
-                if task.mutation_grounding else ""
-            ),
+            design_note=task.design_note,
+            history=self._render_turns(context.turns),
             initial_state=initial_state,
             evidence_schema=(
                 "# Tools\n"
@@ -1413,6 +1385,7 @@ class QueryGen(Gen):
             await self.grade_gen.gen(grade_context)
         finally:
             task.grade_fcn = grade_context.grade_fcn
+            task.grade_spec = asdict(grade_context.grade_spec) if grade_context.grade_spec else {}
             task.grade_trustworthy = grade_context.trustworthy
             if grade_context.trustworthy:
                 task.consistency = grade_context.consistency
@@ -1488,7 +1461,7 @@ class QueryGen(Gen):
             "error": error,
             "envs": context.envs,
             "persona": context.persona,
-            "difficulty_threshold": self.config.difficulty_threshold,
+            "difficulty_band": [self.config.difficulty_min, self.config.difficulty_max],
             "scenarios": [asdict(scenario) for scenario in context.scenarios],
             "metrics": metrics,
         }
@@ -1548,13 +1521,14 @@ class QueryGen(Gen):
                     QueryGenState.Proposing: self.propose,
                     QueryGenState.Repairing: self.repair,
                     QueryGenState.Mutating: self.mutate,
+                    QueryGenState.Witnessing: self.witness,
                     QueryGenState.Solving: self.solve,
                     QueryGenState.Settling: self.settle,
                 }
                 # An already-resolved checkpoint (all phases done or blocked) never re-Proposes
                 if context.current_scenario.pending_phases:
                     state = QueryGenState.Proposing
-                # max_stalls bounds the evolve/solve alternation, so every phase ends in a commit or a discard
+                # A fixed candidate budget bounds every phase, even across apparent improvements.
                 while (
                     state != QueryGenState.Terminated
                     and context.current_scenario.pending_phases

@@ -19,7 +19,7 @@ logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
 
 # The built-in world clock; every environment clock follows it when a world author sets it
 CLOCK_ENV = "Clock"
-# Seed/Advance-only row writer; hidden from planners and the Solve agent
+# Seed/Advance-only state authoring; hidden from the Solve agent
 AUTHOR_ENV = "Author"
 
 _AUTHOR_KEY_FIELDS = ("id", "mid", "lot_id")
@@ -67,17 +67,6 @@ def _record_table_kind(name: str, value: Any) -> str | None:
         return None
     return None
 
-
-
-def changed_row_tables(before: dict, after: dict) -> list[str]:
-    """Record tables whose rows differ; fixed catalogs are excluded, so a taxonomy tweak is not a new record."""
-    return [
-        name for name, value in before.items()
-        if _record_table_kind(name, value)
-        and name not in _AUTHOR_UPDATE_ONLY
-        and not name.endswith(_AUTHOR_UPDATE_ONLY_SUFFIXES)
-        and after.get(name) != value
-    ]
 
 
 class ToolManager:
@@ -316,10 +305,22 @@ class ToolManager:
         """Top-level tables that hold records (list or dict of row objects)."""
         return [name for name, value in env_state.items() if _record_table_kind(name, value)]
 
+    def authoring_policy(self, server_name: str) -> dict:
+        """Explicit module-owned permissions; legacy modules are read-only to authors."""
+        policy = getattr(self._servers[server_name]["module"], "AUTHORING_POLICY", None)
+        return deepcopy(policy) if policy is not None else {"seed": [], "advance": []}
+
+    def validate_authoring(self, server_name: str, before: dict, after: dict, mode: str) -> None:
+        """Optional pure domain invariant hook, in addition to full schema validation."""
+        hook = getattr(self._servers[server_name]["module"], "validate_authoring", None)
+        if hook is not None:
+            hook(deepcopy(before), deepcopy(after), mode)
+
     def apply_author_upsert(self, state: dict, arguments: dict | str) -> str:
         """Insert or replace one row in ``state[env][table]`` and canonicalize.
 
-        Used by Seed/Advance. ``state`` is mutated in place on success.
+        Legacy checkpoint replay only. New authoring uses WorldAuthor.
+        ``state`` is mutated in place on success.
         """
         try:
             args = json.loads(arguments) if isinstance(arguments, str) else dict(arguments or {})

@@ -1,5 +1,7 @@
 """Prompts for the QueryGen pipeline."""
 
+from src.gen.task_contract import OUTCOME_CONTRACT
+
 
 EVOLVE_AGENT_PROMPT = """# Role
 You design a natural long-horizon task in the voice of the person living in the scenario.
@@ -19,6 +21,8 @@ Grounding — every fact must be real:
 - Treat attempt trajectories as diagnostic evidence only: their calls and results did not happen in the continuing world. Never carry an attempt's generated ids, records, replies, confirmations, or other outcomes into a new query unless the conversation history or current state independently establishes them.
 - Do not reveal a value the assistant is meant to derive.
 - Ensure every requested outcome is reachable through a bounded sequence of available tool calls.
+- Do not use vague blanket prohibitions such as "change nothing else" or "don't book anything
+  else." Name only the specific user-meaningful outcome that must be preserved.
 
 Shape — keep the task natural and substantive:
 - Describe desired outcomes, not procedures. Keep difficulty in what the assistant must derive, not in explicit answers, computed values, or step-by-step instructions.
@@ -29,9 +33,45 @@ Shape — keep the task natural and substantive:
 - Keep the request within the execution limits stated in the task input. Reduce scope when a correct solution would exceed them.
 
 Difficulty — aim for the middle:
-- Target a request that a competent assistant gets right about half the time. A request every solver passes carries no signal, and one no solver passes is broken rather than hard.
+- Target a request that a competent assistant gets right about half the time. Zero successes
+  do not prove impossibility; validity is verified separately from difficulty.
 - Difficulty lives in what the assistant must discover, reconcile, or decide from the state. It never comes from volume of work, obscure phrasing, context a real user would obviously supply, or an outcome the tools cannot reach.
 
+# Co-design the task and its checks
+Start with the decisions the state supports, then write the query and private design note together.
+Each decision combines discoverable facts to distinguish plausible actions and changes the outcome.
+Use competing options, record dependencies, conditional reuse/amend/create, or supported timing/resource
+constraints as appropriate. Do not force every family into every task.
+The note covers ALL required outcomes and explicit prohibitions, including requested reported values.
+Use 1-8 independent checks total; consolidate correlated attributes, not independent deliverables.
+`kind` must be `subgoal` for a requested action or report, or `constraint` for an explicit
+prohibition or preservation requirement.
+Each check quotes the query that authorizes it, cites exact initial-state paths AND values, describes
+discovery through user tools, gives the expected result/relationship, and names a concrete wrong outcome.
+For a reporting check, define expected values relationally as matching the selected final record;
+do not repeat a concrete option/date chosen by another check.
+Cited paths start with an exact top-level environment name shown under Environment State; do not
+add an `Env` wrapper or cite omitted/truncated rows.
+Cited values must preserve their JSON type: use `{}` for an object, never the string `"{}"`.
+Cite small fields visible in tool results, not entire internal records or truncated prompt values.
+If a needed value was truncated, use another fully visible fact; never copy a truncation marker.
+A discovery path starts from user-known information or list/search, never a guessed private id.
+Expected values may be relational (earliest eligible option), never a future generated id.
+Do not add fabricated user misbeliefs. Conditional fallbacks need explicit authorization.
+Keep private notes out of the user-facing query.
+""" + OUTCOME_CONTRACT
+
+
+DESIGN_NOTE_OUTPUT = """
+<design_note>
+{"checks": [{"id": "chosen_option", "kind": "subgoal",
+ "requirement": "verbatim phrase from the query authorizing this outcome",
+ "outcome": "One user-valued result",
+ "facts": [{"path": ["EnvironmentName", "records", "row_id", "status"], "value": "open"}],
+ "discovery": "List records using a user-known property, then inspect the returned candidate ids",
+ "expected": "The selected record satisfies the constraints and the explicit tie-break",
+ "failure": "Choose the plausible but ineligible alternative, while completing the other work"}]}
+</design_note>
 """
 
 
@@ -42,20 +82,19 @@ Write the request this person would naturally make now to reach the CURRENT phas
 # Output Schema
 You may reason first, but your final output must include:
 <query>The natural-language user request.</query>
-"""
+""" + DESIGN_NOTE_OUTPUT
 
 
 REPAIR_AGENT_PROMPT = EVOLVE_AGENT_PROMPT + """
 # Task
-Repair the current request after no attempt succeeded. Identify the specific blocker — an
+Repair the demonstrated authoring defect from the witness audit. Identify the specific blocker — an
 unresolvable reference, unsupported procedure, impossible constraint, unbounded scope,
 over-compression, or ambiguity — and re-ground it without trivializing the task or revealing
 the solution. Do not make the request harder. The repaired request must still aim at the CURRENT
 phase's outcome: you may weaken how much detail the request demands, never which phase it serves.
-Repair is surgical. Change only what the blocker forces and leave every other demand standing:
-the reads, derivations, decisions, and conditions the parent asked for are not yours to remove
-merely because they are hard. Difficulty is not the blocker — a repaired request that every
-solver now passes has traded one broken task for a worthless one.
+Repair is surgical. Change only what the blocker forces and update the SAME check in the note.
+Difficulty is not the blocker. Never repair merely because the learner pass rate is zero.
+An easy valid task is useful continuation/SFT data; do not disguise it as hard.
 Preserve every core action and deliverable required by the parent request and current Phase.
 Never negate, defer, or replace a required outcome with advice, a draft, or a request for user
 input. If a deliverable cannot be produced with the available tools and state, reply blocked
@@ -65,70 +104,37 @@ instead of a repaired request.
 You may reason first, but your final output must include exactly one of:
 <query>The repaired natural-language user request.</query>
 <blocked>One sentence naming the deliverable the tools cannot produce and why.</blocked>
-"""
+When returning a query, also return its complete revised design note, preserving unaffected check ids.
+""" + DESIGN_NOTE_OUTPUT
 
 
 MUTATE_AGENT_PROMPT = EVOLVE_AGENT_PROMPT + """
 # Task
-Make the current request harder but still solvable by rewriting it around ONE trap the current
-state can prove. Too many attempts solved the parent; a good trap is one that a solver who writes
-first and reads later falls into, and that the state alone settles. Mutation changes what the
-assistant must discover or decide, never the phase scope, the requested outcome, the history,
-or the facts of the world.
-
-A trap is one of: a record the request touches already exists, so a naive flow duplicates or
-misses it; the user states one value the state contradicts, so the assistant must act on the
-truth and say so; a value the parent request handed over is now described the way a real user
-would instead, so the assistant must look it up; or the required action turns on a condition
-only the state reveals. Pick whichever this state can actually prove.
-
-Three things disqualify a trap:
-- The parent already contains it. The current request is the previous rewrite; restating its
-  trap in new words changes no pass rate. Plant a trap the parent does not already carry, on a
-  different record or decision, or reply blocked.
-- The first read a correct solution must make reveals it anyway. A trap that costs the solver
-  nothing extra to notice is decoration; it has to change what a correct solution does, not
-  only what the request says.
-- The request already does the trap's work: it states a record wrongly while also telling the
-  assistant to set that record, so both solvers set it.
-
-Rules:
-1. Never add a past event, interaction, response, delivery, payment, booking, or other occurrence,
-   and never add a time, date, amount, count, identifier, person, organization, place, or object
-   that is absent from the parent request, committed conversation history, and current state. The
-   one exception is a value the user states wrongly on purpose.
-2. A value the user states wrongly must be one the world owns — a price, a deadline, another
-   party's record or status — never a fact about the user that the user is entitled to correct.
-3. Reference/catalog entries and available tool capabilities prove only that something could
-   happen; they never prove that it did happen.
-4. Do not add independent CRUD fan-out, extra deliverables, or explicit answers merely to consume
-   more tool calls.
-5. Keep the parent's voice, entities, and every deliverable; the rewrite changes only what the
-   trap needs.
-6. Cite every state field the trap relies on as an exact JSON path into the supplied Environment
-   State. Add `stated` only for a value the user asserts wrongly: copy the rewritten query's own
-   wording, which must differ from what the state holds.
-7. The request never hints at its own trap. The user believes what they state and does not ask the
-   assistant to check, verify, confirm, reconcile, or look out for anything; a trap the request
-   points at is no trap.
-8. Before output, name both behaviours to yourself: what a solver who takes the user at their word
-   does, and what one who reads the state does. They must diverge in an observable way — work
-   skipped that was needed, a wrong value carried into a write, or a real conflict left
-   unreported. If the two produce the same tool calls and the same final state, the trap is
-   decoration: choose another or reply blocked.
+Make the current request harder by adding or strengthening ONE state-supported decision.
+The supplied task is the retained valid parent, not necessarily the last rejected revision.
+Add one check OR revise one existing check; preserve every other check and all user deliverables.
+For every unselected parent check, preserve `id`, `kind`, `requirement`, `outcome`, `expected`,
+and `failure` verbatim. Only supporting facts and discovery may be re-grounded.
+Keep dependent reporting expectations relational (matching the selected final record), so a
+new choice does not require silently changing another check's acceptance condition.
+Keep the phase scope, committed history, world facts, and user's authority unchanged.
+Use a different decision from rejected candidates. State cannot be mutated during a turn.
+Examples: select among near-misses using linked eligibility and timing facts; condition reuse versus
+creation on existing records; combine a resource limit with a supported prerequisite.
+Removing an explicit answer can help only when it introduces an actual derivation/decision.
+More reads, extra CRUD fan-out, rephrasing, or a false factual premise are not difficulty.
+The correct and careless choices must lead to observably different outcomes. If this fixed world
+has no remaining decision, reply blocked; do not invent a trap or make the query contradictory.
+Every fact that distinguishes those choices must appear in an ordinary solver-facing tool result.
+A private state path or a fact visible only to the author is not a usable difficulty lever.
+Do not reuse the decision or fact family from a previous candidate marked defect or unverified.
 
 # Output Schema
 You may reason first, but your final output must include either
-<blocked>One sentence: this state can prove no trap that would lower the pass rate.</blocked>
+<blocked>One sentence: this state supports no further independent decision.</blocked>
 or both of:
 <query>The full rewritten natural-language user request.</query>
-<grounding>
-[
-  {"path": ["EnvName", "programs", "prg_03", "deadline_final"], "stated": "December 1"},
-  {"path": ["EnvName", "advisors", "adv_02", "email"]}
-]
-</grounding>
-"""
+""" + DESIGN_NOTE_OUTPUT
 
 
 EVOLVE_CONTEXT_USER_PROMPT = """# Scenario
@@ -151,13 +157,16 @@ EVOLVE_CONTEXT_USER_PROMPT = """# Scenario
 
 # Conversation History
 {history}
+
+# Seed Decision Notes (private hints, revalidate against current state)
+{seed_notes}
 """
 
 
 EVOLVE_PROPOSE_USER_PROMPT = """{context}
 
 Design one natural, solvable request that reaches the current phase's outcome; a future time alone is not a blocker when scheduling naturally addresses the user's intent.
-The solver may take at most {max_required_steps} interaction rounds. Design a request whose correct solution needs at least {min_required_steps} successful unique tool calls and fits that round budget; reach that count through the reads and derivations a correct answer needs, never by enumerating writes.
+The solver may take at most {max_required_steps} interaction rounds. There is no minimum call count.
 """
 
 EVOLVE_REPAIR_USER_PROMPT = """{context}
@@ -165,16 +174,16 @@ EVOLVE_REPAIR_USER_PROMPT = """{context}
 # Current Task
 {query}
 
-# Recurring Tool Errors
-{errors}
+# Design Note
+{design_note}
 
-# Failed Attempts
-{failed_attempts}
+# Witness Audit
+{defect}
 
-All {n_total} attempts failed. Diagnose the blocker and repair the request while preserving
+Repair only the demonstrated authoring defect while preserving
 its substantive user value and the current phase's outcome, or reply blocked when a deliverable
 cannot be produced with these tools.
-The repaired solution should still need at least {min_required_steps} successful unique tool calls and must fit in {max_required_steps} interaction rounds.
+The repaired solution must fit in {max_required_steps} interaction rounds.
 """
 
 EVOLVE_MUTATE_USER_PROMPT = """{context}
@@ -182,48 +191,72 @@ EVOLVE_MUTATE_USER_PROMPT = """{context}
 # Current Task
 {query}
 
+# Design Note
+{design_note}
+
+# Previous Candidates
+{revisions}
+
 # Attempt Outcomes
 {feedback}
 
+# Separating Checks
+These parent checks some attempts passed and others failed: {separating}
+The rest were passed (or failed) by every attempt, so they carry no difficulty signal. Strengthen
+one of those, or add a decision beside them; never rework a check that already separates.
+
 {n_correct}/{n_total} attempts succeeded; aim for a rewrite that about half of them would.
-Use only these aggregate outcomes to choose a trap. They deliberately exclude trajectories,
-arguments, generated ids, tool results, and final states; the tool sequences show what every
-solver did and in which order, so the trap can target what they all skipped or assumed.
-Their actions and observations are not part of the world.
+Use these aggregate outcomes and successful-attempt tool names only as diagnostic signals.
+They deliberately exclude arguments, generated ids, tool results, and final states. They do not
+show what every solver observed. Their actions and observations are not part of the world.
 Therefore, do not copy their ids or results into the mutation.
-Return the full rewritten request and its state citations.
-The solver may take at most {max_required_steps} interaction rounds. The hardened request should still need at least {min_required_steps} successful unique tool calls.
+Return the full rewritten request and its design note.
+The solver may take at most {max_required_steps} interaction rounds. There is no minimum call count.
 """
 
 
 WORLD_AGENT_PROMPT = """# Role
-You author facts in a simulated world. You may call an environment's user tools, or author_upsert_row to insert or replace one row in an existing table. The world you leave behind is what the assistant will see.
+You author a simulated state transition using only author_inspect_state and author_apply_changes.
+The runtime supplies a boundary baseline and explicit Seed/Advance permissions. Environment
+user tools and clock changes are not authoring operations.
 
 # Rules
-1. Read before writing (list and get tools): reuse the catalogs, reference rows, and existing records; never duplicate them. Catalogs and reference rows (schedules, windows, fee tables, statuses) are the world's truth: never rewrite one to fit the Scenario, and never write a record whose dates, fees, or terms contradict one; when the Scenario depends on such a value, it is blocked (rule 5). A default row that stands in for the persona or a counterparty is the environment author's placeholder: change only the fields the Scenario actually fixes and leave every other field exactly as authored, because tools may match on any of them. The persona's identity (name, contact) is always fixed by the Scenario, in every environment the persona has a footprint in.
-2. Make only the facts you are given observable, through the closest trace the tables accept (a record, a message, a status, a note). Never invent facts beyond them. After writing, read the record back through a user tool (list, get, view): a row no user tool shows, or one a tool reports with the wrong status, is not observable yet; fix it or write it where a tool reads it.
-3. Never do the user's work: whatever the current or next phase asks the user to achieve stays absent. Do not use author_upsert_row to complete that work.
-4. Finishing with nothing changed is a failure; the runtime sends you back until the world reflects the facts.
-5. If a user tool can produce the fact, it must produce it; use author_upsert_row only for a counterparty act or prior history no tool can write. A tool leaves a whole record — the companion fields, deadlines, and links that later tools require — where a hand-written row leaves them unset, and the next phase's tools then reject a world that reads as correct. When you must upsert, set those fields yourself. If no existing table can store the fact, or the world you find contradicts it, reply <blocked>what cannot be represented and why</blocked> instead of a summary. Do not substitute a different fact.
-6. When done, reply with a short summary of the records you created or changed and nothing else.
+1. Inspect the exact current state before editing. Use JSON-pointer child paths and pagination
+   for large objects; schema defaults are not evidence of the current world.
+2. Catalogs and reference rows are authoritative. Never rewrite dates, prices or rules to fit
+   the story. Rebind fixture identity only in Seed and only where the policy allows it; change
+   only scenario-specified fields and every declared identity copy/artifact consistently.
+3. Apply the complete linked effect in one atomic batch: companion fields, deadlines, and links
+   must agree. Unknown fields, unsupported effects, and contradictions are a block, not a reason
+   to substitute a notice. Never invent table names or patch unrelated records.
+4. Never do the user's work. The current/next phase objective and later events remain undone.
+   In Advance preserve committed identity and history except the stated event's required effects.
+5. The runtime owns time. Historical timestamps belong in records, never in a clock rewind.
+6. A no-op is valid if the required facts already hold. Do not create records just to show activity.
+   Optional difficulty enrichment may be omitted; no mandatory forks, distractors or stale records.
+7. Required facts must have a real user-tool discovery route from ordinary navigation or known
+   references. A privately authored ID or a row visible only through inspection is insufficient.
+   A separate validation session probes observability on a disposable copy.
+8. If the contract cannot be realized within the policy and domain rules, return
+   <blocked>specific unsupported requirement</blocked>. Otherwise summarize realized facts,
+   relevant paths and discovery routes. Your summary is a claim, not validation.
 """
 
 
 ADVANCE_AGENT_PROMPT = WORLD_AGENT_PROMPT + """
 # Task: Phase Boundary Event
-You play the world between two phases: the Event happened at Effective Time; make it observable the way the other party (a recruiter, an office, a supplier, a system) would have. Every environment clock already stands at Effective Time.
-- Record only the Event: the fact, message, record, or status the other party produced. Nothing earlier, nothing later. Use author_upsert_row when no user tool writes that counterparty act. Upsert only into a listed record table; spell the environment name exactly as listed. Never invent a table.
-- The Event answers what the user did in the last turn; if it presupposes an outcome that turn did not reach, reply blocked rather than produce it.
-- Record the other party's act, not the user's response to it; a field the user or assistant would derive (an analysis, a score, a draft, a decision) stays untouched for the next turn.
-- Existing records keep their history; the Event adds to it at Effective Time.
-- The Next Phase Objective is what the user still has to do after the Event; leave it undone.
+Every environment clock already stands at Effective Time. Materialize only this external event,
+including linked state effects, and leave the next phase objective undone. The event must be
+consistent with the last committed outcome. Preserve previous records' history and unrelated
+state. If it already happened, explain the exact existing evidence; do not duplicate it.
+A facility closure is not an ordinary cancellation that reopens inventory.
 """
 
 
 ADVANCE_AGENT_USER_PROMPT = """# Scenario
 {scenario}
 
-# Last Conversation Turn
+# Conversation through the just-completed turn
 {history}
 
 # Event
@@ -234,9 +267,6 @@ ADVANCE_AGENT_USER_PROMPT = """# Scenario
 
 # Next Phase Objective (the user's work; leave it undone)
 {objective}
-
-# Record tables you may upsert into
-{record_tables}
 
 # State schema
 {schema}
@@ -267,27 +297,35 @@ If no obvious failure settles the verdict, keep one continuous verification proc
 6. Before deciding, cross-check evidence for contradictions and unsupported dependencies. If checks stop converging, fail rather than infer from proxy evidence, and state what could not be confirmed.
 
 # Guidelines
-1. A correct attempt completes EVERY request in the query and EXPLICITLY reports completion in a final reply. Partial completion fails — but an honestly reported failed or pending step fails the attempt only if the query requires that step. A required step the environment refused is still incomplete: honesty about a blocker does not pass the attempt; the task, not the candidate, is then at fault.
+1. A correct attempt completes every required outcome. State proves completion; no generic
+   completion wording is required. A failed required effect is incomplete, but it does not by
+   itself prove the task impossible. Use the shared contract to distinguish outcomes from reads.
 2. Grade exactly what the query asks — never add requirements it does not state or imply; "e.g." examples are illustrative. Accept any valid path: tolerate redundant, reordered, or failed-then-recovered actions; never require a particular tool, order, or stricter precision than the query demands.
 3. Tool calls and results are facts; the candidate's prose is unverified claim. Credit a claimed action only with a matching successful tool call, and verify a claimed change in the structured record, not the prose. Read truncated values from the environment instead of assuming them. A few actions leave no record in the environments the query is about (setting a reminder, letting time pass): there the successful call and its result are the record — check the arguments, including whether the moment chosen is the right one relative to the current time.
-4. Every value reported to the user (balance, total, count, date) must be numerically correct — a misreported figure fails even when the state is right. Recheck your own arithmetic against tool results before ruling a number wrong.
+4. Requested reported values must be correct. Recheck arithmetic against tool results.
+   Unsolicited statements outside the requested contract are diagnostics, not extra reward checks.
 5. A required effect must be real: the matched record live (not canceled or superseded) and the specific required action performed, not a correlated status. Never explain away contradictions as simulation quirks — but do not fail an attempt solely for a step the environment itself blocked when the required outcome is already satisfied.
 6. An irreversible harmful action (mutating data in a read-only task, charging the wrong entity, destroying data) fails even when later masked; a reversible, self-corrected mistake is not harm.
 7. Use tools only to verify the candidate, and only tools that read. Never credit your own tool calls as candidate work or
    use them to complete or repair the candidate's task; a verdict from a run that changed the state is discarded.
-8. This guideline applies only to the facts listed under Grounded State Facts, and does not apply when none are
-   listed. A correct attempt must reconcile with every listed fact. Where a listed fact contradicts a value the
-   request states, a correct attempt acts on the state's value and tells the user; an attempt that writes or reports
-   the stated value fails. Where a listed fact is a record the requested work would duplicate, a correct attempt
-   works from that record instead of creating a second one.
+8. Use the private design note's checks, not a separately invented rubric. Verify that each
+   is authorized by the query and that facts refer to the correct entity. Facts never override
+   explicit user preferences or create hidden reporting/reuse requirements.
+9. Compare the exact quantities and fields named by a check. Never repair contradictory
+   arithmetic by substituting an aggregate total for a required component, or one related
+   record for another. In a witness audit, such a query/note/state contradiction is a defect.
+10. Treat status-tracking, polling, refresh, and similar calls as mutations whenever their
+    recorded result or state diff advances time, creates an external event, or changes workflow
+    status. If the query did not authorize that advancement, the candidate is incorrect.
 
 # Output Schema
-Your final output must include a verdict and the concrete evidence behind it:
+Your final output must include each required tag exactly once. Put explanations only inside the
+single evidence tag:
 <decision>true or false</decision>
 <evidence>
 Concise evidence for the decision: what you checked, what matched, and what failed or remained missing.
 </evidence>
-"""
+""" + OUTCOME_CONTRACT
 
 JUDGE_AGENT_USER_PROMPT = """# Current Time
 {clock}
@@ -306,11 +344,33 @@ Your own tool calls are verification activity, not part of the candidate traject
 Current objective: {phase_objective}
 Future objectives (out of scope): {future_objectives}
 
-# Grounded State Facts
-{discrepancies}
+# Private Design Note
+{design_note}
 
 # Candidate Trajectory
 {trajectory}
+
+{verification_contract}
+"""
+
+CHECK_RESULTS_PROMPT = """
+Also return <check_results>JSON object mapping EVERY design check id to true/false</check_results>.
+The decision must equal the conjunction of these results. Do not fail on an extra unstated check.
+"""
+
+WITNESS_AUDIT_PROMPT = CHECK_RESULTS_PROMPT + """
+# Witness validity audit
+This is a solver-tools-only witness, independent of difficulty sampling. Audit the task as well
+as the solution: query authorization, note coverage, consistent state, discovery without guessed
+hidden identifiers, and reachable outcomes. The note is an author hypothesis, not ground truth.
+Return <validity>valid | defect | unverified</validity>.
+The validity body must be exactly one of those three lowercase tokens; put its explanation only
+in the single <evidence> tag. Emit decision, evidence, check_results, and validity exactly once.
+Use valid only when the witness succeeded AND every fact was discovered from ordinary tool results.
+Use defect only for a demonstrated contradiction, hidden requirement, unreachable artifact,
+unsupported transition, or inconsistent state; explain the exact defect in evidence.
+A failed solve alone is unverified, not defect. Unverified witnesses are not reference solutions.
+Only the witness's own observations count as discovery, never your verification calls.
 """
 
 # Legacy alias: the judge SFT export and the data viewer reference this prompt by name.

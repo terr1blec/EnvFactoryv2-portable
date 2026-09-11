@@ -17,6 +17,7 @@ from src.gen.grade_gen.grade import (
 from src.gen.grade_gen.prompts import GRADE_AUDIT_TAG, SPEC_DESIGN_TAG
 from src.utils.parser import strip_code_fences
 from src.utils.tool_result import is_tool_error
+from src.gen.task_contract import parse_design_note
 
 if TYPE_CHECKING:
     from src.gen.grade_gen import GradeGenContext
@@ -50,7 +51,7 @@ def select_calibration_trials(
     *,
     preferred_positive: Optional[int] = None,
 ) -> tuple[List[int], List[int]]:
-    """Select up to two trials per judge outcome and hold out the remainder."""
+    """Keep the witness in calibration; hold out the learner attempts it does not need."""
     positive = [
         index for index, trial in enumerate(trials)
         if trial.get("judge_decision")
@@ -59,16 +60,20 @@ def select_calibration_trials(
         index for index, trial in enumerate(trials)
         if not trial.get("judge_decision")
     ]
-    if not positive or not negative:
+    if not positive:
         raise ValueError(
-            "GradeGen calibration requires at least one judged-correct "
-            "and one judged-incorrect trial"
+            "GradeGen calibration requires at least one judged-correct trial or witness"
         )
     if preferred_positive in positive:
         positive.remove(preferred_positive)
         positive.insert(0, preferred_positive)
 
-    calibration = [*positive[:2], *negative[:2]]
+    # The witness is the guaranteed positive; the untouched noop supplies the negative side.
+    witness = [
+        index for index, trial in enumerate(trials)
+        if trial.get("provenance") == "witness"
+    ]
+    calibration = list(dict.fromkeys([*witness, *positive[:2], *negative[:2]]))
     selected = set(calibration)
     heldout = [
         index for index in range(len(trials))
@@ -187,8 +192,9 @@ def balanced_consistency(pairs: List[tuple[bool, bool]]) -> Optional[float]:
     """Judge/grade agreement averaged over the judged-correct and judged-incorrect classes."""
     correct = [grade == judge for judge, grade in pairs if judge]
     incorrect = [grade == judge for judge, grade in pairs if not judge]
-    parts = [sum(values) / len(values) for values in (correct, incorrect) if values]
-    return sum(parts) / len(parts) if parts else None
+    if not correct or not incorrect:
+        return None
+    return (sum(correct) / len(correct) + sum(incorrect) / len(incorrect)) / 2
 
 
 def result_value(
@@ -379,6 +385,10 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
                     "failed_subgoals": report.failed_subgoal_ids,
                 }
             )
+        findings.extend(_check_mismatches(
+            context.trials[index], context.grade_reports[trial_key(context.trials[index], index)],
+            trial_key(context.trials[index], index),
+        ))
     context.validation_findings = findings
 
     correct_rewards = [
@@ -391,6 +401,8 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
         for index in context.calibration_indices
         if not context.trials[index].get("judge_decision")
     ]
+    if not incorrect_rewards:
+        incorrect_rewards = [noop.reward]
     context.separation = (
         sum(correct_rewards) / len(correct_rewards) - sum(incorrect_rewards) / len(incorrect_rewards)
         if correct_rewards and incorrect_rewards
@@ -418,13 +430,43 @@ def evaluate_heldout(context: "GradeGenContext", grade_fcn: GradeFCN) -> List[di
                     f"judge={bool(trial.get('judge_decision'))}, grade={report.success}."
                 ),
             })
+        findings.extend(_check_mismatches(trial, report, key))
 
     all_pairs = [
         (bool(trial.get("judge_decision")), context.grade_reports[trial_key(trial, index)].success)
         for index, trial in enumerate(context.trials)
+        if trial.get("provenance", "learner") == "learner"
     ]
     context.consistency = balanced_consistency(all_pairs)
     return findings
+
+
+def _check_mismatches(trial: dict, report: GradeReport, key: str) -> list[dict]:
+    """Per-check agreement, only where the label is authored rather than one fallible reading."""
+    if trial.get("provenance") != "witness":
+        return []
+    actual = {item["id"]: item["passed"] for item in [*report.constraints, *report.subgoals]}
+    return [
+        {
+            "kind": "check_mismatch", "trial_id": key, "check_id": check_id,
+            "problem": f"{check_id}: expected {expected}, grader returned {actual.get(check_id)}.",
+        }
+        for check_id, expected in trial.get("check_results", {}).items()
+        if actual.get(check_id) is not expected
+    ]
+
+
+def validate_design_alignment(context: "GradeGenContext", spec: GradeSpec) -> None:
+    """Translation may refine evidence, never silently drop or add an obligation."""
+    if context.design_note is None:
+        return
+    expected = {check.id: check.kind for check in context.design_note.checks}
+    actual = {
+        **{check.id: "constraint" for check in spec.constraints},
+        **{check.id: "subgoal" for check in spec.subgoals},
+    }
+    if actual != expected:
+        raise ValueError("GradeSpec must preserve every design check id and kind.")
 
 
 def implementation_feedback(findings: List[dict]) -> dict:
@@ -472,9 +514,11 @@ def validate_context(context: "GradeGenContext") -> None:
     if not context.trials:
         raise ValueError("GradeGen requires at least one trial")
     for trial in context.trials:
+        if type(trial.get("judge_decision")) is not bool:
+            raise ValueError("GradeGen trials require explicit boolean judge_decision labels.")
         trial["trajectory"] = normalize_trajectory(trial.get("trajectory", []))
     trial_ids = [trial_key(trial, index) for index, trial in enumerate(context.trials)]
-    if len(trial_ids) != len(set(trial_ids)):
+    if len(trial_ids) != len(set(trial_ids)) or "noop" in trial_ids:
         raise ValueError("GradeGen trial ids must be unique")
     indices = set(range(len(context.trials)))
     calibration = set(context.calibration_indices)
@@ -494,8 +538,21 @@ def validate_context(context: "GradeGenContext") -> None:
         bool(context.trials[index].get("judge_decision"))
         for index in calibration
     }
-    if outcomes != {False, True}:
+    if True not in outcomes:
         raise ValueError(
-            "GradeGen calibration requires at least one judged-correct "
-            "and one judged-incorrect trial"
+            "GradeGen calibration requires at least one judged-correct trial or witness"
         )
+    if context.design_note:
+        from dataclasses import asdict
+
+        parse_design_note(asdict(context.design_note), query=context.query, state=context.initial_state)
+        witnesses = [
+            context.trials[index] for index in calibration
+            if context.trials[index].get("provenance") == "witness"
+            and context.trials[index]["judge_decision"]
+        ]
+        if not witnesses:
+            raise ValueError("Design-note grading requires a successful witness in calibration.")
+        for check in context.design_note.checks:
+            if not any(trial.get("check_results", {}).get(check.id) is True for trial in witnesses):
+                raise ValueError(f"Witness must pass {check.id}.")

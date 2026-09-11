@@ -416,6 +416,16 @@ class EnvGen(Gen):
         context.sketch = output_json["sketch"]
         context.env_name = context.sketch["name"]
 
+        persona_keywords = context.sketch.get("persona_keywords") or []
+        assert (
+            isinstance(persona_keywords, list)
+            and 3 <= len(persona_keywords) <= 8
+            and all(
+                isinstance(keyword, str) and keyword.strip()
+                for keyword in persona_keywords
+            )
+        ), "Sketch persona_keywords must contain 3-8 non-empty role or motivation phrases."
+
         tools = context.sketch.get("tools") or []
         assert isinstance(tools, list), "The sketch tools must be a JSON array."
         tool_names = [

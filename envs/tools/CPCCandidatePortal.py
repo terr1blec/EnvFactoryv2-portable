@@ -473,6 +473,46 @@ class CPCCandidatePortalState(BaseModel):
     next_receipt_seq: int = Field(default=77104, ge=0, description="Deterministic receipt id counter")
 
 
+# Authoring permissions are separate from candidate-side business operations. The
+# draft identity is a fixture, not a hard-coded real person. Official review state
+# remains owned by the portal's review workflow, not arbitrary author patches.
+AUTHORING_POLICY = {
+    "seed": ["/applicant_profile", "/application/applicant_snapshot", "/messages"],
+    "advance": ["/messages"],
+    "protected": ["/applicant_profile/applicant_id", "/cohorts", "/training_type_catalog",
+                  "/document_type_catalog", "/fee_schedule"],
+    "collections": {"/messages": {"key": "message_id", "counter": "/next_message_seq"}},
+}
+
+
+def validate_authoring(before: dict, after: dict, mode: str) -> None:
+    """Keep fixture identity copies and inbox links coherent; never author review decisions."""
+    profile, app = after["applicant_profile"], after["application"]
+    snapshot = app["applicant_snapshot"]
+    if snapshot["name_as_id"] != {key: profile[key] for key in ("first_name", "last_name")}:
+        raise ValueError("Profile and application names must agree in one batch")
+    if any(snapshot[key] != profile[key] for key in ("date_of_birth", "email", "phone_day", "mailing_address")):
+        raise ValueError("Profile and application identity/contact copies must agree")
+    previous = before["applicant_profile"]
+    old_name = previous["first_name"] + " " + previous["last_name"]
+    new_name = profile["first_name"] + " " + profile["last_name"]
+    for key, message in after["messages"].items():
+        old = before["messages"].get(key)
+        if old_name != new_name and old_name in message["body"]:
+            raise ValueError("Rebind the existing identity-bearing message body in the same batch")
+        if message["related_application_id"] != app["application_id"]:
+            raise ValueError("Message must link the active application")
+        if mode == "advance" and old is not None and old != message:
+            raise ValueError("Advance may append correspondence, not rewrite prior messages")
+        if old != message:
+            if message["message_type"] == "DOCUMENT_REVIEW_REQUEST":
+                raise ValueError("Review requests are created by the portal review workflow, not authoring")
+            if message["read"] or message["requires_response"] or message["status"] != "CLOSED":
+                raise ValueError("Authored informational correspondence must be unread and CLOSED")
+            if datetime.fromisoformat(message["posted_at"]).timestamp() > datetime.fromisoformat(after["current_time"]).timestamp():
+                raise ValueError("Cannot pre-write a future message")
+
+
 DATABASE_SCHEMA = [
     MailingAddress,
     ApplicantProfile,

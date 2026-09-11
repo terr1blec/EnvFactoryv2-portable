@@ -1,11 +1,6 @@
-"""Authoring writes: insert or replace one row in a bound environment table.
+"""Contracts for runtime-intercepted author-only tools; no domain state of its own."""
 
-Only Seed and Advance see this environment. The Solve agent never does.
-The runtime applies each upsert to the named sibling environment; this class
-only declares the tool contract.
-"""
-
-from typing import Any, Dict, List
+from typing import List
 
 from pydantic import BaseModel, Field
 
@@ -22,39 +17,42 @@ DATABASE_SCHEMA: List[type[BaseModel]] = [AuthorState]
 
 
 class Author:
-    """Schema-validated row upserts for world-authoring stages."""
+    """Pure inspection and atomic state edits, restricted by the environment policy."""
 
     def __init__(self, config: dict) -> None:
         self.config = AuthorState(**(config or {}))
 
     @tool
-    def upsert_row(self, env: str, table: str, id: str, record: Dict[str, Any]) -> dict:
-        """Insert or replace one row in an existing table of a bound environment.
-
-        Use this for facts the environment's user tools cannot write: a counterparty
-        message, a newly opened lot or session, inbound mail, or history that already
-        exists before the user's work. Do not use it to complete the current phase
-        objective. Prefer a user tool when that tool can write the fact.
-
-        The table must already exist. The record must match that table's schema.
-        Give `id` as the table key (the row's `id`, `mid`, or `lot_id`).
+    def inspect_state(self, env: str, path: str = "", offset: int = 0, limit: int = 20,
+                      snapshot: str = "candidate") -> dict:
+        """Read exact state without tool side effects. Large values require child paths.
 
         Args:
-            env: Environment name, spelled exactly as bound.
-            table: Top-level table name, e.g. listings, messages, students, auction_lots.
-            id: Row key in that table. Must match the record's id / mid / lot_id when present.
-            record: One complete row as a JSON object.
+            env: Readable environment name.
+            path: JSON pointer, e.g. /application/applicant_snapshot; empty for root.
+            offset: Collection offset (character offset for strings).
+            limit: Collection page size, 1 to 50. Strings use 4000-character pages.
+            snapshot: candidate or baseline.
 
         Returns:
-            A confirmation with env, table, id, and created or updated; or an error.
+            Value and pagination information, or an error.
         """
-        return {
-            "env": env,
-            "table": table,
-            "id": id,
-            "record": record,
-            "status": "queued",
-        }
+        return {"error": "Only available inside the world-authoring runtime."}
+
+    @tool
+    def apply_changes(self, edits: list) -> dict:
+        """Apply an atomic batch under the current mode's declared permissions.
+
+        Args:
+            edits: 1-50 objects with env, op, path, value. op=replace changes an
+                existing field at a JSON pointer. op=upsert writes a complete row
+                to a declared collection and additionally requires key. Include
+                every linked effect in the same batch. Counters are runtime-owned.
+
+        Returns:
+            Applied confirmation or validation error; failures change nothing.
+        """
+        return {"error": "Only available inside the world-authoring runtime."}
 
 
 TOOL_CLASS = Author

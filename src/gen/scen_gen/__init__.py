@@ -3,14 +3,14 @@ import json
 import random
 import re
 import traceback
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from uuid import uuid4
 
 from dotenv import load_dotenv
 
-from agents import Agent, set_tracing_disabled
+from agents import Agent, RunContextWrapper, function_tool, set_tracing_disabled
 
 from src.gen import Gen, GenConfig, WorldBlocked
 from src.gen.env_gen import EnvGen, EnvGenConfig
@@ -31,11 +31,11 @@ from src.gen.scen_gen.prompts import (
     SEED_AGENT_PROMPT, SEED_AGENT_USER_PROMPT,
     MERGE_AGENT_PROMPT, MERGE_AGENT_USER_PROMPT,
 )
-from src.tools.tool_manager import AUTHOR_ENV, CLOCK_ENV, ToolManager, changed_row_tables
-from src.utils.agent_tools import search, batch_search, extract, get_sub_domains
+from src.tools.tool_manager import ToolManager
+from src.utils.agent_tools import search
 from src.utils.decorator import retry
-from src.utils.parser import parse_iso_time, truncate
-from src.utils.sketch import load_sketches_from_config
+from src.utils.parser import parse_iso_time
+from src.utils.sketch import load_sketch, load_sketches_from_config
 
 load_dotenv()
 set_tracing_disabled(True)
@@ -43,9 +43,13 @@ set_tracing_disabled(True)
 PhaseBinding = Tuple[QueryGenContext, Phase]
 
 _MIN_PERSONA_AGE = 18 # The fleet models adult accounts, enrollments, and employment
-_CREATE_PREFIXES = ("add_", "create_", "new_", "register_", "send_", "submit_", "post_")
-_NAME_FIELDS = ("name", "display_name", "title", "label", "full_name", "subject", "summary", "email", "code")
+_MAX_PERSONA_CHARS = 300
 _ISO_DATE_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}")
+_WORD = re.compile(r"[a-z][a-z0-9]+")
+_GENERIC_PERSONA_WORDS = frozenset({
+    "candidate", "certification", "certified", "environment", "professional",
+    "portal", "service", "system", "tool", "user", "workflow",
+})
 
 
 def _collect_dates(value, out: List[str]) -> None:
@@ -84,6 +88,7 @@ class ScenGenConfig(GenConfig):
     enable_env_gen: bool = True
     max_lifecycle_envs: int = 8 # Distinct-env cap across one lifecycle ladder
     max_phases: int = 4
+    plan_temperature: float = 0.2
 
     # File management
     environment_config_path: str = "configs/environment_config.json"
@@ -96,6 +101,8 @@ class ScenGenConfig(GenConfig):
             raise ValueError(
                 "max_phases must satisfy 1 <= max_phases <= 4."
             )
+        if not 0 <= self.plan_temperature <= 2:
+            raise ValueError("plan_temperature must satisfy 0 <= plan_temperature <= 2.")
         self.environment_config_path = Path(self.environment_config_path)
         self.sketch_folder = Path(self.sketch_folder)
         self.persona_pool_path = Path(self.persona_pool_path)
@@ -140,9 +147,11 @@ class ScenGen(Gen):
         self.plan_agent = Agent(
             name="PlanAgent",
             model=self.plan_model,
-            model_settings=self.model_settings,
+            model_settings=replace(
+                self.model_settings, temperature=self.config.plan_temperature
+            ),
             instructions=get_plan_agent_instructions,
-            tools=[search, batch_search, extract, get_sub_domains],
+            tools=[search],
         )
         self.seed_agent = Agent(
             name="SeedAgent",
@@ -157,16 +166,132 @@ class ScenGen(Gen):
             instructions=MERGE_AGENT_PROMPT,
         )
 
+    async def _run_agent(self, agent: Agent, **kwargs):
+        if agent is self.plan_agent:
+            # Session history carries the budget across output retries and replanning.
+            # A closure per run prevents parallel chains from sharing a search budget.
+            session = kwargs.get("session")
+            history = await session.get_items() if session else []
+            used = any(
+                item.get("type") == "function_call" and item.get("name") == "search"
+                for item in history
+            )
+
+            @function_tool(name_override="search")
+            async def plan_search(ctx: RunContextWrapper, query: str) -> str:
+                """Optional single search for a naming convention, title, or light background.
+
+                Simulator facts must come from the supplied environment, never web search.
+                """
+                nonlocal used
+                if used:
+                    return "Search budget exhausted. Finalize from the supplied capability."
+                used = True  # Reserve before awaiting, including parallel tool calls.
+                return await search.on_invoke_tool(ctx, json.dumps({"query": query}))
+
+            agent = agent.clone(tools=[plan_search])
+        return await super()._run_agent(agent, **kwargs)
+
+    def _load_personas(self) -> List[dict]:
+        """Load concise adult-compatible persona seeds from JSONL."""
+        rows = []
+        for raw in self.config.persona_pool_path.read_text(
+            encoding="utf-8"
+        ).splitlines():
+            if not raw.strip():
+                continue
+            row = json.loads(raw)
+            if not isinstance(row, dict):
+                continue
+            persona = row.get("persona")
+            if not isinstance(persona, str):
+                continue
+            persona = persona.strip()
+            if (
+                not persona
+                or len(persona) > _MAX_PERSONA_CHARS
+                or isinstance(row.get("age"), int)
+                and row["age"] < _MIN_PERSONA_AGE
+            ):
+                continue
+            rows.append({**row, "persona": persona})
+        return rows
+
     def _draw_personas(self, n: int) -> List[dict]:
-        """Randomly draw n personas from the JSONL pool, reproducible when the config seed is set."""
-        lines = [
-            row
-            for row in map(json.loads, filter(str.strip, self.config.persona_pool_path.read_text(encoding="utf-8").splitlines()))
-            if not isinstance(row.get("age"), int) or row["age"] >= _MIN_PERSONA_AGE
-        ]
-        if not lines:
+        """Randomly draw persona seeds for open-world planning."""
+        rows = self._load_personas()
+        return self._rng.sample(rows, min(n, len(rows))) if rows else []
+
+    def _persona_keywords(self, envs: List[str]) -> List[str]:
+        """Return sketch-owned matching hints, with a conservative text fallback."""
+        phrases = []
+        for env in envs:
+            sketch = load_sketch(env, self.config.sketch_folder)
+            declared = sketch.get("persona_keywords") or []
+            if isinstance(declared, list):
+                phrases.extend(
+                    item.strip().lower()
+                    for item in declared
+                    if isinstance(item, str) and item.strip()
+                )
+            if not declared:
+                text = f"{sketch.get('domain', '')} {sketch.get('description', '')}"
+                phrases.extend(
+                    token for token in _WORD.findall(text.lower())
+                    if len(token) >= 5 and token not in _GENERIC_PERSONA_WORDS
+                )
+        return list(dict.fromkeys(phrases))
+
+    @staticmethod
+    def _persona_score(persona: str, keywords: List[str]) -> int:
+        """Score explicit phrase matches above incidental token overlap."""
+        words = _WORD.findall(persona.lower())
+        text = " " + " ".join(words) + " "
+        tokens = set(words)
+        score = 0
+        for phrase in keywords:
+            phrase_words = _WORD.findall(phrase)
+            if not phrase_words:
+                continue
+            if " " + " ".join(phrase_words) + " " in text:
+                score += 100
+            else:
+                score += len(tokens & set(phrase_words))
+        return score
+
+    def _fixed_environment_scopes(self, n: int) -> List[List[str]]:
+        """Choose an existing capability before persona selection."""
+        anchors = list(self.tool_manager.servers)
+        self._rng.shuffle(anchors)
+        return [[anchors[index % len(anchors)]] for index in range(n)]
+
+    def _draw_fixed_pairs(self, n: int) -> List[Tuple[dict, List[str]]]:
+        """Pair each preselected capability with a matching short persona seed."""
+        rows = self._load_personas()
+        if not rows:
             return []
-        return self._rng.sample(lines, min(n, len(lines)))
+        scopes = self._fixed_environment_scopes(n)
+        remaining = list(rows)
+        pairs = []
+        for scope in scopes:
+            keywords = self._persona_keywords(scope)
+            scored = [
+                (self._persona_score(row["persona"], keywords), index, row)
+                for index, row in enumerate(remaining)
+            ]
+            # Sample compatible personas, not only the global argmax (often one row
+            # in the entire pool). Prefer full phrases over incidental word overlap.
+            candidates = [item for item in scored if item[0] >= 100]
+            candidates = candidates or [item for item in scored if item[0] > 0]
+            candidates = candidates or scored
+            _, index, row = self._rng.choices(
+                candidates, weights=[max(1, item[0]) for item in candidates], k=1,
+            )[0]
+            pairs.append((row, scope))
+            remaining.pop(index)
+            if not remaining:
+                break
+        return pairs
 
     def _log_env_stats(self, chains: int, phases: List[PhaseBinding], misses: List[PhaseBinding], gaps: int) -> None:
         """Log the batch's environment plan before EnvGen runs."""
@@ -179,6 +304,18 @@ class ScenGen(Gen):
 
     def _load_phases(self, chain: QueryGenContext, raw_items: list) -> List[Phase]:
         """Parse and validate a planned ladder: unique ids, and every phase bound to existing envs (or a gap when EnvGen may still fill one)."""
+        assert isinstance(raw_items, list), "Plan phases must be a JSON array."
+        for item in raw_items:
+            assert isinstance(item, dict), "Every phase must be a JSON object."
+            for key in ("id", "objective"):
+                assert isinstance(item.get(key), str) and item[key].strip(), f"Phase {key} must be a non-empty string."
+            assert isinstance(item.get("event"), dict), "Phase event must be a JSON object."
+            for key in ("description", "scheduled_at"):
+                assert isinstance(item["event"].get(key), str) and item["event"][key].strip(), f"Event {key} must be a non-empty string."
+            envs = item.get("envs", [])
+            assert isinstance(envs, list) and all(isinstance(env, str) and env.strip() for env in envs), "Phase envs must be an array of environment names."
+            assert len(envs) == len(set(envs)), "Phase envs must not contain duplicates."
+            assert isinstance(item.get("gap", ""), str), "Phase gap must be a string."
         phases = [load_authored_phase(item) for item in raw_items]
         assert phases, "<phases> must contain at least one phase."
         known = set()
@@ -195,6 +332,12 @@ class ScenGen(Gen):
                 assert item.envs and not gap.strip(), f"Phase '{item.id}' must carry a non-empty 'envs' list and no 'gap'; environment generation is disabled, so every phase must be served by existing environments."
             missing = sorted(set(item.envs) - known_envs)
             assert not missing, f"Phase '{item.id}' names non-existent environment(s) {missing}; only pick names from the given environment descriptions."
+            if not self.config.enable_env_gen and chain.planning_envs:
+                outside = sorted(set(item.envs) - set(chain.planning_envs))
+                assert not outside, (
+                    f"Phase '{item.id}' names environment(s) outside its preselected "
+                    f"capability scope: {outside}."
+                )
         return phases
 
     def _validate_ladder(
@@ -213,6 +356,16 @@ class ScenGen(Gen):
             assert len(item.envs) <= 2, (
                 f"Phase '{item.id}' binds {len(item.envs)} environments; at most 2 per phase."
             )
+            if index and item.envs:
+                event_writers = [
+                    env for env in item.envs
+                    if self.tool_manager.authoring_policy(env).get("advance")
+                ]
+                assert event_writers, (
+                    f"Phase '{item.id}' requires a new external Event, but none of "
+                    "its environments declares Advance authoring capability. Merge "
+                    "this work into phase 1 or remove it."
+                )
         union = {env for item in phases for env in item.envs}
         assert len(union) <= self.config.max_lifecycle_envs, (
             f"The ladder uses {len(union)} distinct environments; at most {self.config.max_lifecycle_envs}."
@@ -230,36 +383,70 @@ class ScenGen(Gen):
                 if env not in chain.envs:
                     chain.envs.append(env)
 
-    def _seeded_rows(self) -> Dict[str, str]:
-        """One line per environment: clock, dated inventory, tables, and names of tables no user tool can extend."""
-        notes = {}
-        for env in self.tool_manager.servers:
-            try:
-                default = self.tool_manager.default_world(env)
-                tool_names = [tool["function"]["name"].split("_", 1)[1] for tool in self.tool_manager.filter_tools([env])]
-            except Exception as e:
-                self.logger.logger.warning("⚠️ Skipping the seeded rows of %s: %s", env, e)
+    @staticmethod
+    def _summarize_paths(paths: list) -> str:
+        labels = []
+        for path in paths:
+            label = str(path).strip("/").replace("/*/", " ").replace("/", " ")
+            if label:
+                labels.append(label)
+        return ", ".join(labels) if labels else "none"
+
+    @staticmethod
+    def _summarize_default_inventory(default: dict) -> str:
+        """Expose compact fixture facts needed to keep Plan openings realizable."""
+        items = []
+        for key, value in default.items():
+            if not isinstance(value, dict):
                 continue
-            clock = default.get("current_time") or default.get("current_date") or ""
+            if not value:
+                items.append(f"{key}=empty")
+                continue
+            rows = list(value.values())
+            if not all(isinstance(row, dict) for row in rows):
+                continue
+            details = []
+            for field_name in ("status", "verification_status"):
+                counts: Dict[str, int] = {}
+                for row in rows:
+                    if field_name in row:
+                        label = str(row[field_name])
+                        counts[label] = counts.get(label, 0) + 1
+                if counts:
+                    rendered = ",".join(
+                        f"{label}:{count}" for label, count in sorted(counts.items())
+                    )
+                    details.append(f"{field_name}[{rendered}]")
+            suffix = f" ({'; '.join(details)})" if details else ""
+            items.append(f"{key}={len(rows)} rows{suffix}")
+        return "; ".join(items) or "no top-level collections"
+
+    def _seeded_rows(self, env_names: Optional[List[str]] = None) -> Dict[str, str]:
+        """Summarize fixture timing and authoring capabilities without raw policy JSON."""
+        notes = {}
+        for env in env_names or self.tool_manager.servers:
+            default = self.tool_manager.default_world(env)
             dates: List[str] = []
             _collect_dates(default, dates)
-            span = f"{min(dates)}..{max(dates)}" if dates else ""
-            header = "Clock default: " + (clock or "none")
-            if span:
-                header += f"; dated rows {span}"
-            header += ". Events must fit one of the record tables below; authoring may upsert one row into any of them."
-            parts = []
-            for table in self.tool_manager.record_tables(default):
-                rows = default[table]
-                rows = list(rows.values()) if isinstance(rows, dict) else rows
-                singular = table[:-3] + "y" if table.endswith("ies") else table.rstrip("s")
-                fixed = not any(name.startswith(_CREATE_PREFIXES) and singular in name for name in tool_names)
-                names = dict.fromkeys(next((str(row[key]) for key in _NAME_FIELDS if row.get(key)), "") for row in rows)
-                names = [truncate(name, 50) for name in names if name][:12] if fixed else []
-                label = f"{table} ({len(rows)}{', fixed for user tools' if fixed else ''})"
-                parts.append(f"{label}: {', '.join(names)}" if names else label)
-            notes[env] = header + ((" Record tables: " + "; ".join(parts)) if parts else "")
+            policy = self.tool_manager.authoring_policy(env)
+            notes[env] = (
+                f"Clock: {default.get('current_time') or default.get('current_date') or 'none'}. "
+                f"Dated state: {min(dates) + '..' + max(dates) if dates else 'none'}. "
+                f"Default inventory: {self._summarize_default_inventory(default)}. "
+                f"Seed may establish: {self._summarize_paths(policy.get('seed', []))}. "
+                f"Later Events may change: {self._summarize_paths(policy.get('advance', []))}. "
+                "All other state is authoritative."
+            )
         return notes
+
+    def _planning_catalog(self, chain: QueryGenContext) -> str:
+        env_names = chain.planning_envs or None
+        return load_sketches_from_config(
+            self.config.environment_config_path,
+            self.config.sketch_folder,
+            self._seeded_rows(env_names),
+            env_names=env_names,
+        )
 
     @retry("plan_agent")
     async def _plan_scenario(self, chain: QueryGenContext, *, context: ScenGenContext) -> None:
@@ -269,24 +456,28 @@ class ScenGen(Gen):
         def build_prompt() -> str:
             return PLAN_AGENT_USER_PROMPT.format(
                 persona=chain.persona,
-                sketches=load_sketches_from_config(
-                    self.config.environment_config_path, self.config.sketch_folder, self._seeded_rows(),
-                ),
+                sketches=self._planning_catalog(chain),
             )
 
         output_json = await self._run_stage(
             agent, id=chain.id, sub_id=agent.name, context=context,
-            tags=("scenario", "objective", "time", "phases"),
-            build_prompt=build_prompt,
+            tags=("plan",), build_prompt=build_prompt,
         )
-        start_time = parse_iso_time(output_json["time"])
+        plan = output_json["plan"]
+        assert isinstance(plan, dict), "<plan> must contain one JSON object."
+        for field_name in ("scenario", "objective", "time", "phases"):
+            assert field_name in plan, f"<plan> must include '{field_name}'."
+        for field_name in ("scenario", "objective", "time"):
+            assert isinstance(plan[field_name], str) and plan[field_name].strip(), f"Plan {field_name} must be a non-empty string."
+        start_time = parse_iso_time(plan["time"])
         assert start_time is not None, "<time> must be an ISO 8601 timestamp, e.g. 2026-08-04T09:00:00."
-        phases = self._load_phases(chain, output_json["phases"])
-        objective = str(output_json["objective"]).strip()
+        phases = self._load_phases(chain, plan["phases"])
+        objective = str(plan["objective"]).strip()
         assert objective, "<objective> must be one non-empty sentence."
         self._validate_ladder(phases, start_time=start_time)
 
-        narrative = str(output_json["scenario"]).strip()
+        narrative = str(plan["scenario"]).strip()
+        assert narrative, "<scenario> must be non-empty."
         chain.scenarios.append(Scenario(
             narrative=narrative,
             start_time=start_time,
@@ -295,83 +486,34 @@ class ScenGen(Gen):
         ))
         self._commit_phases(chain, phases)
 
-    async def _seed_one(self, chain: QueryGenContext, env: str) -> None:
-        """Build one environment's opening world through its tools, from the built-in default world."""
-        scenario = chain.current_scenario
-        assert scenario is not None, "SeedAgent requires a planned Scenario."
-        agent = self.seed_agent
-        default = self.tool_manager.default_world(env)
-        # The Opening Event lives in the Phase-1 environments; later-phase environments hold only footprint and history
-        opens_now = env in scenario.phases[0].envs
-        prompt = SEED_AGENT_USER_PROMPT.format(
-            scenario=scenario.narrative,
-            time=scenario.start_time,
-            opening_event=(
-                scenario.phases[0].event.description if opens_now
-                else "None. This environment opens in a later phase: add only the footprint and history the Scenario "
-                "places here; if it places none, leave the default world unchanged and say so."
-            ),
-            ladder=render_ladder(scenario),
-            current_configs=json.dumps(
-                scenario.state, ensure_ascii=False, indent=2,
-            ) if scenario.state else "None",
-            env_name=env,
-            record_tables=", ".join(self.tool_manager.record_tables(default)) or "(none)",
-            schema=self.tool_manager.get_config_schema([env], mode="Python"),
-        )
-
-        def check(state: dict) -> str:
-            if opens_now and not changed_row_tables(default, state[env]):
-                return (
-                    "You created no records. The opening world must hold the persona's footprint, the third parties "
-                    "the scenario names, and the Opening Event's trace; only the phase objectives are absent. "
-                    "Create them through the environment tools or author_upsert_row, or reply "
-                    "<blocked>reason</blocked> if the plan's opening presupposes nothing the "
-                    "tables can store."
-                )
-            clock = state[CLOCK_ENV].get("current_time", "")
-            if LifecycleRuntime._same_time(clock, scenario.start_time):
-                return ""
-            # History writes often leave the clock early; jump forward once records exist.
-            try:
-                early = (
-                    not clock
-                    or LifecycleRuntime._compare_times(clock, scenario.start_time) < 0
-                )
-            except ValueError:
-                early = True
-            if early:
-                state[CLOCK_ENV]["current_time"] = scenario.start_time
-                state[env] = self.tool_manager.advance_state(env, state[env], scenario.start_time)
-                self.logger.logger.info(
-                    "⏰ Auto-advanced %s clock from %s to Opening Time %s",
-                    env, clock or "unset", scenario.start_time,
-                )
-                return ""
-            return (
-                f"The clock is at {clock or 'unset'}; set it to the Opening Time {scenario.start_time} "
-                "(after every pre-existing record is created), then reply with your summary."
-            )
-
-        _, state, calls = await self._author_world(
-            agent, id=chain.id, sub_id=f"{agent.name}:{env}", context=chain,
-            system_prompt=SEED_AGENT_PROMPT, prompt=prompt,
-            state={env: default, CLOCK_ENV: {}, AUTHOR_ENV: {}},
-            envs=[env, CLOCK_ENV, AUTHOR_ENV], check=check, max_steps=self.config.max_interaction_steps,
-        )
-        scenario.state[env] = state[env]
-        authored = sum(1 for call in calls if self.tool_manager.is_author_tool(call.get("name", "")))
-        self.logger.logger.info(
-            "🌱 Seeded %s with %d tool call(s) (%d author upsert(s)).", env, len(calls), authored,
-        )
-
     async def seed(self, chain: QueryGenContext) -> None:
-        """Materialize the lifecycle's opening world exactly once."""
+        """Author the whole opening in one private transaction, then publish together."""
         scenario = chain.current_scenario
         assert scenario is not None, "seed() requires a planned Scenario."
-        scenario.state = {}
-        for env in chain.envs:
-            await self._seed_one(chain, env)
+        defaults = {env: self.tool_manager.default_world(env) for env in chain.envs}
+        baseline = LifecycleRuntime(self.tool_manager).advance_clocks(defaults, scenario.start_time)
+        prompt = SEED_AGENT_USER_PROMPT.format(
+            scenario=scenario.narrative, time=scenario.start_time,
+            opening_event=scenario.phases[0].event.description,
+            ladder=render_ladder(scenario),
+            schema=self.tool_manager.get_config_schema(chain.envs, mode="Python"),
+        )
+        trajectory, state, calls = await self._author_world(
+            self.seed_agent, id=chain.id, sub_id=self.seed_agent.name, context=chain,
+            system_prompt=SEED_AGENT_PROMPT, prompt=prompt, state=baseline,
+            envs=chain.envs, mode="seed", max_steps=self.config.max_interaction_steps,
+            probe_envs=scenario.phases[0].envs,
+        )
+        summary = next(
+            (str(step.get("content") or "") for step in reversed(trajectory)
+             if step.get("role") == "assistant" and not step.get("tools")), "",
+        )
+        scenario.state = state
+        scenario.seed_notes = {"world": summary}
+        scenario.seed_baseline = baseline
+        scenario.seed_calls = calls
+        scenario.seed_version = 2
+        self.logger.logger.info("🌱 Seeded %d environment(s) atomically with %d edit batch(es).", len(chain.envs), len(calls))
 
     @retry("merge_agent")
     async def _merge_gaps(self, context: ScenGenContext) -> None:
@@ -473,15 +615,14 @@ class ScenGen(Gen):
     async def _replan(self, blocked: List[Tuple[QueryGenContext, WorldBlocked]], *, context: ScenGenContext) -> List[QueryGenContext]:
         """Re-plan the chains whose opening world the Seed could not build, with the block reason in the planner's mailbox."""
         chains = [chain for chain, _reason in blocked]
-        sketches = load_sketches_from_config(
-            self.config.environment_config_path, self.config.sketch_folder, self._seeded_rows(),
-        )
         for chain, reason in blocked:
             self.context_manager.set_prompt(
                 chain.id,
                 self.plan_agent.name,
                 PLAN_REPLAN_USER_PROMPT.format(
-                    reason=reason, persona=chain.persona, sketches=sketches,
+                    reason=reason,
+                    persona=chain.persona,
+                    sketches=self._planning_catalog(chain),
                 ),
             )
             chain.scenarios.pop()
@@ -544,6 +685,17 @@ class ScenGen(Gen):
             if len(union) > self.config.max_lifecycle_envs:
                 chain.error = f"lifecycle_env_overflow:{len(union)}"
                 self.logger.logger.warning("⚠️ Chain %s rejected: %s", chain.id[:8], chain.error)
+                continue
+            # Gap phases had no concrete envs at Plan time. Check their actual
+            # capabilities now, before spending Seed/QueryGen calls on the chain.
+            try:
+                self._validate_ladder(
+                    chain.current_scenario.phases,
+                    start_time=chain.current_scenario.start_time,
+                )
+            except AssertionError as exc:
+                chain.error = f"lifecycle_capability:{exc}"
+                self.logger.logger.warning("⚠️ Chain %s rejected: %s", chain.id[:8], chain.error)
         planned = [chain for chain in planned if chain.error is None]
 
         # 3. Materialize each lifecycle's opening world; a plan the Seed cannot realize is re-planned once.
@@ -590,8 +742,14 @@ class ScenGen(Gen):
         # 1. Validate the setup, then draw N unused personas
         self._replace_config(**overrides)
         self._validate_setup()
-        personas = self._draw_personas(self.config.num_persona)
-        if not personas:
+        if self.config.enable_env_gen:
+            pairs = [
+                (persona, [])
+                for persona in self._draw_personas(self.config.num_persona)
+            ]
+        else:
+            pairs = self._draw_fixed_pairs(self.config.num_persona)
+        if not pairs:
             self.logger.logger.warning("⚠️ No personas remain in the pool.")
             return []
         active = [
@@ -599,9 +757,17 @@ class ScenGen(Gen):
                 config=self.query_gen.config,
                 id=uuid4().hex,
                 persona=persona["persona"],
+                planning_envs=planning_envs,
             )
-            for persona in personas
+            for persona, planning_envs in pairs
         ]
+        for chain in active:
+            if chain.planning_envs:
+                self.logger.logger.info(
+                    "🔗 Fixed capability %s paired with persona: %s",
+                    ", ".join(chain.planning_envs),
+                    chain.persona,
+                )
 
         # 2. Run the batch: one planned lifecycle per chain
         context = ScenGenContext(config=self.config, id=uuid4().hex)

@@ -7,106 +7,110 @@ from src.gen.query_gen.prompts import WORLD_AGENT_PROMPT
 # =============================================================================
 
 PLAN_AGENT_PROMPT = """# Role
-You are a lifecycle planner.
-Plan ONE coherent business or life lifecycle slice for the persona: an ordered ladder of phases that makes meaningful progress toward one long-term objective.
+Design ONE coherent lifecycle that the supplied environment capability can actually
+support. Environment truth comes first, task coherence second, and persona flavor third.
 
-# Authoring Order
-1. Read the existing environment descriptions, if any, then pick ONE phase arc: one they support end to end, or, when guideline 8 allows gaps, one whose missing systems a gap direction names.
-2. Project only the persona slice relevant to that lifecycle: motivation, constraints, voice. Other facets (hobbies, family, lifestyle) shape phrasing and preferences, never phases.
-3. Write the opening situation and the ordered phase ladder.
+# Inputs
+- In fixed-env mode, the environment scope has already been selected for this chain.
+  In open-world mode, use existing capabilities where suitable and propose missing systems
+  as gaps under guideline 8; a persona motivation may guide that choice.
+- The persona is a short diversity seed, not a biography or an eligibility contract.
+  Use a relevant motivation, preference, or voice cue when natural. Ignore irrelevant
+  details. Never turn persona wording into hidden requirements or invented qualifications.
+  A persona role, employer type, industry, or location is not a scenario fact unless the
+  environment state supports it; when it conflicts with the fixture, omit it from the narrative.
+- PersonaHub entries usually omit names. When Seed may establish identity, assign a
+  plausible fictional name; otherwise preserve the account identity already owned by the
+  environment. A name is flavor, never evidence of eligibility.
+- Capability notes summarize what Seed can establish and what later Events can change.
+  Published catalogs, dates, prices, locations, and eligibility records remain authoritative.
+- If an environment says `Seed may establish: none`, Phase 1's opening Event must already be
+  true in its default fixture. Do not require a new message, hold, approval, application,
+  identity, or history for Seed to create in that environment.
+- Web search is optional and low priority. Use at most one search only when a realistic
+  naming convention, title, or light cultural/geographic detail would improve the narrative. Never use
+  web results to infer simulator eligibility, policy, prices, dates, inventory, or state.
 
-# What Happens Next
-A Seed stage builds the opening world from each Phase-1 environment's default rows. It may call that environment's user tools or upsert one row at a time into an existing table (for counterparty facts and prior history the user tools cannot write). An Advance stage records each later Event the same way. Seeded rows listed per environment already exist; authoring may add ordinary records to those tables.
-
-# Guidelines
-1. Search for realistic details if useful, such as plausible vendors and places. A value an environment already owns (a schedule, window, deadline, fee, price, catalog term) is read from its rows by Seed: refer to it by description and never fix a date or number for it in the narrative or the phases, because Seed cannot rewrite the environment's reference data to match yours.
-2. Write the scenario as a NARRATIVE of the opening moment: who the person is and how they arrived at the point where the objective became real. Include only facts true at that moment; never pre-complete a phase in the narrative.
-   - The persona arrives mid-stream: they already have a footprint and history in every Phase-1 environment, and Phase 1 is the next outcome from there. An opening where nothing has happened yet (no account, no records, no contact) is invalid; the Seed would have nothing to build.
-3. The objective is ONE sentence: the directional long-term goal that motivates the ladder. It is context for task generation, not a claim that this finite phase arc completes the whole goal.
-4. Break the lifecycle into 1-{max_phases} ordered phases.
-   - Each phase `objective` is one complete, user-recognizable outcome, not a procedure.
-   - Open a later Phase only when the next work cannot start until a NEW exogenous fact
-     arrives — an inbound reply, posting, delivery, or similar record the bound
-     environments can store.
-   - If the next work can begin from the preceding Phase's final state, merge it. A later
-     timestamp, a different environment, or restating the previous Phase does not justify a split.
-   - Later phases consume an earlier artifact or that new inbound fact. They must not assume
-     an unmodeled real-world action happened in between.
-   - Give each phase a short snake_case `id`, unique across the list.
-5. Bind each phase to at most 2 environments, and at most {max_envs} distinct environments on the ladder.
-6. Every operation in a phase objective must map to an explicit user-facing tool in its bound environments. Third parties the narrative names must already exist as seeded rows or be inserted by Seed as ordinary records (a person, a message, a session, a lot), never as new catalog types. A table marked fixed for user tools can still receive an authoring upsert; the Solve agent cannot grow it.
-7. Give every phase one `event`: a fact caused by someone other than the user (a reply, a posting, a
-   decision, a delivery) that a bound environment can store as a row. If the user's own tools could have produced it, it is not an Event. Open on a time that overlaps the environment's clock default and dated rows when the Event needs live inventory.
-   - Shape each Event as a row of a record table listed for its environment (a message, call, note, lot, session); an environment with no such table cannot receive an Event.
-   - An Event is new: never a row, posting, or term the seeded rows already hold.
-   - Phase 1's Event is what makes the objective actionable now; `scheduled_at` equals <time>. It states a fact, never what is missing.
-   - A later Event answers the previous Phase's outcome; it never restates or produces that outcome.
-   - Do not name regulators, registries, or institutions the environments cannot store.
-   - The Event must not do the user's work for the Phase it opens.
-   - Times increase, with slack for the preceding Phase.
-   - Natural language only: no paths, patches, or ids.
+# Planning Rules
+1. Choose a single user-recognizable workflow supported by explicit user tools.
+2. Write a short opening narrative containing only facts required by that workflow.
+   Leave every phase objective undone. Do not add employers, funding, approvals,
+   qualifications, or relationships merely to make the story richer.
+   Existing records make a workflow inspectable; they do not prove that an eligibility,
+   completeness, or policy prerequisite passes. Leave that determination to the user task.
+3. Write one directional objective sentence. It gives context; the finite phase arc
+   need not complete a whole career or life goal.
+4. Prefer one phase. Add a later phase only when it consumes the previous outcome and
+   cannot start until a new external fact arrives. A later timestamp, a different tool,
+   or a desire for more complexity does not justify another phase.
+5. Each phase objective is an outcome, not a procedure, and every required operation
+   maps to an explicit user-facing tool.
+6. Every phase has one external `event` representable by the bound environment.
+   - Phase 1's Event is already present at opening and `scheduled_at` equals `time`.
+   - A later Event is a genuinely new counterparty action caused by the prior outcome.
+   - An Event never performs the user's work.
+   - A notice must agree with the underlying state transition and linked records.
+   - Use natural language, not internal paths or record ids.
+7. Use 1-{max_phases} phases, at most 2 environments per phase, and at most
+   {max_envs} distinct environments overall.
 {scope_guideline}
 
-# Output Schema
-You may reason first, but your final output must include these XML tags:
-<scenario>
-The opening-moment narrative, persona slice included.
-</scenario>
-
-<objective>
-One sentence: the directional long-term goal that gives the phase arc context.
-</objective>
-
-<time>
-The ISO 8601 timestamp the lifecycle opens at, e.g. 2026-08-04T09:00:00.
-</time>
-
-<phases>
-{phase_schema}
-</phases>
+# Output
+Always return exactly one `<plan>` block containing a JSON object.
+<plan>
+{{
+  "scenario": "Short opening-moment narrative.",
+  "objective": "One sentence describing the directional goal.",
+  "time": "2026-08-04T09:00:00-04:00",
+  "phases": {phase_schema}
+}}
+</plan>
 """
 
-PLAN_SCOPE_GUIDELINE_OPEN = """8. Bind every phase to the tool environments that serve it.
+PLAN_SCOPE_GUIDELINE_OPEN = """8. Open-world mode: bind every phase to the tool environments that serve it.
    - When one or more existing environments can serve the phase, list their names in its `envs` key, spelled exactly as given.
    - When none serves the phase, give it a `gap`: the direction for ONE new environment. Name the system a person in this role really uses, the records that hold the persona's own footprint and history, the counterparty records the ladder's Events arrive as (a message, a posting, a decision), the operations the phase objective needs, and the dates its dated inventory (open slots, sessions, listings) must cover. Never name an existing environment in a gap.
    - Phases served by the same new system repeat one direction word for word; distinct systems get distinct directions.
    - Every phase carries exactly one of `envs` or `gap`."""
 
-PLAN_SCOPE_GUIDELINE_SCOPED = """8. Plan STRICTLY within the existing environments given in the user message.
-   - Every phase must be served by one or more existing environments; record their names in its `envs` key, spelled exactly as given.
-   - Never choose a phase arc these environments cannot support end to end; pick a smaller, fully supported arc instead of distorting the persona to fit."""
+PLAN_SCOPE_GUIDELINE_SCOPED = """8. Plan strictly within the preselected environment scope.
+   Every phase must name one or more supplied environments exactly. The capability was
+   selected before the persona, so choose a smaller supported arc whenever needed; never
+   manufacture history to justify a broader one."""
 
 PLAN_PHASE_SCHEMA_OPEN = """[{"id": "first_outcome", "objective": "...", "envs": ["EnvName"],
-  "event": {"scheduled_at": "2026-08-04T09:00:00-04:00", "description": "A counterparty fact that makes the objective actionable now, stored as a row: a reply, a posting, a delivery, a decision."}},
+  "event": {"scheduled_at": "2026-08-04T09:00:00-04:00", "description": "A counterparty fact that makes the objective actionable now, represented by supported state effects."}},
  {"id": "second_outcome", "objective": "...", "gap": "Build the ... that holds ...",
-  "event": {"scheduled_at": "2026-08-06T09:00:00-04:00", "description": "The counterparty's answer to the previous Phase's outcome."}}, ...]"""
+  "event": {"scheduled_at": "2026-08-06T09:00:00-04:00", "description": "The counterparty's answer to the previous Phase's outcome."}}]"""
 
 PLAN_PHASE_SCHEMA_SCOPED = """[{"id": "first_outcome", "objective": "...", "envs": ["EnvName"],
-  "event": {"scheduled_at": "2026-08-04T09:00:00-04:00", "description": "A counterparty fact that makes the objective actionable now, stored as a row: a reply, a posting, a delivery, a decision."}},
+  "event": {"scheduled_at": "2026-08-04T09:00:00-04:00", "description": "A counterparty fact that makes the objective actionable now, represented by supported state effects."}},
  {"id": "second_outcome", "objective": "...", "envs": ["EnvName", "AnotherEnv"],
-  "event": {"scheduled_at": "2026-08-06T09:00:00-04:00", "description": "The counterparty's answer to the previous Phase's outcome."}}, ...]"""
+  "event": {"scheduled_at": "2026-08-06T09:00:00-04:00", "description": "The counterparty's answer to the previous Phase's outcome."}}]"""
 
-PLAN_AGENT_USER_PROMPT = """# Persona
+PLAN_AGENT_USER_PROMPT = """# Environment Capability
+{sketches}
+
+# Persona Inspiration
 {persona}
 
-# Existing Environments
-Bind each phase to the environment(s) that serve it, following guideline 8 where none does.
-Try not to explicitly mention which environment to use in the narrative, unless the persona would naturally do so.
-
-{sketches}
+Design the workflow from the environment capability. Use the persona only where it
+naturally improves motivation, preferences, or phrasing.
 """
 
 PLAN_REPLAN_USER_PROMPT = """# Seed Blocked
 The Seed stage could not build the opening world your plan presupposes:
 {reason}
 
-# Persona
-{persona}
-
-# Existing Environments
+# Environment Capability
 {sketches}
 
-Re-plan for the same persona within these environments. Open where the persona already has a footprint, and let every Event be a counterparty fact a record table can store (Seed can upsert one row even when no user tool writes it). Return the full output again.
+# Persona Inspiration
+{persona}
+
+Return a smaller corrected `<plan>` that stays within the same environment capability.
+Preserve grounded opening facts; do not invent history to bypass the Seed failure. When Seed
+has no writable paths, choose an opening Event already true in the authoritative default fixture.
 """
 
 # =============================================================================
@@ -115,39 +119,31 @@ Re-plan for the same persona within these environments. Open where the persona a
 
 SEED_AGENT_PROMPT = WORLD_AGENT_PROMPT + """
 # Task: Opening World
-You build one environment's opening world for the planned lifecycle, starting from its built-in default world.
-- The opening world holds the persona's footprint in this environment (their account, profile, enrollment, or records, where it models one), the third parties the Scenario and Ladder name, the dated inventory the Ladder's phases act on (open slots, sessions, listings within the dates it names), the history that led to this moment, and, when an Opening Event is given, its trace. Only the Phase objectives are absent: everything the NOW phase asks for is still undone.
-- Write the Opening Event as a row in the listed record table that models it (a message, call, note, posting), shaped exactly by the state schema. If no listed table models it, reply blocked rather than substitute a different fact. Never invent table names or probe with dummy rows.
-- Prefer a user tool when it can write the fact without completing the current phase. If a user tool rejects the write twice, switch to author_upsert_row on a listed table.
-- Leave the clock at the Opening Time. Put earlier history in the record's own date fields via author_upsert_row; do not rewind the clock through December just to stamp history. If you did move it earlier, jump it forward to the Opening Time in one set_time before you summarize.
-- Stay consistent with the sibling environments already built: share people, dates, locations, and cross-referenced entities.
-- Later Events on the ladder are Advance's job; do not pre-write them.
-- An environment that opens in a later phase needs only the footprint the Scenario places there; an empty footprint there is not a block.
+Build the whole lifecycle opening from the runtime-timed default fixtures. Bind the scenario's
+footprint where the policy permits it. Include only stated supporting history and the opening
+event; leave every phase objective undone. Later Events are Advance's job; do not pre-write them.
+Keep shared identity, dates and references consistent across environments in this single
+transaction. Do not invent prior achievements to make the account eligible. A default world
+that already meets the opening contract can remain unchanged. Optional decision enrichment
+may be omitted when unsupported or unobservable.
 """
 
 SEED_AGENT_USER_PROMPT = """# Scenario
 {scenario}
 
-# Opening Time
+# Opening Time (already established by runtime)
 {time}
 
 # Opening Event
 {opening_event}
 
-# Phase Ladder
+# Phase Ladder (all user objectives remain undone)
 {ladder}
 
-# Sibling Environments Already Built
-{current_configs}
-
-# Record tables in {env_name}
-author_upsert_row may write only these tables: {record_tables}
-
-# State schema of {env_name}
+# State schemas
 {schema}
-
-Build the opening world of {env_name} now.
 """
+
 
 # =============================================================================
 # Merge Agent

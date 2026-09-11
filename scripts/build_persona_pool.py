@@ -1,90 +1,80 @@
-"""Build data/persona/persona.jsonl from Nemotron-Personas-USA parquet shards.
+"""Download and validate PersonaHub's short-persona split.
 
-Each output line is one persona pool entry:
-- "persona": composed text fed to ScenGen's PlanAgent — summary + professional persona
-  + career goals + 2 seeded-random lifestyle facets + a demographics line. The facet
-  sampling keeps entries varied without ballooning every entry to all 23 source fields.
-- structured keys (uuid/sex/age/occupation/...) kept for stratified sampling and debugging.
+The source contains one JSON object per line with a single ``persona`` string.
+Its concise role and preference descriptions are used as diversity seeds, not
+as complete biographies or immutable scenario facts.
 
-Download shards first:
-  curl -L -C - -o data/persona/nemotron_personas_usa.part0.parquet \
-    "https://hf-mirror.com/datasets/nvidia/Nemotron-Personas-USA/resolve/main/data/train-00000-of-00011.parquet"
-
-Requires pyarrow (system python3 has it; the toolagent env does not).
+Source: https://huggingface.co/datasets/proj-persona/PersonaHub
+License: CC-BY-NC-SA-4.0
 """
 
 import argparse
 import json
-import random
 from pathlib import Path
-
-import pyarrow.parquet as pq
-
-LIFESTYLE_FACETS = [
-    "sports_persona",
-    "arts_persona",
-    "travel_persona",
-    "culinary_persona",
-    "hobbies_and_interests",
-    "cultural_background",
-]
-
-STRUCTURED_KEYS = [
-    "uuid", "sex", "age", "marital_status", "education_level",
-    "bachelors_field", "occupation", "city", "state", "country",
-]
+from urllib.request import urlopen
 
 
-def _clean(value: object) -> str:
-    return str(value or "").replace("_", " ").strip()
+DEFAULT_URL = (
+    "https://huggingface.co/datasets/proj-persona/PersonaHub/"
+    "resolve/main/persona.jsonl"
+)
 
 
-def compose_persona(row: dict, rng: random.Random) -> str:
-    facets = [row[name] for name in rng.sample(LIFESTYLE_FACETS, 2) if row.get(name)]
-    demographics = (
-        f"Demographics: {row['age']}-year-old {_clean(row['sex']).lower()}, "
-        f"{_clean(row['marital_status'])}, education: {_clean(row['education_level'])}, "
-        f"occupation: {_clean(row['occupation'])}, located in {row['city']}, {row['state']}, {row['country']}."
-    )
-    blocks = [
-        row.get("persona"),
-        row.get("professional_persona"),
-        row.get("career_goals_and_ambitions"),
-        *facets,
-        demographics,
-    ]
-    return "\n\n".join(str(block).strip() for block in blocks if block)
-
-
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--shards", nargs="+", default=["data/persona/nemotron_personas_usa.part0.parquet"])
+    parser.add_argument("--url", default=DEFAULT_URL)
     parser.add_argument("--output-path", default="data/persona/persona.jsonl")
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--limit", type=int, default=0, help="Cap total personas; 0 keeps every row.")
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=0,
+        help="Cap total personas; 0 keeps all rows.",
+    )
+    parser.add_argument(
+        "--max-chars",
+        type=int,
+        default=300,
+        help="Discard unusually long entries so Plan receives short persona seeds.",
+    )
     args = parser.parse_args()
+    if args.limit < 0 or args.max_chars < 1:
+        parser.error("--limit must be non-negative and --max-chars must be positive")
 
-    rng = random.Random(args.seed)
     output_path = Path(args.output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = output_path.with_suffix(output_path.suffix + ".tmp")
 
     written = 0
-    with output_path.open("w", encoding="utf-8") as f:
-        for shard in args.shards:
-            for batch in pq.ParquetFile(shard).iter_batches(batch_size=2048):
-                for row in batch.to_pylist():
-                    entry = {"persona": compose_persona(row, rng)}
-                    entry.update({key: row.get(key) for key in STRUCTURED_KEYS})
-                    f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-                    written += 1
-                    if args.limit and written >= args.limit:
-                        break
-                if args.limit and written >= args.limit:
-                    break
+    rejected = 0
+    with urlopen(args.url, timeout=60) as response, temporary_path.open(
+        "w", encoding="utf-8"
+    ) as output:
+        for raw_line in response:
+            try:
+                row = json.loads(raw_line)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                rejected += 1
+                continue
+            persona = row.get("persona") if isinstance(row, dict) else None
+            if (
+                not isinstance(persona, str)
+                or not persona.strip()
+                or len(persona.strip()) > args.max_chars
+            ):
+                rejected += 1
+                continue
+            output.write(
+                json.dumps({"persona": persona.strip()}, ensure_ascii=False) + "\n"
+            )
+            written += 1
             if args.limit and written >= args.limit:
                 break
 
-    print(f"Wrote {written} personas to {output_path}")
+    if not written:
+        temporary_path.unlink(missing_ok=True)
+        raise ValueError("PersonaHub download produced no valid persona rows.")
+    temporary_path.replace(output_path)
+    print(f"Wrote {written} short personas to {output_path}; rejected {rejected}.")
 
 
 if __name__ == "__main__":
