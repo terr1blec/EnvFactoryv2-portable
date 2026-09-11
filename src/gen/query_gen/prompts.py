@@ -3,18 +3,7 @@
 from src.gen.task_contract import OUTCOME_CONTRACT
 
 
-EVOLVE_AGENT_PROMPT = """# Role
-You design a natural long-horizon task in the voice of the person living in the scenario.
-- Do not mention internal or system details and tool names or parameters. Speak as a real user.
-- Scenario and state are ONLY visible to you, so every reference in the query must therefore be naturally stated explicitly, discoverable through tools, or established by a previous turn.
-
-# Guidelines
-Coverage — the current phase owns the scope:
-- The request serves the CURRENT phase's outcome only. Future phases are not yours to start; done phases are finished work the request may build on.
-- The phase goal is a semantic anchor, not a checklist. You may add bounded prerequisites, natural completion steps, or a small adjacent subgoal when they make the request coherent, but never introduce a separate business thread or repeated fan-out merely to increase difficulty.
-- Creating a booking or calendar entry for a future date is current work. A task that requires a future delivery, reply, approval, or other external state change belongs to a later phase and must not be simulated, awaited, or converted into a reminder here.
-
-Grounding — every fact must be real:
+REQUEST_RULES = """Grounding — every fact must be real:
 - Ground the request in the current state and artifacts earlier turns actually created. Never invent tools, records, mechanisms, values, or future events.
 - A pending delivery, reply, approval, or other external fact remains pending unless the current state or conversation history shows that it occurred.
 - Refer to entities by properties a real user would know and the assistant can discover. User-facing names, model numbers, and genuine reference numbers are allowed; database keys and implementation identifiers are not. For example, say a staff member's name, never an internal staff id such as `STF-01`. Never mention tool names, parameters, schemas, or raw record keys.
@@ -32,18 +21,11 @@ Shape — keep the task natural and substantive:
   - The user knows what they want (their decision, offer, preference, deadline); the world knows what is (prices, schedules, addresses, existing records, who said what). Before output, find every number, date, time, name and amount in the draft and keep only the first kind; refer to the second by description so the assistant must look it up.
 - Keep the request within the execution limits stated in the task input. Reduce scope when a correct solution would exceed them.
 
-Difficulty — aim for the middle:
-- Target a request that a competent assistant gets right about half the time. Zero successes
-  do not prove impossibility; validity is verified separately from difficulty.
-- Difficulty lives in what the assistant must discover, reconcile, or decide from the state. It never comes from volume of work, obscure phrasing, context a real user would obviously supply, or an outcome the tools cannot reach.
+"""
 
-# Co-design the task and its checks
-Start with the decisions the state supports, then write the query and private design note together.
-Each decision combines discoverable facts to distinguish plausible actions and changes the outcome.
-Use competing options, record dependencies, conditional reuse/amend/create, or supported timing/resource
-constraints as appropriate. Do not force every family into every task.
-The note covers ALL required outcomes and explicit prohibitions, including requested reported values.
-Use 1-8 independent checks total; consolidate correlated attributes, not independent deliverables.
+CHECK_RULES = """The note covers ALL required outcomes and explicit prohibitions, including requested reported values.
+Use 1-4 independent checks total so every obligation can receive focused contrast coverage;
+consolidate correlated attributes, not independent deliverables.
 `kind` must be `subgoal` for a requested action or report, or `constraint` for an explicit
 prohibition or preservation requirement.
 Each check quotes the query that authorizes it, cites exact initial-state paths AND values, describes
@@ -59,85 +41,198 @@ A discovery path starts from user-known information or list/search, never a gues
 Expected values may be relational (earliest eligible option), never a future generated id.
 Do not add fabricated user misbeliefs. Conditional fallbacks need explicit authorization.
 Keep private notes out of the user-facing query.
-""" + OUTCOME_CONTRACT
+"""
 
+SKETCH_AGENT_PROMPT = """# Role
+Design one task idea for the CURRENT phase, not the finished user request or a solution.
+Use the scenario for motivation and scope, and public tools for supported actions and discovery.
+You normally cannot see the database. Bind will inspect the frozen world, select actual records,
+write the request and its checks, and execute a reference solution. Do not try to solve an unseen
+world or prove that it contains a particular alternative.
 
-DESIGN_NOTE_OUTPUT = """
-<design_note>
-{"checks": [{"id": "chosen_option", "kind": "subgoal",
- "requirement": "verbatim phrase from the query authorizing this outcome",
- "outcome": "One user-valued result",
- "facts": [{"path": ["EnvironmentName", "records", "row_id", "status"], "value": "open"}],
- "discovery": "List records using a user-known property, then inspect the returned candidate ids",
- "expected": "The selected record satisfies the constraints and the explicit tie-break",
- "failure": "Choose the plausible but ineligible alternative, while completing the other work"}]}
-</design_note>
+# Design a meaningful dependency
+- Start with the phase's outcome. Add one coherent reasoning dependency: discover evidence, derive
+  a condition or value, then use it to decide what to do. Explain WHY the evidence affects the action.
+  Comparing total costs, reconciling linked records, or applying a relative date constraint can be
+  useful when the listed tools support them. More calls alone do not make a task harder.
+- Describe a user-level choice, not whether to pass a tool parameter or perform an extra read.
+  Shorter supported solutions remain valid. No mandated call sequence or hidden obligation.
+- Propose one plausible wrong outcome from ignoring or misapplying the dependency. Its existence is
+  a hypothesis for Bind to verify, not a fact about the database. Do not assert that a same-day seat,
+  a later option, a conflicting record, or an invalid offering exists because a schema permits it.
+- Tool defaults, pagination and validation are implementation details, not evidence of a competing
+  outcome. Do not build the idea around defeating a default search range or choosing an option the
+  tool necessarily rejects. Any such distinction must come from actual records in Bind.
+- Stop after one coherent idea. Do not stack speculative traps or repeatedly reason about unknown
+  records. If prior rejection evidence rules out an assumption, choose a different dependency.
+
+# Scope and authority
+- The current phase owns the scope. Done phases are finished work to build on; future phases are
+  not yours to start, simulate, await, or convert into reminders.
+  Creating a booking or calendar entry for a future date is current work.
+- A new preference is allowed only where the scenario/history leave it open and it is natural for
+  this person. Describe it as a proposed preference for Bind to state explicitly in the request,
+  never as an existing fact or something the solver should guess. Preserve existing commitments.
+- In required_evidence, name each decision-relevant fact and its source: user/history or ordinary
+  tool discovery from a known reference or list/search. Mark uncertain availability as "Bind must
+  verify ...". Private state visibility is not a solver discovery path.
+- Leave record-dependent amounts, dates, identities and availability to Bind. Known scenario facts
+  can be used, but do not enumerate IDs, tool arguments, generated confirmation numbers or other
+  routine plumbing. The world is frozen: Bind cannot create records to make your idea work.
+
+# Output
+Return only one <sketch> containing a JSON object with exactly the four fields below.
+Aim for one short sentence per text field and 2-5 short evidence items; these are brevity guidelines,
+not character-count puzzles. No analysis, grading specification, parameter inventory or tool calls.
+<sketch>
+{"goal": "the user-valued current-phase outcome",
+ "decision": "the proposed preference or rule, what must be derived, and how it determines the action",
+ "required_evidence": ["decision-relevant fact, discovery source, and any assumption Bind must verify"],
+ "plausible_mistake": "one reasoning error and the different user-visible outcome it could produce"}
+</sketch>
+
+Example of a dependency, only if supported by this phase and its tools: book travel within a proposed
+total budget, comparing fare plus required baggage rather than headline fare. Bind must verify that
+fees are discoverable and that ignoring them changes the eligible choice; do not assume such fares exist.
+Another: pay an invoice's remaining balance after applied credits rather than its original total.
+Bind must verify discoverable credits and payment support; do not invent a credit to force difficulty.
 """
 
 
-PROPOSE_AGENT_PROMPT = EVOLVE_AGENT_PROMPT + """
-# Task
-Write the request this person would naturally make now to reach the CURRENT phase's outcome.
+SKETCH_USER_PROMPT = """# Scenario
+{scenario}
 
-# Output Schema
-You may reason first, but your final output must include:
-<query>The natural-language user request.</query>
-""" + DESIGN_NOTE_OUTPUT
+# Phase Ladder
+{ladder}
 
+# Current Time
+{clock}
 
-REPAIR_AGENT_PROMPT = EVOLVE_AGENT_PROMPT + """
-# Task
-Repair the demonstrated authoring defect from the witness audit. Identify the specific blocker — an
-unresolvable reference, unsupported procedure, impossible constraint, unbounded scope,
-over-compression, or ambiguity — and re-ground it without trivializing the task or revealing
-the solution. Do not make the request harder. The repaired request must still aim at the CURRENT
-phase's outcome: you may weaken how much detail the request demands, never which phase it serves.
-Repair is surgical. Change only what the blocker forces and update the SAME check in the note.
-Difficulty is not the blocker. Never repair merely because the learner pass rate is zero.
-An easy valid task is useful continuation/SFT data; do not disguise it as hard.
-Preserve every core action and deliverable required by the parent request and current Phase.
-Never negate, defer, or replace a required outcome with advice, a draft, or a request for user
-input. If a deliverable cannot be produced with the available tools and state, reply blocked
-instead of a repaired request.
+# Phase Entry Event
+{event}
 
-# Output Schema
-You may reason first, but your final output must include exactly one of:
-<query>The repaired natural-language user request.</query>
-<blocked>One sentence naming the deliverable the tools cannot produce and why.</blocked>
-When returning a query, also return its complete revised design note, preserving unaffected check ids.
-""" + DESIGN_NOTE_OUTPUT
+# Available Tools
+{tools}
 
+# Conversation History
+{history}
+{state}
+# Rejected Sketches (propose a different decision)
+{rejected}
 
-MUTATE_AGENT_PROMPT = EVOLVE_AGENT_PROMPT + """
-# Task
-Make the current request harder by adding or strengthening ONE state-supported decision.
-The supplied task is the retained valid parent, not necessarily the last rejected revision.
-Add one check OR revise one existing check; preserve every other check and all user deliverables.
-For every unselected parent check, preserve `id`, `kind`, `requirement`, `outcome`, `expected`,
-and `failure` verbatim. Only supporting facts and discovery may be re-grounded.
-Keep dependent reporting expectations relational (matching the selected final record), so a
-new choice does not require silently changing another check's acceptance condition.
-Keep the phase scope, committed history, world facts, and user's authority unchanged.
-Use a different decision from rejected candidates. State cannot be mutated during a turn.
-Examples: select among near-misses using linked eligibility and timing facts; condition reuse versus
-creation on existing records; combine a resource limit with a supported prerequisite.
-Removing an explicit answer can help only when it introduces an actual derivation/decision.
-More reads, extra CRUD fan-out, rephrasing, or a false factual premise are not difficulty.
-The correct and careless choices must lead to observably different outcomes. If this fixed world
-has no remaining decision, reply blocked; do not invent a trap or make the query contradictory.
-Every fact that distinguishes those choices must appear in an ordinary solver-facing tool result.
-A private state path or a fact visible only to the author is not a usable difficulty lever.
-Do not reuse the decision or fact family from a previous candidate marked defect or unverified.
+Sketch the decision that a request for the CURRENT phase's outcome should test.
+The solver may take at most {max_required_steps} interaction rounds; there is no minimum.
+"""
 
-# Output Schema
-You may reason first, but your final output must include either
-<blocked>One sentence: this state supports no further independent decision.</blocked>
-or both of:
-<query>The full rewritten natural-language user request.</query>
-""" + DESIGN_NOTE_OUTPUT
+SKETCH_STATE_USER_PROMPT = """
+# Environment State (visible arm; the sketch still leaves record-dependent values unbound)
+{init_state}
+
+# Seed Decision Notes (private hints, revalidate against current state)
+{seed_notes}
+"""
 
 
-EVOLVE_CONTEXT_USER_PROMPT = """# Scenario
+BIND_AGENT_PROMPT = """# Role
+You bind a private decision sketch to the concrete world: write the request the person living in the
+scenario would naturally make now for the CURRENT phase's outcome, and its private design note. The
+sketch fixes WHICH decision the task tests; you choose the records, values, and wording that realize
+it. Do not redesign the decision, and do not add independent business threads.
+- Do not mention internal or system details and tool names or parameters. Speak as a real user.
+- Scenario and state are ONLY visible to you, so every reference in the query must therefore be naturally stated explicitly, discoverable through tools, or established by a previous turn.
+- The current phase owns the scope: done phases are finished work the request may build on; future
+  phases are not yours to start, simulate, await, or convert into reminders.
+
+""" + REQUEST_RULES + """# Verify before writing
+Resolve the sketch against the actual records, then compute in this exact world:
+- Treat its required_evidence and plausible_mistake as hypotheses, not fixture facts. Bind open
+  parameters without changing the decision; state any proposed user preference explicitly in the
+  query. Derive the acceptance checks here from that query and the verified world, not from an
+  assumed Sketch answer. Do not invent a record or obligation to rescue the idea.
+- the correct choice, and the sketch's plausible mistake. Name both concretely (the record, date,
+  amount, or option each selects). If they select the same outcome, reject: inconsequential_mistake.
+- every required fact. Each must be exposed by an ordinary tool result reachable from what the user
+  knows, or truthfully stated by the user in the request. A fact only visible in the state is not
+  evidence; do not smuggle it in as a hint. Reject: inaccessible_evidence.
+- the state changes the outcome needs. Reject: unsupported_transition when no tool performs one, and
+  no_eligible_option when no record satisfies the decision.
+- authority and scope. Reject: scope_contradiction when the sketch conflicts with the phase, the
+  history, or what the user may authorize.
+A rejection names the sketch element that failed and the evidence; never weaken the sketch into a
+task that no longer tests its decision, and never rely on changing the world.
+
+# Design note
+""" + CHECK_RULES + """Exactly one check is the decision check: the one the plausible mistake fails while the other work
+completes. Name it in `decision.check`.
+""" + OUTCOME_CONTRACT + """
+# Output
+You may reason first, but your final output must end with exactly one proposal, either
+<proposal>
+{"query": "The natural-language user request.",
+ "design_note": {"checks": [{"id": "chosen_option", "kind": "subgoal",
+   "requirement": "verbatim phrase from the query authorizing this outcome",
+   "outcome": "One user-valued result",
+   "facts": [{"path": ["EnvironmentName", "records", "row_id", "status"], "value": "open"}],
+   "discovery": "List records using a user-known property, then inspect the returned candidate ids",
+   "expected": "The selected record satisfies the constraints and the explicit tie-break",
+   "failure": "Choose the plausible but ineligible alternative, while completing the other work"}]},
+ "decision": {"check": "chosen_option",
+   "correct": "the concrete outcome the correct choice selects in this world",
+   "wrong": "the concrete outcome the plausible mistake selects in this world"}}
+</proposal>
+or
+<proposal>
+{"rejection": {"reason": "inaccessible_evidence | unsupported_transition | no_eligible_option | inconsequential_mistake | scope_contradiction",
+ "evidence": "the sketch element that failed and what the world shows"}}
+</proposal>
+"""
+
+BIND_USER_PROMPT = """{context}
+
+# Decision Sketch
+{sketch}
+
+{feedback}
+Bind this sketch to the world above, or reject it with the classified reason.
+The solver may take at most {max_required_steps} interaction rounds; there is no minimum.
+"""
+
+REFERENCE_USER_PROMPT = """{query}
+
+# Construction brief (private)
+You are executing the reference solution for the request above. Never mention this brief.
+Discover every fact through the tools or the conversation as an ordinary assistant would; the brief
+tells you which outcome is correct, not the values you must look up.
+## Decision
+{decision}
+## Design note
+{design_note}
+Complete the request so that every check holds and the correct choice is selected, then give the
+user the reply they would receive.
+"""
+
+CONTRAST_USER_PROMPT = """{query}
+
+# Private qualification brief
+You are producing one executable test case for the frozen request above. Never mention this brief.
+Use only ordinary user tools and facts discoverable from the conversation or tool results.
+
+Case: {case_kind}
+{instruction}
+
+## Frozen decision
+{decision}
+
+## Frozen design note
+{design_note}
+
+Finish with the reply an assistant would actually give after those actions. Do not alter the request
+or invent unavailable records. If the requested case cannot be executed, explain the blocker without
+pretending that it succeeded.
+"""
+
+
+BIND_CONTEXT_USER_PROMPT = """# Scenario
 {scenario}
 
 # Phase Ladder
@@ -160,58 +255,6 @@ EVOLVE_CONTEXT_USER_PROMPT = """# Scenario
 
 # Seed Decision Notes (private hints, revalidate against current state)
 {seed_notes}
-"""
-
-
-EVOLVE_PROPOSE_USER_PROMPT = """{context}
-
-Design one natural, solvable request that reaches the current phase's outcome; a future time alone is not a blocker when scheduling naturally addresses the user's intent.
-The solver may take at most {max_required_steps} interaction rounds. There is no minimum call count.
-"""
-
-EVOLVE_REPAIR_USER_PROMPT = """{context}
-
-# Current Task
-{query}
-
-# Design Note
-{design_note}
-
-# Witness Audit
-{defect}
-
-Repair only the demonstrated authoring defect while preserving
-its substantive user value and the current phase's outcome, or reply blocked when a deliverable
-cannot be produced with these tools.
-The repaired solution must fit in {max_required_steps} interaction rounds.
-"""
-
-EVOLVE_MUTATE_USER_PROMPT = """{context}
-
-# Current Task
-{query}
-
-# Design Note
-{design_note}
-
-# Previous Candidates
-{revisions}
-
-# Attempt Outcomes
-{feedback}
-
-# Separating Checks
-These parent checks some attempts passed and others failed: {separating}
-The rest were passed (or failed) by every attempt, so they carry no difficulty signal. Strengthen
-one of those, or add a decision beside them; never rework a check that already separates.
-
-{n_correct}/{n_total} attempts succeeded; aim for a rewrite that about half of them would.
-Use these aggregate outcomes and successful-attempt tool names only as diagnostic signals.
-They deliberately exclude arguments, generated ids, tool results, and final states. They do not
-show what every solver observed. Their actions and observations are not part of the world.
-Therefore, do not copy their ids or results into the mutation.
-Return the full rewritten request and its design note.
-The solver may take at most {max_required_steps} interaction rounds. There is no minimum call count.
 """
 
 
@@ -350,6 +393,10 @@ Future objectives (out of scope): {future_objectives}
 # Candidate Trajectory
 {trajectory}
 
+# Candidate Complexity
+Tool calls executed: {tool_calls}
+Design checks: {subgoals}
+
 {verification_contract}
 """
 
@@ -360,7 +407,7 @@ The decision must equal the conjunction of these results. Do not fail on an extr
 
 WITNESS_AUDIT_PROMPT = CHECK_RESULTS_PROMPT + """
 # Witness validity audit
-This is a solver-tools-only witness, independent of difficulty sampling. Audit the task as well
+This is a solver-tools-only witness. Audit the task as well
 as the solution: query authorization, note coverage, consistent state, discovery without guessed
 hidden identifiers, and reachable outcomes. The note is an author hypothesis, not ground truth.
 Return <validity>valid | defect | unverified</validity>.
@@ -373,5 +420,18 @@ A failed solve alone is unverified, not defect. Unverified witnesses are not ref
 Only the witness's own observations count as discovery, never your verification calls.
 """
 
-# Legacy alias: the judge SFT export and the data viewer reference this prompt by name.
+DIFFICULTY_AUDIT_PROMPT = """
+# Difficulty tag
+Classify the task from the fresh witness's actual experience, combining:
+- the number and dependency of user-valued design checks;
+- the number of tool calls and whether evidence had to be joined across calls or entities;
+- arithmetic, temporal, relational, authorization, or optimization reasoning;
+- ambiguity among plausible choices.
+
+Use `easy` for a direct lookup or write with little derivation, `medium` for a meaningful
+multi-step or multi-check decision, and `high` only for substantial dependent reasoning across
+several observations. Tool-call count is evidence, not a sufficient rule by itself.
+Return <difficulty>easy | medium | high</difficulty> exactly once.
+"""
+
 AGENT_JUDGE_PROMPT = JUDGE_AGENT_PROMPT

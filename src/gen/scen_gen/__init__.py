@@ -512,7 +512,6 @@ class ScenGen(Gen):
         scenario.seed_notes = {"world": summary}
         scenario.seed_baseline = baseline
         scenario.seed_calls = calls
-        scenario.seed_version = 2
         self.logger.logger.info("🌱 Seeded %d environment(s) atomically with %d edit batch(es).", len(chain.envs), len(calls))
 
     @retry("merge_agent")

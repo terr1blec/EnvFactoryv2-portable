@@ -37,6 +37,10 @@ def query_block(ctx) -> str:
     block = f"# Query\n{ctx.query}"
     block += f"\n\n# Committed Conversation\n{ctx.history or 'None'}"
     block += f"\n\n# Private Design Note\n{render_design_note(ctx.design_note)}"
+    block += (
+        "\n\n# Expected Untouched-State Check Results\n"
+        + render_json(ctx.noop_check_results)
+    )
     block += f"\n\n{OUTCOME_CONTRACT}"
     return block
 

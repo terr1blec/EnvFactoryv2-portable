@@ -1,10 +1,13 @@
 import argparse
+import hashlib
 import json
 import random
 import re
 from pathlib import Path
 
 from src.gen.query_gen.prompts import SOLVE_AGENT_PROMPT as INSTRUCTION
+from src.gen.query_gen import candidate_input_identity, _sha256_json
+from src.gen.query_gen.query import load_turn, render_turns
 from src.tools.tool_manager import ToolManager
 from src.utils.parser import to_JSON
 from src.utils.query_sample import is_query_sample, sample_turns
@@ -97,11 +100,9 @@ def _gold_tool_calls(trajectory: list) -> list:
 
 
 def turns_with_phases(sample: dict) -> list:
-    """Pair each turn with its scenario's phase ladder (empty for legacy flat samples)."""
-    if "turns" in sample:
-        return [(turn, []) for turn in sample.get("turns") or []]
+    """Pair every current-format turn with its scenario's phase ladder."""
     return [
-        (turn, scenario.get("phases") or scenario.get("todo_list") or [])
+        (turn, scenario.get("phases") or [])
         for scenario in sample.get("scenarios") or []
         for turn in scenario.get("turns") or []
     ]
@@ -119,65 +120,72 @@ def unlocked_envs(phases: list, turn: dict, init_state: dict) -> list:
         (i for i, phase in enumerate(phases) if phase.get("id") in covered),
         default=None,
     )
-    if boundary is None:  # legacy sample or unattributed turn: keep the old behavior
-        return list(init_state)
+    if boundary is None:
+        return []
     unlocked = {env for phase in phases[: boundary + 1] for env in phase.get("envs") or []}
     return [env for env in init_state if env in unlocked]
 
 
-def _is_v2(sample: dict) -> bool:
-    return sample.get("schema_version") == 2
-
-
-def _v2_task_and_attempts(
+def _task_and_attempts(
     turn: dict,
     *,
     require_trust: bool,
+    input_identity: dict | None = None,
 ) -> tuple[dict, list[dict]] | None:
-    """Return the committed v2 task and its mechanically eligible attempts."""
+    """Return the current committed task and its witness."""
     task = turn.get("best_task")
     if not isinstance(task, dict):
         return None
-    if require_trust and (
-        task.get("grade_status") != "successful"
-        or task.get("grade_trustworthy") is not True
+    witness = task.get("witness")
+    if (
+        not isinstance(witness, dict)
+        or task.get("validity_status") != "valid"
+        or not (witness.get("judge") or {}).get("decision")
     ):
         return None
-    status = task.get("quality_status")
-    witnessed = bool(task.get("design_note")) and task.get("validity_status") == "valid"
-    if task.get("design_note") and not witnessed:
-        return None
-    if status != "accepted" and (require_trust or not witnessed or status not in {"too_easy", "too_hard"}):
-        return None
-    attempts = task.get("attempts") or []
-    eligible = task.get("quality_eligible_indices")
-    if not isinstance(eligible, list):
-        return None
-    selected = []
-    for index in eligible:
-        if not isinstance(index, int) or isinstance(index, bool):
+    if require_trust:
+        qualification = (task.get("construction") or {}).get("qualification") or {}
+        if (
+            task.get("grade_status") != "successful"
+            or task.get("grade_trustworthy") is not True
+            or qualification.get("status") != "qualified"
+            or not input_identity
+            or input_identity != (task.get("construction") or {}).get("input_identity")
+            or qualification.get("input_sha256") != input_identity.get("digest")
+            or not task.get("grade_fcn")
+            or qualification.get("grade_fcn_sha256") != hashlib.sha256(task["grade_fcn"].encode("utf-8")).hexdigest()
+            or not task.get("grade_spec")
+            or qualification.get("grade_spec_sha256") != _sha256_json(task["grade_spec"])
+        ):
             return None
-        if index < 0 or index >= len(attempts):
-            return None
-        selected.append(attempts[index])
-    best = task.get("best_attempt")
-    if not require_trust and witnessed and task.get("witness") == best and best is not None:
-        selected.append(best)
-    if best is None or not any(best == attempt for attempt in selected):
-        return None
-    return task, selected
+    return task, [witness]
 
 
-def _training_turns(sample: dict, *, require_trust: bool) -> list:
-    """Every turn in order with its exportable (task, attempts) pairs; a turn with none still carries the history."""
+def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None) -> list:
+    """Every turn in order with its exportable task; rejected turns still carry history."""
     result = []
+    committed = []
     for turn, phases in turns_with_phases(sample):
-        if _is_v2(sample):
-            admitted = _v2_task_and_attempts(turn, require_trust=require_trust)
-            exportable = [admitted] if admitted is not None else []
-        else:
-            exportable = [(task, task.get("attempts") or []) for task in turn.get("tasks") or []]
+        identity = None
+        task = turn.get("best_task") or {}
+        if require_trust and task.get("grade_trustworthy") is True:
+            if tool_manager is None:
+                tool_manager = ToolManager("configs/environment_config_v4.json", check_determinism=False)
+            active = set(unlocked_envs(phases, turn, turn.get("init_state") or {}))
+            identity = candidate_input_identity(
+                tool_manager,
+                opening=turn.get("init_state") or {},
+                query=task.get("query", ""),
+                design_note=task.get("design_note"),
+                history=render_turns(committed),
+                opening_time=turn.get("start_time", ""),
+                active_envs=[env for env in sample.get("envs", []) if env in active],
+            )
+        admitted = _task_and_attempts(turn, require_trust=require_trust, input_identity=identity)
+        exportable = [admitted] if admitted is not None else []
         result.append((turn, phases, exportable))
+        if require_trust:
+            committed.append(load_turn(turn))
     return result
 
 
@@ -217,20 +225,20 @@ def split_raw_data(samples: list, train_val_split_ratio: float = 0.9):
     return train, val
 
 
-def convert_to_verl_format(sample: dict, data_source: str = "tool_agent", agent_name: str = "tool_agent") -> list:
+def convert_to_verl_format(sample: dict, data_source: str = "tool_agent", agent_name: str = "tool_agent", *, tool_manager=None) -> list:
     """Convert one sample into verl RL rows, one per solvable task, with prior turns as frozen history."""
     rows = []
     history = []
-    for turn, phases, exportable in _training_turns(sample, require_trust=True):
+    for turn, phases, exportable in _training_turns(sample, require_trust=True, tool_manager=tool_manager):
         init_state = turn.get("init_state") or {}
         initial_state = json.dumps(init_state, ensure_ascii=False)
         envs = json.dumps(unlocked_envs(phases, turn, init_state), ensure_ascii=False)
 
         for task, _ in exportable:
-            best = task.get("best_attempt")
-            if not best:  # unsolvable task
+            witness = task.get("witness")
+            if not witness:
                 continue
-            gold_calls = _gold_tool_calls(best.get("trajectory") or [])
+            gold_calls = _gold_tool_calls(witness.get("trajectory") or [])
             if not gold_calls:  # nothing for the trace reward to match against
                 continue
             query = task.get("query", "")
@@ -248,25 +256,24 @@ def convert_to_verl_format(sample: dict, data_source: str = "tool_agent", agent_
                 "extra_info": {
                     "need_tools_kwargs": False,
                     "initial_state": initial_state,
-                    "final_state": json.dumps(best.get("final_state") or {}, ensure_ascii=False),
+                    "final_state": json.dumps(witness.get("final_state") or {}, ensure_ascii=False),
                     "grade_fcn": task.get("grade_fcn") or "",
+                    "difficulty": task.get("difficulty") or "",
                     "metrics": {
-                        "judge_acc": float(task.get("judge_acc") or 0.0),
-                        "grade_acc": float(task.get("grade_acc") or 0.0),
-                        "grade_score": float(best.get("grade_score") or 0.0),
+                        "grade_score": float(witness.get("grade_score") or 0.0),
                     },
                 },
             })
 
         # Add the best attempt to history
         best_task = turn.get("best_task") or {}
-        best_traj = (best_task.get("best_attempt") or {}).get("trajectory")
+        best_traj = (best_task.get("witness") or {}).get("trajectory")
         if best_traj:
             history = history + _trajectory_to_messages(best_traj)
     return rows
 
 
-def convert_to_slime_format(sample: dict, scenario: str = SLIME_SCENARIO, image: str = None) -> list:
+def convert_to_slime_format(sample: dict, scenario: str = SLIME_SCENARIO, image: str = None, *, tool_manager=None) -> list:
     """Convert one sample into slime RL rows, one per solvable task, with prior turns as frozen history.
 
     `scenario` and `image` travel in each row's metadata because slime's uni-agent
@@ -276,15 +283,15 @@ def convert_to_slime_format(sample: dict, scenario: str = SLIME_SCENARIO, image:
     """
     rows = []
     history = []
-    for turn, phases, exportable in _training_turns(sample, require_trust=True):
+    for turn, phases, exportable in _training_turns(sample, require_trust=True, tool_manager=tool_manager):
         init_state = turn.get("init_state") or {}
         unlocked = unlocked_envs(phases, turn, init_state)
 
         for task, _ in exportable:
-            best = task.get("best_attempt")
-            if not best:  # unsolvable task
+            witness = task.get("witness")
+            if not witness:
                 continue
-            gold_calls = _gold_tool_calls(best.get("trajectory") or [])
+            gold_calls = _gold_tool_calls(witness.get("trajectory") or [])
             if not gold_calls:  # nothing for the trace reward to match against
                 continue
             query = task.get("query", "")
@@ -301,12 +308,11 @@ def convert_to_slime_format(sample: dict, scenario: str = SLIME_SCENARIO, image:
                     "scenario": scenario,
                     "envs": unlocked,
                     "initial_state": init_state,
-                    "final_state": best.get("final_state") or {},
+                    "final_state": witness.get("final_state") or {},
                     "grade_fcn": task.get("grade_fcn") or "",
+                    "difficulty": task.get("difficulty") or "",
                     "metrics": {
-                        "judge_acc": float(task.get("judge_acc") or 0.0),
-                        "grade_acc": float(task.get("grade_acc") or 0.0),
-                        "grade_score": float(best.get("grade_score") or 0.0),
+                        "grade_score": float(witness.get("grade_score") or 0.0),
                     },
                 },
             })
@@ -315,7 +321,7 @@ def convert_to_slime_format(sample: dict, scenario: str = SLIME_SCENARIO, image:
 
         # Add the best attempt to history
         best_task = turn.get("best_task") or {}
-        best_traj = (best_task.get("best_attempt") or {}).get("trajectory")
+        best_traj = (best_task.get("witness") or {}).get("trajectory")
         if best_traj:
             history = history + _trajectory_to_messages(best_traj)
     return rows
@@ -437,20 +443,22 @@ def convert_to_swift_format(
 
         # Add best attempt messages to history
         best_task = turn.get("best_task") or {}
-        best_attempt = best_task.get("best_attempt")
-        if best_attempt:
+        witness = best_task.get("witness")
+        if witness:
             history = history + _trajectory_to_swift_messages(
-                trajectory=best_attempt["trajectory"], think=False, loss=False,
+                trajectory=witness["trajectory"], think=False, loss=False,
             )
     return rows
 
 
-def convert_to_rl_data(samples: list, output_path, shuffle: bool = False, seed: int = 42) -> list:
+def convert_to_rl_data(samples: list, output_path, shuffle: bool = False, seed: int = 42,
+                       environment_config_path: str = "configs/environment_config_v4.json") -> list:
     """Convert a split to verl RL rows, write them as JSONL, and return them."""
     rows = []
+    tool_manager = ToolManager(str(environment_config_path), check_determinism=False)
     for path, sample in samples:
         try:
-            rows.extend(convert_to_verl_format(sample))
+            rows.extend(convert_to_verl_format(sample, tool_manager=tool_manager))
         except Exception as e:
             print(f"⚠️ RL conversion error ({path}): {e}")
 
@@ -467,12 +475,14 @@ def convert_to_rl_data(samples: list, output_path, shuffle: bool = False, seed: 
 def convert_to_slime_data(
     samples: list, output_path, shuffle: bool = False, seed: int = 42,
     scenario: str = SLIME_SCENARIO, image: str = None,
+    environment_config_path: str = "configs/environment_config_v4.json",
 ) -> list:
     """Convert a split to slime RL rows, write them as JSONL, and return them."""
     rows = []
+    tool_manager = ToolManager(str(environment_config_path), check_determinism=False)
     for path, sample in samples:
         try:
-            rows.extend(convert_to_slime_format(sample, scenario=scenario, image=image))
+            rows.extend(convert_to_slime_format(sample, scenario=scenario, image=image, tool_manager=tool_manager))
         except Exception as e:
             print(f"⚠️ slime conversion error ({path}): {e}")
 
@@ -489,7 +499,7 @@ def convert_to_slime_data(
 def convert_to_swift_data(
     samples: list,
     output_path,
-    environment_config_path: str = "configs/environment_config_v1.json",
+    environment_config_path: str = "configs/environment_config_v4.json",
     shuffle: bool = False,
     seed: int = 42,
 ) -> list:
@@ -522,7 +532,6 @@ def print_stats(path, samples: list, rows: list) -> None:
 
     # Conversation structure, measured on the raw samples.
     n_turns = n_tasks = n_no_gold = 0
-    n_attempts = n_successful_attempts = 0
     gold_steps = []
     for _, sample in samples:
         turns = sample_turns(sample)
@@ -531,31 +540,25 @@ def print_stats(path, samples: list, rows: list) -> None:
             tasks = turn.get("tasks") or []
             n_tasks += len(tasks)
             for task in tasks:
-                best = task.get("best_attempt")
-                if best:  # a solvable task -> one training row
-                    gold_steps.append(_count_steps(best.get("trajectory") or []))
+                witness = task.get("witness")
+                if witness:
+                    gold_steps.append(_count_steps(witness.get("trajectory") or []))
                     # The RL converter drops these; the SFT one keeps them.
-                    if not _gold_tool_calls(best.get("trajectory") or []):
+                    if not _gold_tool_calls(witness.get("trajectory") or []):
                         n_no_gold += 1
-
-                attempts = task.get("attempts") or []
-                n_attempts += len(attempts)
-                n_successful_attempts += sum(1 for a in attempts if (a.get("judge") or {}).get("decision"))
 
     n_solvable = len(gold_steps)  # tasks that become rows
     avg_turns = n_turns / n_files if n_files else 0.0
     avg_tasks = n_tasks / n_turns if n_turns else 0.0
     avg_steps = sum(gold_steps) / n_solvable if gold_steps else 0.0
     solvable_rate = n_solvable / n_tasks if n_tasks else 0.0
-    attempt_solvable_rate = n_successful_attempts / n_attempts if n_attempts else 0.0
 
     stats = (
         f"📊 Stats: {len(rows)} rows from {n_files} file(s)\n"
         f"Avg turns per data {avg_turns:.1f} | "
         f"Avg tasks per turn {avg_tasks:.1f} | "
         f"Avg steps per task {avg_steps:.1f} | "
-        f"Solvable tasks {solvable_rate:.0%} ({n_solvable}/{n_tasks}) |"
-        f"Solvable attempts {attempt_solvable_rate:.0%} ({n_successful_attempts}/{n_attempts})"
+        f"Solvable tasks {solvable_rate:.0%} ({n_solvable}/{n_tasks})"
     )
 
     # Reward signal, measured on the produced rows (RL rows only; SFT rows lack these fields).
@@ -572,12 +575,14 @@ def print_stats(path, samples: list, rows: list) -> None:
         graded = sum(1 for i in info if i.get("grade_fcn"))
         metrics = [i.get("metrics") or {} for i in info]
         def mean(key):
-            return sum(m.get(key, 0.0) for m in metrics) / len(metrics)
+            measured = [m[key] for m in metrics if isinstance(m.get(key), (int, float))]
+            return sum(measured) / len(measured) if measured else None
+        def shown(value):
+            return "N/A" if value is None else f"{value:.2f}"
         stats += (
             f"\n        avg gold calls {sum(n_calls) / len(rows):.1f} | "
             f"dropped (no gold calls) {n_no_gold} | "
-            f"graded rows {graded} | judge acc {mean('judge_acc'):.2f} | "
-            f"grade acc {mean('grade_acc'):.2f} | grade reward {mean('grade_score'):.2f}"
+            f"graded rows {graded} | grade reward {shown(mean('grade_score'))}"
         )
 
     print(stats)
@@ -596,7 +601,7 @@ def parse_args():
                         help="sandbox image written into every slime row's metadata; "
                              "omit to let the scenario fall back to its own default")
     parser.add_argument("--swift_sft_output_path", type=str, default=None)
-    parser.add_argument("--environment_config_path", type=str, default="configs/environment_config_v1.json")
+    parser.add_argument("--environment_config_path", type=str, default="configs/environment_config_v4.json")
     parser.add_argument("--train_val_split_ratio", type=float, default=0.9)
     parser.add_argument("--shuffle", action="store_true", default=False, help="Shuffle the rows of each written file.")
     parser.add_argument("--seed", type=int, default=42)
@@ -611,14 +616,15 @@ def main():
 
     if args.rl_output_train_path:
         train, val = split_raw_data(samples, args.train_val_split_ratio)
-        train_rows = convert_to_rl_data(train, args.rl_output_train_path, shuffle=args.shuffle, seed=args.seed)
-        val_rows = convert_to_rl_data(val, args.rl_output_val_path, shuffle=args.shuffle, seed=args.seed)
+        train_rows = convert_to_rl_data(train, args.rl_output_train_path, shuffle=args.shuffle, seed=args.seed, environment_config_path=args.environment_config_path)
+        val_rows = convert_to_rl_data(val, args.rl_output_val_path, shuffle=args.shuffle, seed=args.seed, environment_config_path=args.environment_config_path)
         print_stats(args.rl_output_train_path, train, train_rows)
         print_stats(args.rl_output_val_path, val, val_rows)
 
     if args.slime_output_train_path:
         train, val = split_raw_data(samples, args.train_val_split_ratio)
         slime_kwargs = {"shuffle": args.shuffle, "seed": args.seed,
+                        "environment_config_path": args.environment_config_path,
                         "scenario": args.slime_scenario, "image": args.slime_image}
         train_rows = convert_to_slime_data(train, args.slime_output_train_path, **slime_kwargs)
         val_rows = convert_to_slime_data(val, args.slime_output_val_path, **slime_kwargs)

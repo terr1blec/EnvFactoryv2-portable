@@ -697,61 +697,15 @@
                     <div class="filter-group">
                         <label><i class="fas fa-vial"></i> Attempt</label>
                         <select id="attempt" name="attempt">
-                            <option value="All" {% if selected_attempt == 'All' %}selected{% endif %}>All Attempts</option>
+                            <option value="All" {% if selected_attempt == 'All' %}selected{% endif %}>All Evidence</option>
                             {% for a in attempts %}
-                                <option value="{{ a }}" {% if selected_attempt == a|string %}selected{% endif %}>Attempt {{ a }}</option>
+                                <option value="{{ a }}" {% if selected_attempt == a|string %}selected{% endif %}>Evidence {{ a }}</option>
                             {% endfor %}
                         </select>
                     </div>
                 </div>
             </div>
         </form>
-
-        {% if summary_rows %}
-            <div class="usage-card collapsed">
-                <div class="usage-card-title" onclick="toggleUsageTable(this)">
-                    <i class="fas fa-chart-simple"></i> Evaluation Summary
-                    <i class="fas fa-chevron-up usage-chevron"></i>
-                </div>
-                <div class="usage-card-body"><div>
-                <table class="usage-table">
-                    <thead>
-                        <tr>
-                            <th>Task</th>
-                            <th>Attempts</th>
-                            <th>Correct</th>
-                            <th>Judge Acc</th>
-                            <th>Grade Reward</th>
-                            <th>Judge Agreement</th>
-                            <th>Best</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for row in summary_rows %}
-                            <tr>
-                                <td>{{ row.label }}</td>
-                                <td>{{ row.attempts }}</td>
-                                <td>{{ row.correct }}</td>
-                                <td>{{ "%.1f%%"|format(row.judge_acc * 100) }}</td>
-                                <td>{% if row.has_rubric %}{{ "%.1f%%"|format(row.rubric_acc * 100) }}{% else %}—{% endif %}</td>
-                                <td>{% if row.has_rubric %}{{ "%.1f%%"|format(row.consistency * 100) }}{% else %}—{% endif %}</td>
-                                <td>{% if row.is_best %}<i class="fas fa-star star"></i>{% endif %}</td>
-                            </tr>
-                        {% endfor %}
-                        <tr class="total-row">
-                            <td>Overall</td>
-                            <td>{{ summary_total.attempts }}</td>
-                            <td>{{ summary_total.correct }}</td>
-                            <td>{{ "%.1f%%"|format(summary_total.judge_acc * 100) }}</td>
-                            <td>{% if summary_total.has_rubric %}{{ "%.1f%%"|format(summary_total.rubric_acc * 100) }}{% else %}—{% endif %}</td>
-                            <td>{% if summary_total.has_rubric %}{{ "%.1f%%"|format(summary_total.consistency * 100) }}{% else %}—{% endif %}</td>
-                            <td></td>
-                        </tr>
-                    </tbody>
-                </table>
-                </div></div>
-            </div>
-        {% endif %}
 
         <div class="data-container">
             {% if sample_meta %}
@@ -816,11 +770,8 @@
                                                 {% if task.is_best %}<span class="agent-badge best-badge"><i class="fas fa-star"></i> best</span>{% endif %}
                                             </div>
                                             <div class="sub-id-agents">
-                                                <span class="stat-badge">judge {{ task.n_correct }}/{{ task.n_attempts }}</span>
-                                                {% if task.has_rubric %}<span class="stat-badge">grade {{ "%.0f%%"|format(task.rubric_acc * 100) }}</span>{% endif %}
-                                                {% if task.has_rubric %}
-                                                    <span class="stat-badge">cons {{ "%.0f%%"|format(task.consistency * 100) }}</span>
-                                                {% endif %}
+                                                <span class="stat-badge">difficulty {{ task.difficulty }}</span>
+                                                <span class="stat-badge">{{ task.n_evidence }} evidence</span>
                                                 {% if run_counterpart %}
                                                     <a class="sub-link"
                                                        href="/logs/?run={{ run_counterpart|urlencode }}&subq={{ (':' ~ task.turn_idx ~ ':' ~ task.evolve_step)|urlencode }}"
@@ -933,6 +884,12 @@
         // Render a solve trajectory: user / assistant (text + tools) / tool.
         function renderTrajectory(trajectory) {
             return (trajectory || []).map(msg => {
+                if (!msg.role && msg.name !== undefined && msg.call_id !== undefined) {
+                    if (msg.name === 'final_reply')
+                        return block('assistant', 'fa-robot', 'Assistant', asContent(msg.result), false);
+                    return block('tool', 'fa-screwdriver-wrench', escapeHtml(String(msg.name)),
+                        asJson({arguments: msg.arguments, result: msg.result}), false);
+                }
                 let html = '';
                 if (msg.reasoning_content)
                     html += block('reasoning', 'fa-brain', 'Reasoning', asContent(msg.reasoning_content), true);
@@ -946,7 +903,7 @@
                         html += renderToolCalls(msg.tools);
                 }
                 else if (role === 'tool')
-                    html += renderToolResponses(msg.content);
+                    html += renderToolResponses(msg.tools || msg.content);
                 else if (msg.content !== undefined && msg.content !== '')
                     html += block('state', 'fa-circle-info', role || 'Message', asContent(msg.content), true);
                 return html;
@@ -1134,6 +1091,7 @@
                         <div class="log-entry-agent">
                             <i class="fas fa-chevron-right entry-chevron"></i>
                             <i class="fas fa-vial"></i> Attempt ${att.index}
+                            <span class="agent-badge">${escapeHtml(att.provenance || 'learner')}</span>
                             ${verdictBadges(att)}
                         </div>
                         <div class="log-entry-controls">
@@ -1173,23 +1131,22 @@
         }
 
         function renderTaskBody(data) {
-            const rubricPct = (data.rubric_acc * 100).toFixed(1);
-            const judgePct = (data.acc * 100).toFixed(1);
-            const consPct = (data.consistency * 100).toFixed(1);
-            const agreementBadges = `<span class="stat-badge">cons ${consPct}%</span>`;
             const spec =
                   block('query', 'fa-comment', 'Query', asContent(data.query), false)
                 + block('goals', 'fa-bullseye', 'Goals', asContent(data.goals), true)
-                + block('answer', 'fa-circle-check', 'Reference Answer', asContent(data.answer), true);
+                + block('answer', 'fa-circle-check', 'Reference Answer', asContent(data.answer), true)
+                + block('rubric', 'fa-shield-halved', 'Construction Evidence',
+                        asContent(data.construction), true)
+                + block('rubric', 'fa-chart-line', 'Difficulty',
+                        asContent(data.difficulty || 'unrated'), true);
             const specWrap = `
                 <div class="log-entry folded">
                     <div class="log-entry-header" onclick="toggleEntry(this)">
                         <div class="log-entry-agent">
                             <i class="fas fa-chevron-right entry-chevron"></i>
                             <i class="fas fa-clipboard-list"></i> Task Spec
-                            <span class="stat-badge">judge ${judgePct}%</span>
-                            ${data.rubric ? `<span class="stat-badge">grade ${rubricPct}%</span>` : ''}
-                            ${data.rubric ? agreementBadges : ''}
+                            <span class="stat-badge">difficulty ${escapeHtml(data.difficulty || 'unrated')}</span>
+                            ${data.rubric ? '<span class="stat-badge">grader qualified</span>' : ''}
                         </div>
                         <div class="log-entry-controls">
                             <button class="control-btn" onclick="event.stopPropagation(); expandAllInEntry(this)">Expand All</button>
@@ -1204,8 +1161,6 @@
                         <div class="log-entry-agent">
                             <i class="fas fa-chevron-right entry-chevron"></i>
                             <i class="fas fa-code"></i> Grade Function
-                            <span class="stat-badge">reward avg ${rubricPct}%</span>
-                            ${agreementBadges}
                         </div>
                         <div class="log-entry-controls">
                             <button class="control-btn" onclick="event.stopPropagation(); expandAllInEntry(this)">Expand</button>
@@ -1219,7 +1174,7 @@
                 </div>` : '';
             const attempts = (data.attempts && data.attempts.length)
                 ? data.attempts.map(renderAttempt).join('')
-                : '<div class="sub-loading">No attempts recorded for this task.</div>';
+                : '<div class="sub-loading">No evidence recorded for this task.</div>';
             return specWrap + gradeWrap + attempts;
         }
 

@@ -225,7 +225,7 @@ def _normalize_grade_definitions(
 
 def validate_grade_fcn(
     namespace: Dict[str, object],
-) -> tuple[List[dict], List[dict], Callable, int]:
+) -> tuple[List[dict], List[dict], Callable]:
     """Validate and normalize a compiled grade-function namespace."""
     if not isinstance(namespace, dict):
         raise ValueError("grade function namespace must be a dictionary")
@@ -267,14 +267,12 @@ def validate_grade_fcn(
         for parameter in parameters
     ):
         raise ValueError("evaluate must use only positional parameters")
-    if len(parameters) not in (2, 3):
+    if len(parameters) != 3:
         raise ValueError(
-            "evaluate must accept either "
-            "(trajectory, state) for legacy code or "
-            "(trajectory, initial_state, final_state)"
+            "evaluate must accept (trajectory, initial_state, final_state)"
         )
 
-    return constraints, subgoals, cast(Callable, evaluate_fn), len(parameters)
+    return constraints, subgoals, cast(Callable, evaluate_fn)
 
 
 def validate_grade_implementation(spec: GradeSpec, grade_fcn: GradeFCN) -> None:
@@ -511,7 +509,6 @@ class GradeFCN:
     constraints: List[dict]
     subgoals: List[dict]
     evaluate_fn: Callable
-    evaluate_arity: int
     execution_timeout: float | None = None
 
     @staticmethod
@@ -528,19 +525,13 @@ class GradeFCN:
             initial_state = deepcopy(initial_state)
             final_state = deepcopy(final_state)
             if final_state is None:
-                if self.evaluate_arity == 3:
-                    raise ValueError(
-                        "initial_state and final_state are required by this grade function"
-                    )
-                final_state = initial_state
-                initial_state = {}
+                raise ValueError(
+                    "initial_state and final_state are required by this grade function"
+                )
 
             normalized = normalize_trajectory(trajectory)
             with _execution_deadline(self.execution_timeout):
-                if self.evaluate_arity == 2:
-                    raw = self.evaluate_fn(normalized, final_state)
-                else:
-                    raw = self.evaluate_fn(normalized, initial_state, final_state)
+                raw = self.evaluate_fn(normalized, initial_state, final_state)
             if not isinstance(raw, dict):
                 raise ValueError("evaluate must return a dictionary")
             constraints = _normalize_results(
@@ -594,11 +585,10 @@ def compile_grade_fcn(
         raise TimeoutError(
             f"grade module execution exceeded {execution_timeout}s"
         ) from exc
-    constraints, subgoals, evaluate_fn, evaluate_arity = validate_grade_fcn(namespace)
+    constraints, subgoals, evaluate_fn = validate_grade_fcn(namespace)
     return GradeFCN(
         constraints=constraints,
         subgoals=subgoals,
         evaluate_fn=evaluate_fn,
-        evaluate_arity=evaluate_arity,
         execution_timeout=execution_timeout,
     )

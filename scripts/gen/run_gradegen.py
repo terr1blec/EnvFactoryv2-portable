@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import traceback
+from copy import deepcopy
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -14,23 +15,24 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, os.fspath(ROOT))
 
 from src.gen import Gen  # noqa: E402
+from src.data.process_data import unlocked_envs  # noqa: E402
 from src.gen.grade_gen import GradeGen, GradeGenConfig, GradeGenContext  # noqa: E402
 from src.gen.grade_gen.grade import normalize_trajectory  # noqa: E402
 from src.gen.grade_gen.state import (  # noqa: E402
     render_state_diff,
-    select_calibration_trials,
     select_evidence_envs,
 )
 from src.tools.tool_manager import ToolManager  # noqa: E402
 from src.tools.tool_template import render_tools  # noqa: E402
 from src.gen.task_contract import parse_design_note  # noqa: E402
+from src.gen.query_gen import candidate_input_identity  # noqa: E402
 from src.gen.query_gen.query import load_turn, render_turns  # noqa: E402
 
 
 # Debug target. Change these constants directly when switching checkpoints/tasks.
 # ENV_CONFIG_PATH must match the config generation the checkpoint was produced with.
 CKPT_PATH = ROOT / "data/queries_llm/20260813_033127_evo_deepseek_sol_deepseek_id16062028.json"
-ENV_CONFIG_PATH = ROOT / "configs/environment_config_v2.json"
+ENV_CONFIG_PATH = ROOT / "configs/environment_config_v4.json"
 GRADE_CONFIG_PATH = ROOT / "configs/gen/grade_gen.yaml"
 SCENARIO_INDEX = 0
 TURN_INDEX = 0
@@ -41,40 +43,30 @@ RESULT_FOLDER = ROOT / "data_v3/gradegen_debug"
 
 
 def _checkpoint_task(checkpoint: dict) -> tuple[dict, dict]:
-    """Return the selected turn and task from either checkpoint schema."""
-    if checkpoint.get("scenarios"):
-        scenario = checkpoint["scenarios"][SCENARIO_INDEX]
-        turn = scenario["turns"][TURN_INDEX]
-    else:
-        turn = checkpoint["turns"][TURN_INDEX]
+    """Return the selected turn and task from the current checkpoint shape."""
+    scenario = checkpoint["scenarios"][SCENARIO_INDEX]
+    turn = scenario["turns"][TURN_INDEX]
     return turn, turn["tasks"][TASK_INDEX]
 
 
 def _render_history(checkpoint: dict) -> str:
     """Mirror QueryGen's committed user-visible history for the debug task."""
-    scenarios = checkpoint.get("scenarios") or [checkpoint]
+    scenarios = checkpoint["scenarios"]
     turns = [
         turn
         for scenario in scenarios[:SCENARIO_INDEX + 1]
         for turn in scenario.get("turns", [])
     ]
-    if checkpoint.get("scenarios"):
-        turns = turns[:sum(
-            len(scenario.get("turns", []))
-            for scenario in scenarios[:SCENARIO_INDEX]
-        ) + TURN_INDEX]
-    else:
-        turns = turns[:TURN_INDEX]
+    turns = turns[:sum(
+        len(scenario.get("turns", []))
+        for scenario in scenarios[:SCENARIO_INDEX]
+    ) + TURN_INDEX]
     return render_turns([load_turn(turn) for turn in turns])
 
 
 def _required_envs(checkpoint: dict, task: dict) -> list[str]:
     """Recover the covered todos' environments, mirroring the production path."""
-    scenario = (
-        checkpoint["scenarios"][SCENARIO_INDEX]
-        if checkpoint.get("scenarios")
-        else checkpoint
-    )
+    scenario = checkpoint["scenarios"][SCENARIO_INDEX]
     phase_by_id = {
         item.get("id"): item
         for item in scenario.get("phases") or scenario.get("todo_list") or []
@@ -86,27 +78,6 @@ def _required_envs(checkpoint: dict, task: dict) -> list[str]:
     ]
 
 
-def _best_attempt_index(task: dict) -> int | None:
-    """Find the selected attempt, falling back to the first judged success."""
-    attempts = task.get("attempts") or []
-    best = task.get("best_attempt")
-    if best is not None:
-        match = next(
-            (index for index, attempt in enumerate(attempts) if attempt == best),
-            None,
-        )
-        if match is not None:
-            return match
-    return next(
-        (
-            index
-            for index, attempt in enumerate(attempts)
-            if (attempt.get("judge") or {}).get("decision")
-        ),
-        None,
-    )
-
-
 def _build_context(
     checkpoint: dict,
     grade_config: GradeGenConfig,
@@ -114,47 +85,68 @@ def _build_context(
 ) -> GradeGenContext:
     """Adapt one saved QueryGen task into a fresh GradeGenContext."""
     turn, task = _checkpoint_task(checkpoint)
-    attempts = task.get("attempts") or []
-    if not attempts:
-        raise ValueError("The selected checkpoint task has no attempts")
+    construction = task.get("construction") or {}
 
-    trials = [
-        {
-            "id": f"attempt_{index}",
-            "provenance": "learner",
+    def canonical_case(attempt: dict, case_id: str, provenance: str) -> dict:
+        judge = attempt.get("judge") or {}
+        return {
+            "id": case_id,
+            "provenance": provenance,
             "trajectory": normalize_trajectory(attempt.get("trajectory", [])),
-            "final_state": attempt.get("final_state", {}),
-            "state_diff": attempt.get("state_diff", []),
-            "judge_decision": bool((attempt.get("judge") or {}).get("decision")),
-            "judge_evidence": (attempt.get("judge") or {}).get("evidence", ""),
-            "check_results": (attempt.get("judge") or {}).get("check_results", {}),
+            "final_state": deepcopy(attempt.get("final_state", {})),
+            "state_diff": attempt.get("state_diff", ""),
+            "termination_reason": attempt.get("termination_reason", ""),
+            "judge_decision": bool(judge.get("decision")),
+            "judge_evidence": judge.get("evidence", ""),
+            "check_results": deepcopy(judge.get("check_results", {})),
+            "label_source": "contract_audit",
+            "target_check_ids": list((judge.get("check_results") or {}).keys()),
+            "split": "development",
         }
-        for index, attempt in enumerate(attempts)
-        if (attempt.get("judge") or {}).get("termination_reason") not in {"error", "missing_verdict"}
-    ]
+
+    reference = task.get("reference")
     witness = task.get("witness")
-    if task.get("design_note") and witness:
-        trials.append({
-            "id": "witness",
-            "provenance": "witness",
-            "trajectory": normalize_trajectory(witness.get("trajectory", [])),
-            "final_state": witness.get("final_state", {}),
-            "state_diff": witness.get("state_diff", []),
-            "judge_decision": bool((witness.get("judge") or {}).get("decision")),
-            "judge_evidence": (witness.get("judge") or {}).get("evidence", ""),
-            "check_results": (witness.get("judge") or {}).get("check_results", {}),
-        })
-    best_id = f"attempt_{_best_attempt_index(task)}"
-    calibration, heldout = select_calibration_trials(
-        trials,
-        preferred_positive=next((i for i, trial in enumerate(trials) if trial["id"] == best_id), None),
-    )
+    if not isinstance(reference, dict) or not isinstance(witness, dict):
+        raise ValueError("GradeGen requires canonical reference and witness attempts")
+    trials = [
+        canonical_case(reference, "reference", "reference"),
+        canonical_case(witness, "witness", "witness"),
+        *deepcopy(construction.get("cases") or []),
+    ]
+    calibration = [
+        index for index, trial in enumerate(trials)
+        if trial.get("split") == "development"
+    ]
+    heldout = [
+        index for index, trial in enumerate(trials)
+        if trial.get("split") == "heldout"
+    ]
 
     note = (
         parse_design_note(task["design_note"], query=task["query"], state=turn["init_state"])
         if task.get("design_note") else None
     )
+    history = _render_history(checkpoint)
     available_envs = checkpoint.get("envs") or list((turn.get("init_state") or {}).keys())
+    scenario = checkpoint["scenarios"][SCENARIO_INDEX]
+    unlocked = set(unlocked_envs(
+        scenario.get("phases") or scenario.get("todo_list") or [],
+        turn,
+        turn.get("init_state") or {},
+    ))
+    active_envs = [env for env in available_envs if env in unlocked]
+    expected_identity = construction.get("input_identity") or {}
+    actual_identity = candidate_input_identity(
+        tool_manager,
+        opening=turn.get("init_state") or {},
+        query=task.get("query", ""),
+        design_note=note,
+        history=history,
+        opening_time=turn.get("start_time", ""),
+        active_envs=active_envs,
+    )
+    if actual_identity.get("digest") != expected_identity.get("digest"):
+        raise ValueError("The saved contrast evidence does not match the current task inputs.")
     envs = select_evidence_envs(
         available_envs,
         _required_envs(checkpoint, task) + [
@@ -191,12 +183,14 @@ def _build_context(
         run_id=f"debug:{SCENARIO_INDEX}:{TURN_INDEX}:{TASK_INDEX}",
         query=task.get("query", ""),
         design_note=note,
-        history=_render_history(checkpoint),
+        history=history,
         initial_state=initial_state,
         evidence_schema=evidence_schema,
         trials=trials,
         calibration_indices=calibration,
         heldout_indices=heldout,
+        noop_check_results=deepcopy(construction.get("noop_check_results") or {}),
+        input_identity=deepcopy(construction.get("input_identity") or {}),
     )
 
 
@@ -220,10 +214,8 @@ def _result_payload(context: GradeGenContext, error: str) -> dict:
             trial_id: report.to_dict()
             for trial_id, report in context.grade_reports.items()
         },
-        "metrics": {
-            "consistency": context.consistency,
-            "separation": context.separation,
-        },
+        "input_identity": context.input_identity,
+        "separation": context.separation,
         "trustworthy": context.trustworthy,
         "error": error,
     }

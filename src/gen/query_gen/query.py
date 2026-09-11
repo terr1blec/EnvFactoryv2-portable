@@ -36,7 +36,6 @@ class AdvanceRecord:
     target_phase_id: str = ""
     effective_at: str = ""
     calls: List[dict] = field(default_factory=list) # Tool calls that materialized the Event, replayable in order
-    version: int = 1 # Legacy tool-call replay; new authoring emits version 2
     envs: List[str] = field(default_factory=list)
 
 
@@ -52,7 +51,6 @@ class Scenario:
     seed_notes: Dict[str, str] = field(default_factory=dict)
     seed_baseline: State = field(default_factory=dict) # Exact boundary fixture, not future defaults
     seed_calls: List[dict] = field(default_factory=list)
-    seed_version: int = 1
     turns: List[Turn] = field(default_factory=list)
 
     @property
@@ -93,7 +91,7 @@ class Judge:
     decision: bool = False
     evidence: str = ""
     check_results: Dict[str, bool] = field(default_factory=dict)
-    validity: str = "" # valid | defect | unverified; witness audit only
+    validity: str = "" # valid | defect | unverified; witness and reference audits only
 
     # Agent-as-Judge
     trajectory: List[Message] = field(default_factory=list)
@@ -122,35 +120,30 @@ class Task:
     query: str = ""
 
     evolve_step: int = 0
-    mode: str = "propose"
+    mode: str = "ground"
     covered: List[str] = field(default_factory=list) # Ids of the phases this task addresses
     design_note: Optional[DesignNote] = None
     witness: Optional[Attempt] = None
     validity_status: str = "pending"
     validity_evidence: str = ""
-
-    attempts: List[Attempt] = field(default_factory=list)
-    best_attempt: Optional[Attempt] = None
-    judge_acc: float = 0.0
-    quality_status: str = "" # too_hard | too_easy | accepted | invalid | unverified | blocked
-    quality_eligible_indices: List[int] = field(default_factory=list)
-    separating_checks: List[str] = field(default_factory=list)
+    # Construction evidence: sketch, decision, cases, qualification, or rejection
+    construction: Dict[str, object] = field(default_factory=dict)
+    reference: Optional[Attempt] = None # Author-guided proof of existence; never a learner sample
 
     grade_status: Literal["successful", "failed", "skipped"] = "skipped"
     grade_error: str = ""
     grade_fcn: str = ""
-    grade_acc: float = 0.0
     grade_calibration_indices: List[int] = field(default_factory=list)
     grade_heldout_indices: List[int] = field(default_factory=list)
     grade_spec: Dict[str, object] = field(default_factory=dict)
 
-    consistency: Optional[float] = None  # Agreement between judge and grade.
     grade_trustworthy: Optional[bool] = None # None when skipped; otherwise whether GradeGen succeeded
+    difficulty: Literal["", "easy", "medium", "high"] = ""
 
     @property
     def solvable(self) -> bool:
         """Whether there is a verified solution, independent of learner difficulty."""
-        return self.judge_acc > 0 or (
+        return (
             self.validity_status == "valid" and self.witness is not None
             and self.witness.judge.decision
         )
@@ -164,6 +157,7 @@ class Turn:
     final_state: State = field(default_factory=dict)
     next_state: State = field(default_factory=dict)
     advance: Optional[AdvanceRecord] = None
+    assistant_memory: List[dict] = field(default_factory=list)
 
     tasks: List[Task] = field(default_factory=list)
     best_task: Optional[Task] = None
@@ -219,7 +213,7 @@ def _load_attempt(data: dict) -> Attempt:
 
 
 def _load_task(data: dict) -> Task:
-    names = {f.name for f in fields(Task)} - {"attempts", "best_attempt", "witness", "design_note"}
+    names = {f.name for f in fields(Task)} - {"witness", "reference", "design_note"}
     task = Task(**{k: v for k, v in data.items() if k in names})
     if data.get("design_note"):
         task.design_note = DesignNote(checks=[
@@ -227,14 +221,8 @@ def _load_task(data: dict) -> Task:
         ])
     if data.get("witness"):
         task.witness = _load_attempt(data["witness"])
-    raw_attempts = data.get("attempts") or []
-    task.attempts = [_load_attempt(item) for item in raw_attempts]
-    raw_best = data.get("best_attempt")
-    if raw_best:
-        task.best_attempt = task.witness if raw_best == data.get("witness") else next(
-            (attempt for raw, attempt in zip(raw_attempts, task.attempts) if raw == raw_best),
-            _load_attempt(raw_best),
-        )
+    if data.get("reference"):
+        task.reference = _load_attempt(data["reference"])
     return task
 
 
@@ -242,12 +230,12 @@ def render_turns(turns: List[Turn]) -> str:
     """Render only the user-visible dialogue from committed turns."""
     blocks = []
     for i, turn in enumerate(turns):
-        if not turn.best_task or not turn.best_task.best_attempt:
+        if not turn.best_task or not turn.best_task.witness:
             continue
         reply = next(
             (
                 str(step.get("content") or "")
-                for step in reversed(turn.best_task.best_attempt.trajectory)
+                for step in reversed(turn.best_task.witness.trajectory)
                 if step.get("role") == "assistant" and step.get("content")
             ),
             "",
@@ -278,14 +266,6 @@ def load_turn(data: dict) -> Turn:
 
 def load_scenario(data: dict) -> Scenario:
     """Load the nested lifecycle checkpoint schema."""
-    if "todo_list" in data:
-        raise ValueError(
-            "Legacy todo-mode checkpoint (carries `todo_list`); todo mode is removed — regenerate the sample."
-        )
-    if "events" in data or "event_receipts" in data:
-        raise ValueError(
-            "Catalog-event checkpoints are no longer supported; regenerate the sample."
-        )
     scenario = Scenario(
         narrative=data.get("narrative", ""),
         start_time=data.get("start_time", ""),
@@ -295,7 +275,6 @@ def load_scenario(data: dict) -> Scenario:
         seed_notes=data.get("seed_notes", {}),
         seed_baseline=data.get("seed_baseline", {}),
         seed_calls=data.get("seed_calls", []),
-        seed_version=data.get("seed_version", 1),
         turns=[load_turn(item) for item in data.get("turns", [])],
     )
     validate_scenario_progress(scenario)

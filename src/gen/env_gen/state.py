@@ -123,12 +123,6 @@ def validate_judge_output(
         value = entry.get("outcome")
         if value in {"success", "rejected", "error"}:
             return value
-        value = entry.get("domain_outcome")
-        if value in {"success", "rejected", "error"}:
-            return value
-        legacy = entry.get("succeeded")
-        if isinstance(legacy, bool):
-            return "success" if legacy else "rejected"
         return "unknown"
 
     if any(

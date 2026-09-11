@@ -91,6 +91,8 @@ class GradeGenContext:
     trials: List[dict] = field(default_factory=list)
     calibration_indices: List[int] = field(default_factory=list)
     heldout_indices: List[int] = field(default_factory=list)
+    noop_check_results: Dict[str, bool] = field(default_factory=dict)
+    input_identity: Dict[str, object] = field(default_factory=dict)
 
     grade_spec: GradeSpec | None = None
     grade_fcn: str = ""
@@ -100,7 +102,6 @@ class GradeGenContext:
     grade_feedback: Dict[str, Any] = field(default_factory=dict)
     validation_findings: List[dict] = field(default_factory=list)
 
-    consistency: Optional[float] = None
     separation: Optional[float] = None
     trustworthy: bool = False
 
@@ -367,21 +368,9 @@ class GradeGen(Gen):
                         sorted({finding["trial_id"] for finding in heldout_findings}),
                     )
                     raise ValueError("Grade function failed heldout validation")
-                learner_outcomes = {
-                    bool(trial["judge_decision"])
-                    for trial in context.trials
-                    if trial.get("provenance", "learner") == "learner"
-                }
-                if learner_outcomes != {False, True}:
-                    self.logger.logger.warning(
-                        "⚠️ Grade function accepted but untrusted: learner trials "
-                        "do not contain both positive and negative outcomes."
-                    )
-                    return context.grade_fcn
                 context.trustworthy = True
                 self.logger.logger.info(
-                    "✅ Grade function accepted | consistency %s | separation %s",
-                    _metric(context.consistency),
+                    "✅ Grade function accepted | separation %s",
                     _metric(context.separation),
                 )
                 return context.grade_fcn

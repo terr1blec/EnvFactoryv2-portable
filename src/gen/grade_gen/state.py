@@ -27,7 +27,11 @@ IMPLEMENTATION_FINDING_KINDS = {
     "compile_error",
     "contract_error",
     "evaluation_error",
-    "noop_reward",
+    "noop_mismatch",
+}
+
+CONTRAST_PROVENANCE = {
+    "witness", "reference", "near_miss", "alternative", "synthetic",
 }
 
 
@@ -44,42 +48,6 @@ def last_payload(value: object) -> object:
 def trial_key(trial: dict, index: int) -> str:
     """Stable trial id, defaulting to the trial position."""
     return trial.get("id", f"attempt_{index}")
-
-
-def select_calibration_trials(
-    trials: List[dict],
-    *,
-    preferred_positive: Optional[int] = None,
-) -> tuple[List[int], List[int]]:
-    """Keep the witness in calibration; hold out the learner attempts it does not need."""
-    positive = [
-        index for index, trial in enumerate(trials)
-        if trial.get("judge_decision")
-    ]
-    negative = [
-        index for index, trial in enumerate(trials)
-        if not trial.get("judge_decision")
-    ]
-    if not positive:
-        raise ValueError(
-            "GradeGen calibration requires at least one judged-correct trial or witness"
-        )
-    if preferred_positive in positive:
-        positive.remove(preferred_positive)
-        positive.insert(0, preferred_positive)
-
-    # The witness is the guaranteed positive; the untouched noop supplies the negative side.
-    witness = [
-        index for index, trial in enumerate(trials)
-        if trial.get("provenance") == "witness"
-    ]
-    calibration = list(dict.fromkeys([*witness, *positive[:2], *negative[:2]]))
-    selected = set(calibration)
-    heldout = [
-        index for index in range(len(trials))
-        if index not in selected
-    ]
-    return calibration, heldout
 
 
 def select_evidence_envs(
@@ -186,15 +154,6 @@ def parse_audit(value: object, tag: str) -> dict:
         f"Your <{tag}> cannot accept with feedback."
     )
     return payload
-
-
-def balanced_consistency(pairs: List[tuple[bool, bool]]) -> Optional[float]:
-    """Judge/grade agreement averaged over the judged-correct and judged-incorrect classes."""
-    correct = [grade == judge for judge, grade in pairs if judge]
-    incorrect = [grade == judge for judge, grade in pairs if not judge]
-    if not correct or not incorrect:
-        return None
-    return (sum(correct) / len(correct) + sum(incorrect) / len(incorrect)) / 2
 
 
 def result_value(
@@ -343,16 +302,21 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
     noop = context.grade_reports["noop"]
     if noop.error:
         findings.append({"kind": "evaluation_error", "trial_id": "noop", "problem": noop.error})
-    noop_passes = [item["id"] for item in noop.subgoals if item.get("passed")]
-    if noop.reward > 0 or noop_passes:
-        findings.append(
-            {
-                "kind": "noop_reward",
+    noop_results = {
+        item["id"]: bool(item.get("passed"))
+        for item in [*noop.constraints, *noop.subgoals]
+    }
+    for check_id, expected in context.noop_check_results.items():
+        if noop_results.get(check_id) is not expected:
+            findings.append({
+                "kind": "noop_mismatch",
                 "trial_id": "noop",
-                "check_ids": noop_passes,
-                "problem": "The untouched initial state earns subgoal credit.",
-            }
-        )
+                "check_id": check_id,
+                "problem": (
+                    f"Untouched-state check {check_id} expected {expected}, "
+                    f"grader returned {noop_results.get(check_id)}."
+                ),
+            })
     for index in context.calibration_indices:
         key = trial_key(context.trials[index], index)
         if context.grade_reports[key].error:
@@ -368,7 +332,6 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
         )
         for index in context.calibration_indices
     ]
-    context.consistency = None
     for index, (judge, success) in zip(context.calibration_indices, pairs):
         if judge != success:
             trial = context.trials[index]
@@ -432,18 +395,15 @@ def evaluate_heldout(context: "GradeGenContext", grade_fcn: GradeFCN) -> List[di
             })
         findings.extend(_check_mismatches(trial, report, key))
 
-    all_pairs = [
-        (bool(trial.get("judge_decision")), context.grade_reports[trial_key(trial, index)].success)
-        for index, trial in enumerate(context.trials)
-        if trial.get("provenance", "learner") == "learner"
-    ]
-    context.consistency = balanced_consistency(all_pairs)
     return findings
 
 
 def _check_mismatches(trial: dict, report: GradeReport, key: str) -> list[dict]:
-    """Per-check agreement, only where the label is authored rather than one fallible reading."""
-    if trial.get("provenance") != "witness":
+    """Per-check agreement for labels independently authored from the generated grader."""
+    if (
+        trial.get("provenance") == "learner"
+        or not trial.get("label_source")
+    ):
         return []
     actual = {item["id"]: item["passed"] for item in [*report.constraints, *report.subgoals]}
     return [
@@ -542,17 +502,105 @@ def validate_context(context: "GradeGenContext") -> None:
         raise ValueError(
             "GradeGen calibration requires at least one judged-correct trial or witness"
         )
-    if context.design_note:
-        from dataclasses import asdict
+    if not context.design_note:
+        raise ValueError("Contrast qualification requires a design note.")
+    from dataclasses import asdict
 
-        parse_design_note(asdict(context.design_note), query=context.query, state=context.initial_state)
-        witnesses = [
-            context.trials[index] for index in calibration
-            if context.trials[index].get("provenance") == "witness"
-            and context.trials[index]["judge_decision"]
-        ]
-        if not witnesses:
-            raise ValueError("Design-note grading requires a successful witness in calibration.")
-        for check in context.design_note.checks:
-            if not any(trial.get("check_results", {}).get(check.id) is True for trial in witnesses):
-                raise ValueError(f"Witness must pass {check.id}.")
+    parse_design_note(asdict(context.design_note), query=context.query, state=context.initial_state)
+    witnesses = [
+        context.trials[index] for index in calibration
+        if context.trials[index].get("provenance") == "witness"
+        and context.trials[index]["judge_decision"]
+    ]
+    if not witnesses:
+        raise ValueError("Design-note grading requires a successful witness in calibration.")
+    for check in context.design_note.checks:
+        if not any(trial.get("check_results", {}).get(check.id) is True for trial in witnesses):
+            raise ValueError(f"Witness must pass {check.id}.")
+    if len(context.trials) > 8:
+        raise ValueError("Contrast qualification stores at most eight cases.")
+    check_ids = {check.id for check in context.design_note.checks}
+    if set(context.noop_check_results) != check_ids:
+        raise ValueError("Contrast qualification requires one no-op label for every design check.")
+    if any(type(value) is not bool for value in context.noop_check_results.values()):
+        raise ValueError("No-op labels must be boolean.")
+    identity = context.input_identity
+    if (
+        not isinstance(identity, dict)
+        or identity.get("algorithm") != "sha256"
+        or not isinstance(identity.get("digest"), str)
+        or len(identity["digest"]) != 64
+    ):
+        raise ValueError("Contrast qualification requires a checked sha256 input identity.")
+
+    development = [context.trials[index] for index in sorted(calibration)]
+    hidden = [context.trials[index] for index in sorted(heldout)]
+    required = (
+        ("reference", True, development),
+        ("witness", True, development),
+        ("near_miss", False, development),
+        ("alternative", True, hidden),
+    )
+    for provenance, decision, split in required:
+        if not any(
+            trial.get("provenance") == provenance
+            and trial["judge_decision"] is decision
+            for trial in split
+        ):
+            raise ValueError(
+                f"Contrast qualification requires a {provenance} case with "
+                f"decision={decision} in the "
+                f"{'development' if split is development else 'heldout'} split."
+            )
+    if not any(
+        trial.get("provenance") in {"near_miss", "synthetic"}
+        and trial["judge_decision"] is False
+        for trial in hidden
+    ):
+        raise ValueError("Contrast qualification requires a meaningful held-out negative.")
+
+    for trial in context.trials:
+        if trial.get("provenance") not in CONTRAST_PROVENANCE:
+            raise ValueError(f"Invalid contrast provenance for {trial_key(trial, 0)}.")
+        if not isinstance(trial.get("label_source"), str) or not trial["label_source"].strip():
+            raise ValueError("Contrast cases require label_source.")
+        results = trial.get("check_results")
+        if not isinstance(results, dict) or set(results) != check_ids:
+            raise ValueError("Contrast cases require complete check_results.")
+        if any(type(value) is not bool for value in results.values()):
+            raise ValueError("Contrast check_results must be boolean.")
+        if all(results.values()) is not trial["judge_decision"]:
+            raise ValueError("Contrast decision must equal the conjunction of check_results.")
+        targets = trial.get("target_check_ids")
+        if (
+            not isinstance(targets, list)
+            or not targets
+            or not set(targets) <= check_ids
+        ):
+            raise ValueError("Contrast target_check_ids must reference design checks.")
+        if (
+            trial.get("provenance") in {"near_miss", "alternative", "synthetic"}
+            and not isinstance(trial.get("derived_from"), str)
+        ):
+            raise ValueError("Derived contrast cases require derived_from.")
+        if trial["judge_decision"] is False:
+            target_set = set(targets)
+            if any(results[check_id] is not False for check_id in target_set):
+                raise ValueError("A negative contrast must fail every targeted check.")
+            if any(
+                result is not True
+                for check_id, result in results.items()
+                if check_id not in target_set
+            ):
+                raise ValueError("A focused negative must preserve unaffected checks.")
+    covered_negative_checks = {
+        check_id
+        for trial in context.trials
+        if trial["judge_decision"] is False
+        for check_id in trial["target_check_ids"]
+    }
+    if covered_negative_checks != check_ids:
+        missing = sorted(check_ids - covered_negative_checks)
+        raise ValueError(
+            f"Contrast qualification lacks negative coverage for checks: {missing}."
+        )

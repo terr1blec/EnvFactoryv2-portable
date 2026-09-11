@@ -599,15 +599,14 @@ def summarize_rl_row(raw, index):
     if query is not None and query.get('role') != 'user':
         query = None
 
-    judge_acc = float(metrics.get('judge_acc') or 0.0)
-    grade_acc = float(metrics.get('grade_acc') or 0.0)
     grade_reward = float(metrics.get('grade_score') or 0.0)
+    difficulty = str(extra_info.get('difficulty') or 'unrated')
 
     pills = [_pill('pill-ok' if gold_calls else 'pill-bad', 'fa-bullseye',
                    f'{len(gold_calls)} gold calls')]
     if history:
         pills.append(_pill('pill-muted', 'fa-clock-rotate-left', f'{history} history'))
-    pills.append(_pill('pill-mode', 'fa-gavel', f'judge {judge_acc:.2f}'))
+    pills.append(_pill('pill-mode', 'fa-gauge-high', difficulty))
     pills.append(_pill('pill-mode', 'fa-star', f'grade {grade_reward:.2f}'))
     pills.extend(_pill('pill-env', 'fa-cube', env) for env in envs)
 
@@ -619,9 +618,8 @@ def summarize_rl_row(raw, index):
         'n_history': history,
         'has_history': history > 0,
         'n_graded': 1 if extra_info.get('grade_fcn') else 0,
-        'judge_acc': judge_acc,
-        'grade_acc': grade_acc,
         'grade_reward': grade_reward,
+        'difficulty': difficulty,
         'headline': (f'{len(gold_calls)} gold calls · {len(prompt)} prompt messages · '
                      f"{len(envs)} env{'' if len(envs) == 1 else 's'}"),
         'pills': pills,
@@ -724,8 +722,6 @@ def _rl_derived(totals, n_rows):
         'avg_gold_calls': totals['n_gold_calls'] / n_rows,
         'avg_envs': totals['n_envs'] / n_rows,
         'avg_history': totals['n_history'] / n_rows,
-        'avg_judge_acc': totals['judge_acc'] / n_rows,
-        'avg_grade_acc': totals['grade_acc'] / n_rows,
         'avg_grade_reward': totals['grade_reward'] / n_rows,
     }
 
@@ -753,7 +749,7 @@ _STATS_SPECS = {
     },
     'rl': {
         'totals': ('n_gold_calls', 'n_envs', 'n_history', 'n_graded',
-                   'judge_acc', 'grade_acc', 'grade_reward'),
+                   'grade_reward'),
         'derive': _rl_derived,
         'columns': [
             {'key': 'n_rows', 'label': 'Rows', 'fmt': 'int',
@@ -764,10 +760,6 @@ _STATS_SPECS = {
              'tip': "The average number of environments a row's tools are drawn from. Rows naming an environment absent from the tool config are dropped by the dataset loader."},
             {'key': 'avg_history', 'label': 'Avg history', 'fmt': 'avg',
              'tip': 'The average number of replayed blocks per prompt — the earlier turns of the same conversation, frozen ahead of the query. Zero on first turns.'},
-            {'key': 'avg_judge_acc', 'label': 'Judge acc', 'fmt': 'avg',
-             'tip': "The average judge pass rate across the task's attempts during generation. Low means the task was hard for the generator, which is what makes it worth training on."},
-            {'key': 'avg_grade_acc', 'label': 'Grade acc', 'fmt': 'avg',
-             'tip': "The average grade reward across the task's attempts during generation."},
             {'key': 'avg_grade_reward', 'label': 'Grade reward', 'fmt': 'avg',
              'tip': 'The average grade reward of the gold attempt each row was built from. Near 1.00 by construction, since the gold attempt is the one that passed.'},
             {'key': 'n_graded', 'label': 'Graded', 'fmt': 'int',
@@ -792,7 +784,8 @@ def aggregate_row_stats(format_key, summaries):
     for summary in summaries:
         n_rows += 1
         for key in spec['totals']:
-            totals[key] += summary.get(key, 0)
+            value = summary.get(key)
+            totals[key] += value or 0
         n_warnings += 1 if summary.get('warnings') else 0
 
     if not n_rows:

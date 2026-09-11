@@ -41,6 +41,18 @@ class DesignNote:
     checks: list[TaskCheck] = field(default_factory=list)
 
 
+@dataclass
+class DecisionSketch:
+    """Stage 1 output: the decision a task tests, before it is bound to concrete records."""
+    goal: str
+    decision: str
+    required_evidence: list[str]
+    plausible_mistake: str
+
+
+_SKETCH_TEXT_FIELDS = ("goal", "decision", "plausible_mistake")
+
+
 def json_payload(value):
     if not isinstance(value, str):
         return value
@@ -131,8 +143,102 @@ def parse_design_note(value, *, query: str, state: dict) -> DesignNote:
     return DesignNote(checks=checks)
 
 
+def parse_decision_sketch(value) -> DecisionSketch:
+    """Validate a sketch's shape; whether its decision is supported is Stage 2's job."""
+    raw = json_payload(value)
+    expected = set(_SKETCH_TEXT_FIELDS) | {"required_evidence"}
+    if not isinstance(raw, dict) or set(raw) != expected:
+        raise ModelOutputValidationError(
+            f"sketch must be an object with exactly these fields: {sorted(expected)}."
+        )
+
+    def text(name: str, item) -> str:
+        if not isinstance(item, str) or not item.strip():
+            raise ModelOutputValidationError(f"sketch.{name} must be non-empty text.")
+        return item.strip()
+
+    fields = {name: text(name, raw[name]) for name in _SKETCH_TEXT_FIELDS}
+    items = raw["required_evidence"]
+    if not isinstance(items, list) or not items:
+        raise ModelOutputValidationError(
+            "sketch.required_evidence must be a non-empty list of facts and their discovery sources."
+        )
+    fields["required_evidence"] = [text("required_evidence", item) for item in items]
+    return DecisionSketch(**fields)
+
+
+def render_decision_sketch(sketch: DecisionSketch) -> str:
+    return json.dumps(asdict(sketch), ensure_ascii=False, indent=2)
+
+
+# Stage 2 classifies why a sketch cannot become a task; the host records the reference audit's validity instead.
+REJECTION_REASONS = (
+    "inaccessible_evidence",
+    "unsupported_transition",
+    "no_eligible_option",
+    "inconsequential_mistake",
+    "scope_contradiction",
+)
+_DECISION_FIELDS = ("check", "correct", "wrong")
+
+
+def parse_proposal(value, *, state: dict) -> dict:
+    """Validate Stage 2's binding output: either a classified rejection or query + note + decision."""
+    raw = json_payload(value)
+    if not isinstance(raw, dict):
+        raise ModelOutputValidationError("proposal must be a JSON object.")
+    if "rejection" in raw:
+        if set(raw) != {"rejection"}:
+            raise ModelOutputValidationError(
+                "A rejection proposal must contain only the rejection object."
+            )
+        rejection = raw["rejection"]
+        if not isinstance(rejection, dict) or set(rejection) != {"reason", "evidence"}:
+            raise ModelOutputValidationError(
+                "rejection must contain exactly reason and evidence."
+            )
+        if rejection["reason"] not in REJECTION_REASONS:
+            raise ModelOutputValidationError(
+                f"rejection.reason must be one of {list(REJECTION_REASONS)}."
+            )
+        if not isinstance(rejection["evidence"], str) or not rejection["evidence"].strip():
+            raise ModelOutputValidationError("rejection.evidence must be non-empty text.")
+        return {"rejection": {"reason": rejection["reason"], "evidence": rejection["evidence"].strip()}}
+    if set(raw) != {"query", "design_note", "decision"}:
+        raise ModelOutputValidationError(
+            "proposal must contain exactly query, design_note, and decision, or only rejection."
+        )
+    query = raw["query"]
+    if not isinstance(query, str) or not query.strip():
+        raise ModelOutputValidationError("proposal.query must be non-empty text.")
+    query = query.strip()
+    note = parse_design_note(raw["design_note"], query=query, state=state)
+    if len(note.checks) > 4:
+        raise ModelOutputValidationError(
+            "proposal.design_note may contain at most 4 checks."
+        )
+    decision = raw["decision"]
+    if not isinstance(decision, dict) or set(decision) != set(_DECISION_FIELDS):
+        raise ModelOutputValidationError(
+            f"proposal.decision must contain exactly {list(_DECISION_FIELDS)}."
+        )
+    for name in _DECISION_FIELDS:
+        if not isinstance(decision[name], str) or not decision[name].strip():
+            raise ModelOutputValidationError(f"decision.{name} must be non-empty text.")
+    decision = {name: decision[name].strip() for name in _DECISION_FIELDS}
+    if decision["check"] not in {check.id for check in note.checks}:
+        raise ModelOutputValidationError(
+            "decision.check must name the design note check the plausible mistake fails."
+        )
+    if " ".join(decision["correct"].split()).casefold() == " ".join(decision["wrong"].split()).casefold():
+        raise ModelOutputValidationError(
+            "decision.correct and decision.wrong select the same outcome; reject as inconsequential_mistake instead."
+        )
+    return {"query": query, "design_note": note, "decision": decision}
+
+
 def render_design_note(note: DesignNote | None) -> str:
-    return json.dumps(asdict(note), ensure_ascii=False, indent=2) if note else "None (legacy task)."
+    return json.dumps(asdict(note), ensure_ascii=False, indent=2) if note else "None."
 
 
 def validate_check_results(value, note: DesignNote, decision: bool) -> dict[str, bool]:

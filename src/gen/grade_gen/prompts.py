@@ -53,8 +53,9 @@ Return flat constraints and subgoals. Every check has:
   in one subgoal.
 - Define at least one subgoal. Keep one outcome in one check; do not split its attributes
   into duplicate rewards.
-- A check the initial state already satisfies separates nothing, because every attempt earns it.
-  Write it as a constraint when losing it would be harmful; otherwise drop it.
+- A condition already true in the initial state may still be required when the query asks to preserve
+  it or when it is a prerequisite for another requested outcome. Follow the explicit untouched-state
+  labels supplied by the qualification policy; do not invent an "agent must change it" requirement.
 - Use requires only when a downstream outcome is meaningless without a prior outcome.
 - Prefer initial/final state evidence. Use trajectory only for an explicitly required or
   forbidden action whose effect is not reliably persisted.
@@ -91,8 +92,7 @@ Return exactly one <grade_spec> tag containing JSON:
 """
 
 
-SPEC_DESIGN_AGENT_USER_PROMPT = """Translate the shared design note into GradeSpec now.
-For a legacy task without a note, derive the minimal complete outcome contract from the query."""
+SPEC_DESIGN_AGENT_USER_PROMPT = """Translate the shared design note into GradeSpec now."""
 
 
 SPEC_AUDIT_AGENT_PROMPT = """# Role
@@ -114,8 +114,8 @@ You are SpecAuditAgent. Independently audit a proposed GradeSpec before code gen
   before a write, unless the query makes that read itself a deliverable (a value reported back, or
   a decision that depends on it). Call presence and call order are process, not an outcome.
 - Reject a subgoal that ANDs a process step with a persisted outcome. Keep the persisted half.
-- Reject a subgoal the initial state already satisfies; ask for it as a constraint instead when
-  losing it would be harmful.
+- Do not reject a check merely because the initial state satisfies it. Preserve it when the query
+  requires maintaining that condition or when it is a prerequisite for another requested outcome.
 - Reject checks that depend on evidence excluded by the Trajectory Format.
 - Reject a check on the final reply unless it looks for one value the query asks to have
   reported back; a reply check on wording,
@@ -217,7 +217,8 @@ You are GradeImplementAgent. Implement the current GradeSpec as deterministic Py
   value, or missing timestamp or boolean — fails the affected check explicitly, never selects
   a fallback path toward passing; never use bare or blanket `except Exception` handlers that
   convert unexpected errors into False results. Use the Python standard library only.
-- The untouched initial state with no tool calls must earn zero reward.
+- The untouched initial state must produce the explicit per-check no-op outcomes in the shared
+  qualification context.
 
 # Output
 Return exactly one <grade> tag containing the complete executable Python module.

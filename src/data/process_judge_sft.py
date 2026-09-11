@@ -155,17 +155,13 @@ def collect_envgen_rows(environment_config_path: Path, judges_dir: Path) -> List
 
 
 # =============================================================================
-# QueryGen (raw query samples with judge_config / turns / tasks / attempts)
+# QueryGen (current nested query samples)
 # =============================================================================
 
 def resolve_judge_trajectory_mode(judge_config: dict) -> str:
-    """Recover the trajectory mode for new and legacy query samples."""
+    """Return the configured trajectory rendering mode."""
     mode = judge_config.get("trajectory_mode")
-    if mode in ("full", "ajbench"):
-        return mode
-    if judge_config.get("prompt_version") == "full_trajectory_v1":
-        return "full"
-    return "ajbench"
+    return mode if mode in ("full", "ajbench") else "full"
 
 
 def _judge_terminated_cleanly(judge: dict) -> bool:
@@ -299,7 +295,12 @@ def convert_querygen_sample_to_rows(
             envs = sample.get("envs") or []
             tools = fallback_tools or []
         for task in turn.get("tasks") or []:
-            for attempt in task.get("attempts") or []:
+            for attempt in (
+                task.get("reference"),
+                task.get("witness"),
+            ):
+                if not isinstance(attempt, dict):
+                    continue
                 status = judge_attempt_status(attempt)
                 if not status["verified"]:
                     continue
@@ -350,7 +351,7 @@ def collect_querygen_rows(data_dirs: List[str], environment_config_path: Optiona
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--environment-config-path", default="configs/environment_config_v1.json")
+    parser.add_argument("--environment-config-path", default="configs/environment_config_v4.json")
     parser.add_argument("--judges-dir", default="envs/judges", help="EnvGen agent-as-judge dir (envs/judges/<env_name>.json).")
     parser.add_argument(
         "--data-dir", nargs="+", default=[],
@@ -362,7 +363,7 @@ def parse_args():
 
 def export_judge_sft(
     *,
-    environment_config_path: Path | str = "configs/environment_config_v1.json",
+    environment_config_path: Path | str = "configs/environment_config_v4.json",
     judges_dir: Path | str = "envs/judges",
     data_dirs: Optional[List[str]] = None,
     output_path: Path | str = "data/sft/judge_sft.jsonl",

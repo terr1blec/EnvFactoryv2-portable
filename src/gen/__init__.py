@@ -687,8 +687,12 @@ class Gen(ABC):
                 if set(args) != {"edits"}:
                     raise ValueError("apply_changes requires only edits")
                 result = author.apply(args["edits"])
-                calls.append({"name": tc.name, "arguments": deepcopy(args),
-                              "version": 2, "mode": mode, "envs": list(envs)})
+                calls.append({
+                    "name": tc.name,
+                    "arguments": deepcopy(args),
+                    "mode": mode,
+                    "envs": list(envs),
+                })
                 return json.dumps(result)
             except (ValueError, KeyError, TypeError, IndexError) as exc:
                 return json.dumps({"error": str(exc)})

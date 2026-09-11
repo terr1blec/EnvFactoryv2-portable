@@ -5,7 +5,6 @@ import inspect
 import json
 import logging
 import os
-import re
 from functools import lru_cache
 from typing import Any, Dict, List, Optional
 
@@ -21,52 +20,6 @@ logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
 CLOCK_ENV = "Clock"
 # Seed/Advance-only state authoring; hidden from the Solve agent
 AUTHOR_ENV = "Author"
-
-_AUTHOR_KEY_FIELDS = ("id", "mid", "lot_id")
-_NON_RECORD_TABLES = frozenset(
-    {"current_time", "current_date", "id_counters", "counters", "next_ids"}
-)
-_AUTHOR_UPDATE_ONLY = frozenset({
-    "custom_fields", "labels", "skill_catalog", "lead_statuses", "call_outcomes",
-})
-_AUTHOR_UPDATE_ONLY_SUFFIXES = ("_statuses", "_outcomes", "_types")
-
-
-def _bump_id_counters(env_state: dict, table: str, row_id: str) -> None:
-    """Push every id counter named after ``table`` past ``row_id``'s numeric suffix so user tools never reuse it."""
-    match = re.search(r"(\d+)$", row_id)
-    if not match:
-        return
-    floor = int(match.group(1)) + 1
-    singular = table[:-3] + "y" if table.endswith("ies") else table.rstrip("s")
-
-    def bump(holder: dict, key: str) -> None:
-        value = holder.get(key)
-        if isinstance(value, int) and not isinstance(value, bool) and singular in key.lower():
-            holder[key] = max(value, floor)
-
-    for key, value in env_state.items():
-        if isinstance(value, dict) and value and all(isinstance(v, int) for v in value.values()):
-            for sub in list(value):
-                bump(value, sub)
-        else:
-            bump(env_state, key)
-
-
-def _record_table_kind(name: str, value: Any) -> str | None:
-    """Return ``dict`` or ``list`` when ``value`` is a table of row objects."""
-    if name in _NON_RECORD_TABLES or name.startswith("next_"):
-        return None
-    if isinstance(value, dict):
-        if not value or all(isinstance(item, dict) for item in value.values()):
-            return "dict"
-        return None
-    if isinstance(value, list):
-        if not value or all(isinstance(item, dict) for item in value):
-            return "list"
-        return None
-    return None
-
 
 
 class ToolManager:
@@ -294,19 +247,8 @@ class ToolManager:
             return BaseModel.model_dump(config, mode="json")
         return config.model_dump(mode="json")
 
-    def is_author_tool(self, tool_name: str) -> bool:
-        """True when ``tool_name`` belongs to the authoring builtin."""
-        try:
-            return self.resolve_server(tool_name) == AUTHOR_ENV
-        except KeyError:
-            return False
-
-    def record_tables(self, env_state: dict) -> list[str]:
-        """Top-level tables that hold records (list or dict of row objects)."""
-        return [name for name, value in env_state.items() if _record_table_kind(name, value)]
-
     def authoring_policy(self, server_name: str) -> dict:
-        """Explicit module-owned permissions; legacy modules are read-only to authors."""
+        """Return explicit module-owned authoring permissions."""
         policy = getattr(self._servers[server_name]["module"], "AUTHORING_POLICY", None)
         return deepcopy(policy) if policy is not None else {"seed": [], "advance": []}
 
@@ -315,121 +257,6 @@ class ToolManager:
         hook = getattr(self._servers[server_name]["module"], "validate_authoring", None)
         if hook is not None:
             hook(deepcopy(before), deepcopy(after), mode)
-
-    def apply_author_upsert(self, state: dict, arguments: dict | str) -> str:
-        """Insert or replace one row in ``state[env][table]`` and canonicalize.
-
-        Legacy checkpoint replay only. New authoring uses WorldAuthor.
-        ``state`` is mutated in place on success.
-        """
-        try:
-            args = json.loads(arguments) if isinstance(arguments, str) else dict(arguments or {})
-        except (json.JSONDecodeError, TypeError) as e:
-            return f"Error calling author_upsert_row: invalid arguments ({e})."
-
-        env = str(args.get("env") or "").strip()
-        table = str(args.get("table") or "").strip()
-        row_id = str(args.get("id") or "").strip()
-        record = args.get("record")
-        if isinstance(record, str):
-            try:
-                record = json.loads(record)
-            except (json.JSONDecodeError, TypeError) as e:
-                return f"Error calling author_upsert_row: record is not JSON ({e})."
-
-        bound = [name for name in state if name not in {CLOCK_ENV, AUTHOR_ENV}]
-        if env and env not in state:
-            match = next((name for name in bound if name.lower() == env.lower()), None)
-            if match:
-                env = match
-        if not env or env not in state or env in {CLOCK_ENV, AUTHOR_ENV}:
-            return (
-                f"Error calling author_upsert_row: env {env!r} is not a bound environment. "
-                f"Bound environments: {bound}."
-            )
-        if not table or not row_id:
-            return "Error calling author_upsert_row: both table and id are required."
-        if "probe" in table.lower() or "probe" in row_id.lower() or table.startswith("zz_"):
-            available = self.record_tables(state[env]) if env in state else []
-            return (
-                "Error calling author_upsert_row: do not probe with dummy rows. "
-                f"Write the real fact into an existing table. Record tables: {available}."
-            )
-        if not isinstance(record, dict) or not record:
-            return "Error calling author_upsert_row: record must be a non-empty JSON object."
-
-        for field in _AUTHOR_KEY_FIELDS:
-            if field in record and str(record[field]) != row_id:
-                return (
-                    f"Error calling author_upsert_row: record.{field} ({record[field]!r}) "
-                    f"must equal id ({row_id!r})."
-                )
-            if field in record:
-                break
-
-        candidate = deepcopy(state[env])
-        if table not in candidate:
-            available = self.record_tables(candidate)
-            return (
-                f"Error calling author_upsert_row: {env} has no table {table!r}. "
-                f"Record tables: {available}."
-            )
-        kind = _record_table_kind(table, candidate[table])
-        if kind is None:
-            available = self.record_tables(candidate)
-            return (
-                f"Error calling author_upsert_row: {table!r} is not a record table. "
-                f"Record tables: {available}."
-            )
-
-        catalog = table in _AUTHOR_UPDATE_ONLY or table.endswith(_AUTHOR_UPDATE_ONLY_SUFFIXES)
-        existed = False
-        if kind == "dict":
-            rows = dict(candidate[table])
-            existed = row_id in rows
-            if catalog and not existed:
-                return (
-                    f"Error calling author_upsert_row: {table!r} is a catalog; "
-                    f"update an existing id, do not invent a new key. "
-                    f"Existing ids: {list(rows)[:12]}."
-                )
-            rows[row_id] = record
-            candidate[table] = rows
-            if not existed:
-                _bump_id_counters(candidate, table, row_id)
-        else:
-            rows = [dict(row) if isinstance(row, dict) else row for row in candidate[table]]
-            index = next(
-                (
-                    i for i, row in enumerate(rows)
-                    if isinstance(row, dict) and any(
-                        str(row.get(field)) == row_id for field in _AUTHOR_KEY_FIELDS
-                    )
-                ),
-                None,
-            )
-            if index is None:
-                rows.append(record)
-                _bump_id_counters(candidate, table, row_id)
-            else:
-                existed = True
-                rows[index] = record
-            candidate[table] = rows
-
-        try:
-            state[env] = self.canonicalize_config(env, candidate)
-        except Exception as e:
-            return f"Error calling author_upsert_row: schema rejected the row ({e})."
-
-        return json.dumps(
-            {
-                "env": env,
-                "table": table,
-                "id": row_id,
-                "status": "updated" if existed else "created",
-            },
-            ensure_ascii=False,
-        )
 
     def advance_state(self, server_name: str, state: dict, new_time: str) -> dict:
         """Move a server's saved state to `new_time`.
