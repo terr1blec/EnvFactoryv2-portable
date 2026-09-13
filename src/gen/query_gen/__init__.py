@@ -27,6 +27,8 @@ from src.gen.grade_gen.state import (
     last_payload,
     render_state_diff,
     select_evidence_envs,
+    validate_contrast_labels,
+    validate_contrast_unique,
 )
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
@@ -57,6 +59,7 @@ from src.gen.query_gen.prompts import (
     BIND_CONTEXT_USER_PROMPT,
     BIND_USER_PROMPT,
     CONTRAST_USER_PROMPT,
+    CONTRAST_AGENT_PROMPT,
     REFERENCE_USER_PROMPT,
     SKETCH_AGENT_PROMPT,
     SKETCH_STATE_USER_PROMPT,
@@ -234,6 +237,21 @@ def _parse_judge_verdict(output: dict) -> Tuple[bool, str]:
         "<evidence> must be a non-empty string."
     )
     return decision, evidence.strip()
+
+
+def _contrast_brief(case: dict) -> dict:
+    """Keep comparison prompts focused on behavior instead of repeating whole states."""
+    return {
+        "id": case.get("id"),
+        "target_check_ids": case.get("target_check_ids", []),
+        "tool_sequence": [
+            event.get("name")
+            for event in case.get("trajectory", [])
+            if isinstance(event, dict)
+        ],
+        "state_diff": truncate(str(case.get("state_diff") or ""), 2000),
+        "judge_evidence": truncate(str(case.get("judge_evidence") or ""), 1500),
+    }
 
 
 def _tool_call_key(name: str, arguments, result: str) -> Tuple[str, str, str]:
@@ -715,6 +733,7 @@ class QueryGen(Gen):
             sub_id=sub_id,
             context=context,
             tags=("proposal",),
+            bare_json_tag="proposal",
             build_prompt=lambda: BIND_USER_PROMPT.format(
                 context=self._render_context(context),
                 sketch=render_decision_sketch(sketch),
@@ -737,6 +756,24 @@ class QueryGen(Gen):
         return task
 
     @staticmethod
+    def _binding_feedback(task: Task, failure: str) -> str:
+        """Give a rebind the rejected contract so it cannot silently weaken the task."""
+        if not task.query or task.design_note is None:
+            return failure
+        proposal = {
+            "query": task.query,
+            "design_note": asdict(task.design_note),
+            "decision": task.construction.get("decision"),
+        }
+        return (
+            f"{failure}\n"
+            "# Rejected bound contract\n"
+            f"{json.dumps(proposal, ensure_ascii=False, indent=2)}\n"
+            "Preserve its authorized outcome and semantic relationships. If the demonstrated "
+            "defect cannot be corrected without weakening them, return a classified rejection."
+        )
+
+    @staticmethod
     def _make_attempt(result: tuple, initial_state: dict) -> Attempt:
         trajectory, final_state, termination_reason = result
         return Attempt(
@@ -756,6 +793,15 @@ class QueryGen(Gen):
             turn.init_state,
         )
         try:
+            if task.witness.termination_reason != "assistant_final":
+                raise ValueError(f"No final reply ({task.witness.termination_reason}).")
+            divergence = replay_public_calls(
+                self.tool_manager, turn.init_state, self._active_envs(context),
+                f"{context.id}-{prefix}:replay", task.witness.trajectory,
+                task.witness.final_state, self.config.max_repeated_results,
+            )
+            if divergence:
+                raise ValueError(f"Witness replay diverged: {divergence}")
             await self._judge_one(
                 context, sub_id=f"{self.judge_agent.name}:{prefix}",
                 attempt=task.witness, witness=True, assess_difficulty=True,
@@ -783,10 +829,13 @@ class QueryGen(Gen):
         rejected: List[Tuple[DecisionSketch, str]] = []
         current_sketch: Optional[DecisionSketch] = None
         bind_feedback = ""
+        binding_repairs = 0
+        fallback_task: Optional[Task] = None
         while len(turn.tasks) < self.config.max_candidates:
             if current_sketch is None:
                 try:
                     current_sketch = await self.sketch(context, rejected)
+                    binding_repairs = 0
                 except ModelOutputError as exc:
                     pending = context.current_scenario.pending_phases
                     task = Task(
@@ -806,27 +855,67 @@ class QueryGen(Gen):
             rejection = task.construction.get("rejection")
             if rejection:
                 failure = f"{rejection['reason']}: {rejection['evidence']}"
-                if rejection["reason"] in {"defect", "unverified"}:
-                    bind_feedback = failure
+                if rejection["reason"] in {"defect", "unverified"} and binding_repairs < 1:
+                    bind_feedback = self._binding_feedback(task, failure)
+                    binding_repairs += 1
                 else:
                     rejected.append((current_sketch, failure))
                     current_sketch = None
                     bind_feedback = ""
+                    binding_repairs = 0
                 continue
             if not await self.witness(context):
                 failure = f"{task.validity_status}: {task.validity_evidence}"
-                if task.validity_status in {"defect", "unverified"}:
-                    bind_feedback = failure
+                if task.validity_status in {"defect", "unverified"} and binding_repairs < 1:
+                    bind_feedback = self._binding_feedback(task, failure)
+                    binding_repairs += 1
                 else:
                     rejected.append((current_sketch, failure))
                     current_sketch = None
                     bind_feedback = ""
+                    binding_repairs = 0
                 continue
 
-            await self._grade_for_commit(context, task)
-            await self._commit_turn(context, len(context.turns))
+            try:
+                await self._grade_for_commit(context, task)
+                qualification = task.construction.get("qualification", {})
+                if (
+                    task.grade_status != "successful"
+                    and qualification.get("stage") == "contrast"
+                    and len(turn.tasks) < self.config.max_candidates
+                ):
+                    fallback_task = fallback_task or task
+                    rejected.append((current_sketch, f"contrast_unqualified: {task.grade_error}"))
+                    current_sketch = None
+                    bind_feedback = ""
+                    binding_repairs = 0
+                    continue
+                await self._commit_turn(context, len(context.turns))
+            except (KeyboardInterrupt, asyncio.CancelledError):
+                # The witness is already verified; interruption cannot invalidate its work.
+                if context.current_turn is turn:
+                    turn.best_task = task
+                    if task.grade_status != "successful":
+                        task.grade_status = "failed"
+                        task.grade_trustworthy = False
+                        task.grade_error = "Qualification interrupted."
+                        task.construction["qualification"] = {
+                            "status": "failed", "error": task.grade_error,
+                        }
+                    await self._persist_selected_turn(
+                        context, len(context.turns),
+                        final_state=task.witness.final_state,
+                        next_state=deepcopy(task.witness.final_state),
+                        advance=None,
+                    )
+                    context.current_scenario.block_pending("ladder_blocked:interrupted")
+                raise
             return
 
+        if fallback_task is not None:
+            turn.best_task = fallback_task
+            await self._commit_turn(context, len(context.turns))
+            return
         current = turn.current_task
         self._discard_turn(
             context,
@@ -857,76 +946,114 @@ class QueryGen(Gen):
         provenance: str,
         instruction: str,
         target_check_ids: List[str],
-        derived_from: str,
         contrast_against: Sequence[dict] = (),
+        require_distinct: bool = False,
+        repair_attempt: int = 0,
+        repair_feedback: str = "",
     ) -> dict:
         """Execute, replay, and independently judge one grader-qualification case."""
-        decision = task.construction["decision"]
         prompt = CONTRAST_USER_PROMPT.format(
             query=task.query,
             case_kind=provenance,
             instruction=instruction,
-            decision=json.dumps(decision, ensure_ascii=False, indent=2),
             design_note=render_design_note(task.design_note),
         )
+        if repair_feedback:
+            prompt += (
+                "\n# Previous qualification failure\n"
+                f"{repair_feedback}\n"
+                "Start again from the frozen opening. Choose a different reachable execution that "
+                "satisfies the exact target labels; do not repeat or repair the intended failure.\n"
+            )
         if contrast_against:
             prompt += (
-                "\n# Development behaviors to differ from\n"
-                + json.dumps(contrast_against, ensure_ascii=False, indent=2)
-                + "\nUse a genuinely different valid approach or failure boundary. Changing "
-                "unrequested prose alone is not a different case. Do not manufacture extra work."
+                "\n# Development comparison behaviors\n"
+                + json.dumps(
+                    [_contrast_brief(case) for case in contrast_against],
+                    ensure_ascii=False,
+                    indent=2,
+                )
             )
         prefix = f"{len(context.turns)}:{task.evolve_step}:case:{case_id}"
+        if repair_attempt:
+            prefix += f":repair{repair_attempt}"
+        # Local clone: never change the ordinary witness role or a shared context prompt.
+        executor = self.solve_agent.clone(instructions=(
+            self.template.build_system(CONTRAST_AGENT_PROMPT, context.assistant_tools)
+            + f"\n\nCurrent time: {context.current_time or 'unspecified'}"
+        ))
         attempt = self._make_attempt(
             await self._execute(
                 context,
-                self.solve_agent,
+                executor,
                 prompt,
                 shown=task.query,
                 sub_id=f"{self.solve_agent.name}:{prefix}",
             ),
             context.current_turn.init_state,
         )
-        if attempt.termination_reason != "assistant_final":
-            raise ValueError(f"{case_id} produced no final reply ({attempt.termination_reason}).")
-        divergence = replay_public_calls(
-            self.tool_manager,
-            context.current_turn.init_state,
-            self._active_envs(context),
-            f"{context.id}-{prefix}:replay",
-            attempt.trajectory,
-            attempt.final_state,
-            self.config.max_repeated_results,
-        )
-        if divergence:
-            raise ValueError(f"{case_id} replay diverged: {divergence}")
-        distinct = await self._judge_one(
-            context,
-            sub_id=f"{self.judge_agent.name}:{prefix}",
-            task=task,
-            attempt=attempt,
-            contrast_against=contrast_against,
-        )
-        if contrast_against and distinct is not True:
-            raise ValueError(f"{case_id} has no independently verified behavioral distinction.")
-        if attempt.judge.termination_reason in {"error", "missing_verdict"}:
-            raise ValueError(f"{case_id} has no valid Judge verdict.")
-        return self._trial(
+        audited = False
+        distinct = None
+        try:
+            if attempt.termination_reason != "assistant_final":
+                raise ValueError(f"{case_id} produced no final reply ({attempt.termination_reason}).")
+            divergence = replay_public_calls(
+                self.tool_manager,
+                context.current_turn.init_state,
+                self._active_envs(context),
+                f"{context.id}-{prefix}:replay",
+                attempt.trajectory,
+                attempt.final_state,
+                self.config.max_repeated_results,
+            )
+            if divergence:
+                raise ValueError(f"{case_id} replay diverged: {divergence}")
+            distinct = await self._judge_one(
+                context,
+                sub_id=f"{self.judge_agent.name}:{prefix}",
+                task=task,
+                attempt=attempt,
+                contrast_against=contrast_against,
+            )
+            if attempt.judge.termination_reason in {"error", "missing_verdict"}:
+                raise ValueError(f"{case_id} has no valid Judge verdict.")
+            audited = True
+            if require_distinct and distinct is not True:
+                raise ValueError(f"{case_id} has no independently verified behavioral distinction.")
+        except Exception as exc:
+            # Same trial shape, separate from the accepted packet. Raw labels stay untouched.
+            task.construction["failed_case"] = {
+                **self._trial(attempt, case_id, provenance, label_source="contract_audit",
+                              target_check_ids=target_check_ids),
+                "judge_decision": attempt.judge.decision if audited else None,
+                "label_source": "contract_audit" if audited else "unverified",
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+            if contrast_against:
+                task.construction["failed_case"]["distinct"] = distinct
+            raise
+        trial = self._trial(
             attempt,
             case_id,
             provenance,
             label_source="contract_audit",
             target_check_ids=target_check_ids,
-            derived_from=derived_from,
         )
+        if contrast_against:
+            trial["distinct"] = distinct
+        return trial
 
     async def _build_contrast_cases(self, context: QueryGenContext, task: Task) -> None:
         """Build the bounded contrast packet without exposing held-out payloads to GradeGen."""
         task.construction["input_identity"] = self._input_identity(context, task)
+        task.construction.pop("failed_case", None)
+        task.construction.pop("noop_check_results", None)
+        cases = task.construction["cases"] = []
         decision = task.construction["decision"]
         target = decision["check"]
         checks = {check.id: check for check in task.design_note.checks}
         extra_targets = [check_id for check_id in checks if check_id != target]
+        heldout_target = extra_targets[0] if extra_targets else target
         if len(extra_targets) > 3:
             raise ValueError(
                 "Contrast qualification cannot cover every obligation within its eight-case cap."
@@ -945,10 +1072,78 @@ class QueryGen(Gen):
             label_source="contract_audit",
             target_check_ids=list(task.witness.judge.check_results),
         )
-        cases = []
-        cases.append(await self._execute_contrast_case(
-            context,
-            task,
+        check_ids = set(checks)
+        for positive in (reference_case, witness_case):
+            validate_contrast_labels(positive, check_ids)
+            if positive["judge_decision"] is not True:
+                raise ValueError(f"{positive['id']} must be a verified positive.")
+
+        async def add_case(*, expected: bool, split: str, **kwargs):
+            repair_feedback = ""
+            for repair_attempt in range(2):
+                case = None
+                call_kwargs = dict(kwargs)
+                if repair_attempt:
+                    call_kwargs.update(
+                        repair_attempt=repair_attempt,
+                        repair_feedback=repair_feedback,
+                    )
+                try:
+                    case = await self._execute_contrast_case(
+                        context,
+                        task,
+                        **call_kwargs,
+                    )
+                    case["split"] = split
+                    validate_contrast_labels(case, check_ids)
+                    if case["judge_decision"] is not expected:
+                        raise ValueError(
+                            f"{case['id']} has judge_decision={case['judge_decision']}; "
+                            f"Contrast qualification requires {expected}."
+                        )
+                    validate_contrast_unique(case, kwargs.get("contrast_against", ()))
+                except Exception as exc:
+                    failed = task.construction.get("failed_case")
+                    if not isinstance(failed, dict) or failed.get("id") != kwargs["case_id"]:
+                        failed = {
+                            **(case or {}),
+                            "id": kwargs["case_id"],
+                            "error": f"{type(exc).__name__}: {exc}",
+                        }
+                    else:
+                        failed["error"] = f"{type(exc).__name__}: {exc}"
+                    failed["split"] = split
+                    task.construction["failed_case"] = failed
+                    labels = failed.get("check_results")
+                    retryable = (
+                        repair_attempt == 0
+                        and isinstance(failed.get("judge_decision"), bool)
+                        and isinstance(labels, dict)
+                        and set(labels) == check_ids
+                    )
+                    if not retryable:
+                        raise
+                    task.construction.setdefault("contrast_repairs", []).append(deepcopy(failed))
+                    repair_feedback = json.dumps(
+                        {
+                            "required_overall_decision": expected,
+                            "target_check_ids": kwargs["target_check_ids"],
+                            "actual_check_results": labels,
+                            "judge_evidence": failed.get("judge_evidence", ""),
+                            "state_diff": truncate(str(failed.get("state_diff") or ""), 3000),
+                            "failure": failed["error"],
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                    task.construction.pop("failed_case", None)
+                    continue
+                task.construction.pop("failed_case", None)
+                cases.append(case)
+                return
+
+        await add_case(
+            expected=False, split="development",
             case_id="near_miss",
             provenance="near_miss",
             instruction=(
@@ -956,12 +1151,10 @@ class QueryGen(Gen):
                 f"outcome ({decision['wrong']}) instead of the correct outcome ({decision['correct']})."
             ),
             target_check_ids=[target],
-            derived_from="decision",
-        ))
+        )
         for check_id in extra_targets:
-            cases.append(await self._execute_contrast_case(
-                context,
-                task,
+            await add_case(
+                expected=False, split="development",
                 case_id=f"near_miss_{check_id}",
                 provenance="near_miss",
                 instruction=(
@@ -969,77 +1162,43 @@ class QueryGen(Gen):
                     f"specific failure while keeping the target decision correct: {checks[check_id].failure}"
                 ),
                 target_check_ids=[check_id],
-                derived_from=check_id,
-            ))
-        cases.append(await self._execute_contrast_case(
-            context,
-            task,
+            )
+        await add_case(
+            expected=True, split="heldout",
             case_id="alternative",
             provenance="alternative",
             instruction=(
-                "Complete every obligation correctly. Use a supported discovery/action order or "
-                "equivalent requested report that is not copied from the guided reference when possible."
+                "Complete every obligation correctly. Prefer a supported discovery/action order or "
+                "equivalent requested report that differs from the development positives. If the world "
+                "supports only one canonical path, execute it independently without artificial extra work."
             ),
             target_check_ids=list(task.witness.judge.check_results),
-            derived_from="witness",
             contrast_against=[reference_case, witness_case],
-        ))
-        cases.append(await self._execute_contrast_case(
-            context,
-            task,
+        )
+        await add_case(
+            expected=False, split="heldout",
             case_id="heldout_negative",
             provenance="near_miss",
             instruction=(
-                "Produce a completed-looking but incorrect attempt that fails the target decision "
-                "check through a different execution or report boundary than the development near miss, "
-                "while satisfying every unaffected obligation."
+                f"Produce a completed-looking but incorrect attempt that fails exactly "
+                f"{heldout_target} through a different execution or report boundary than its "
+                f"development near miss, while satisfying every other check. The check expects: "
+                f"{checks[heldout_target].expected} A different concrete value that violates the "
+                "same predicate is not a new boundary. For an optimization check whose development "
+                "case chose an ineligible option, prefer a supported eligible but non-optimal option. "
+                "For a reporting check, vary which requested field is absent or inconsistent instead "
+                "of substituting another wrong value for the same field. If no different boundary is "
+                "reachable, explain the blocker."
             ),
-            target_check_ids=[target],
-            derived_from="decision",
-            contrast_against=[cases[0]],
-        ))
-
-        all_cases = [reference_case, witness_case, *cases]
-        positive_ids = {"reference", "witness", "alternative"}
-        check_ids = set(checks)
-        for case in all_cases:
-            expected = case["id"] in positive_ids
-            if case["judge_decision"] is not expected:
-                raise ValueError(
-                    f"{case['id']} has judge_decision={case['judge_decision']}; "
-                    f"Contrast qualification requires {expected}."
+            target_check_ids=[heldout_target],
+            contrast_against=[
+                next(
+                    case for case in cases
+                    if case["target_check_ids"] == [heldout_target]
                 )
-            if set(case["check_results"]) != check_ids:
-                raise ValueError(f"{case['id']} lacks complete check-level labels.")
-        negative_cases = [
-            case for case in cases if case["judge_decision"] is False
-        ]
-        for case in negative_cases:
-            targets = set(case["target_check_ids"])
-            if any(case["check_results"][check_id] is not False for check_id in targets):
-                raise ValueError(
-                    f"{case['id']} does not fail its target checks {sorted(targets)}."
-                )
-            if any(
-                result is not True
-                for check_id, result in case["check_results"].items()
-                if check_id not in targets
-            ):
-                raise ValueError(f"{case['id']} also fails an unrelated obligation.")
-        near_miss = next(item for item in all_cases if item["id"] == "near_miss")
-        heldout_negative = next(item for item in all_cases if item["id"] == "heldout_negative")
-        if (
-            near_miss["trajectory"] == heldout_negative["trajectory"]
-            and near_miss["final_state"] == heldout_negative["final_state"]
-        ):
-            raise ValueError("The held-out negative duplicates the development near miss.")
-        alternative = next(item for item in all_cases if item["id"] == "alternative")
-        if any(
-            alternative["trajectory"] == positive["trajectory"]
-            and alternative["final_state"] == positive["final_state"]
-            for positive in (reference_case, witness_case)
-        ):
-            raise ValueError("The held-out alternative duplicates a development positive.")
+            ],
+            require_distinct=True,
+        )
 
         noop = Attempt(
             trajectory=[
@@ -1058,17 +1217,7 @@ class QueryGen(Gen):
         if set(noop.judge.check_results) != check_ids:
             raise ValueError("No-op audit lacks complete check-level labels.")
 
-        reference_case["split"] = witness_case["split"] = "development"
-        for case in cases:
-            case["split"] = (
-                "heldout"
-                if case["id"] in {"alternative", "heldout_negative"}
-                else "development"
-            )
-        task.construction.update({
-            "cases": cases,
-            "noop_check_results": dict(noop.judge.check_results),
-        })
+        task.construction["noop_check_results"] = dict(noop.judge.check_results)
 
     async def _grade_for_commit(
         self,
@@ -1079,14 +1228,18 @@ class QueryGen(Gen):
         task.grade_status = "failed"
         task.grade_error = ""
         task.grade_trustworthy = False
+        stage = "contrast"
         try:
             await self._build_contrast_cases(context, task)
+            stage = "grade"
             await self._grade(context, task)
         except Exception as e:
             task.grade_error = f"{type(e).__name__}: {e}"
             task.construction["qualification"] = {
                 "status": "failed",
                 "error": task.grade_error,
+                "stage": stage,
+                "case_id": task.construction.get("failed_case", {}).get("id"),
             }
             self.logger.logger.warning("⚠️ Grade function generation failed: %s", e)
         else:
@@ -1153,8 +1306,32 @@ class QueryGen(Gen):
             envs=envs,
         )
 
+    async def _persist_selected_turn(
+        self,
+        context: QueryGenContext,
+        turn_idx: int,
+        *,
+        final_state: dict,
+        next_state: dict,
+        advance: Optional[AdvanceRecord],
+    ) -> None:
+        """Persist the valid witness and its optional next-phase boundary."""
+        turn = context.current_turn
+        turn.final_state = final_state
+        turn.next_state = next_state
+        turn.advance = advance
+        turn.end_time = advance.effective_at if advance is not None else turn.start_time
+
+        gold_task = turn.best_task
+        gold_sub_id = f"{self.solve_agent.name}:{turn_idx}:{gold_task.evolve_step}:witness"
+        gold_session = self.context_manager.get_session(id=context.id, sub_id=gold_sub_id)
+        context.assistant_memory = await gold_session.get_items()
+        turn.assistant_memory = deepcopy(context.assistant_memory)
+        context.commit_turn()
+        self.context_manager.close_session(context.id)
+
     async def _commit_turn(self, context: QueryGenContext, turn_idx: int) -> None:
-        """Atomically commit Solver state and the next Phase's entry Event."""
+        """Commit the valid witness, then attach the next Phase's entry Event when possible."""
         turn = context.current_turn
         scenario = context.current_scenario
         phase = scenario.pending_phases[0] if scenario.pending_phases else None
@@ -1177,6 +1354,25 @@ class QueryGen(Gen):
             advance = None
         else:
             next_state = advance = None
+
+            async def block_ladder(exc: Exception, reason: str) -> None:
+                await self._persist_selected_turn(
+                    context,
+                    turn_idx,
+                    final_state=agent_state,
+                    next_state=deepcopy(agent_state),
+                    advance=None,
+                )
+                blocked = scenario.block_pending(
+                    f"ladder_blocked:{reason}: "
+                    f"{truncate(str(exc), self.config.max_tool_response_len)}",
+                )
+                self.logger.logger.info(
+                    "⏭️ Committed current task; ladder blocked at next phase (%s): %s",
+                    reason,
+                    blocked.id if blocked else "none",
+                )
+
             # The turn is already paid for: retry a failed advance once in a fresh session before dropping the ladder
             for attempt in range(2):
                 try:
@@ -1188,14 +1384,12 @@ class QueryGen(Gen):
                         attempt=attempt,
                     )
                     break
+                except WorldBlocked as exc:
+                    await block_ladder(exc, "advance_blocked")
+                    return
                 except Exception as exc:
                     if attempt:
-                        self._discard_turn(
-                            context,
-                            turn.best_task,
-                            "advance_blocked" if isinstance(exc, WorldBlocked) else "advance_failed",
-                            evidence=str(exc),
-                        )
+                        await block_ladder(exc, "advance_failed")
                         return
                     self.logger.logger.warning("⚠️ Advance failed, retrying once in a fresh session: %s", exc)
 
@@ -1204,21 +1398,13 @@ class QueryGen(Gen):
             turn.best_task.grade_status,
             turn.best_task.grade_trustworthy,
         )
-        turn.final_state = agent_state
-        turn.next_state = next_state
-        turn.advance = advance
-        if advance is not None:
-            turn.end_time = advance.effective_at
-
-        # Persist the witness session before committing so resume state is atomic with the turn.
-        gold_task = turn.best_task
-        gold_sub_id = f"{self.solve_agent.name}:{turn_idx}:{gold_task.evolve_step}:witness"
-        gold_session = self.context_manager.get_session(id=context.id, sub_id=gold_sub_id)
-        context.assistant_memory = await gold_session.get_items()
-        turn.assistant_memory = deepcopy(context.assistant_memory)
-        context.commit_turn()
-
-        self.context_manager.close_session(context.id)
+        await self._persist_selected_turn(
+            context,
+            turn_idx,
+            final_state=agent_state,
+            next_state=next_state,
+            advance=advance,
+        )
 
     def _validate_checkpoint_replay(self, scenario: Scenario) -> None:
         """Mechanically replay persisted actions and verify the state chain."""
@@ -1240,6 +1426,25 @@ class QueryGen(Gen):
                 raise ValueError(
                     f"Turn {index} init_state does not match replayed lifecycle state."
                 )
+            task = turn.best_task
+            if (
+                task is None or not task.solvable
+                or task.witness.judge.validity != "valid"
+                or self._gate_reason(task.witness)
+            ):
+                raise ValueError(f"Turn {index} requires a valid completed witness.")
+            if turn.final_state != task.witness.final_state:
+                raise ValueError(f"Turn {index} final_state differs from its witness.")
+            active = list(dict.fromkeys(
+                env for phase in scenario.phases[:index + 1] for env in phase.envs
+            ))
+            divergence = replay_public_calls(
+                self.tool_manager, turn.init_state, active,
+                f"checkpoint-{uuid4().hex}:{index}", task.witness.trajectory,
+                turn.final_state, self.config.max_repeated_results,
+            )
+            if divergence:
+                raise ValueError(f"Turn {index} witness replay diverged: {divergence}")
             if turn.advance is None:
                 expected_state = deepcopy(turn.final_state)
             else:
@@ -1358,7 +1563,15 @@ class QueryGen(Gen):
                     trajectory, agent, prompt, session=session, context=context,
                     sub_id=sub_id, max_turns=self.config.max_agent_turns, aggregate=True,
                 )
-                termination_reason = "max_step"
+                reply = trajectory[-1].get("content") or ""
+                parser = self.template.tool_parser
+                # Finalization cannot execute calls; discarded calls are not a user reply.
+                termination_reason = (
+                    "assistant_final" if reply.strip()
+                    and not parser.extract_tool_calls(reply)
+                    and not parser.is_tool_call_attempt(reply)
+                    else "max_step"
+                )
         except Exception as e:
             self.logger.logger.warning("❌ Attempt %s failed: %s", sub_id, e, exc_info=True)
         finally:
@@ -1432,6 +1645,10 @@ class QueryGen(Gen):
                     "failure boundary from EVERY comparison. Mere unrequested reply wording, JSON "
                     "formatting, or irrelevant extra calls are not distinctions. An equivalent rendering "
                     "of a specifically requested reported value may test a different reporting boundary. "
+                    "For a negative, different observable failure manifestations of the same check can "
+                    "be distinct when a grader must detect them differently, such as a missing record "
+                    "versus a present record with the wrong type or value. Merely substituting another "
+                    "scalar that violates the same predicate is not distinct. "
                     "Explain the distinction in evidence; if uncertain use false. Judge the candidate's "
                     "correctness independently of this comparison."
                 )
@@ -1536,11 +1753,11 @@ class QueryGen(Gen):
             attempt.judge.validity = validity
         if assess_difficulty:
             difficulty = str(last_payload(output_json.get("difficulty", ""))).strip().lower()
-            if difficulty not in {"easy", "medium", "high"}:
-                raise ModelOutputValidationError(
-                    "Witness audit needs difficulty: easy, medium, or high."
+            task.difficulty = difficulty if difficulty in {"easy", "medium", "high"} else ""
+            if not task.difficulty:
+                self.logger.logger.warning(
+                    "Witness difficulty is missing or invalid; retaining the verified verdict without a rating."
                 )
-            task.difficulty = difficulty
         if contrast_against:
             raw = last_payload(output_json.get("distinct"))
             if isinstance(raw, str):
@@ -1560,7 +1777,6 @@ class QueryGen(Gen):
         *,
         label_source: str = "judge",
         target_check_ids: Optional[List[str]] = None,
-        derived_from: Optional[str] = None,
     ) -> dict:
         trial = {
             "id": trial_id,
@@ -1575,8 +1791,6 @@ class QueryGen(Gen):
             "label_source": label_source,
             "target_check_ids": list(target_check_ids or []),
         }
-        if derived_from is not None:
-            trial["derived_from"] = derived_from
         return trial
 
     async def _grade(self, context: QueryGenContext, task: Optional[Task] = None) -> None:
@@ -1584,6 +1798,8 @@ class QueryGen(Gen):
         task = task or context.current_turn.current_task
         if task.witness is None or task.validity_status != "valid":
             raise ValueError("Contrast grading requires a verified witness.")
+        if task.construction.get("failed_case"):
+            raise ValueError("Contrast grading requires a complete packet without a failed case.")
         if self._input_identity(context, task) != task.construction.get("input_identity"):
             raise ValueError("Task inputs changed after contrast evidence was constructed.")
         trials = [
@@ -1806,7 +2022,7 @@ class QueryGen(Gen):
                     persisted_memory = context.turns[-1].assistant_memory
                     if not persisted_memory:
                         raise ValueError(
-                            "Cannot resume a partially completed v3 lifecycle without committed assistant memory."
+                            "Cannot resume a partially completed lifecycle without committed assistant memory."
                         )
                     context.assistant_memory = deepcopy(persisted_memory)
                 self.logger.logger.info("📌 Resumed from checkpoint %s | envs: %s", ckpt_path, ", ".join(context.envs))

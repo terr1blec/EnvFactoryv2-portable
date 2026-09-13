@@ -1,0 +1,3128 @@
+{
+  "name": "CommunityMediationPortal",
+  "description": "A county Community Dispute Resolution Program's court-annexed ADR API: court and self referrals are reviewed and accepted into mediation cases; a qualified neutral is assigned from the Rule 114 roster; a session is booked from the six-week slot calendar; parties exchange evidence bundles before the deadline; and any settlement is circulated as a signature envelope and reported back to the court.",
+  "domain": "legal",
+  "persona_keywords": [
+    "mediation program coordinator",
+    "court ADR administrator",
+    "mediator",
+    "party to a dispute",
+    "legal aid attorney",
+    "case intake specialist"
+  ],
+  "entities": [
+    {
+      "name": "Referral",
+      "role": "The court's or agency's request that the center mediate a dispute; entry point into the portal and source of the legal deadlines.",
+      "visibility": "direct",
+      "lifecycle": "Created outside the portal; read by list_referrals/get_referral; resolved once by accept_referral (creates the case) or decline_referral (creates nothing).",
+      "fields": [
+        {
+          "name": "referral_id",
+          "type": "string",
+          "description": "Human-readable referral number in the form REF-YYYY-NNNNN (e.g. REF-2026-01184), unique."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Originating body, one of referral_source; default county_district_court."
+        },
+        {
+          "name": "referring_court",
+          "type": "dict",
+          "description": "{court_id, court_uuid, court_name} organization reference."
+        },
+        {
+          "name": "court_case_number",
+          "type": "string",
+          "description": "Docket/cause number, required."
+        },
+        {
+          "name": "case_caption",
+          "type": "string",
+          "description": "Case style, e.g. 'Nguyen v. Brightwater Property LLC'."
+        },
+        {
+          "name": "case_type",
+          "type": "string",
+          "description": "Subject matter, one of the 18 case_type values."
+        },
+        {
+          "name": "ordered_process",
+          "type": "string",
+          "description": "Process ordered, one of adr_process; default mediation."
+        },
+        {
+          "name": "order_date",
+          "type": "string",
+          "description": "Date of the Order of Referral (ISO date), not later than today."
+        },
+        {
+          "name": "referral_received_at",
+          "type": "string",
+          "description": "When the center received the referral; defaults to now."
+        },
+        {
+          "name": "response_due_at",
+          "type": "string",
+          "description": "Derived: referral_received_at plus 14 days."
+        },
+        {
+          "name": "process_completion_due_at",
+          "type": "string",
+          "description": "Derived: order_date plus 56 days."
+        },
+        {
+          "name": "referring_judge",
+          "type": "string",
+          "description": "Signing judicial officer."
+        },
+        {
+          "name": "local_rule_citation",
+          "type": "string",
+          "description": "Controlling local rule, e.g. 'Minn. Gen. R. Prac. 114.04(b)'."
+        },
+        {
+          "name": "inability_to_pay",
+          "type": "boolean",
+          "description": "Rule 114.01(c) fee-waiver handling flag; default false."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "received, under_review, accepted or declined; default received."
+        },
+        {
+          "name": "decline_reason",
+          "type": "string",
+          "description": "Set by decline_referral to one of the 11 decline_reason codes; null while unresolved."
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Third-party alignment key, unique, nullable."
+        }
+      ]
+    },
+    {
+      "name": "Case",
+      "role": "The center's own mediation matter, opened only when a referral is accepted; aggregates parties, filings, exhibits, deadlines, mediator, session and settlement.",
+      "visibility": "direct",
+      "lifecycle": "Created by accept_referral in intake; advanced by assign_mediator, book_session, reschedule_session, cancel_session and record_session_outcome; read by get_case.",
+      "fields": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Internal uuid, primary key."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Case file number in the form CMC-YYYY-NNNN (e.g. CMC-2026-0431), unique."
+        },
+        {
+          "name": "referral_id",
+          "type": "string",
+          "description": "Originating referral; required."
+        },
+        {
+          "name": "case_disposition",
+          "type": "string",
+          "description": "LegalServer disposition: Open, Closed, Incomplete Intake, Pending, Rejected, Prescreen; default Open."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Portal lifecycle: intake, awaiting_party_response, scheduled, in_session, settled, impasse, withdrawn, closed; default intake."
+        },
+        {
+          "name": "case_type",
+          "type": "string",
+          "description": "Copied from the referral."
+        },
+        {
+          "name": "county",
+          "type": "string",
+          "description": "Service county, one of the 15 program counties."
+        },
+        {
+          "name": "program",
+          "type": "string",
+          "description": "Program code; default community_mediation."
+        },
+        {
+          "name": "assigned_mediator_id",
+          "type": "string",
+          "description": "FK to mediator; null until assign_mediator succeeds, cleared by remove_mediator."
+        },
+        {
+          "name": "next_session_id",
+          "type": "string",
+          "description": "Convenience pointer to the current session; null when none."
+        },
+        {
+          "name": "dv_screening",
+          "type": "string",
+          "description": "cleared, flagged or screened_out; flagged blocks booking for family cases."
+        },
+        {
+          "name": "fee_scale_tier",
+          "type": "string",
+          "description": "Sliding-scale band, one of 6 fee_scale_tier values; default tier_100."
+        },
+        {
+          "name": "fee_per_party_per_session_cents",
+          "type": "integer",
+          "description": "Fee assessed per party per session; default 0."
+        },
+        {
+          "name": "fee_waived",
+          "type": "boolean",
+          "description": "Rule 114.01(c) waiver; default false."
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "Proceeding language, one of language; default en."
+        },
+        {
+          "name": "accommodations",
+          "type": "list[string]",
+          "description": "Interpreter/accessibility needs; default []."
+        },
+        {
+          "name": "confidentiality_notice",
+          "type": "string",
+          "description": "Read-only text rendered from Rules 114.07-114.08."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "Set to now at creation."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "Set when the disposition closes the case; null otherwise."
+        },
+        {
+          "name": "closed_by",
+          "type": "dict",
+          "description": "{user_id, user_uuid, user_name} reference; null until closed."
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Unique third-party key, nullable."
+        }
+      ]
+    },
+    {
+      "name": "Party",
+      "role": "One side of the dispute; carries contact, participation and settlement-authority state used by booking and settlement.",
+      "visibility": "direct",
+      "lifecycle": "Two are created by accept_referral; their participation_status is maintained outside the portal and read by list_parties/get_case; referenced by filings, exhibits, bundles, sessions and settlements.",
+      "fields": [
+        {
+          "name": "party_id",
+          "type": "string",
+          "description": "Party identifier in the form PTY-NNNNNN (e.g. PTY-004821)."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "FK to the case."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "requesting_party, responding_party, counsel or third_party."
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "first",
+          "type": "string",
+          "description": "Given name."
+        },
+        {
+          "name": "last",
+          "type": "string",
+          "description": "Family name."
+        },
+        {
+          "name": "is_represented",
+          "type": "boolean",
+          "description": "Whether counsel appears; default false."
+        },
+        {
+          "name": "counsel_name",
+          "type": "string",
+          "description": "Counsel display name; nullable."
+        },
+        {
+          "name": "counsel_bar_number",
+          "type": "string",
+          "description": "Counsel bar number; nullable."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Contact phone."
+        },
+        {
+          "name": "phone_safe",
+          "type": "boolean",
+          "description": "Privacy flag mirroring LegalServer phone_safe."
+        },
+        {
+          "name": "preferred_contact",
+          "type": "string",
+          "description": "email, phone or sms; default email."
+        },
+        {
+          "name": "participation_status",
+          "type": "string",
+          "description": "invited, responded, confirmed, declined or no_show; default invited; confirmed is required for booking."
+        },
+        {
+          "name": "has_settlement_authority",
+          "type": "boolean",
+          "description": "Rule 114.06(d) authority flag; default true; gates settlement signing."
+        },
+        {
+          "name": "inability_to_pay",
+          "type": "boolean",
+          "description": "Fee-waiver input; default false."
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Unique third-party key, nullable."
+        }
+      ]
+    },
+    {
+      "name": "Filing",
+      "role": "A party's submission to the case: intake survey, statement of position or response.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_filing; screened to draft/submitted/accepted_with_defects/rejected; summarized by get_case.",
+      "fields": [
+        {
+          "name": "filing_id",
+          "type": "string",
+          "description": "Filing identifier in the form FIL-NNNNNN (e.g. FIL-001204)."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "FK to the case."
+        },
+        {
+          "name": "party_id",
+          "type": "string",
+          "description": "FK to the filing party."
+        },
+        {
+          "name": "filing_type",
+          "type": "string",
+          "description": "One of filing_type; default statement_of_position."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Filing title, at most 200 chars."
+        },
+        {
+          "name": "body_text",
+          "type": "string",
+          "description": "Narrative, at most 20000 chars."
+        },
+        {
+          "name": "survey",
+          "type": "dict",
+          "description": "{survey_id, completed_at, answers:[{question_code, question_text, answer, answer_scale}]}; null when no intake survey is filed."
+        },
+        {
+          "name": "exhibit_ids",
+          "type": "list[string]",
+          "description": "Open exhibits auto-linked at creation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft, submitted, accepted_with_defects or rejected; default submitted."
+        },
+        {
+          "name": "defects",
+          "type": "list[string]",
+          "description": "Reasons recorded when status is accepted_with_defects; default []."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Set to now at creation."
+        },
+        {
+          "name": "hash",
+          "type": "string",
+          "description": "sha256 tamper-evidence digest computed at creation."
+        }
+      ]
+    },
+    {
+      "name": "Exhibit",
+      "role": "A single piece of confidential evidence in a party's bundle, uploaded through a presigned URL.",
+      "visibility": "direct",
+      "lifecycle": "Pending row returned by create_upload_url; verified and labelled by register_exhibit; read by list_exhibits; frozen once the bundle is exchanged.",
+      "fields": [
+        {
+          "name": "exhibit_id",
+          "type": "string",
+          "description": "Exhibit identifier in the form EXH-NNNNNN (e.g. EXH-004417)."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "FK to the case."
+        },
+        {
+          "name": "party_id",
+          "type": "string",
+          "description": "FK to the submitting party."
+        },
+        {
+          "name": "bundle_id",
+          "type": "string",
+          "description": "FK to the party's evidence bundle."
+        },
+        {
+          "name": "exhibit_label",
+          "type": "string",
+          "description": "Label of the form A-N or R-N (A- requesting party, R- responding party), unique per case; assigned by register_exhibit."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Exhibit title, at most 200 chars."
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "One of the 16 document_type categories; default other."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Uploaded object file name."
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "description": "application/pdf, image/jpeg, image/png, audio/mpeg, video/mp4 or text/plain; default application/pdf."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "1 to 26214400 (25 MB cap)."
+        },
+        {
+          "name": "page_count",
+          "type": "integer",
+          "description": "At least 1."
+        },
+        {
+          "name": "checksum_sha256",
+          "type": "string",
+          "description": "64 hex characters; verified against the uploaded object."
+        },
+        {
+          "name": "storage_key",
+          "type": "string",
+          "description": "Read-only opaque object key."
+        },
+        {
+          "name": "upload_status",
+          "type": "string",
+          "description": "pending, verified or rejected; default pending."
+        },
+        {
+          "name": "uploaded_at",
+          "type": "string",
+          "description": "Timestamp confirmed at verification."
+        },
+        {
+          "name": "late_upload",
+          "type": "boolean",
+          "description": "Read-only derived: true when uploaded after the exchange deadline; default false."
+        },
+        {
+          "name": "exchanged_at",
+          "type": "string",
+          "description": "Read-only; set when the bundle exchange completes."
+        },
+        {
+          "name": "admitted",
+          "type": "boolean",
+          "description": "Whether the exhibit is admitted; default true."
+        }
+      ]
+    },
+    {
+      "name": "EvidenceBundle",
+      "role": "The bundle one party must exchange by the evidence deadline; aggregates its exhibits and service on counterparties.",
+      "visibility": "direct",
+      "lifecycle": "Created empty by accept_referral; totals mutated by register_exhibit; exchanged by mark_bundle_exchanged; read by list_exhibits, get_case and get_session.",
+      "fields": [
+        {
+          "name": "bundle_id",
+          "type": "string",
+          "description": "Bundle identifier in the form BND-NNNNNN (e.g. BND-002214)."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "FK to the case."
+        },
+        {
+          "name": "party_id",
+          "type": "string",
+          "description": "FK to the owning party."
+        },
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "FK to the evidence_exchange deadline that governs it."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, locked, exchanging or exchanged; default open."
+        },
+        {
+          "name": "exhibit_count",
+          "type": "integer",
+          "description": "Recalculated as exhibits are verified; default 0."
+        },
+        {
+          "name": "total_pages",
+          "type": "integer",
+          "description": "Recalculated page sum; default 0."
+        },
+        {
+          "name": "total_bytes",
+          "type": "integer",
+          "description": "Recalculated byte sum; default 0."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "When the party marked the bundle complete; nullable."
+        },
+        {
+          "name": "exchanged_at",
+          "type": "string",
+          "description": "Set by mark_bundle_exchanged; nullable."
+        },
+        {
+          "name": "served_on",
+          "type": "list[string]",
+          "description": "Counterparty party_ids served; default []."
+        },
+        {
+          "name": "receipt_confirmed",
+          "type": "boolean",
+          "description": "Whether service was receipted; default false."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "A tracked due date on a case with its rule citation, remaining time and extension history.",
+      "visibility": "direct",
+      "lifecycle": "Seeded by accept_referral (referral_response, party_confirmation, session_completion), assign_mediator (session_completion if absent), book_session/reschedule_session (evidence_exchange), record_session_outcome (mediation_report_to_court) and send_settlement (settlement_signature); extended by request_deadline_extension; stamped met by mark_bundle_exchanged; read by list_deadlines and get_case.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Deadline identifier in the form DDL-NNNNNN (e.g. DDL-007733)."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "FK to the case."
+        },
+        {
+          "name": "deadline_type",
+          "type": "string",
+          "description": "One of the 8 deadline_type values."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Effective due date/time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending, met, missed, extended or waived; default pending."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Rule or order citation for the date."
+        },
+        {
+          "name": "extension_count",
+          "type": "integer",
+          "description": "0 to 2; default 0."
+        },
+        {
+          "name": "extended_to",
+          "type": "string",
+          "description": "New due date after an extension; nullable."
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Unique third-party key, nullable."
+        }
+      ]
+    },
+    {
+      "name": "Mediator",
+      "role": "A qualified neutral on the Rule 114 roster, eligible for assignment based on category, standing, county, language and subject matter.",
+      "visibility": "direct",
+      "lifecycle": "Roster data read by search_mediators/get_mediator; selected and bound to a case by assign_mediator; its availability windows generate slots; unbound by remove_mediator.",
+      "fields": [
+        {
+          "name": "mediator_id",
+          "type": "string",
+          "description": "Mediator identifier in the form MED-NNNNN (e.g. MED-00193)."
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "first",
+          "type": "string",
+          "description": "Given name."
+        },
+        {
+          "name": "last",
+          "type": "string",
+          "description": "Family name."
+        },
+        {
+          "name": "roster_category",
+          "type": "string",
+          "description": "Verbatim Rule 114.12 subd. 2(a) category; default civil_facilitative_hybrid."
+        },
+        {
+          "name": "roster_status",
+          "type": "string",
+          "description": "active, suspended_license, expired_ce, removed or pending; default active; only active is assignable."
+        },
+        {
+          "name": "roster_expires_at",
+          "type": "string",
+          "description": "Roster expiration date."
+        },
+        {
+          "name": "classroom_training_hours",
+          "type": "number",
+          "description": "Classroom training hours for the category."
+        },
+        {
+          "name": "experiential_hours",
+          "type": "number",
+          "description": "Experiential training hours."
+        },
+        {
+          "name": "ce_hours_completed",
+          "type": "number",
+          "description": "Continuing-education hours completed (18 per 3 years)."
+        },
+        {
+          "name": "ce_period_end",
+          "type": "string",
+          "description": "End of the current CE period."
+        },
+        {
+          "name": "service_counties",
+          "type": "list[string]",
+          "description": "Counties served; at least one; slots outside these are never returned."
+        },
+        {
+          "name": "languages",
+          "type": "list[string]",
+          "description": "Languages spoken; at least one; default [\"en\"]."
+        },
+        {
+          "name": "subject_matter",
+          "type": "list[string]",
+          "description": "case_type values accepted; at least one."
+        },
+        {
+          "name": "years_of_experience",
+          "type": "number",
+          "description": "At least 0; default 0."
+        },
+        {
+          "name": "licensed_professional",
+          "type": "boolean",
+          "description": "Whether the neutral holds a professional license."
+        },
+        {
+          "name": "license_type",
+          "type": "string",
+          "description": "License category; nullable."
+        },
+        {
+          "name": "bar_number",
+          "type": "string",
+          "description": "Bar number when licensed; nullable."
+        },
+        {
+          "name": "session_rate_cents",
+          "type": "integer",
+          "description": "Per-session rate under Rule 114.11(a)."
+        },
+        {
+          "name": "hourly_rate_cents",
+          "type": "integer",
+          "description": "Hourly rate under Rule 114.11(a)."
+        },
+        {
+          "name": "accepts_court_appointments",
+          "type": "boolean",
+          "description": "Whether the neutral accepts court appointments; default true."
+        },
+        {
+          "name": "accepts_community_cases",
+          "type": "boolean",
+          "description": "Whether the neutral accepts community cases; default true."
+        },
+        {
+          "name": "sliding_scale_available",
+          "type": "boolean",
+          "description": "Whether a sliding scale is offered; default false."
+        },
+        {
+          "name": "is_cdrp_staff",
+          "type": "boolean",
+          "description": "Rule 114.12 subd. 3(b) CDRP roster entry; default false."
+        },
+        {
+          "name": "recused_case_ids",
+          "type": "list[string]",
+          "description": "Cases the neutral is conflicted out of; default []."
+        },
+        {
+          "name": "insurance_carrier",
+          "type": "string",
+          "description": "Professional liability carrier."
+        },
+        {
+          "name": "insurance_expires_at",
+          "type": "string",
+          "description": "Insurance expiration date."
+        },
+        {
+          "name": "bio",
+          "type": "string",
+          "description": "Neutral biography, at most 2000 chars."
+        },
+        {
+          "name": "photo_url",
+          "type": "string",
+          "description": "Headshot URL."
+        }
+      ]
+    },
+    {
+      "name": "Session",
+      "role": "A booked mediation session with attendance, outcome and the court-reportable statement.",
+      "visibility": "direct",
+      "lifecycle": "Created by book_session; changed by reschedule_session, cancel_session and record_session_outcome; read by get_session, get_case and get_settlement.",
+      "fields": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Session identifier in the form SES-NNNNNN (e.g. SES-003912)."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "FK to the case."
+        },
+        {
+          "name": "mediator_id",
+          "type": "string",
+          "description": "FK to the assigned neutral."
+        },
+        {
+          "name": "slot_id",
+          "type": "string",
+          "description": "FK to the calendar slot booked."
+        },
+        {
+          "name": "starts_at",
+          "type": "string",
+          "description": "Session start."
+        },
+        {
+          "name": "ends_at",
+          "type": "string",
+          "description": "Session end, after starts_at."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "60 to 480; default 120."
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "in_person, video, phone or hybrid; default in_person."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Room or join URL."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "proposed, held_open, confirmed, completed, cancelled, rescheduled or no_show; default confirmed."
+        },
+        {
+          "name": "attendance",
+          "type": "list[dict]",
+          "description": "[{party_id, attended: attended/late/no_show, joined_at}]; default []."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "settled, partially_settled, impasse, not_held, withdrawn or rescheduled; null until completed."
+        },
+        {
+          "name": "outcome_summary",
+          "type": "string",
+          "description": "Neutral's reportable statement, at most 2000 chars, without comment."
+        },
+        {
+          "name": "caucus_used",
+          "type": "boolean",
+          "description": "Whether caucus was used; default false."
+        },
+        {
+          "name": "interpreter_language",
+          "type": "string",
+          "description": "Interpreter language; nullable."
+        },
+        {
+          "name": "fee_assessed_cents",
+          "type": "integer",
+          "description": "Session fee assessed; default 0."
+        }
+      ]
+    },
+    {
+      "name": "Slot",
+      "role": "A unit of mediator availability in the six-week calendar, held and then booked by a session.",
+      "visibility": "indirect",
+      "lifecycle": "Generated from a mediator's windows by assign_mediator; returned by list_available_slots; held by hold_slot; sealed to booked by book_session; released by hold expiry, remove_mediator, cancel_session or reschedule_session.",
+      "fields": [
+        {
+          "name": "slot_id",
+          "type": "string",
+          "description": "Slot identifier in the form SLT-NNNNNNN (e.g. SLT-0104472)."
+        },
+        {
+          "name": "mediator_id",
+          "type": "string",
+          "description": "FK to the owning neutral."
+        },
+        {
+          "name": "starts_at",
+          "type": "string",
+          "description": "Slot start, within [today, today plus 42 days]."
+        },
+        {
+          "name": "ends_at",
+          "type": "string",
+          "description": "Slot end, within the six-week window."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "60 to 240; default 120."
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "in_person, video, phone or hybrid; default in_person."
+        },
+        {
+          "name": "room",
+          "type": "string",
+          "description": "Room or link label."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "available, held, booked or blocked; default available."
+        },
+        {
+          "name": "hold_token",
+          "type": "string",
+          "description": "Present only while held."
+        },
+        {
+          "name": "hold_expires_at",
+          "type": "string",
+          "description": "Hold TTL expiry (default 15 minutes); expired holds release to available."
+        },
+        {
+          "name": "series_id",
+          "type": "string",
+          "description": "Recurring-availability group; nullable."
+        }
+      ]
+    },
+    {
+      "name": "Settlement",
+      "role": "The mediated agreement, rendered as a document and circulated as a signature envelope for court reporting.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_settlement from a settled session; sent by send_settlement; signed via get_settlement_signing_url; read by get_settlement and get_case; report_to_court becomes actionable at completed.",
+      "fields": [
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "Settlement identifier in the form STL-NNNNNN (e.g. STL-001188)."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "FK to the case."
+        },
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "FK to the settled session."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Agreement title; default 'Mediation Agreement'."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "At least 1; default 1."
+        },
+        {
+          "name": "terms",
+          "type": "list[dict]",
+          "description": "[{term_no, obligation, responsible_party_id, due_date, amount_cents}]; at least one."
+        },
+        {
+          "name": "drafted_by",
+          "type": "string",
+          "description": "mediator, parties or joint; default parties (Rule 114.12 facilitative model)."
+        },
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Docusign envelope GUID; null until sent."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Docusign codes: created, sent, delivered, signed, completed, declined, correct, deleted, template, timedout, voided; default draft."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Set when the envelope is sent; nullable."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Set when all signers complete; nullable."
+        },
+        {
+          "name": "signatures",
+          "type": "list[dict]",
+          "description": "[{recipient_id, party_id, role: signer/cc/in_person_signer, status, signed_at, ip_address}]; default []."
+        },
+        {
+          "name": "report_to_court",
+          "type": "boolean",
+          "description": "Rule 114.05 prompt-notice flag; default true; actionable only at completed."
+        },
+        {
+          "name": "filed_with_court_at",
+          "type": "string",
+          "description": "When the agreement was filed with the court; nullable."
+        }
+      ]
+    },
+    {
+      "name": "SurveyQuestion",
+      "role": "Internal reference table of the 16 intake-survey question codes used to validate survey answers.",
+      "visibility": "internal",
+      "lifecycle": "Never created at runtime; consumed by create_filing to reject unknown question codes.",
+      "fields": [
+        {
+          "name": "question_code",
+          "type": "string",
+          "description": "One of the 16 codes (DISPUTE_SUMMARY, DESIRED_OUTCOME, ... ACCESSIBILITY_NEEDED)."
+        },
+        {
+          "name": "question_text",
+          "type": "string",
+          "description": "Prompt copied into the filing's survey answers."
+        },
+        {
+          "name": "answer_type",
+          "type": "string",
+          "description": "Expected answer shape (text, number, boolean or scale)."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_referrals",
+      "goal": "Discover referrals awaiting review; the returned referral_ids feed get_referral, accept_referral and decline_referral.",
+      "behavior": "Searches the referral queue filtered by status (default received), source, county, case_type and a received date range, ordered by referral_id with LegalServer search pagination semantics. Returns the paginated envelope; invalid filters return 400 and the request changes no state.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by referral_status.",
+          "default": "received"
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Filter by referral_source.",
+          "default": null
+        },
+        {
+          "name": "county",
+          "type": "string",
+          "description": "Filter by program county of the referring court.",
+          "default": null
+        },
+        {
+          "name": "case_type",
+          "type": "string",
+          "description": "Filter by case_type.",
+          "default": null
+        },
+        {
+          "name": "received_from",
+          "type": "string",
+          "description": "Earliest referral_received_at date.",
+          "default": null
+        },
+        {
+          "name": "received_to",
+          "type": "string",
+          "description": "Latest referral_received_at date.",
+          "default": null
+        },
+        {
+          "name": "page_number",
+          "type": "integer",
+          "description": "Page to return, at least 1.",
+          "default": 1
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Records per page, 1 to 100.",
+          "default": 20
+        },
+        {
+          "name": "sort",
+          "type": "string",
+          "description": "asc or desc by referral_id.",
+          "default": "asc"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page_number": 1,
+            "page_size": 20,
+            "total_number_of_pages": 1,
+            "total_records": 1,
+            "data": [
+              {
+                "referral_id": "REF-2026-01184",
+                "source": "county_district_court_civil",
+                "court_case_number": "27-CV-26-4412",
+                "case_caption": "Nguyen v. Brightwater Property LLC",
+                "case_type": "landlord_tenant_eviction",
+                "status": "received",
+                "referral_received_at": "2026-02-11T09:14:00-06:00",
+                "response_due_at": "2026-02-25T23:59:59-06:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "Unknown referral_source value.",
+              "status": 400,
+              "details": {},
+              "documentation_url": "https://cmc.example.gov/docs/errors/INVALID_FILTER"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_referral",
+      "goal": "Review one referral in full, including its derived deadlines and rule citation, before accepting or declining it.",
+      "behavior": "Returns the referral identified by referral_id. An unknown id returns 404 REFERRAL_NOT_FOUND and the queue is unchanged.",
+      "parameters": [
+        {
+          "name": "referral_id",
+          "type": "string",
+          "description": "Referral number from list_referrals.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referral_id": "REF-2026-01184",
+            "source": "county_district_court_civil",
+            "referring_court": {
+              "court_id": 11,
+              "court_uuid": "8b1f0c52-3f4b-4a1e-9d6c-6c1e0f2a77aa",
+              "court_name": "Hennepin County District Court - Civil Division"
+            },
+            "court_case_number": "27-CV-26-4412",
+            "case_caption": "Nguyen v. Brightwater Property LLC",
+            "case_type": "landlord_tenant_eviction",
+            "ordered_process": "mediation",
+            "order_date": "2026-02-09",
+            "referral_received_at": "2026-02-11T09:14:00-06:00",
+            "response_due_at": "2026-02-25T23:59:59-06:00",
+            "process_completion_due_at": "2026-04-06T23:59:59-05:00",
+            "referring_judge": "Hon. A. Lindqvist",
+            "local_rule_citation": "Minn. Gen. R. Prac. 114.04(b)",
+            "inability_to_pay": false,
+            "status": "received",
+            "external_id": "LS-MATTER-88231"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REFERRAL_NOT_FOUND",
+              "message": "No referral matches the supplied referral_id.",
+              "status": 404,
+              "details": {
+                "referral_id": "REF-2026-99999"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/REFERRAL_NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "accept_referral",
+      "goal": "Advance an accepted referral into an open mediation case, seeding everything the later booking and evidence workflows need.",
+      "behavior": "Precondition: the referral status is received or under_review. Sets the referral to accepted, and in the same transaction creates the case as intake with case_disposition Open, the two party records, one empty evidence_bundle per party, and the standard deadline set (referral_response = referral_received_at plus 14 days unless overridden, party_confirmation = acceptance plus 10 days, session_completion = order_date plus 56 days). Returns the updated referral and the new case. An already resolved referral returns 409 REFERRAL_ALREADY_RESOLVED and creates nothing; a missing required field returns 422 MISSING_REQUIRED_FIELD.",
+      "parameters": [
+        {
+          "name": "referral_id",
+          "type": "string",
+          "description": "Referral to accept, from list_referrals/get_referral.",
+          "default": null
+        },
+        {
+          "name": "county",
+          "type": "string",
+          "description": "Service county set on the new case.",
+          "default": null
+        },
+        {
+          "name": "program",
+          "type": "string",
+          "description": "Program code on the new case.",
+          "default": "community_mediation"
+        },
+        {
+          "name": "assigned_coordinator",
+          "type": "string",
+          "description": "Coordinator user name recorded on the case.",
+          "default": null
+        },
+        {
+          "name": "overrides",
+          "type": "dict",
+          "description": "Optional overrides, e.g. {response_due_at}, replacing the derived referral dates.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referral": {
+              "referral_id": "REF-2026-01184",
+              "status": "accepted",
+              "case_type": "landlord_tenant_eviction",
+              "response_due_at": "2026-02-25T23:59:59-06:00",
+              "process_completion_due_at": "2026-04-06T23:59:59-05:00"
+            },
+            "case": {
+              "case_id": "6f2a1c7e-91b0-4d33-9c88-4b0a2e77c015",
+              "case_number": "CMC-2026-0431",
+              "referral_id": "REF-2026-01184",
+              "case_disposition": "Open",
+              "status": "intake",
+              "case_type": "landlord_tenant_eviction",
+              "county": "Hennepin",
+              "program": "community_mediation",
+              "assigned_mediator_id": null,
+              "next_session_id": null,
+              "dv_screening": "cleared",
+              "fee_scale_tier": "tier_100",
+              "fee_per_party_per_session_cents": 6000,
+              "fee_waived": false,
+              "language": "en",
+              "accommodations": [],
+              "confidentiality_notice": "Statements made in mediation are confidential and inadmissible as provided by Minn. Gen. R. Prac. 114.07-114.08.",
+              "opened_at": "2026-02-12T10:03:00-06:00",
+              "closed_at": null,
+              "closed_by": null,
+              "external_id": "LS-MATTER-88231"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REFERRAL_ALREADY_RESOLVED",
+              "message": "Referral REF-2026-01184 is already accepted.",
+              "status": 409,
+              "details": {
+                "referral_id": "REF-2026-01184",
+                "status": "accepted"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/REFERRAL_ALREADY_RESOLVED"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "decline_referral",
+      "goal": "Close out a referral the program cannot serve, recording the Rule 114.01(a) or program ground.",
+      "behavior": "Precondition: the referral status is received or under_review. Sets the referral to declined with the given decline_reason and optional note; no case, party, bundle or deadline is created. Returns the updated referral. An already resolved referral returns 409 REFERRAL_ALREADY_RESOLVED; a missing or unknown reason returns 422 MISSING_REQUIRED_FIELD.",
+      "parameters": [
+        {
+          "name": "referral_id",
+          "type": "string",
+          "description": "Referral to decline, from list_referrals/get_referral.",
+          "default": null
+        },
+        {
+          "name": "decline_reason",
+          "type": "string",
+          "description": "One of the 11 decline_reason codes.",
+          "default": null
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free-text note, at most 1000 chars.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referral_id": "REF-2026-01184",
+            "status": "declined",
+            "decline_reason": "outside_service_area",
+            "note": "Address is in a non-participating county."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REFERRAL_ALREADY_RESOLVED",
+              "message": "Referral REF-2026-01184 was already declined.",
+              "status": 409,
+              "details": {
+                "referral_id": "REF-2026-01184",
+                "status": "declined"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/REFERRAL_ALREADY_RESOLVED"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_case",
+      "goal": "Load the whole case file to verify the effect of intake, assignment, booking and settlement calls.",
+      "behavior": "Returns the case with its parties, filings, exhibits, deadlines, mediator, current session and settlement summaries. An unknown case_id returns 404 CASE_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case uuid from accept_referral or list output.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_id": "6f2a1c7e-91b0-4d33-9c88-4b0a2e77c015",
+              "case_number": "CMC-2026-0431",
+              "referral_id": "REF-2026-01184",
+              "case_disposition": "Open",
+              "status": "scheduled",
+              "case_type": "landlord_tenant_eviction",
+              "county": "Hennepin",
+              "program": "community_mediation",
+              "assigned_mediator_id": "MED-00193",
+              "next_session_id": "SES-003912",
+              "dv_screening": "cleared",
+              "fee_scale_tier": "tier_100",
+              "fee_per_party_per_session_cents": 6000,
+              "fee_waived": false,
+              "language": "en",
+              "accommodations": [],
+              "opened_at": "2026-02-12T10:03:00-06:00",
+              "closed_at": null,
+              "closed_by": null,
+              "external_id": "LS-MATTER-88231"
+            },
+            "parties": [
+              {
+                "party_id": "PTY-004821",
+                "role": "requesting_party",
+                "participation_status": "confirmed",
+                "has_settlement_authority": true
+              },
+              {
+                "party_id": "PTY-004822",
+                "role": "responding_party",
+                "participation_status": "confirmed",
+                "has_settlement_authority": true
+              }
+            ],
+            "filings": [],
+            "exhibits": [],
+            "deadlines": [
+              {
+                "deadline_id": "DDL-007733",
+                "deadline_type": "evidence_exchange",
+                "status": "pending",
+                "due_at": "2026-02-17T23:59:59-06:00"
+              }
+            ],
+            "mediator": {
+              "mediator_id": "MED-00193",
+              "roster_status": "active",
+              "roster_category": "civil_facilitative_hybrid"
+            },
+            "session": {
+              "session_id": "SES-003912",
+              "status": "confirmed",
+              "starts_at": "2026-03-03T13:00:00-06:00"
+            },
+            "settlement": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_NOT_FOUND",
+              "message": "No case matches the supplied case_id.",
+              "status": 404,
+              "details": {
+                "case_id": "00000000-0000-0000-0000-000000000000"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/CASE_NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_parties",
+      "goal": "Discover the party_ids required by create_filing, create_upload_url, book_session and send_settlement.",
+      "behavior": "Lists the parties on a case, optionally filtered by role or participation_status. An unknown case returns 404 CASE_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case uuid.",
+          "default": null
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Filter by party role.",
+          "default": null
+        },
+        {
+          "name": "participation_status",
+          "type": "string",
+          "description": "Filter by participation_status.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "party_id": "PTY-004821",
+                "case_id": "6f2a1c7e-91b0-4d33-9c88-4b0a2e77c015",
+                "role": "requesting_party",
+                "full_name": "Mai Nguyen",
+                "first": "Mai",
+                "last": "Nguyen",
+                "is_represented": false,
+                "counsel_name": null,
+                "counsel_bar_number": null,
+                "email": "mai.nguyen@example.com",
+                "phone": "+1-612-555-0142",
+                "phone_safe": true,
+                "preferred_contact": "email",
+                "participation_status": "confirmed",
+                "has_settlement_authority": true,
+                "inability_to_pay": false,
+                "external_id": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_NOT_FOUND",
+              "message": "No case matches the supplied case_id.",
+              "status": 404,
+              "details": {
+                "case_id": "00000000-0000-0000-0000-000000000000"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/CASE_NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_filing",
+      "goal": "File a party's statement of position or intake survey and auto-link that party's open exhibits to it.",
+      "behavior": "Preconditions: the party belongs to the case and the filing window is open. Creates a filing (status submitted, hash computed, submitted_at now) and validates every survey answer code against the SurveyQuestion reference, copying the question text. Auto-links the party's verified exhibits into exhibit_ids. Returns the filing. A party not on the case returns 409 PARTY_NOT_ON_CASE; an unknown code returns 422 UNKNOWN_QUESTION_CODE; a closed window returns 422 FILING_WINDOW_CLOSED.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case uuid.",
+          "default": null
+        },
+        {
+          "name": "party_id",
+          "type": "string",
+          "description": "Filing party, from list_parties.",
+          "default": null
+        },
+        {
+          "name": "filing_type",
+          "type": "string",
+          "description": "One of filing_type.",
+          "default": "statement_of_position"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Filing title, at most 200 chars.",
+          "default": null
+        },
+        {
+          "name": "body_text",
+          "type": "string",
+          "description": "Narrative, at most 20000 chars.",
+          "default": null
+        },
+        {
+          "name": "survey",
+          "type": "dict",
+          "description": "Optional {answers:[{question_code, answer, answer_scale}]} intake survey.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filing_id": "FIL-001204",
+            "case_id": "6f2a1c7e-91b0-4d33-9c88-4b0a2e77c015",
+            "party_id": "PTY-004821",
+            "filing_type": "statement_of_position",
+            "title": "Tenant statement of position",
+            "body_text": "The ceiling leak was reported on January 4 and never repaired.",
+            "survey": {
+              "survey_id": "SRV-000317",
+              "completed_at": "2026-02-13T09:20:00-06:00",
+              "answers": [
+                {
+                  "question_code": "DISPUTE_SUMMARY",
+                  "question_text": "Summarize the dispute.",
+                  "answer": "Unrepaired water damage",
+                  "answer_scale": null
+                },
+                {
+                  "question_code": "AMOUNT_IN_CONTROVERSY",
+                  "question_text": "Amount in controversy.",
+                  "answer": "4500",
+                  "answer_scale": null
+                }
+              ]
+            },
+            "exhibit_ids": [
+              "EXH-004417"
+            ],
+            "status": "submitted",
+            "defects": [],
+            "submitted_at": "2026-02-13T09:20:04-06:00",
+            "hash": "3f8a1e0d9b7c6a5e4d3c2b1a0f9e8d7c6b5a49382716f5e4d3c2b1a0f9e8d7c"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_QUESTION_CODE",
+              "message": "Survey answer code 'FAVORITE_COLOR' is not a defined intake question.",
+              "status": 422,
+              "details": {
+                "question_code": "FAVORITE_COLOR"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/UNKNOWN_QUESTION_CODE"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_upload_url",
+      "goal": "Issue a scoped presigned PUT URL so a party can upload an exhibit without API credentials, and reserve its pending exhibit row.",
+      "behavior": "Preconditions: the party's bundle is neither locked nor exchanged. Creates a pending exhibit and returns a time-limited presigned PUT URL with its required headers and the 25 MB cap. A locked or exchanged bundle returns 409 BUNDLE_LOCKED, an oversized size_bytes returns 413 FILE_TOO_LARGE, and a disallowed content_type returns 422 UNSUPPORTED_CONTENT_TYPE.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case uuid.",
+          "default": null
+        },
+        {
+          "name": "party_id",
+          "type": "string",
+          "description": "Uploading party, from list_parties.",
+          "default": null
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Object file name.",
+          "default": null
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "description": "One of the accepted content types.",
+          "default": "application/pdf"
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "Intended object size, 1 to 26214400.",
+          "default": null
+        },
+        {
+          "name": "checksum_sha256",
+          "type": "string",
+          "description": "Client-computed sha256 of the object, 64 hex chars.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exhibit_id": "EXH-004417",
+            "upload_url": "https://cmc-evidence.s3.us-east-2.amazonaws.com/cases/6f2a.../PTY-004821/lease.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=900&X-Amz-Signature=...",
+            "method": "PUT",
+            "headers": {
+              "Content-Type": "application/pdf",
+              "x-amz-checksum-sha256": "9f2b..."
+            },
+            "expires_at": "2026-02-20T15:09:00-06:00",
+            "max_bytes": 26214400
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "BUNDLE_LOCKED",
+              "message": "Bundle BND-002214 is exchanged and no longer accepts uploads.",
+              "status": 409,
+              "details": {
+                "bundle_id": "BND-002214",
+                "status": "exchanged"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/BUNDLE_LOCKED"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_exhibit",
+      "goal": "Confirm an uploaded object against its presigned reservation, label it and fold it into the bundle totals.",
+      "behavior": "Preconditions: the exhibit exists in upload_status pending. Verifies size and checksum against the uploaded object, sets upload_status verified and uploaded_at, assigns the exhibit_label (unique per case), and recalculates the bundle exhibit_count, total_pages and total_bytes. Sets late_upload when the upload lands after the evidence_exchange deadline. Returns the exhibit and a bundle_summary. A checksum mismatch returns 400 CHECKSUM_MISMATCH; a duplicate label returns 409 EXHIBIT_LABEL_TAKEN.",
+      "parameters": [
+        {
+          "name": "exhibit_id",
+          "type": "string",
+          "description": "Pending exhibit from create_upload_url.",
+          "default": null
+        },
+        {
+          "name": "exhibit_label",
+          "type": "string",
+          "description": "Label of the form A-N or R-N.",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Exhibit title, at most 200 chars.",
+          "default": null
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "One of the 16 document_type categories.",
+          "default": "other"
+        },
+        {
+          "name": "page_count",
+          "type": "integer",
+          "description": "Page count, at least 1.",
+          "default": null
+        },
+        {
+          "name": "checksum_sha256",
+          "type": "string",
+          "description": "sha256 recomputed over the uploaded object.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exhibit": {
+              "exhibit_id": "EXH-004417",
+              "case_id": "6f2a1c7e-91b0-4d33-9c88-4b0a2e77c015",
+              "party_id": "PTY-004821",
+              "bundle_id": "BND-002214",
+              "exhibit_label": "A-1",
+              "title": "Lease agreement",
+              "document_type": "lease_agreement",
+              "file_name": "lease.pdf",
+              "content_type": "application/pdf",
+              "size_bytes": 284113,
+              "page_count": 12,
+              "checksum_sha256": "9f2b...",
+              "storage_key": "cases/6f2a.../PTY-004821/lease.pdf",
+              "upload_status": "verified",
+              "uploaded_at": "2026-02-14T11:02:00-06:00",
+              "late_upload": false,
+              "exchanged_at": null,
+              "admitted": true
+            },
+            "bundle_summary": {
+              "bundle_id": "BND-002214",
+              "status": "open",
+              "exhibit_count": 1,
+              "total_pages": 12,
+              "total_bytes": 284113
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CHECKSUM_MISMATCH",
+              "message": "The uploaded object's sha256 does not match the reserved checksum.",
+              "status": 400,
+              "details": {
+                "exhibit_id": "EXH-004417",
+                "expected": "9f2b...",
+                "actual": "aa10..."
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/CHECKSUM_MISMATCH"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_exhibits",
+      "goal": "Inspect a party's bundle contents before exchange, including late-upload and exchange flags.",
+      "behavior": "Lists the exhibits on a case filtered by party_id, bundle_id or upload_status and returns the bundle summary alongside. Filtering by an unknown case or bundle returns 404.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case uuid.",
+          "default": null
+        },
+        {
+          "name": "party_id",
+          "type": "string",
+          "description": "Filter to one party's exhibits.",
+          "default": null
+        },
+        {
+          "name": "bundle_id",
+          "type": "string",
+          "description": "Filter to one bundle.",
+          "default": null
+        },
+        {
+          "name": "upload_status",
+          "type": "string",
+          "description": "pending, verified or rejected.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "exhibit_id": "EXH-004417",
+                "bundle_id": "BND-002214",
+                "party_id": "PTY-004821",
+                "exhibit_label": "A-1",
+                "title": "Lease agreement",
+                "document_type": "lease_agreement",
+                "file_name": "lease.pdf",
+                "content_type": "application/pdf",
+                "size_bytes": 284113,
+                "page_count": 12,
+                "checksum_sha256": "9f2b...",
+                "storage_key": "cases/6f2a.../PTY-004821/lease.pdf",
+                "upload_status": "verified",
+                "uploaded_at": "2026-02-14T11:02:00-06:00",
+                "late_upload": false,
+                "exchanged_at": null,
+                "admitted": true
+              }
+            ],
+            "bundle": {
+              "bundle_id": "BND-002214",
+              "status": "open",
+              "exhibit_count": 1,
+              "total_pages": 12,
+              "total_bytes": 284113,
+              "served_on": [],
+              "receipt_confirmed": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_NOT_FOUND",
+              "message": "No case matches the supplied case_id.",
+              "status": 404,
+              "details": {
+                "case_id": "00000000-0000-0000-0000-000000000000"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/CASE_NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mark_bundle_exchanged",
+      "goal": "Complete the pre-session documentary exchange by the deadline and record service on the counterparties.",
+      "behavior": "Preconditions: the bundle is non-empty and its evidence_exchange deadline is not in missed state. Sets the bundle to exchanged with exchanged_at now, records served_on (default all other parties) and receipt_confirmed, stamps the linked deadline status met, and sets exchanged_at on its exhibits. Returns the evidence_bundle. An empty bundle returns 409 BUNDLE_EMPTY; a missed deadline returns 409 DEADLINE_MISSED and directs the caller to request_deadline_extension first.",
+      "parameters": [
+        {
+          "name": "bundle_id",
+          "type": "string",
+          "description": "Bundle to exchange, from get_case, list_exhibits or accept_referral.",
+          "default": null
+        },
+        {
+          "name": "served_on",
+          "type": "list[string]",
+          "description": "Counterparty party_ids served; defaults to all other parties.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "bundle_id": "BND-002214",
+            "case_id": "6f2a1c7e-91b0-4d33-9c88-4b0a2e77c015",
+            "party_id": "PTY-004821",
+            "deadline_id": "DDL-007733",
+            "status": "exchanged",
+            "exhibit_count": 7,
+            "total_pages": 42,
+            "total_bytes": 5871920,
+            "submitted_at": "2026-02-20T14:41:00-06:00",
+            "exchanged_at": "2026-02-20T14:41:02-06:00",
+            "served_on": [
+              "PTY-004822"
+            ],
+            "receipt_confirmed": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DEADLINE_MISSED",
+              "message": "The evidence exchange deadline (DDL-007733) passed at 2026-02-17T23:59:59-06:00. Request an extension or mark the bundle late.",
+              "status": 409,
+              "details": {
+                "deadline_id": "DDL-007733",
+                "deadline_type": "evidence_exchange",
+                "due_at": "2026-02-17T23:59:59-06:00"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/DEADLINE_MISSED"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Discover what is due on a case, with rule citations and remaining time, before extending or exchanging.",
+      "behavior": "Lists the case's deadlines filtered by deadline_type, status or due_before, each with its source citation. An unknown case returns 404 CASE_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case uuid.",
+          "default": null
+        },
+        {
+          "name": "deadline_type",
+          "type": "string",
+          "description": "One of the 8 deadline_type values.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending, met, missed, extended or waived.",
+          "default": null
+        },
+        {
+          "name": "due_before",
+          "type": "string",
+          "description": "Only deadlines due before this datetime.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "deadline_id": "DDL-007733",
+                "case_id": "6f2a1c7e-91b0-4d33-9c88-4b0a2e77c015",
+                "deadline_type": "evidence_exchange",
+                "due_at": "2026-02-17T23:59:59-06:00",
+                "status": "pending",
+                "source": "Minn. Gen. R. Prac. 114.09(b)(2)(i)",
+                "extension_count": 0,
+                "extended_to": null,
+                "external_id": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_NOT_FOUND",
+              "message": "No case matches the supplied case_id.",
+              "status": 404,
+              "details": {
+                "case_id": "00000000-0000-0000-0000-000000000000"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/CASE_NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_deadline_extension",
+      "goal": "Recover a deadline a party cannot meet, subject to the program's extension caps.",
+      "behavior": "Preconditions: the deadline is pending, missed or extended and extension_count is below the cap. The first extension is granted automatically up to 14 days and sets status extended with extended_to; a second requires coordinator_approval true; the evidence_exchange target is capped at session start minus 3 days. Returns the deadline. A third request returns 409 EXTENSION_LIMIT_REACHED; a target more than 14 days out returns 422 EXTENSION_TOO_LONG; an out-of-range target returns 422 INVALID_EXTENSION_TARGET.",
+      "parameters": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Deadline from list_deadlines.",
+          "default": null
+        },
+        {
+          "name": "requested_due_at",
+          "type": "string",
+          "description": "New due date requested.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Why the extension is needed.",
+          "default": null
+        },
+        {
+          "name": "requested_by",
+          "type": "string",
+          "description": "Requesting party_id.",
+          "default": null
+        },
+        {
+          "name": "coordinator_approval",
+          "type": "boolean",
+          "description": "Required true for a second extension.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deadline_id": "DDL-007733",
+            "case_id": "6f2a1c7e-91b0-4d33-9c88-4b0a2e77c015",
+            "deadline_type": "evidence_exchange",
+            "due_at": "2026-02-24T23:59:59-06:00",
+            "status": "extended",
+            "source": "Minn. Gen. R. Prac. 114.09(b)(2)(i)",
+            "extension_count": 1,
+            "extended_to": "2026-02-24T23:59:59-06:00",
+            "external_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EXTENSION_LIMIT_REACHED",
+              "message": "Deadline DDL-007733 has already been extended twice.",
+              "status": 409,
+              "details": {
+                "deadline_id": "DDL-007733",
+                "extension_count": 2
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/EXTENSION_LIMIT_REACHED"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_mediators",
+      "goal": "Find an assignable neutral for a case by category, county, language, subject matter, availability and rate.",
+      "behavior": "Searches the roster filtered by roster_category, county, language, case_type, roster_status (default active), availability window, max_rate_cents and accepts_community_cases; when case_id is supplied, mediators whose recused_case_ids contain that case are excluded. Returns mediator summaries. Invalid filter values return 400.",
+      "parameters": [
+        {
+          "name": "roster_category",
+          "type": "string",
+          "description": "Filter by Rule 114.12 category.",
+          "default": null
+        },
+        {
+          "name": "county",
+          "type": "string",
+          "description": "Filter by service county.",
+          "default": null
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "Filter by spoken language.",
+          "default": null
+        },
+        {
+          "name": "case_type",
+          "type": "string",
+          "description": "Filter by subject_matter acceptance.",
+          "default": null
+        },
+        {
+          "name": "roster_status",
+          "type": "string",
+          "description": "Roster standing filter.",
+          "default": "active"
+        },
+        {
+          "name": "available_from",
+          "type": "string",
+          "description": "Earliest availability date.",
+          "default": null
+        },
+        {
+          "name": "available_to",
+          "type": "string",
+          "description": "Latest availability date.",
+          "default": null
+        },
+        {
+          "name": "max_rate_cents",
+          "type": "integer",
+          "description": "Ceiling on session_rate_cents.",
+          "default": null
+        },
+        {
+          "name": "accepts_community_cases",
+          "type": "boolean",
+          "description": "Require community-case acceptance.",
+          "default": null
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Exclude mediators recused for this case.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "mediator_id": "MED-00193",
+                "full_name": "Dana Whitfield",
+                "roster_category": "civil_facilitative_hybrid",
+                "roster_status": "active",
+                "service_counties": [
+                  "Hennepin",
+                  "Ramsey"
+                ],
+                "languages": [
+                  "en",
+                  "es"
+                ],
+                "subject_matter": [
+                  "landlord_tenant_eviction",
+                  "neighbor_nuisance"
+                ],
+                "years_of_experience": 9,
+                "session_rate_cents": 6000,
+                "accepts_community_cases": true,
+                "sliding_scale_available": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "roster_category 'civil_unknown' is not a Rule 114.12 category.",
+              "status": 400,
+              "details": {
+                "roster_category": "civil_unknown"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/INVALID_FILTER"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_mediator",
+      "goal": "Review a neutral's roster qualifications, rates and availability windows before assigning.",
+      "behavior": "Returns the full mediator record including training, CE hours, insurance and availability windows. An unknown id returns 404 MEDIATOR_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "mediator_id",
+          "type": "string",
+          "description": "Mediator from search_mediators.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mediator_id": "MED-00193",
+            "full_name": "Dana Whitfield",
+            "first": "Dana",
+            "last": "Whitfield",
+            "roster_category": "civil_facilitative_hybrid",
+            "roster_status": "active",
+            "roster_expires_at": "2027-06-30",
+            "classroom_training_hours": 32,
+            "experiential_hours": 14,
+            "ce_hours_completed": 18,
+            "ce_period_end": "2026-12-31",
+            "service_counties": [
+              "Hennepin",
+              "Ramsey"
+            ],
+            "languages": [
+              "en",
+              "es"
+            ],
+            "subject_matter": [
+              "landlord_tenant_eviction",
+              "neighbor_nuisance"
+            ],
+            "years_of_experience": 9,
+            "licensed_professional": true,
+            "license_type": "attorney",
+            "bar_number": "MN-0391842",
+            "session_rate_cents": 6000,
+            "hourly_rate_cents": 24000,
+            "accepts_court_appointments": true,
+            "accepts_community_cases": true,
+            "sliding_scale_available": true,
+            "is_cdrp_staff": false,
+            "recused_case_ids": [],
+            "insurance_carrier": "Mutual Assurance",
+            "insurance_expires_at": "2026-09-01",
+            "bio": "Civil facilitative hybrid neutral focusing on housing and neighborhood disputes.",
+            "photo_url": "https://cmc.example.gov/mediators/MED-00193.jpg"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MEDIATOR_NOT_FOUND",
+              "message": "No mediator matches the supplied mediator_id.",
+              "status": 404,
+              "details": {
+                "mediator_id": "MED-99999"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/MEDIATOR_NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "assign_mediator",
+      "goal": "Bind a qualified neutral to the case and generate the bookable slots that later booking needs.",
+      "behavior": "Preconditions: the mediator roster_status is active (suspended_license and expired_ce are non-assignable), the roster_category matches the case type, and the mediator is neither recused nor conflicted for the case. Sets case.assigned_mediator_id, generates the mediator's slot availability for the six-week window, and creates the session_completion deadline if absent. Returns the case, the mediator and the available slot count. Non-assignable standing returns 409 MEDIATOR_NOT_ACTIVE, a conflict returns 409 CONFLICT_OF_INTEREST, and a category mismatch returns 422 ROSTER_CATEGORY_MISMATCH.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case uuid.",
+          "default": null
+        },
+        {
+          "name": "mediator_id",
+          "type": "string",
+          "description": "Mediator from search_mediators/get_mediator.",
+          "default": null
+        },
+        {
+          "name": "appointment_type",
+          "type": "string",
+          "description": "agreed_by_parties or court_appointed.",
+          "default": null
+        },
+        {
+          "name": "order_of_appointment_url",
+          "type": "string",
+          "description": "Optional link to the appointment order.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_id": "6f2a1c7e-91b0-4d33-9c88-4b0a2e77c015",
+              "assigned_mediator_id": "MED-00193",
+              "status": "awaiting_party_response",
+              "case_disposition": "Open"
+            },
+            "mediator": {
+              "mediator_id": "MED-00193",
+              "full_name": "Dana Whitfield",
+              "roster_status": "active",
+              "roster_category": "civil_facilitative_hybrid"
+            },
+            "available_slot_count": 14
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MEDIATOR_NOT_ACTIVE",
+              "message": "Mediator MED-00193 has roster_status expired_ce and cannot be assigned.",
+              "status": 409,
+              "details": {
+                "mediator_id": "MED-00193",
+                "roster_status": "expired_ce"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/MEDIATOR_NOT_ACTIVE"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_mediator",
+      "goal": "Exercise a party's statutory removal right against an assigned neutral and free the case for reassignment.",
+      "behavior": "Preconditions: a mediator is assigned and the removal is within the Rule 114.04(c) window. Clears case.assigned_mediator_id, releases the mediator's booked slots for the case back to available, and returns reassignment_required true. A removal past the 7-day notice window returns 409 REMOVAL_WINDOW_EXPIRED; a second removal without a motion returns 409 SECOND_REMOVAL_REQUIRES_MOTION.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case uuid.",
+          "default": null
+        },
+        {
+          "name": "party_id",
+          "type": "string",
+          "description": "Removing party, from list_parties.",
+          "default": null
+        },
+        {
+          "name": "ground",
+          "type": "string",
+          "description": "as_of_right or motion_showing_prejudice.",
+          "default": null
+        },
+        {
+          "name": "notice_text",
+          "type": "string",
+          "description": "Notice text served on the neutral and parties.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_id": "6f2a1c7e-91b0-4d33-9c88-4b0a2e77c015",
+              "assigned_mediator_id": null,
+              "status": "awaiting_party_response"
+            },
+            "removed_mediator_id": "MED-00193",
+            "reassignment_required": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REMOVAL_WINDOW_EXPIRED",
+              "message": "The 7-day as-of-right removal window closed on 2026-02-19T10:03:00-06:00.",
+              "status": 409,
+              "details": {
+                "case_id": "6f2a1c7e-91b0-4d33-9c88-4b0a2e77c015",
+                "notice_expired_at": "2026-02-19T10:03:00-06:00"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/REMOVAL_WINDOW_EXPIRED"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_available_slots",
+      "goal": "Select a session slot inside the six-week window, optionally intersected with both parties' availability.",
+      "behavior": "Requires either case_id or mediator_id. Returns bookable slots between date_from and date_to, both defaulting to today through today plus 42 days, filtered by duration_minutes (default 120), mode and optional party_availability (2-party intersection). Slots outside the window, inside a recusal, or outside the mediator's service counties are never returned. A range beyond today plus 42 days returns 422 DATE_RANGE_OUTSIDE_WINDOW; supplying neither case_id nor mediator_id returns 400.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case uuid; requires an assigned mediator.",
+          "default": null
+        },
+        {
+          "name": "mediator_id",
+          "type": "string",
+          "description": "Mediator to query directly.",
+          "default": null
+        },
+        {
+          "name": "date_from",
+          "type": "string",
+          "description": "Window start date.",
+          "default": null
+        },
+        {
+          "name": "date_to",
+          "type": "string",
+          "description": "Window end date.",
+          "default": null
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Minimum slot duration.",
+          "default": 120
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "Filter by session_mode.",
+          "default": null
+        },
+        {
+          "name": "party_availability",
+          "type": "dict",
+          "description": "Optional {party_id:[windows]} intersected across both parties.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "window": {
+              "from": "2026-02-12",
+              "to": "2026-03-26"
+            },
+            "data": [
+              {
+                "slot_id": "SLT-0104472",
+                "mediator_id": "MED-00193",
+                "starts_at": "2026-03-03T13:00:00-06:00",
+                "ends_at": "2026-03-03T15:00:00-06:00",
+                "duration_minutes": 120,
+                "mode": "video",
+                "room": "Zoom A",
+                "status": "available",
+                "hold_token": null,
+                "hold_expires_at": null,
+                "series_id": "SER-00318"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DATE_RANGE_OUTSIDE_WINDOW",
+              "message": "date_to 2026-04-30 is beyond the six-week booking window ending 2026-03-26.",
+              "status": 422,
+              "details": {
+                "window_from": "2026-02-12",
+                "window_to": "2026-03-26"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/DATE_RANGE_OUTSIDE_WINDOW"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "hold_slot",
+      "goal": "Temporarily reserve a slot while the parties confirm, so a concurrent case cannot take it.",
+      "behavior": "Preconditions: the slot is available and the case has no confirmed session. Sets the slot to held with a fresh hold_token and hold_expires_at = now plus hold_minutes; a concurrent hold on the same slot fails. Returns the slot. A non-available slot returns 409 SLOT_NOT_AVAILABLE; a case with a confirmed session returns 409 CASE_ALREADY_HAS_CONFIRMED_SESSION.",
+      "parameters": [
+        {
+          "name": "slot_id",
+          "type": "string",
+          "description": "Slot from list_available_slots.",
+          "default": null
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case the hold is for.",
+          "default": null
+        },
+        {
+          "name": "hold_minutes",
+          "type": "integer",
+          "description": "Hold TTL in minutes, 5 to 30.",
+          "default": 15
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "slot_id": "SLT-0104472",
+            "mediator_id": "MED-00193",
+            "starts_at": "2026-03-03T13:00:00-06:00",
+            "ends_at": "2026-03-03T15:00:00-06:00",
+            "duration_minutes": 120,
+            "mode": "video",
+            "room": "Zoom A",
+            "status": "held",
+            "hold_token": "hld_7c1f9a2e4b",
+            "hold_expires_at": "2026-02-12T10:18:00-06:00",
+            "series_id": "SER-00318"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SLOT_NOT_AVAILABLE",
+              "message": "Slot SLT-0104472 is currently held by another case.",
+              "status": 409,
+              "details": {
+                "slot_id": "SLT-0104472",
+                "status": "held"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/SLOT_NOT_AVAILABLE"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "book_session",
+      "goal": "Confirm the mediation session so the case becomes scheduled and the evidence deadline can be anchored.",
+      "behavior": "Preconditions: the case has a non-null assigned_mediator_id matching the slot's mediator, both parties are participation_status confirmed, and the slot is available or held with the matching hold_token. Seals the slot to booked, creates the session (status confirmed, attendance seeded from attendees, fee_assessed_cents from the case fee) and sets case.status scheduled and next_session_id. Returns the session. Failures: 409 SLOT_NOT_AVAILABLE, 409 MEDIATOR_NOT_ASSIGNED, 409 PARTIES_NOT_CONFIRMED, 422 BOOKING_OUTSIDE_WINDOW, 409 MEDIATOR_DOUBLE_BOOKED.",
+      "parameters": [
+        {
+          "name": "slot_id",
+          "type": "string",
+          "description": "Slot from list_available_slots.",
+          "default": null
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case uuid.",
+          "default": null
+        },
+        {
+          "name": "hold_token",
+          "type": "string",
+          "description": "Token from hold_slot; required when the slot is held.",
+          "default": null
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "One of session_mode.",
+          "default": "in_person"
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Room or join URL.",
+          "default": null
+        },
+        {
+          "name": "interpreter_language",
+          "type": "string",
+          "description": "Interpreter language if needed.",
+          "default": null
+        },
+        {
+          "name": "attendees",
+          "type": "list[string]",
+          "description": "party_ids expected to attend.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_id": "SES-003912",
+            "case_id": "6f2a1c7e-91b0-4d33-9c88-4b0a2e77c015",
+            "mediator_id": "MED-00193",
+            "slot_id": "SLT-0104472",
+            "starts_at": "2026-03-03T13:00:00-06:00",
+            "ends_at": "2026-03-03T15:00:00-06:00",
+            "duration_minutes": 120,
+            "mode": "video",
+            "location": "Zoom A",
+            "status": "confirmed",
+            "attendance": [
+              {
+                "party_id": "PTY-004821",
+                "attended": null,
+                "joined_at": null
+              },
+              {
+                "party_id": "PTY-004822",
+                "attended": null,
+                "joined_at": null
+              }
+            ],
+            "outcome": null,
+            "outcome_summary": null,
+            "caucus_used": false,
+            "interpreter_language": null,
+            "fee_assessed_cents": 6000
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PARTIES_NOT_CONFIRMED",
+              "message": "Both parties must have participation_status confirmed before booking.",
+              "status": 409,
+              "details": {
+                "party_ids": [
+                  "PTY-004822"
+                ],
+                "participation_status": "responded"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/PARTIES_NOT_CONFIRMED"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_session",
+      "goal": "Verify a session's booking, attendance, outcome and the linked bundle status.",
+      "behavior": "Returns the session with its attendance, outcome and the linked evidence bundle status. An unknown id returns 404 SESSION_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Session from book_session/reschedule_session.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_id": "SES-003912",
+            "case_id": "6f2a1c7e-91b0-4d33-9c88-4b0a2e77c015",
+            "mediator_id": "MED-00193",
+            "slot_id": "SLT-0104472",
+            "starts_at": "2026-03-03T13:00:00-06:00",
+            "ends_at": "2026-03-03T15:00:00-06:00",
+            "duration_minutes": 120,
+            "mode": "video",
+            "location": "Zoom A",
+            "status": "confirmed",
+            "attendance": [
+              {
+                "party_id": "PTY-004821",
+                "attended": null,
+                "joined_at": null
+              }
+            ],
+            "outcome": null,
+            "outcome_summary": null,
+            "caucus_used": false,
+            "interpreter_language": null,
+            "fee_assessed_cents": 6000,
+            "bundles": [
+              {
+                "party_id": "PTY-004821",
+                "bundle_id": "BND-002214",
+                "status": "exchanged"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SESSION_NOT_FOUND",
+              "message": "No session matches the supplied session_id.",
+              "status": 404,
+              "details": {
+                "session_id": "SES-999999"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/SESSION_NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reschedule_session",
+      "goal": "Move a session to a new slot in one transaction, keeping the evidence deadline aligned with the new date.",
+      "behavior": "Preconditions: the existing session is not completed and the new slot is bookable. Cancels the existing session (status rescheduled, releasing its slot) and books the new slot, then shifts the evidence_exchange deadline to the new starts_at minus 14 days. Returns the previous session and the new session. A non-bookable slot returns 409 SLOT_NOT_AVAILABLE and a slot outside the window returns 422 BOOKING_OUTSIDE_WINDOW; on refusal both the old booking and the deadline are unchanged.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Session to move, from book_session/get_session.",
+          "default": null
+        },
+        {
+          "name": "new_slot_id",
+          "type": "string",
+          "description": "Replacement slot from list_available_slots.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason for the change.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "previous_session": {
+              "session_id": "SES-003912",
+              "status": "rescheduled",
+              "slot_id": "SLT-0104472",
+              "starts_at": "2026-03-03T13:00:00-06:00"
+            },
+            "session": {
+              "session_id": "SES-003944",
+              "case_id": "6f2a1c7e-91b0-4d33-9c88-4b0a2e77c015",
+              "mediator_id": "MED-00193",
+              "slot_id": "SLT-0104488",
+              "starts_at": "2026-03-10T13:00:00-06:00",
+              "ends_at": "2026-03-10T15:00:00-06:00",
+              "duration_minutes": 120,
+              "mode": "video",
+              "location": "Zoom A",
+              "status": "confirmed",
+              "attendance": [],
+              "outcome": null,
+              "outcome_summary": null,
+              "caucus_used": false,
+              "interpreter_language": null,
+              "fee_assessed_cents": 6000
+            },
+            "evidence_exchange_due_at": "2026-02-24T23:59:59-06:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SLOT_NOT_AVAILABLE",
+              "message": "Slot SLT-0104488 is already booked.",
+              "status": 409,
+              "details": {
+                "slot_id": "SLT-0104488",
+                "status": "booked"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/SLOT_NOT_AVAILABLE"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_session",
+      "goal": "Call off a booked session, releasing the slot and optionally withdrawing the whole case.",
+      "behavior": "Precondition: the session is not completed. Sets the session to cancelled, releases its slot to available, and when the whole process is abandoned sets case.status withdrawn. Returns the session. A completed session returns 409 SESSION_ALREADY_COMPLETED.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Session to cancel.",
+          "default": null
+        },
+        {
+          "name": "cancelled_by",
+          "type": "string",
+          "description": "party_id or coordinator identifier.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason for cancelling.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_id": "SES-003912",
+            "case_id": "6f2a1c7e-91b0-4d33-9c88-4b0a2e77c015",
+            "mediator_id": "MED-00193",
+            "slot_id": "SLT-0104472",
+            "starts_at": "2026-03-03T13:00:00-06:00",
+            "ends_at": "2026-03-03T15:00:00-06:00",
+            "duration_minutes": 120,
+            "mode": "video",
+            "location": "Zoom A",
+            "status": "cancelled",
+            "attendance": [],
+            "outcome": null,
+            "outcome_summary": null,
+            "caucus_used": false,
+            "interpreter_language": null,
+            "fee_assessed_cents": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SESSION_ALREADY_COMPLETED",
+              "message": "Session SES-003912 has already been completed and cannot be cancelled.",
+              "status": 409,
+              "details": {
+                "session_id": "SES-003912",
+                "status": "completed"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/SESSION_ALREADY_COMPLETED"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_session_outcome",
+      "goal": "Close out a held session, drive the case to settled or impasse, and emit the only court-reportable statement.",
+      "behavior": "Preconditions: the session status is confirmed or held_open and the outcome is settled, partially_settled or impasse. Marks the session completed, records attendance, caucus_used and outcome_summary, sets case.status to settled or impasse, creates the mediation_report_to_court deadline (session.ends_at plus 3 days) and returns the restricted court_report containing only the Rule 114.10(d) reportable statements. A session not yet held returns 409 SESSION_NOT_HELD; an outcome other than settled/partially_settled/impasse returns 422 OUTCOME_REQUIRES_SETTLED_OR_IMPASSE. Mediator notes and recollections are never returned.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Session being closed, from get_session.",
+          "default": null
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "One of session_outcome.",
+          "default": null
+        },
+        {
+          "name": "attendance",
+          "type": "list[dict]",
+          "description": "[{party_id, attended, joined_at}] per party.",
+          "default": null
+        },
+        {
+          "name": "outcome_summary",
+          "type": "string",
+          "description": "Reportable statement without comment, at most 2000 chars.",
+          "default": null
+        },
+        {
+          "name": "caucus_used",
+          "type": "boolean",
+          "description": "Whether caucus was used.",
+          "default": false
+        },
+        {
+          "name": "additional_session_needed",
+          "type": "boolean",
+          "description": "Whether a further session is requested.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session": {
+              "session_id": "SES-003912",
+              "status": "completed",
+              "outcome": "settled",
+              "attendance": [
+                {
+                  "party_id": "PTY-004821",
+                  "attended": "attended",
+                  "joined_at": "2026-03-03T12:58:00-06:00"
+                },
+                {
+                  "party_id": "PTY-004822",
+                  "attended": "late",
+                  "joined_at": "2026-03-03T13:12:00-06:00"
+                }
+              ],
+              "caucus_used": true
+            },
+            "court_report": {
+              "case_number": "CMC-2026-0431",
+              "court_case_number": "27-CV-26-4412",
+              "reportable_statements": [
+                {
+                  "code": "ADR_PROCESS_CONDUCTED",
+                  "text": "The case has undergone an ADR process.",
+                  "resolved": true
+                },
+                {
+                  "code": "CASE_SETTLED",
+                  "text": "The case has been settled; a copy of the written agreement is attached."
+                },
+                {
+                  "code": "FEES_UNPAID",
+                  "text": null
+                },
+                {
+                  "code": "ADDITIONAL_TIME_REQUESTED",
+                  "text": null
+                }
+              ],
+              "rule_citation": "Minn. Gen. R. Prac. 114.10(d)"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SESSION_NOT_HELD",
+              "message": "Session SES-003912 is confirmed but has not been held.",
+              "status": 409,
+              "details": {
+                "session_id": "SES-003912",
+                "status": "confirmed"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/SESSION_NOT_HELD"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_settlement",
+      "goal": "Draft the mediated agreement from a settled session and render it to the case document store.",
+      "behavior": "Precondition: the linked session outcome is settled or partially_settled. Creates the settlement in draft with version 1, renders the agreement PDF and stores it on the case as a document. Returns the settlement. A session that did not settle returns 409 NO_SETTLED_SESSION; a term without a responsible_party_id returns 422 TERM_MISSING_PARTY.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case uuid.",
+          "default": null
+        },
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Settled session from get_session.",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Agreement title.",
+          "default": "Mediation Agreement"
+        },
+        {
+          "name": "terms",
+          "type": "list[dict]",
+          "description": "[{term_no, obligation, responsible_party_id, due_date, amount_cents}], at least one.",
+          "default": null
+        },
+        {
+          "name": "drafted_by",
+          "type": "string",
+          "description": "mediator, parties or joint.",
+          "default": "parties"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_id": "STL-001188",
+            "case_id": "6f2a1c7e-91b0-4d33-9c88-4b0a2e77c015",
+            "session_id": "SES-003912",
+            "title": "Mediation Agreement",
+            "version": 1,
+            "drafted_by": "parties",
+            "terms": [
+              {
+                "term_no": 1,
+                "obligation": "Repair the bathroom ceiling to code within 30 days.",
+                "responsible_party_id": "PTY-004822",
+                "due_date": "2026-04-02",
+                "amount_cents": 0
+              },
+              {
+                "term_no": 2,
+                "obligation": "Abate March rent by $450.00.",
+                "responsible_party_id": "PTY-004821",
+                "due_date": "2026-03-01",
+                "amount_cents": 45000
+              }
+            ],
+            "envelope_id": null,
+            "status": "draft",
+            "sent_at": null,
+            "completed_at": null,
+            "signatures": [],
+            "report_to_court": true,
+            "filed_with_court_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_SETTLED_SESSION",
+              "message": "Session SES-003912 has outcome 'impasse'; no settlement can be drafted.",
+              "status": 409,
+              "details": {
+                "session_id": "SES-003912",
+                "outcome": "impasse"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/NO_SETTLED_SESSION"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_settlement",
+      "goal": "Circulate the agreement for signature as an eSignature envelope and set the signature deadline.",
+      "behavior": "Preconditions: the settlement is not already sent and every party with has_settlement_authority true on the case appears in signers. Creates the envelope, sets envelope_id, status sent and sent_at now, and creates the settlement_signature deadline (sent_at plus expires_in_days). Returns the settlement id, envelope id and status. A missing authorized signer returns 422 MISSING_SIGNER; a settlement already sent returns 409 ENVELOPE_ALREADY_SENT.",
+      "parameters": [
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "Settlement from create_settlement.",
+          "default": null
+        },
+        {
+          "name": "signers",
+          "type": "list[dict]",
+          "description": "[{party_id, role, email}]; must cover every party with settlement authority.",
+          "default": null
+        },
+        {
+          "name": "email_subject",
+          "type": "string",
+          "description": "Subject line for the signature request.",
+          "default": null
+        },
+        {
+          "name": "expires_in_days",
+          "type": "integer",
+          "description": "Days before the envelope expires.",
+          "default": 7
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_id": "STL-001188",
+            "envelope_id": "bc4799a2-xxxx-xxxx-xxxx-20d1921aeb87",
+            "status": "sent"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MISSING_SIGNER",
+              "message": "Party PTY-004822 has settlement authority but was not listed as a signer.",
+              "status": 422,
+              "details": {
+                "party_ids": [
+                  "PTY-004822"
+                ]
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/MISSING_SIGNER"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_settlement",
+      "goal": "Verify the settlement's terms, envelope status and per-signer progress, and read the authority copy link.",
+      "behavior": "Returns the settlement with its terms, envelope status, per-signer statuses and the authority copy URL. An unknown id returns 404 SETTLEMENT_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "Settlement from create_settlement.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_id": "STL-001188",
+            "case_id": "6f2a1c7e-91b0-4d33-9c88-4b0a2e77c015",
+            "session_id": "SES-003912",
+            "title": "Mediation Agreement",
+            "version": 1,
+            "drafted_by": "parties",
+            "terms": [
+              {
+                "term_no": 1,
+                "obligation": "Repair the bathroom ceiling to code within 30 days.",
+                "responsible_party_id": "PTY-004822",
+                "due_date": "2026-04-02",
+                "amount_cents": 0
+              },
+              {
+                "term_no": 2,
+                "obligation": "Abate March rent by $450.00.",
+                "responsible_party_id": "PTY-004821",
+                "due_date": "2026-03-01",
+                "amount_cents": 45000
+              }
+            ],
+            "envelope_id": "bc4799a2-xxxx-xxxx-xxxx-20d1921aeb87",
+            "status": "completed",
+            "sent_at": "2026-03-03T16:20:00-06:00",
+            "completed_at": "2026-03-05T08:02:00-06:00",
+            "signatures": [
+              {
+                "recipient_id": "1",
+                "party_id": "PTY-004821",
+                "role": "signer",
+                "status": "completed",
+                "signed_at": "2026-03-04T19:44:00-06:00",
+                "ip_address": "203.0.113.42"
+              },
+              {
+                "recipient_id": "2",
+                "party_id": "PTY-004822",
+                "role": "signer",
+                "status": "completed",
+                "signed_at": "2026-03-05T08:02:00-06:00",
+                "ip_address": "198.51.100.7"
+              }
+            ],
+            "report_to_court": true,
+            "filed_with_court_at": null,
+            "authority_copy_url": "https://cmc.example.gov/settlements/STL-001188/authority-copy.pdf"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SETTLEMENT_NOT_FOUND",
+              "message": "No settlement matches the supplied settlement_id.",
+              "status": 404,
+              "details": {
+                "settlement_id": "STL-999999"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/SETTLEMENT_NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_settlement_signing_url",
+      "goal": "Obtain a one-time embedded signing URL so a listed recipient can sign the settlement in-app.",
+      "behavior": "Preconditions: the party is a signer on the envelope and has not already completed. Returns a one-time embedded signing URL with its expiry. A party already completed returns 409 RECIPIENT_ALREADY_SIGNED; a party not on the envelope returns 422 PARTY_NOT_A_SIGNER.",
+      "parameters": [
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "Settlement from create_settlement.",
+          "default": null
+        },
+        {
+          "name": "party_id",
+          "type": "string",
+          "description": "Signing party, from the settlement's signatures.",
+          "default": null
+        },
+        {
+          "name": "return_url",
+          "type": "string",
+          "description": "URL to return to after signing.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "url": "https://demo.docusign.net/Signing/Embedded.aspx?ti=bc4799a2-xxxx-xxxx-xxxx-20d1921aeb87&oneTimeUse=true",
+            "expires_at": "2026-03-03T16:35:00-06:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECIPIENT_ALREADY_SIGNED",
+              "message": "Party PTY-004821 has already completed signing.",
+              "status": 409,
+              "details": {
+                "settlement_id": "STL-001188",
+                "party_id": "PTY-004821",
+                "status": "completed"
+              },
+              "documentation_url": "https://cmc.example.gov/docs/errors/RECIPIENT_ALREADY_SIGNED"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

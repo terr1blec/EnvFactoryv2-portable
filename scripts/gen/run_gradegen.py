@@ -65,11 +65,11 @@ def _render_history(checkpoint: dict) -> str:
 
 
 def _required_envs(checkpoint: dict, task: dict) -> list[str]:
-    """Recover the covered todos' environments, mirroring the production path."""
+    """Recover the covered phases' environments, mirroring the production path."""
     scenario = checkpoint["scenarios"][SCENARIO_INDEX]
     phase_by_id = {
         item.get("id"): item
-        for item in scenario.get("phases") or scenario.get("todo_list") or []
+        for item in scenario["phases"]
     }
     return [
         env
@@ -130,7 +130,7 @@ def _build_context(
     available_envs = checkpoint.get("envs") or list((turn.get("init_state") or {}).keys())
     scenario = checkpoint["scenarios"][SCENARIO_INDEX]
     unlocked = set(unlocked_envs(
-        scenario.get("phases") or scenario.get("todo_list") or [],
+        scenario["phases"],
         turn,
         turn.get("init_state") or {},
     ))

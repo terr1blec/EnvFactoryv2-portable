@@ -78,7 +78,11 @@ def _validate_results(
         ):
             errors.append(f"Result {index} requires feedback when false.")
         if decision is True and "feedback" in raw_item:
-            errors.append(f"Result {index} must omit feedback when true.")
+            # Passing findings often carry an empty placeholder from the
+            # model. Normalize that semantically empty field away, while
+            # retaining strict rejection of substantive contradictory text.
+            if not isinstance(feedback, str) or feedback.strip():
+                errors.append(f"Result {index} must omit feedback when true.")
 
         item = {
             "id": item_id,

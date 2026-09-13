@@ -1,0 +1,1707 @@
+{
+  "name": "HRRecords",
+  "description": "An authoritative HR system of record for one company, modelled on the Personio Personnel Data API with BambooHR field/table semantics, Workday supervisory-organisation teams and Paylocity status codes. It owns employee identity, employment status, manager relationship, team placement and employee_id; it never owns access requests, approval decisions or account grants.",
+  "domain": "business",
+  "persona_keywords": [
+    "hr administrator",
+    "people operations",
+    "employee master data",
+    "workforce data owner"
+  ],
+  "entities": [
+    {
+      "name": "Employee",
+      "role": "Aggregate root and the authoritative master record whose employee_id and supervisor_id are handed to every downstream counterparty.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_employee (which assigns employee_id and writes the first employment-status and job history rows); corrected by update_employee; placed/manager-changed by assign_team and set_supervisor; lifecycle-advanced by change_employment_status; read by get_employee, list_employees, list_employee_changes, list_direct_reports, get_reporting_chain and get_employee_handoff.",
+      "fields": [
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Read-only, system-assigned, unique identifier matching ^[0-9]{4,9}$; the authoritative id handed downstream."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name, required, 1-100 chars."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name, required, 1-100 chars."
+        },
+        {
+          "name": "preferred_name",
+          "type": "string",
+          "description": "Display name, <=100 chars, null when unset."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Unique work email, required at creation and immutable afterwards."
+        },
+        {
+          "name": "gender",
+          "type": "string",
+          "description": "One of male | female | diverse, or null."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Employment status: onboarding | active | leave | inactive; derived from hire_date on create, changed by change_employment_status, recomputed after an update_employment_history_row correction."
+        },
+        {
+          "name": "hire_date",
+          "type": "string",
+          "description": "Current hire date, YYYY-MM-DD; reset to a new value on rehire."
+        },
+        {
+          "name": "original_hire_date",
+          "type": "string",
+          "description": "Read-only date of first hire; preserved across rehire."
+        },
+        {
+          "name": "termination_date",
+          "type": "string",
+          "description": "Termination date, null while not terminated; required and set to the effective_date when status becomes inactive."
+        },
+        {
+          "name": "termination_type",
+          "type": "string",
+          "description": "One of Death | Resignation (Voluntary) | Termination (Involuntary) | End of Contract | Retirement; only set when status becomes inactive."
+        },
+        {
+          "name": "termination_reason",
+          "type": "string",
+          "description": "Key of the termination_reasons reference table; only set when status becomes inactive."
+        },
+        {
+          "name": "termination_regrettable",
+          "type": "string",
+          "description": "Regrettable | Non-Regrettable; only valid when termination_type is Resignation (Voluntary)."
+        },
+        {
+          "name": "termination_rehire_eligible",
+          "type": "string",
+          "description": "Yes | No | Upon review; only set while status is inactive."
+        },
+        {
+          "name": "position",
+          "type": "string",
+          "description": "Job title, <=120 chars, null when unset."
+        },
+        {
+          "name": "employment_type",
+          "type": "string",
+          "description": "Key of the employment_types reference table."
+        },
+        {
+          "name": "weekly_working_hours",
+          "type": "float",
+          "description": "Contracted weekly hours, 0-60, default 40."
+        },
+        {
+          "name": "team_id",
+          "type": "string",
+          "description": "Foreign key to Team, null when unassigned."
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Predefined department name, null when unset; cleared when the employee leaves all teams."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Predefined workplace/office name, null when unset."
+        },
+        {
+          "name": "supervisor_id",
+          "type": "string",
+          "description": "Foreign key to the managing Employee, null when unset; this is the manager_id handed off downstream."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Read-only RFC 3339 creation timestamp."
+        },
+        {
+          "name": "last_modified_at",
+          "type": "string",
+          "description": "Read-only RFC 3339 timestamp bumped on every successful write; cursor basis for list_employee_changes."
+        }
+      ]
+    },
+    {
+      "name": "Team",
+      "role": "First-class organisational unit that employees are placed into, with an optional parent for hierarchy and a derived membership count.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_team, renamed/reparented by update_team, discovered by list_teams, inspected with get_team, and referenced by Employee.team_id via assign_team and JobHistory rows.",
+      "fields": [
+        {
+          "name": "team_id",
+          "type": "string",
+          "description": "Read-only unique identifier matching ^[0-9]{4,8}$."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Team name, required, <=120 chars, unique within its department."
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Owning predefined department name."
+        },
+        {
+          "name": "parent_team_id",
+          "type": "string",
+          "description": "Foreign key to a parent Team, null for a root team; must not create an ancestor cycle."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Primary workplace key from the locations reference table."
+        },
+        {
+          "name": "cost_center",
+          "type": "string",
+          "description": "Cost-centre key from the cost_centers reference table."
+        },
+        {
+          "name": "member_count",
+          "type": "integer",
+          "description": "Read-only derived count of employees whose team_id is this team."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Read-only RFC 3339 creation timestamp."
+        },
+        {
+          "name": "last_modified_at",
+          "type": "string",
+          "description": "Read-only RFC 3339 timestamp bumped on every successful write."
+        }
+      ]
+    },
+    {
+      "name": "EmploymentStatusHistory",
+      "role": "Append-only, effective-dated audit trail of every employment-status transition, and the source from which status is resolved as of a past date.",
+      "visibility": "indirect",
+      "lifecycle": "Written by create_employee and change_employment_status; read by list_employment_history; the single exception to append-only is update_employment_history_row, after which Employee.status is recomputed.",
+      "fields": [
+        {
+          "name": "row_id",
+          "type": "string",
+          "description": "Read-only table-row identifier."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Owner employee foreign key."
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Effective date YYYY-MM-DD on which the new status took effect."
+        },
+        {
+          "name": "employment_status",
+          "type": "string",
+          "description": "The new status: onboarding | active | leave | inactive."
+        },
+        {
+          "name": "termination_type",
+          "type": "string",
+          "description": "Termination metadata captured on the transition, null otherwise."
+        },
+        {
+          "name": "termination_reason",
+          "type": "string",
+          "description": "Termination reason key captured on the transition, null otherwise."
+        },
+        {
+          "name": "termination_rehire_eligible",
+          "type": "string",
+          "description": "Rehire eligibility captured on the transition, null otherwise."
+        },
+        {
+          "name": "termination_regrettable",
+          "type": "string",
+          "description": "Regrettable flag captured when the termination type is Resignation (Voluntary)."
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Free-text note, <=500 chars."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Read-only RFC 3339 write timestamp, distinct from the effective date."
+        }
+      ]
+    },
+    {
+      "name": "JobHistory",
+      "role": "Append-only, effective-dated audit trail of role and organisational placement, used to answer what the manager and team were on a given date.",
+      "visibility": "indirect",
+      "lifecycle": "Written by create_employee, update_employee (contract/placement fields), set_supervisor and assign_team; read by list_job_history; resolved by get_employee_handoff for an as_of date.",
+      "fields": [
+        {
+          "name": "row_id",
+          "type": "string",
+          "description": "Read-only table-row identifier."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Owner employee foreign key."
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Effective date YYYY-MM-DD of the change."
+        },
+        {
+          "name": "position",
+          "type": "string",
+          "description": "Job title at this date, carried forward when unchanged."
+        },
+        {
+          "name": "team_id",
+          "type": "string",
+          "description": "Team at this date, carried forward when unchanged."
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Department at this date, carried forward when unchanged."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Workplace at this date, carried forward when unchanged."
+        },
+        {
+          "name": "supervisor_id",
+          "type": "string",
+          "description": "Manager at this date, carried forward when unchanged."
+        },
+        {
+          "name": "employment_type",
+          "type": "string",
+          "description": "Employment type at this date, carried forward when unchanged."
+        },
+        {
+          "name": "weekly_working_hours",
+          "type": "float",
+          "description": "Contracted weekly hours at this date, carried forward when unchanged."
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Free-text note, <=500 chars."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Read-only RFC 3339 write timestamp."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceEntry",
+      "role": "Predefined controlled vocabulary that constrains employee and team attributes so downstream consumers receive only valid keys.",
+      "visibility": "direct",
+      "lifecycle": "Read-only; enumerated by get_reference_data for a named resource and consumed as input validation by create_employee, update_employee, create_team, update_team and change_employment_status.",
+      "fields": [
+        {
+          "name": "resource",
+          "type": "string",
+          "description": "Which table the entry belongs to: departments | locations | employment_types | employee_statuses | termination_types | termination_reasons | termination_rehire_eligibility | termination_regrettable | genders | eeo_categories | cost_centers | timezones."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Machine key accepted by write parameters."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human-readable label."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Applicable only to employee_statuses: active | leave | terminated."
+        },
+        {
+          "name": "paylocity_code",
+          "type": "string",
+          "description": "Applicable only to employee_statuses: standard Paylocity code such as A, T, D, R, L, XT."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_reference_data",
+      "goal": "Discover every valid controlled-vocabulary input (departments, locations, employment types, statuses, termination codes, genders, cost centres) before calling create_employee, update_employee, create_team, update_team or change_employment_status.",
+      "behavior": "Requires a known resource name; returns the entries of that reference table. An unknown resource name returns 422 and lists nothing.",
+      "parameters": [
+        {
+          "name": "resource",
+          "type": "string",
+          "description": "One of departments | locations | employment_types | employee_statuses | termination_types | termination_reasons | termination_rehire_eligibility | termination_regrettable | genders | eeo_categories | cost_centers | timezones.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "data": [
+              {
+                "key": "active",
+                "label": "Active",
+                "type": "active",
+                "paylocity_code": "A"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 422,
+              "message": "unknown resource"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_employees",
+      "goal": "Enumerate the directory and find an employee (and its employee_id) by email, status, team or department; the entry point that supplies ids for every other tool.",
+      "behavior": "Returns the Personio collection envelope with metadata.total_elements/current_page/total_pages and offset/limit. An email filter still returns a list. attributes projects which employee fields are returned. invalid pagination returns 400.",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size, max 200.",
+          "default": 10
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Page offset.",
+          "default": 0
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Find the employee with this email address; response is still a list.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by employment status: onboarding | active | leave | inactive.",
+          "default": null
+        },
+        {
+          "name": "team_id",
+          "type": "string",
+          "description": "Filter by team.",
+          "default": null
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Filter by predefined department name.",
+          "default": null
+        },
+        {
+          "name": "attributes",
+          "type": "list[string]",
+          "description": "Projection selecting which employee fields are returned.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "metadata": {
+              "total_elements": 2,
+              "current_page": 0,
+              "total_pages": 3
+            },
+            "offset": 0,
+            "limit": 20,
+            "data": [
+              {
+                "type": "Employee",
+                "attributes": {
+                  "id": {
+                    "label": "ID",
+                    "value": 1,
+                    "type": "integer",
+                    "universal_id": "id"
+                  },
+                  "first_name": {
+                    "label": "First name",
+                    "value": "Alexander",
+                    "type": "standard",
+                    "universal_id": "first_name"
+                  },
+                  "last_name": {
+                    "label": "Last name",
+                    "value": "Bergmann",
+                    "type": "standard",
+                    "universal_id": "last_name"
+                  },
+                  "email": {
+                    "label": "Email",
+                    "value": "alexander.bergmann@demo.email",
+                    "type": "standard",
+                    "universal_id": "email"
+                  },
+                  "status": {
+                    "label": "Status",
+                    "value": "active",
+                    "type": "standard",
+                    "universal_id": "status"
+                  },
+                  "position": {
+                    "label": "Position",
+                    "value": "CTO",
+                    "type": "standard",
+                    "universal_id": "position"
+                  },
+                  "supervisor": {
+                    "label": "Supervisor",
+                    "value": {
+                      "type": "Employee",
+                      "attributes": {
+                        "id": {
+                          "label": "ID",
+                          "value": 2,
+                          "type": "integer",
+                          "universal_id": "id"
+                        }
+                      }
+                    },
+                    "type": "standard",
+                    "universal_id": "supervisor"
+                  },
+                  "hire_date": {
+                    "label": "Hire date",
+                    "value": "2014-11-09T00:00:00+01:00",
+                    "type": "date",
+                    "universal_id": "hire_date"
+                  },
+                  "department": {
+                    "label": "Department",
+                    "value": {
+                      "type": "Department",
+                      "attributes": {
+                        "id": 281521,
+                        "name": "Customer Support"
+                      }
+                    },
+                    "type": "standard",
+                    "universal_id": "department"
+                  },
+                  "office": {
+                    "label": "Workplace",
+                    "value": {
+                      "type": "Office",
+                      "attributes": {
+                        "id": 131014,
+                        "name": "Munich"
+                      }
+                    },
+                    "type": "standard",
+                    "universal_id": "office"
+                  },
+                  "team": {
+                    "label": "Team",
+                    "value": {
+                      "type": "Team",
+                      "attributes": {
+                        "id": 59026,
+                        "name": "T_X"
+                      }
+                    },
+                    "type": "standard",
+                    "universal_id": "team"
+                  },
+                  "last_modified_at": {
+                    "label": "Last modified",
+                    "value": "2020-11-18T17:33:55+01:00",
+                    "type": "date",
+                    "universal_id": "last_modified_at"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 400,
+              "message": "Invalid pagination parameters"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_employee",
+      "goal": "Read one authoritative employee record by employee_id, e.g. to confirm the manager_id and status before handing identifiers downstream.",
+      "behavior": "Requires an existing employee_id; returns the single-resource envelope. Unknown id returns 404 with the record absent and no state change.",
+      "parameters": [
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Authoritative employee identifier from create_employee or list_employees.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "data": {
+              "type": "Employee",
+              "attributes": {
+                "id": {
+                  "label": "ID",
+                  "value": 81723,
+                  "type": "integer",
+                  "universal_id": "id"
+                },
+                "email": {
+                  "label": "Email",
+                  "value": "alexander.bergmann@demo.email",
+                  "type": "standard",
+                  "universal_id": "email"
+                },
+                "status": {
+                  "label": "Status",
+                  "value": "active",
+                  "type": "standard",
+                  "universal_id": "status"
+                },
+                "supervisor": {
+                  "label": "Supervisor",
+                  "value": {
+                    "type": "Employee",
+                    "attributes": {
+                      "id": {
+                        "label": "ID",
+                        "value": 700112,
+                        "type": "integer",
+                        "universal_id": "id"
+                      }
+                    }
+                  },
+                  "type": "standard",
+                  "universal_id": "supervisor"
+                }
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 404,
+              "message": "Es ist ein Problem aufgetreten "
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_employee_changes",
+      "goal": "Incremental sync: give a counterparty every employee whose attributes changed after a cursor timestamp, together with the changed field names.",
+      "behavior": "Requires updated_since as ISO 8601 date-time or date. Returns employees whose last_modified_at is later than the cursor, each with changed_fields[]. When updated_since is supplied the email, limit and offset parameters are ignored. attributes narrows the result to employees with any of those attributes updated.",
+      "parameters": [
+        {
+          "name": "updated_since",
+          "type": "string",
+          "description": "Cursor timestamp, e.g. 2022-12-24T08:15:30 or 2022-12-24.",
+          "default": null
+        },
+        {
+          "name": "attributes",
+          "type": "list[string]",
+          "description": "Selection filter: only employees with any of these attributes updated since the cursor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "metadata": {
+              "total_elements": 1,
+              "current_page": 0,
+              "total_pages": 1
+            },
+            "data": [
+              {
+                "type": "Employee",
+                "attributes": {
+                  "id": {
+                    "label": "ID",
+                    "value": 81723,
+                    "type": "integer",
+                    "universal_id": "id"
+                  },
+                  "status": {
+                    "label": "Status",
+                    "value": "leave",
+                    "type": "standard",
+                    "universal_id": "status"
+                  }
+                },
+                "changed_fields": [
+                  "status",
+                  "supervisor"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 422,
+              "message": "updated_since is required"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_direct_reports",
+      "goal": "Show who reports to a manager, so the manager_id handoff and the open-direct-reports guard on termination can be checked.",
+      "behavior": "Requires an existing employee_id; returns the collection envelope of employees whose supervisor_id is that employee, or the whole subtree when include_indirect is true. Unknown employee_id returns 404.",
+      "parameters": [
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "The manager whose reports are listed.",
+          "default": null
+        },
+        {
+          "name": "include_indirect",
+          "type": "boolean",
+          "description": "Include the full reporting subtree rather than direct reports only.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "metadata": {
+              "total_elements": 1,
+              "current_page": 0,
+              "total_pages": 1
+            },
+            "data": [
+              {
+                "type": "Employee",
+                "attributes": {
+                  "id": {
+                    "label": "ID",
+                    "value": 701984,
+                    "type": "integer",
+                    "universal_id": "id"
+                  },
+                  "first_name": {
+                    "label": "First name",
+                    "value": "Dwight",
+                    "type": "standard",
+                    "universal_id": "first_name"
+                  },
+                  "status": {
+                    "label": "Status",
+                    "value": "active",
+                    "type": "standard",
+                    "universal_id": "status"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 404,
+              "message": "Es ist ein Problem aufgetreten "
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reporting_chain",
+      "goal": "Walk the manager graph (up to the top-level manager or down through the subtree) so a candidate supervisor can be validated and an existing reporting cycle detected before set_supervisor is attempted.",
+      "behavior": "Requires an existing employee_id; returns an ordered chain of {employee_id, full_name, position, depth}. If the stored graph already contains a loop the call returns 409 reporting_cycle_detected and no state changes.",
+      "parameters": [
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Employee whose chain is walked.",
+          "default": null
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "up to the top-level manager, or down through the full subtree.",
+          "default": "up"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "data": [
+              {
+                "employee_id": "701984",
+                "full_name": "Dwight K Schrute",
+                "position": "Assistant to the Regional Manager",
+                "depth": 0
+              },
+              {
+                "employee_id": "700112",
+                "full_name": "Michael Scott",
+                "position": "Regional Manager",
+                "depth": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 409,
+              "message": "reporting_cycle_detected"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_teams",
+      "goal": "Discover a team_id (optionally narrowed by department or parent) to pass into create_employee, assign_team or update_team.",
+      "behavior": "Returns a collection of Team resources, filtered by the optional department and parent_team_id; unfiltered it lists all teams.",
+      "parameters": [
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Filter to teams of this predefined department.",
+          "default": null
+        },
+        {
+          "name": "parent_team_id",
+          "type": "string",
+          "description": "Filter to the direct children of this team.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "data": [
+              {
+                "type": "Team",
+                "attributes": {
+                  "team_id": "59026",
+                  "name": "T_X",
+                  "department": "Sales",
+                  "parent_team_id": null,
+                  "location": "Munich",
+                  "cost_center": "CC-4001 Sales",
+                  "member_count": 3
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 422,
+              "message": "Unknown department filter"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_team",
+      "goal": "Inspect one team's placement plus its current membership, so member_count and team_id references can be verified before moving employees.",
+      "behavior": "Requires an existing team_id; returns the team attributes together with members[] as lightweight employee references. Unknown team_id returns 404.",
+      "parameters": [
+        {
+          "name": "team_id",
+          "type": "string",
+          "description": "Team identifier from list_teams or create_team.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "data": {
+              "type": "Team",
+              "attributes": {
+                "team_id": "59026",
+                "name": "T_X",
+                "department": "Sales",
+                "parent_team_id": null,
+                "location": "Munich",
+                "cost_center": "CC-4001 Sales",
+                "member_count": 1
+              },
+              "members": [
+                {
+                  "type": "Employee",
+                  "attributes": {
+                    "id": {
+                      "label": "ID",
+                      "value": 701984,
+                      "type": "integer",
+                      "universal_id": "id"
+                    },
+                    "first_name": {
+                      "label": "First name",
+                      "value": "Dwight",
+                      "type": "standard",
+                      "universal_id": "first_name"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 404,
+              "message": "Es ist ein Problem aufgetreten "
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_team",
+      "goal": "Stand up a new organisational unit so employees can be placed into it during onboarding.",
+      "behavior": "Creates a team with generated team_id, member_count 0 and timestamps. The department must be predefined, the parent team must exist, and the name must be unique within the department.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Team name, <=120 chars, unique within the department.",
+          "default": null
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Predefined department name from get_reference_data.",
+          "default": null
+        },
+        {
+          "name": "parent_team_id",
+          "type": "string",
+          "description": "Optional parent team for hierarchy.",
+          "default": null
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Optional primary workplace key from locations.",
+          "default": null
+        },
+        {
+          "name": "cost_center",
+          "type": "string",
+          "description": "Optional cost-centre key.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "data": {
+              "team_id": "59026",
+              "message": "success"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 422,
+              "message": "Department not predefined"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_team",
+      "goal": "Rename, re-place or reparent an existing team, including recovery from a wrong org structure.",
+      "behavior": "Partial update of an existing team's name, department, parent_team_id, location or cost_center; bumps last_modified_at. An unknown team_id returns 404, a reparent that would create an ancestor cycle or a parent that does not exist returns 422, and a name already used in the department returns 409; on refusal nothing changes.",
+      "parameters": [
+        {
+          "name": "team_id",
+          "type": "string",
+          "description": "Team to update.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "New team name.",
+          "default": null
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "New predefined department.",
+          "default": null
+        },
+        {
+          "name": "parent_team_id",
+          "type": "string",
+          "description": "New parent team, must exist and must not create an ancestor cycle.",
+          "default": null
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "New workplace key.",
+          "default": null
+        },
+        {
+          "name": "cost_center",
+          "type": "string",
+          "description": "New cost-centre key.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "data": {
+              "team_id": "59026",
+              "message": "success"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 422,
+              "message": "Reparenting would create a team cycle"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_employee",
+      "goal": "Hire: create the authoritative employee record and its employee_id, which every downstream system consumes.",
+      "behavior": "Requires first_name, last_name, email and hire_date. Writes the Employee, an initial EmploymentStatusHistory row, an initial JobHistory row and original_hire_date. status is derived from hire_date when omitted. Manager, team, department, location, employment_type and gender must reference existing/predefined values. On any failure nothing is created.",
+      "parameters": [
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name, 1-100 chars.",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name, 1-100 chars.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Unique work email; immutable after creation.",
+          "default": null
+        },
+        {
+          "name": "hire_date",
+          "type": "string",
+          "description": "Hire date, YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Optional initial status; derived from hire_date when omitted.",
+          "default": null
+        },
+        {
+          "name": "supervisor_id",
+          "type": "string",
+          "description": "Optional manager, must be an existing employee.",
+          "default": null
+        },
+        {
+          "name": "team_id",
+          "type": "string",
+          "description": "Optional team placement, must exist.",
+          "default": null
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Optional predefined department.",
+          "default": null
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Optional predefined workplace.",
+          "default": null
+        },
+        {
+          "name": "position",
+          "type": "string",
+          "description": "Job title, <=120 chars.",
+          "default": null
+        },
+        {
+          "name": "employment_type",
+          "type": "string",
+          "description": "Key of the employment_types reference table.",
+          "default": null
+        },
+        {
+          "name": "weekly_working_hours",
+          "type": "float",
+          "description": "Contracted weekly hours, 0-60.",
+          "default": 40
+        },
+        {
+          "name": "gender",
+          "type": "string",
+          "description": "male | female | diverse.",
+          "default": null
+        },
+        {
+          "name": "preferred_name",
+          "type": "string",
+          "description": "Display name, <=100 chars.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "data": {
+              "employee_id": "81723",
+              "message": "success"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 422,
+              "message": "Supervisor with ID 1 not found"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_employee",
+      "goal": "Correct identity and contract attributes of an existing record without losing the audit trail.",
+      "behavior": "Partial update of the listed fields only; attributes outside the allowed set are ignored and the record is unchanged for them. Any change to position, employment_type, weekly_working_hours, department or location appends a JobHistory row dated today and bumps last_modified_at. email is not updatable and returns 422; unknown employee_id returns 404.",
+      "parameters": [
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Employee to correct.",
+          "default": null
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "New given name.",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "New family name.",
+          "default": null
+        },
+        {
+          "name": "preferred_name",
+          "type": "string",
+          "description": "New display name.",
+          "default": null
+        },
+        {
+          "name": "gender",
+          "type": "string",
+          "description": "male | female | diverse.",
+          "default": null
+        },
+        {
+          "name": "position",
+          "type": "string",
+          "description": "New job title; appends a JobHistory row.",
+          "default": null
+        },
+        {
+          "name": "employment_type",
+          "type": "string",
+          "description": "New employment-type key; appends a JobHistory row.",
+          "default": null
+        },
+        {
+          "name": "weekly_working_hours",
+          "type": "float",
+          "description": "New weekly hours, 0-60; appends a JobHistory row.",
+          "default": null
+        },
+        {
+          "name": "hire_date",
+          "type": "string",
+          "description": "Corrected current hire date.",
+          "default": null
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "New predefined department; appends a JobHistory row.",
+          "default": null
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "New predefined workplace; appends a JobHistory row.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "data": {
+              "employee_id": "81723",
+              "message": "success"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 422,
+              "message": "Updating of the email field is not currently supported"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_supervisor",
+      "goal": "Set, change or clear the manager relationship — the manager_id side of the HR handoff.",
+      "behavior": "Validates that the supervisor exists, is not the employee itself and introduces no reporting cycle; appends a JobHistory row dated effective_date and bumps last_modified_at. supervisor_id null unsets the manager. A supervisor whose status is not active is still recorded but the response carries a warnings[] entry. Refusals leave the previous manager intact.",
+      "parameters": [
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Employee whose manager changes.",
+          "default": null
+        },
+        {
+          "name": "supervisor_id",
+          "type": "string",
+          "description": "New manager employee_id, or null to unset.",
+          "default": null
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Effective date of the change, YYYY-MM-DD.",
+          "default": "today"
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Optional note stored on the JobHistory row.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "data": {
+              "employee_id": "701984",
+              "supervisor_id": "700112",
+              "effective_date": "2026-08-03",
+              "message": "success",
+              "warnings": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 422,
+              "message": "Reporting cycle would be created"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "assign_team",
+      "goal": "Place an employee onto a team or remove them from all teams, keeping organisational placement consistent with the team record.",
+      "behavior": "Appends a JobHistory row dated effective_date and bumps last_modified_at. When team_id is null the employee is removed from the team and department is cleared; otherwise department defaults from the team when omitted. An employee or team that does not exist returns 404 and a department that does not match the team or is not predefined returns 422, with no change.",
+      "parameters": [
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Employee being placed.",
+          "default": null
+        },
+        {
+          "name": "team_id",
+          "type": "string",
+          "description": "Target team, or null to remove the employee from all teams.",
+          "default": null
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Department override; defaults from the team when omitted.",
+          "default": null
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Workplace recorded with the placement.",
+          "default": null
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Effective date of the placement.",
+          "default": "today"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "data": {
+              "employee_id": "701984",
+              "team_id": "59026",
+              "department": "Sales",
+              "effective_date": "2026-08-03",
+              "message": "success"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 422,
+              "message": "Department does not match team 59026"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "change_employment_status",
+      "goal": "Perform the lifecycle transition that drives every downstream provisioning or deprovisioning action, writing the effective-dated status row that get_employee_handoff later resolves.",
+      "behavior": "Applies the allowed transition matrix; writes an EmploymentStatusHistory row, updates Employee.status and bumps last_modified_at. Becoming inactive requires effective_date, which is stored as termination_date, and refuses while any direct report still points at the employee. Transition metadata is gated to inactive/reason/type. Retroactive effective_date values are accepted.",
+      "parameters": [
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Employee whose status changes.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Target status: onboarding | active | leave | inactive.",
+          "default": null
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Effective date of the new status, YYYY-MM-DD.",
+          "default": null
+        },
+        {
+          "name": "termination_type",
+          "type": "string",
+          "description": "Termination type key, only valid when the new status is inactive.",
+          "default": null
+        },
+        {
+          "name": "termination_reason",
+          "type": "string",
+          "description": "Termination reason key, only valid when the new status is inactive.",
+          "default": null
+        },
+        {
+          "name": "termination_regrettable",
+          "type": "string",
+          "description": "Regrettable | Non-Regrettable, only valid for Resignation (Voluntary).",
+          "default": null
+        },
+        {
+          "name": "termination_rehire_eligible",
+          "type": "string",
+          "description": "Yes | No | Upon review, only valid when the new status is inactive.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Optional note stored on the status-history row.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "data": {
+              "employee_id": "701984",
+              "status": "inactive",
+              "message": "success"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 422,
+              "message": "status transition not allowed"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_employment_history",
+      "goal": "Verify the effect of a status change and audit the append-only status trail, optionally within a date window.",
+      "behavior": "Requires an existing employee_id; returns status rows ordered by date descending, narrowed by from_date and to_date. Unknown employee_id returns 404.",
+      "parameters": [
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Employee whose status rows are listed.",
+          "default": null
+        },
+        {
+          "name": "from_date",
+          "type": "string",
+          "description": "Inclusive lower bound on the effective date.",
+          "default": null
+        },
+        {
+          "name": "to_date",
+          "type": "string",
+          "description": "Inclusive upper bound on the effective date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "data": [
+              {
+                "row_id": "4471",
+                "employee_id": "701984",
+                "date": "2026-08-03",
+                "employment_status": "active",
+                "termination_type": null,
+                "termination_reason": null,
+                "termination_rehire_eligible": null,
+                "termination_regrettable": null,
+                "comment": null,
+                "recorded_at": "2026-08-01T09:49:03+02:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 404,
+              "message": "Es ist ein Problem aufgetreten "
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_job_history",
+      "goal": "Answer temporal questions such as who the manager_id or team was on a given date, and confirm the effect of set_supervisor, assign_team or update_employee.",
+      "behavior": "Requires an existing employee_id; returns job rows ordered by date descending, narrowed by from_date and to_date. Unknown employee_id returns 404.",
+      "parameters": [
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Employee whose job rows are listed.",
+          "default": null
+        },
+        {
+          "name": "from_date",
+          "type": "string",
+          "description": "Inclusive lower bound on the effective date.",
+          "default": null
+        },
+        {
+          "name": "to_date",
+          "type": "string",
+          "description": "Inclusive upper bound on the effective date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "data": [
+              {
+                "row_id": "90210",
+                "employee_id": "701984",
+                "date": "2026-08-03",
+                "position": "Assistant to the Regional Manager",
+                "team_id": "59026",
+                "department": "Sales",
+                "location": "Munich",
+                "supervisor_id": "700112",
+                "employment_type": "permanent",
+                "weekly_working_hours": 40,
+                "comment": null,
+                "recorded_at": "2026-08-01T09:49:03+02:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 404,
+              "message": "Es ist ein Problem aufgetreten "
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_employment_history_row",
+      "goal": "Recovery path: retroactively correct a mis-recorded status row that cannot be fixed by a normal transition, e.g. a row wrongly set to inactive then leave.",
+      "behavior": "Updates one existing row of the employee's status history (date, employment_status, termination_type, termination_reason, comment) and afterwards recomputes Employee.status from the row with the greatest effective date, bumping last_modified_at. Unknown row returns 404 and a concurrent modification returns 409 stale_row; on refusal nothing changes.",
+      "parameters": [
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Owner of the history row.",
+          "default": null
+        },
+        {
+          "name": "row_id",
+          "type": "string",
+          "description": "Status-history row to correct, from list_employment_history.",
+          "default": null
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Corrected effective date.",
+          "default": null
+        },
+        {
+          "name": "employment_status",
+          "type": "string",
+          "description": "Corrected status value.",
+          "default": null
+        },
+        {
+          "name": "termination_type",
+          "type": "string",
+          "description": "Corrected termination type.",
+          "default": null
+        },
+        {
+          "name": "termination_reason",
+          "type": "string",
+          "description": "Corrected termination reason key.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Corrected note, <=500 chars.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "data": {
+              "row_id": "4471",
+              "employee_id": "701984",
+              "date": "2026-08-03",
+              "employment_status": "active",
+              "message": "success"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 409,
+              "message": "stale_row"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_employee_handoff",
+      "goal": "Produce the authoritative cross-system payload — explicit employee_id plus manager_id — that the downstream access-request phase consumes, refusing unless both identifiers already exist and are valid.",
+      "behavior": "Resolves the then-current status, manager, team and department from history rows as of as_of (default today). Returns the handoff object only when the resolved status is active and a manager is present; otherwise returns 409 employee_not_active or 409 manager_missing with no state change. Unknown employee_id returns 404.",
+      "parameters": [
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Employee to hand off, from create_employee or list_employees.",
+          "default": null
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "Date against which status, manager and team are resolved from history.",
+          "default": "today"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "data": {
+              "source_system": "HRRecords",
+              "employee_id": "701984",
+              "manager_id": "700112",
+              "work_email": "d.schrute@demo.email",
+              "full_name": "Dwight K Schrute",
+              "status": "active",
+              "employment_type": "permanent",
+              "department": "Sales",
+              "team_id": "59026",
+              "hire_date": "2026-08-03",
+              "effective_date": "2026-08-03",
+              "status_effective_date": "2026-08-03",
+              "recorded_at": "2026-08-01T09:49:03+02:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": 409,
+              "message": "Employee 701984 is not active and cannot be handed off",
+              "detail": "status=onboarding; manager_id=null"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

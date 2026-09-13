@@ -49,7 +49,6 @@ class CheckSpec:
     id: str
     description: str
     evidence: str
-    requires: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -84,41 +83,6 @@ class GradeReport:
         }
 
 
-def _validate_requires_graph(
-    requires: Dict[str, List[str]],
-    label: str,
-) -> None:
-    """Reject duplicate, self, unknown, or cyclic dependencies."""
-    for check_id, dependencies in requires.items():
-        if len(dependencies) != len(set(dependencies)):
-            raise ValueError(f"{label} '{check_id}' contains duplicate dependencies")
-        for dependency in dependencies:
-            if dependency == check_id:
-                raise ValueError(f"{label} '{check_id}' cannot require itself")
-            if dependency not in requires:
-                raise ValueError(
-                    f"{label} '{check_id}' requires unknown subgoal id "
-                    f"'{dependency}'"
-                )
-
-    visiting: set[str] = set()
-    visited: set[str] = set()
-
-    def visit(check_id: str) -> None:
-        if check_id in visited:
-            return
-        if check_id in visiting:
-            raise ValueError(f"{label} requires must not contain a cycle")
-        visiting.add(check_id)
-        for dependency in requires[check_id]:
-            visit(dependency)
-        visiting.remove(check_id)
-        visited.add(check_id)
-
-    for check_id in requires:
-        visit(check_id)
-
-
 MAX_SUBGOALS = 8 # Success is an AND over every subgoal; each extra one is another false-negative surface
 
 
@@ -150,30 +114,12 @@ def validate_grade_spec(spec: GradeSpec) -> None:
                 raise ValueError(
                     f"{label}[{index}].evidence must be a non-empty string"
                 )
-            if not isinstance(check.requires, list) or not all(
-                isinstance(dependency, str) and dependency.strip()
-                for dependency in check.requires
-            ):
-                raise ValueError(
-                    f"{label}[{index}].requires must be a list of subgoal id strings"
-                )
-
     validate_checks(spec.constraints, "constraints")
     validate_checks(spec.subgoals, "subgoals")
-    for index, check in enumerate(spec.constraints):
-        if check.requires:
-            raise ValueError(
-                f"constraints[{index}].requires is not allowed on a constraint"
-            )
 
     ids = [check.id for check in spec.constraints + spec.subgoals]
     if len(ids) != len(set(ids)):
         raise ValueError("grade spec check ids must be globally unique")
-
-    _validate_requires_graph(
-        {check.id: list(check.requires) for check in spec.subgoals},
-        "subgoals",
-    )
 
 
 def _normalize_grade_definitions(
@@ -181,19 +127,22 @@ def _normalize_grade_definitions(
     label: str,
     *,
     required: bool,
-    subgoal: bool = False,
 ) -> List[dict]:
     if not isinstance(value, list):
         raise ValueError(f"{label} must be a list")
     if required and not value:
         raise ValueError(f"{label} must define at least one item")
 
-    allowed = {"id", "description"} | ({"requires"} if subgoal else set())
+    allowed = {"id", "description"}
     definitions = []
     for index, item in enumerate(value):
         if not isinstance(item, dict):
             raise ValueError(f"{label}[{index}] must be a dictionary")
         unsupported = set(item) - allowed
+        # Legacy flat graders emitted this no-op field. Read them without
+        # rewriting fingerprinted source or restoring dependency scoring.
+        if label == "SUBGOALS" and item.get("requires") == []:
+            unsupported.discard("requires")
         if unsupported:
             raise ValueError(
                 f"{label}[{index}] contains unsupported fields: {sorted(unsupported)}"
@@ -205,16 +154,6 @@ def _normalize_grade_definitions(
         if not isinstance(description, str) or not description.strip():
             raise ValueError(f"{label}[{index}].description must be a non-empty string")
         definition = {"id": item_id, "description": description}
-        if subgoal:
-            requires = item.get("requires", [])
-            if not isinstance(requires, list) or not all(
-                isinstance(dependency, str) and dependency.strip()
-                for dependency in requires
-            ):
-                raise ValueError(
-                    f"{label}[{index}].requires must be a list of subgoal id strings"
-                )
-            definition["requires"] = list(requires)
         definitions.append(definition)
 
     ids = [item["id"] for item in definitions]
@@ -239,17 +178,11 @@ def validate_grade_fcn(
         namespace.get("SUBGOALS"),
         "SUBGOALS",
         required=True,
-        subgoal=True,
     )
 
     all_ids = [item["id"] for item in constraints + subgoals]
     if len(all_ids) != len(set(all_ids)):
         raise ValueError("CONSTRAINTS and SUBGOALS ids must be globally unique")
-
-    _validate_requires_graph(
-        {item["id"]: item.get("requires", []) for item in subgoals},
-        "SUBGOALS",
-    )
 
     evaluate_fn = namespace.get("evaluate")
     if not callable(evaluate_fn):
@@ -283,11 +216,7 @@ def validate_grade_implementation(spec: GradeSpec, grade_fcn: GradeFCN) -> None:
         for check in spec.constraints
     ]
     expected_subgoals = [
-        {
-            "id": check.id,
-            "description": check.description,
-            "requires": list(check.requires),
-        }
+        {"id": check.id, "description": check.description}
         for check in spec.subgoals
     ]
     if grade_fcn.constraints != expected_constraints:
@@ -317,11 +246,7 @@ def bind_grade_spec(spec: GradeSpec, code: str) -> str:
         for check in spec.constraints
     ]
     subgoals = [
-        {
-            "id": check.id,
-            "description": check.description,
-            "requires": list(check.requires),
-        }
+        {"id": check.id, "description": check.description}
         for check in spec.subgoals
     ]
     definitions = (
@@ -345,33 +270,6 @@ def bind_grade_spec(spec: GradeSpec, code: str) -> str:
         insertion_index += 1
     tree.body[insertion_index:insertion_index] = definition_nodes
     return ast.unparse(ast.fix_missing_locations(tree)).strip() + "\n"
-
-
-def _effective_passed(
-    raw_pass: Dict[str, bool],
-    requires: Dict[str, List[str]],
-) -> Dict[str, bool]:
-    memo: Dict[str, bool] = {}
-
-    def effective(check_id: str, stack: frozenset) -> bool:
-        if check_id in memo:
-            return memo[check_id]
-        if check_id in stack:
-            return False
-        if not raw_pass.get(check_id, False):
-            memo[check_id] = False
-            return False
-        passed = all(
-            effective(dependency, stack | {check_id})
-            for dependency in requires.get(check_id, [])
-        )
-        memo[check_id] = passed
-        return passed
-
-    return {
-        check_id: effective(check_id, frozenset())
-        for check_id in raw_pass
-    }
 
 
 def _normalize_results(
@@ -420,8 +318,6 @@ def _normalize_results(
             "passed": by_id[definition["id"]]["passed"],
             "evidence": by_id[definition["id"]]["evidence"],
         }
-        if "requires" in definition:
-            item["requires"] = definition["requires"]
         results.append(item)
     return results
 
@@ -546,16 +442,7 @@ class GradeFCN:
             )
             constraints_ok = all(item["passed"] for item in constraints)
 
-            raw_pass = {item["id"]: bool(item["passed"]) for item in subgoals}
-            requires = {
-                item["id"]: item.get("requires", [])
-                for item in subgoals
-            }
-            effective = _effective_passed(raw_pass, requires)
-            for item in subgoals:
-                item["counted"] = effective[item["id"]]
-
-            passed = sum(effective[item["id"]] for item in subgoals)
+            passed = sum(item["passed"] for item in subgoals)
             reward = (passed / len(subgoals)) if constraints_ok and subgoals else 0.0
             success = constraints_ok and bool(subgoals) and passed == len(subgoals)
             return GradeReport(

@@ -539,6 +539,7 @@ class Gen(ABC):
         tags: Tuple[str, ...] = (),
         mailbox_sub_id: Optional[str] = None,
         max_turns: Optional[int] = None,
+        bare_json_tag: Optional[str] = None,
     ) -> dict:
         """Run one contract-bound agent turn: mailbox or built prompt, run, log, tag checks.
 
@@ -562,6 +563,19 @@ class Gen(ABC):
             max_turns=self.config.max_agent_turns if max_turns is None else max_turns,
         )
         output_json = await self.log(id=id, sub_id=sub_id, agent=agent, output=output)
+
+        if (
+            bare_json_tag
+            and tags == (bare_json_tag,)
+            and bare_json_tag not in output_json
+        ):
+            try:
+                bare_payload = json.loads(output.final_output.strip())
+            except (AttributeError, json.JSONDecodeError):
+                pass
+            else:
+                if isinstance(bare_payload, dict):
+                    output_json[bare_json_tag] = bare_payload
 
         for tag in tags:
             assert tag in output_json, f"Your final output must include the XML tag <{tag}></{tag}>."
@@ -638,6 +652,7 @@ class Gen(ABC):
     async def _finalize(
         self, trajectory: list, agent: Agent, prompt: Optional[str], *,
         session, context, sub_id: str, max_turns: int, aggregate: bool = False,
+        id: Optional[str] = None,
     ) -> dict:
         """Finalize the output when the tool-calling budget is exhausted."""
         if isinstance(prompt, list):
@@ -648,7 +663,7 @@ class Gen(ABC):
             agent, input=final_prompt, session=session, context=context, max_turns=max_turns,
         )
         output_json = await self.log(
-            id=context.id, sub_id=sub_id, agent=agent, output=output, aggregate=aggregate,
+            id=id or context.id, sub_id=sub_id, agent=agent, output=output, aggregate=aggregate,
         )
         trajectory.append({
             "role": "assistant",
@@ -796,6 +811,16 @@ class Gen(ABC):
                     "Return <valid>true or false</valid> and <evidence>specific verified facts or defect</evidence>."
                 )
                 trajectory.append({"role": "user", "content": prompt})
+            result = await self._finalize(
+                trajectory, agent, prompt, session=session, context=context, id=id,
+                sub_id=sub_id, max_turns=self.config.max_agent_turns, aggregate=True,
+            )
+            valid = result.get("valid")
+            evidence = str(result.get("evidence") or "").strip()
+            if valid in (True, "true", "True") and evidence and inspected_candidate and probed_user_tools:
+                return
+            if valid in (False, "false", "False") and evidence:
+                raise WorldBlocked(f"World audit rejected {author.mode}: {evidence}")
             raise WorldAuthoringExhausted(f"{agent.name} exhausted world validation rounds")
         finally:
             for client in clients.values():

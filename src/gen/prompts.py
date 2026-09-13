@@ -2,12 +2,6 @@
 
 TOOL_PARSE_ERROR = "Your previous messages look like a tool call but failed to parse. Please use the exact tool-calling format from your system prompt."
 
-REASONING_TRAP_ERROR = (
-    "Your previous turn produced no final output: your tool call(s) were emitted inside the reasoning, "
-    "which is inappropriate. Tool calls inside reasoning are NOT executed. Re-issue the tool call(s) in "
-    "your final output, after your reasoning, using the exact tool-calling format from your system prompt."
-)
-
 FINALIZING_PROMPT = """Your tool-calling budget is exhausted, and no further tool call will be executed.
 Please finalize now using only the information already gathered, and produce your final response as instructed.
 Any tool-call syntax you emit in this turn is discarded rather than run.
@@ -22,6 +16,9 @@ environment tools operate only on a disposable candidate clone; their effects ar
 Check required event effects, linked fields, catalog consistency, scenario identity and history,
 and that current/future user outcomes have not been pre-completed. In Advance preserve prior
 user work except the event's necessary effects. A notice is not proof of the transition it claims.
+A receipt or payload that merely echoes an upstream identity is likewise not proof that a
+downstream account was matched or created. When the event claims a cross-system match, verify one
+concrete downstream record with the stated identity linkage.
 No-op is valid when the requested facts already hold. Optional difficulty enrichment is never
 required. Reject unsupported biography/qualifications invented to bypass world prerequisites.
 In Seed, validate only the opening Event and prerequisite world facts. The phase objectives are

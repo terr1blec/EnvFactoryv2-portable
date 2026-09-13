@@ -360,9 +360,10 @@ def validate_scenario_progress(scenario: Scenario) -> None:
             if turn.advance is not None:
                 raise ValueError("The final Turn cannot carry an advance record.")
         elif turn.advance is None:
-            raise ValueError(
-                f"Turn {index} is missing the advance into Phase {expected_target!r}."
-            )
+            if scenario.phases[index + 1].status != "skipped":
+                raise ValueError(
+                    f"Turn {index} is missing the advance into Phase {expected_target!r}."
+                )
         elif (
             turn.advance.target_phase_id != expected_target
             or not turn.advance.effective_at

@@ -255,7 +255,15 @@ class GradeGen(Gen):
             self.grade_audit_agent, id=context.id, sub_id=sub_id, context=context,
             tags=(GRADE_AUDIT_TAG,), build_prompt=build_prompt,
         )
-        review = parse_audit(output_json[GRADE_AUDIT_TAG], GRADE_AUDIT_TAG)
+        check_ids = [
+            check.id
+            for check in context.grade_spec.constraints + context.grade_spec.subgoals
+        ]
+        review = parse_audit(
+            output_json[GRADE_AUDIT_TAG],
+            GRADE_AUDIT_TAG,
+            check_ids=check_ids,
+        )
         validate_audit_scope(context, review)
         return review
 
@@ -281,6 +289,7 @@ class GradeGen(Gen):
         design_repairs = 0
         while True:
             validate_grade_spec(context.grade_spec)
+            validate_design_alignment(context, context.grade_spec)
             context.spec_feedback = await self._audit_spec(
                 context, sub_id=self._agent_sub_id(context, self.spec_audit_agent),
             )
@@ -307,7 +316,6 @@ class GradeGen(Gen):
             context, sub_id=self._agent_sub_id(context, self.grade_implement_agent),
         )
         implementation_repairs = 0
-        previous_findings: set = set()
         while True:
             # Compile, freeze-check, and score the calibration trials
             grade_fcn = None
@@ -374,14 +382,6 @@ class GradeGen(Gen):
                     _metric(context.separation),
                 )
                 return context.grade_fcn
-
-            # An audit that repeats its findings verbatim is not converging; more rounds will not fix it
-            findings = {item["check_id"] for item in context.grade_feedback["feedback"]}
-            if not implementation_blocking and findings and findings == previous_findings:
-                raise ValueError(
-                    f"GradeAuditAgent repeated the same findings on {sorted(findings)} without repair"
-                )
-            previous_findings = findings if not implementation_blocking else set()
 
             if implementation_repairs >= self.config.max_repairs:
                 raise ValueError(

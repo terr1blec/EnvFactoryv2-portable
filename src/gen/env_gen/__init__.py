@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 from agents import Agent, set_tracing_disabled
 
 from src.gen import Gen, GenConfig
-from src.utils.decorator import retry
+from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.diff import unified_text_diff
 from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains,
@@ -36,7 +36,8 @@ from src.gen.env_gen.state import (
     validate_judge_output, verdict_artifact,
 )
 from src.tools.tool_manager import ToolManager
-from src.tools.tool_validation import validate_env_file
+from src.tools.tool_validation import ToolValidationError, validate_env_file
+from src.tools.world_author import validate_authoring_compatibility
 from src.utils.mapping import AVAILABLE_DOMAINS
 from src.utils.sketch import load_sketches_from_config
 from src.utils.tool_result import is_tool_error
@@ -118,6 +119,7 @@ class EnvGenConfig(GenConfig):
 
     # Extra Info
     user_guidance: Optional[str] = None
+    expected_name: Optional[str] = None # Ecosystem builds must not publish a different system
 
     def __post_init__(self):
         super().__post_init__()
@@ -408,23 +410,20 @@ class EnvGen(Gen):
         agent = self.draft_agent
         output_json = await self._run_stage(
             agent, id=context.id, sub_id=agent.name, context=context, tags=("sketch",),
-            build_prompt=lambda: DRAFT_AGENT_USER_PROMPT.format(research_report=research_report),
+            build_prompt=lambda: self._with_guidance(
+                DRAFT_AGENT_USER_PROMPT.format(research_report=research_report)
+            ),
         )
 
         # Validate the agent output
         assert isinstance(output_json["sketch"], dict), "The <sketch> block must contain a JSON object."
+        expected_name = getattr(self.config, "expected_name", None)
+        if expected_name:
+            assert output_json["sketch"].get("name") == expected_name, (
+                f"This build must implement exactly {expected_name}; do not rename or replace another system."
+            )
         context.sketch = output_json["sketch"]
         context.env_name = context.sketch["name"]
-
-        persona_keywords = context.sketch.get("persona_keywords") or []
-        assert (
-            isinstance(persona_keywords, list)
-            and 3 <= len(persona_keywords) <= 8
-            and all(
-                isinstance(keyword, str) and keyword.strip()
-                for keyword in persona_keywords
-            )
-        ), "Sketch persona_keywords must contain 3-8 non-empty role or motivation phrases."
 
         tools = context.sketch.get("tools") or []
         assert isinstance(tools, list), "The sketch tools must be a JSON array."
@@ -460,6 +459,11 @@ class EnvGen(Gen):
         context.guidelines = guidelines
         return EnvGenState.Coding
 
+    def _with_guidance(self, prompt: str) -> str:
+        """Keep the shared design boundary visible beyond the research summary."""
+        guidance = getattr(self.config, "user_guidance", None)
+        return f"# Requested Scope and Ownership\n{guidance}\n\n{prompt}" if guidance else prompt
+
     @retry("code_agent")
     async def code(self, context: EnvGenContext) -> EnvGenState:
         """Generate or revise the environment code (schema + tool class) from the sketch."""
@@ -467,11 +471,11 @@ class EnvGen(Gen):
         code_path = self.config.temp_folder / f"{context.env_name}_code.py"
 
         def build_prompt() -> str:
-            return CODE_AGENT_USER_PROMPT.format(
+            return self._with_guidance(CODE_AGENT_USER_PROMPT.format(
                 research_report=context.research_report,
                 sketch=json.dumps(context.sketch, ensure_ascii=False, indent=2),
                 design_guidelines=context.draft_guidelines,
-            )
+            ))
 
         # Reset tool-call budget
         context.tool_calls = {}
@@ -482,17 +486,39 @@ class EnvGen(Gen):
         # Validate the code implementation
         assert code_path.exists(), "You must call `write_code` with the complete implementation."
         env_name = context.env_name
-        validate_env_file(
-            env_name,
-            str(code_path),
-            max_tools=int(self.config.max_tools * 1.2),
-        )
+        # Retain the candidate in context before validation so bounded repair
+        # receives the actual rejected source, not the previous revision.
+        candidate_code = code_path.read_text(encoding="utf-8")
+        # code_prev remains the last judged revision, not an invalid retry draft.
+        # Rejudge's carried evidence must be compared against that exact revision.
+        context.code = candidate_code
+        try:
+            validate_env_file(
+                env_name,
+                str(code_path),
+                max_tools=int(self.config.max_tools * 1.2),
+            )
+        except (ToolValidationError, SyntaxError) as exc:
+            # Code validation is model-correctable only when the validator has
+            # concrete contract feedback. Import/filesystem failures remain
+            # outside the retry path.
+            raise ModelOutputValidationError(str(exc)) from exc
 
-        new_code = code_path.read_text(encoding="utf-8")
-        if new_code != context.code:
-            # Register a live server
-            self.tool_manager.register_server(env_name, str(code_path))
-            context.code = new_code
+        # Register every validated candidate (including an unchanged retry),
+        # then exercise the real authoring consumer before allowing JudgeAgent
+        # to spend a broad runtime audit.
+        if not self.tool_manager.register_server(env_name, str(code_path)):
+            raise RuntimeError(f"Could not register validated environment {env_name}")
+        try:
+            validate_authoring_compatibility(self.tool_manager, env_name)
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            self.tool_manager.unregister_server(env_name)
+            raise
+        except Exception as exc:
+            self.tool_manager.unregister_server(env_name)
+            raise ModelOutputValidationError(
+                f"Authoring compatibility validation failed for {env_name}: {exc}"
+            ) from exc
 
         return EnvGenState.Judging
 
@@ -511,11 +537,11 @@ class EnvGen(Gen):
         self.context_manager.set_prompt(
             id=context.id,
             sub_id=self.code_agent.name,
-            new_prompt=CODE_REVISE_PROMPT.format(
+            new_prompt=self._with_guidance(CODE_REVISE_PROMPT.format(
                 code=context.code,
                 design_guidelines=context.draft_guidelines,
                 feedback=feedback,
-            ),
+            )),
         )
         return EnvGenState.Coding
 
@@ -603,6 +629,12 @@ class EnvGen(Gen):
         if context.code and publish:
             tool_path.write_text(context.code, encoding="utf-8")
             self.logger.logger.info("✅ Tool saved to %s", tool_path)
+        elif context.code and not success:
+            diagnostic_path = self.config.research_folder / (
+                f"{env_name}.rejected.{context.id}.py"
+            )
+            diagnostic_path.write_text(context.code, encoding="utf-8")
+            self.logger.logger.info("🧪 Rejected tool candidate saved to %s", diagnostic_path)
 
         if (context.verdict or context.default_state) and publish:
             payload = {

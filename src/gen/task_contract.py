@@ -87,9 +87,9 @@ def parse_design_note(value, *, query: str, state: dict) -> DesignNote:
     raw = json_payload(value)
     if not isinstance(raw, dict) or set(raw) != {"checks"}:
         raise ModelOutputValidationError("design_note must be an object containing checks.")
-    if not isinstance(raw["checks"], list) or not 1 <= len(raw["checks"]) <= 8:
+    if not isinstance(raw["checks"], list) or not 1 <= len(raw["checks"]) <= 4:
         raise ModelOutputValidationError(
-            "design_note needs 1-8 checks, including at least one subgoal."
+            "design_note needs 1-4 checks, including at least one subgoal."
         )
     checks = []
     for item in raw["checks"]:
@@ -213,10 +213,6 @@ def parse_proposal(value, *, state: dict) -> dict:
         raise ModelOutputValidationError("proposal.query must be non-empty text.")
     query = query.strip()
     note = parse_design_note(raw["design_note"], query=query, state=state)
-    if len(note.checks) > 4:
-        raise ModelOutputValidationError(
-            "proposal.design_note may contain at most 4 checks."
-        )
     decision = raw["decision"]
     if not isinstance(decision, dict) or set(decision) != set(_DECISION_FIELDS):
         raise ModelOutputValidationError(

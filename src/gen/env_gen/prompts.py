@@ -240,7 +240,6 @@ Your final output must include a JSON sketch in <sketch></sketch> AND a JSON arr
     "name": "EnvironmentName",
     "description": "Summary of this environment.",
     "domain": "One of \"general\", \"resource\", \"social_media\", \"finance\", \"academic\", \"legal\", \"health\", \"business\", \"security\", \"ip\", \"code\", \"energy\", \"environment\", \"agriculture\", \"travel\", \"film\", \"gaming\"",
-    "persona_keywords": ["3-8 short user roles or motivations that naturally fit this workflow"],
     "entities": [
         {
             "name": "EntityName",
@@ -324,7 +323,6 @@ Your final output must include a JSON sketch in <sketch></sketch> AND a JSON arr
     "name": "EnvironmentName",
     "description": "Summary of this environment.",
     "domain": "One of \"general\", \"resource\", \"social_media\", \"finance\", \"academic\", \"legal\", \"health\", \"business\", \"security\", \"ip\", \"code\", \"energy\", \"environment\", \"agriculture\", \"travel\", \"film\", \"gaming\"",
-    "persona_keywords": ["3-8 short user roles or motivations that naturally fit this workflow"],
     "entities": [
         {
             "name": "EntityName",
@@ -397,11 +395,17 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
   paths are read-only; never grant the empty root. Seed can rebind designated fixture identity
   and supporting history; Advance can write external effects, not user outcomes or identity.
   `collections` maps collection pointers to dictionaries with `key` (row ID field) and optional
-  `counter` (exact JSON pointer to its next numeric ID counter). Counters and clocks are runtime-owned.
+  `counter` (exact JSON pointer to its numeric ID counter). The host assumes a base-10 numeric suffix
+  and stores the next ID by default. If the environment differs, declare `counter_base` (2-36) and
+  `counter_offset` (0 for a last-issued counter, 1 for a next-ID counter). Counters and clocks are
+  runtime-owned.
   Add pure `validate_authoring(before: dict, after: dict, mode: str) -> None` that raises ValueError
   for invalid links, conflicting identity copies, incomplete domain effects or changed committed
   history. It must not mutate inputs. Keep policy narrow and domain-specific; do not invent
   generic transition frameworks. Missing policy means author inspection only, not unrestricted edits.
+  The host WorldAuthor owns path permissions, protected fields, clock ownership, and automatic
+  counter maintenance; this hook owns only domain invariants. Do not reject the host's permitted
+  counter increment as a protected edit.
 
 ## 2. Environment class
 - Name it exactly the sketch's `name`; `def __init__(self, config: dict)` builds `self.config = MainModel(**config)`.
@@ -481,6 +485,11 @@ At each following step, you will receive the tool call results.
 - Batch independent tool calls together but avoid identical or repetitive calls unless necessary.
 - Group shared subtasks so one call sequence settles several goals at once.
 - Target suspects — anything that looks bypassable, wrong, or unreachable — first.
+- Establish the smallest core workflow is reachable from the default state before spending
+  broad probing on peripheral branches; if that foundation fails, report the concrete blocker
+  and stop probing rather than masking it with unrelated coverage. Still return the complete
+  checklist: mark unverified dependent items false, explain the blocker, and never claim
+  unperformed probes passed. After a repair, test the reported blocker before broader regressions.
 - Use the environment's own read/list tools to verify a mutating tool call by comparing the affected record before and after the tool calls.
 """
 

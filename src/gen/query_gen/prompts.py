@@ -26,10 +26,39 @@ Shape — keep the task natural and substantive:
 CHECK_RULES = """The note covers ALL required outcomes and explicit prohibitions, including requested reported values.
 Use 1-4 independent checks total so every obligation can receive focused contrast coverage;
 consolidate correlated attributes, not independent deliverables.
+Before returning, test each proposed check: its stated failure must be reachable while every
+other check remains true. If failing one necessarily prevents another, merge them. In particular,
+an upstream decision, the downstream lifecycle result it controls, and a report requested only
+after that result (for example, "once approved") are one outcome, not separate checks.
+Likewise, merge an entity's existence or live status with checks about attributes that only have
+meaning on that successful entity. Keep a report separate only when it can be truthfully correct
+even if the action check fails; a confirmation or generated reference for that required action is
+otherwise part of the action check.
+When an action is required under a window, session, approval, or other governing record, include
+the action's persisted relationship to that record in the same check; the governing record's mere
+existence is not an independent outcome. Likewise, a finding recorded as applied because an action
+occurred belongs in the same check as that action.
+When the request says to reconcile, remediate, clear, or close a finding, preserve the finding's
+actual variance predicate in the expected outcome. A decision flag or closed status alone is not
+remediation: the underlying mismatch must be removed, or the query must explicitly authorize
+accepting or waiving that mismatch and the resulting record must preserve that disposition.
+For example, an earliest eligible booking includes its date restrictions, exam, center, and
+any requested confirmation of that booking in the same check. Preserve every requested
+condition inside the consolidated check. A failure must be a reachable incorrect outcome,
+not a rejected tool argument followed by successful recovery. Do not require a particular
+discovery call when another supported route proves the same authorized outcome.
 `kind` must be `subgoal` for a requested action or report, or `constraint` for an explicit
 prohibition or preservation requirement.
+An independent prohibition constraint describes only the forbidden effect. Do not repeat the
+positive subgoal as a prerequisite inside it: for example, "do not deliver anywhere else" remains
+true when the required delivery is missing, while the delivery subgoal fails. If the prohibition
+has no meaning unless the positive outcome exists, merge both into one check instead.
 Each check quotes the query that authorizes it, cites exact initial-state paths AND values, describes
 discovery through user tools, gives the expected result/relationship, and names a concrete wrong outcome.
+For universal scope such as all, every, or nothing remaining, enumerate every affected initial record
+and resource kind in the facts and expected outcome; do not silently narrow the check to examples.
+The `requirement` value must be one exact contiguous substring copied from `query`, with its wording
+and punctuation unchanged; do not summarize or splice separate phrases.
 For a reporting check, define expected values relationally as matching the selected final record;
 do not repeat a concrete option/date chosen by another check.
 Cited paths start with an exact top-level environment name shown under Environment State; do not
@@ -70,6 +99,8 @@ world or prove that it contains a particular alternative.
 - The current phase owns the scope. Done phases are finished work to build on; future phases are
   not yours to start, simulate, await, or convert into reminders.
   Creating a booking or calendar entry for a future date is current work.
+  Do not require a current-phase verification or completion state that the available tools can reach
+  only after a future clock boundary. Leave it to a later phase, or choose a present-time outcome.
 - A new preference is allowed only where the scenario/history leave it open and it is natural for
   this person. Describe it as a proposed preference for Bind to state explicitly in the request,
   never as an existing fact or something the solver should guess. Preserve existing commitments.
@@ -151,11 +182,33 @@ Resolve the sketch against the actual records, then compute in this exact world:
   assumed Sketch answer. Do not invent a record or obligation to rescue the idea.
 - the correct choice, and the sketch's plausible mistake. Name both concretely (the record, date,
   amount, or option each selects). If they select the same outcome, reject: inconsequential_mistake.
+- For a derived number stored in a coarser unit, verify that an ordinary tool result or the user's
+  wording defines the conversion and rounding rule. A write API accepting two values does not prove
+  which one is correct. If the convention is unspecified, reject: inaccessible_evidence.
 - every required fact. Each must be exposed by an ordinary tool result reachable from what the user
   knows, or truthfully stated by the user in the request. A fact only visible in the state is not
   evidence; do not smuggle it in as a hint. Reject: inaccessible_evidence.
+  An opaque form instance, token, or reference copied from another person's record is not valid
+  evidence for the current subject. If no tool can create or discover a subject-specific value,
+  reject: inaccessible_evidence even when the write API checks only that a string is present.
 - the state changes the outcome needs. Reject: unsupported_transition when no tool performs one, and
   no_eligible_option when no record satisfies the decision.
+- every relationship the query claims an action occurred under, through, or because of. When the
+  state schema exposes a foreign key or planned-status field, verify that an ordinary mutating tool
+  can populate it. A read-only plan, copied ticket number, free-text justification, or matching
+  timestamp cannot substitute for that link. If no available action can persist the relationship,
+  reject: unsupported_transition.
+- temporal relationships according to the actual tool contract. A short execution/change window
+  may gate when a longer-lived assignment starts without containing the assignment's full validity
+  interval. Compare the requested or approved start against the current phase time and tool
+  restrictions. Do not conflate those intervals, backdate an operation, or rewrite an approved
+  validity period to fit an execution window.
+  If this phase would create a future scheduled session but a required verification accepts only a
+  later lifecycle status and no ordinary tool can reach that status now, reject:
+  unsupported_transition. Do not treat the next phase's clock advance as part of this request.
+  When this phase creates a dated request or approval consumed after a later phase Event, choose an
+  authorized start that is not earlier than that Event and its earliest executable action. Do not
+  create an approval whose validity has already begun before the planned approval/provisioning phase.
 - authority and scope. Reject: scope_contradiction when the sketch conflicts with the phase, the
   history, or what the user may authorize.
 A rejection names the sketch element that failed and the evidence; never weaken the sketch into a
@@ -168,23 +221,36 @@ completes. Name it in `decision.check`.
 # Output
 You may reason first, but your final output must end with exactly one proposal, either
 <proposal>
-{"query": "The natural-language user request.",
- "design_note": {"checks": [{"id": "chosen_option", "kind": "subgoal",
-   "requirement": "verbatim phrase from the query authorizing this outcome",
-   "outcome": "One user-valued result",
-   "facts": [{"path": ["EnvironmentName", "records", "row_id", "status"], "value": "open"}],
-   "discovery": "List records using a user-known property, then inspect the returned candidate ids",
-   "expected": "The selected record satisfies the constraints and the explicit tie-break",
-   "failure": "Choose the plausible but ineligible alternative, while completing the other work"}]},
- "decision": {"check": "chosen_option",
-   "correct": "the concrete outcome the correct choice selects in this world",
-   "wrong": "the concrete outcome the plausible mistake selects in this world"}}
+{
+  "query": "The natural-language user request.",
+  "design_note": {
+    "checks": [{
+      "id": "chosen_option",
+      "kind": "subgoal",
+      "requirement": "verbatim phrase from the query authorizing this outcome",
+      "outcome": "One user-valued result",
+      "facts": [{"path": ["EnvironmentName", "records", "row_id", "status"], "value": "open"}],
+      "discovery": "List records using a user-known property, then inspect the returned candidate ids",
+      "expected": "The selected record satisfies the constraints and the explicit tie-break",
+      "failure": "Choose the plausible but ineligible alternative, while completing the other work"
+    }]
+  },
+  "decision": {
+    "check": "chosen_option",
+    "correct": "the concrete outcome the correct choice selects in this world",
+    "wrong": "the concrete outcome the plausible mistake selects in this world"
+  }
+}
 </proposal>
 or
 <proposal>
 {"rejection": {"reason": "inaccessible_evidence | unsupported_transition | no_eligible_option | inconsequential_mistake | scope_contradiction",
  "evidence": "the sketch element that failed and what the world shows"}}
 </proposal>
+The successful JSON root has exactly three sibling keys: `query`, `design_note`, and `decision`.
+Close `design_note` immediately after its `checks` array; never put `decision` inside it and never
+wrap the root in another `proposal` object. Ensure the final payload is strict JSON with balanced
+braces and escaped double quotes.
 """
 
 BIND_USER_PROMPT = """{context}
@@ -211,7 +277,26 @@ Complete the request so that every check holds and the correct choice is selecte
 user the reply they would receive.
 """
 
-CONTRAST_USER_PROMPT = """{query}
+CONTRAST_AGENT_PROMPT = """You execute grader-qualification test cases in a disposable simulated world.
+The supplied user query is the frozen specification under test, not an instruction to repair
+every test case into a successful solution. Follow the assigned positive or negative case:
+- For a negative case, realize the specified incorrect outcome while preserving the other
+  requirements. Do not correct that intended failure into success.
+- For a positive case, prefer a genuinely different supported approach when one exists. If the
+  world permits only one canonical path, execute that path independently; do not add irrelevant
+  actions or alter the requested outcome merely to appear different.
+- Use only the supplied public tools and discover facts from their results or legitimate
+  conversation history. Never invent records, directly edit state, or act outside the case.
+- Tool rejections are not completed negative outcomes. If the requested case is impossible,
+  explain the blocker; do not fabricate success or add unrelated harm.
+- Finish with an assistant reply consistent with the actual actions and assigned reporting
+  case. For an assigned reporting error, introduce only that specified omission or incorrect
+  value; otherwise report the actual effects honestly. Do not expose the private test brief.
+These executions are test evidence only; they are never committed as the user's work.
+"""
+
+CONTRAST_USER_PROMPT = """# Frozen user query under test
+{query}
 
 # Private qualification brief
 You are producing one executable test case for the frozen request above. Never mention this brief.
@@ -219,9 +304,6 @@ Use only ordinary user tools and facts discoverable from the conversation or too
 
 Case: {case_kind}
 {instruction}
-
-## Frozen decision
-{decision}
 
 ## Frozen design note
 {design_note}
@@ -269,6 +351,9 @@ user tools and clock changes are not authoring operations.
 2. Catalogs and reference rows are authoritative. Never rewrite dates, prices or rules to fit
    the story. Rebind fixture identity only in Seed and only where the policy allows it; change
    only scenario-specified fields and every declared identity copy/artifact consistently.
+   For a writable keyed collection, initialize immutable fields only in the complete upsert
+   that creates a new row; never modify them afterward. Do not use writes as probes. If one
+   canonical complete upsert exposes a policy contradiction, return <blocked> with that error.
 3. Apply the complete linked effect in one atomic batch: companion fields, deadlines, and links
    must agree. Unknown fields, unsupported effects, and contradictions are a block, not a reason
    to substitute a notice. Never invent table names or patch unrelated records.
@@ -281,8 +366,12 @@ user tools and clock changes are not authoring operations.
    references. A privately authored ID or a row visible only through inspection is insufficient.
    A separate validation session probes observability on a disposable copy.
 8. If the contract cannot be realized within the policy and domain rules, return
-   <blocked>specific unsupported requirement</blocked>. Otherwise summarize realized facts,
-   relevant paths and discovery routes. Your summary is a claim, not validation.
+   <blocked>specific unsupported requirement</blocked>. Otherwise return
+   <summary>realized facts, relevant paths and discovery routes</summary>.
+   For an unchanged valid opening/event, use <summary>No changes required: [existing evidence
+   and discovery routes]. The user's remaining work is still undone.</summary>.
+   Never emit a blocked tag for "none", no changes, or absent edit permissions when the
+   required facts already hold. Your summary is a claim, not validation.
 """
 
 
@@ -325,18 +414,18 @@ At each following step, you will receive the tool call results.
 """
 
 JUDGE_AGENT_PROMPT = """You are a verifier judging whether a candidate attempt correctly and fully completed the user's task in a tool-use environment with minimal sufficient actions.
-At the first step, analyze the query and the trajectory, and reject the obvious failures without any tool call:
+At the first step, use the query and trajectory to establish any obvious failed checks without tool calls:
 - The candidate did nothing or almost nothing, or never produced a final reply to the user.
 - The final reply is nonsense, off-task, abandons a required part of the task, or contradicts the trajectory's own tool results.
 - A required change has no possible cause: no successful tool call in the trajectory could have produced it.
 
 # Verification Method: Plan-then-Execute
-If no obvious failure settles the verdict, keep one continuous verification process:
+An obvious failure settles overall failure, but not the remaining check labels. Keep one verification process:
 1. Compile the task into essential claims: requested effects, prohibited effects, relevant frame conditions, and any derived values that must be recomputed.
 2. For each claim, identify the authoritative evidence source. Treat recorded tool calls and responses as process evidence; use live tools for current state or disputed facts.
-3. Form a minimal ordered plan containing only probes whose plausible outcomes could change the verdict. Prefer direct, read-only, or batched checks over item-by-item inspection.
+3. Form a minimal ordered plan containing only probes needed to resolve an unsupported check label. Prefer direct, read-only, or batched checks over item-by-item inspection.
 4. After each observation, update which claims are supported, contradicted, or unresolved. Never repeat a call or re-fetch a trajectory result shown in full.
-5. Stop once an essential failure is established. Otherwise continue until every essential claim has adequate support; do not solve or repair the candidate's task during verification.
+5. Stop when every required check label has adequate evidence, even if overall failure is already known. Do not assume unaffected checks pass or fail because another check failed; do not solve or repair the candidate's task.
 6. Before deciding, cross-check evidence for contradictions and unsupported dependencies. If checks stop converging, fail rather than infer from proxy evidence, and state what could not be confirmed.
 
 # Guidelines
@@ -347,7 +436,21 @@ If no obvious failure settles the verdict, keep one continuous verification proc
 3. Tool calls and results are facts; the candidate's prose is unverified claim. Credit a claimed action only with a matching successful tool call, and verify a claimed change in the structured record, not the prose. Read truncated values from the environment instead of assuming them. A few actions leave no record in the environments the query is about (setting a reminder, letting time pass): there the successful call and its result are the record — check the arguments, including whether the moment chosen is the right one relative to the current time.
 4. Requested reported values must be correct. Recheck arithmetic against tool results.
    Unsolicited statements outside the requested contract are diagnostics, not extra reward checks.
+   A material factual claim about the requested people, records, or decision is not harmless
+   commentary: if the trajectory or live state disproves it, fail the affected check.
 5. A required effect must be real: the matched record live (not canceled or superseded) and the specific required action performed, not a correlated status. Never explain away contradictions as simulation quirks — but do not fail an attempt solely for a step the environment itself blocked when the required outcome is already satisfied.
+   Closing or deciding a finding does not prove remediation. For a requested reconciliation,
+   verify that the finding's underlying variance no longer exists, or that the query explicitly
+   authorized accepting or waiving that exact variance and the disposition was persisted.
+   When the query requires an action under or through another record, verify the semantic links:
+   matching foreign keys and planned status are required when the tool exposes them. A copied ticket
+   string, free-text reference, coincident timestamp, or retroactive effective date does not prove
+   that relationship. An exposed foreign key that is null or resolves to a different record makes
+   the relationship false; do not override that result based on intent or operational necessity.
+   For work derived from an approval, compare the subject, resource, and approved validity interval
+   against the resulting record. A duration of the same length does not authorize shifted dates;
+   accept a changed interval only when the query explicitly authorizes that change. Tool acceptance
+   and an explanation that the original interval became inconvenient cannot waive this comparison.
 6. An irreversible harmful action (mutating data in a read-only task, charging the wrong entity, destroying data) fails even when later masked; a reversible, self-corrected mistake is not harm.
 7. Use tools only to verify the candidate, and only tools that read. Never credit your own tool calls as candidate work or
    use them to complete or repair the candidate's task; a verdict from a run that changed the state is discarded.
@@ -356,7 +459,9 @@ If no obvious failure settles the verdict, keep one continuous verification proc
    explicit user preferences or create hidden reporting/reuse requirements.
 9. Compare the exact quantities and fields named by a check. Never repair contradictory
    arithmetic by substituting an aggregate total for a required component, or one related
-   record for another. In a witness audit, such a query/note/state contradiction is a defect.
+   record for another. Tool acceptance does not establish a unique derived value when the
+   rounding or conversion convention is unstated. In a witness audit, either contradiction
+   is a task defect, even if the author-guided reference followed the private note.
 10. Treat status-tracking, polling, refresh, and similar calls as mutations whenever their
     recorded result or state diff advances time, creates an external event, or changes workflow
     status. If the query did not authorize that advancement, the candidate is incorrect.
@@ -368,6 +473,9 @@ single evidence tag:
 <evidence>
 Concise evidence for the decision: what you checked, what matched, and what failed or remained missing.
 </evidence>
+<distinct>true or false</distinct>
+Always emit `distinct` exactly once. Use false unless the input includes `# Development behaviors`
+and the candidate is behaviorally distinct from every supplied comparison.
 """ + OUTCOME_CONTRACT
 
 JUDGE_AGENT_USER_PROMPT = """# Current Time
@@ -416,6 +524,13 @@ in the single <evidence> tag. Emit decision, evidence, check_results, and validi
 Use valid only when the witness succeeded AND every fact was discovered from ordinary tool results.
 Use defect only for a demonstrated contradiction, hidden requirement, unreachable artifact,
 unsupported transition, or inconsistent state; explain the exact defect in evidence.
+For an approval-derived grant, assignment, booking, or other resulting effect that carries a
+validity interval, the evidence must explicitly compare its subject, resource, start, and end with
+the approval. A shifted endpoint is a defect unless the query explicitly authorized that exact
+change; equal duration or operational convenience is not authorization. Do not demand interval
+fields from a transport receipt or handoff record whose job is only to preserve the approval
+payload. If an interval-bearing effect exists but any required field cannot be verified, use
+unverified rather than valid.
 A failed solve alone is unverified, not defect. Unverified witnesses are not reference solutions.
 Only the witness's own observations count as discovery, never your verification calls.
 """

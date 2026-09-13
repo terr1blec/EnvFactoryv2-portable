@@ -16,6 +16,7 @@ from src.gen.grade_gen.grade import (
 )
 from src.gen.grade_gen.prompts import GRADE_AUDIT_TAG, SPEC_DESIGN_TAG
 from src.utils.parser import strip_code_fences
+from src.utils.decorator import ModelOutputValidationError
 from src.utils.tool_result import is_tool_error
 from src.gen.task_contract import parse_design_note
 
@@ -106,14 +107,15 @@ def parse_grade_spec(value: object) -> GradeSpec:
         checks = []
         for index, item in enumerate(raw):
             assert isinstance(item, dict), f"Your {label} {section}[{index}] must be an object."
-            missing = {"id", "description", "evidence"} - set(item)
-            assert not missing, f"Your {label} {section}[{index}] is missing {sorted(missing)}."
+            fields = {"id", "description", "evidence"}
+            assert set(item) == fields, (
+                f"Your {label} {section}[{index}] must contain exactly {sorted(fields)}."
+            )
             checks.append(
                 CheckSpec(
                     id=item["id"],
                     description=item["description"],
                     evidence=item["evidence"],
-                    requires=item.get("requires", []),
                 )
             )
         return checks
@@ -129,7 +131,12 @@ def parse_grade_spec(value: object) -> GradeSpec:
     return spec
 
 
-def parse_audit(value: object, tag: str) -> dict:
+def parse_audit(
+    value: object,
+    tag: str,
+    *,
+    check_ids: Optional[List[str]] = None,
+) -> dict:
     """Parse and validate an audit verdict payload."""
     payload = _parse_json_object(value, f"<{tag}>")
     assert isinstance(payload.get("accepted"), bool), f"Your <{tag}>.accepted must be boolean."
@@ -153,6 +160,52 @@ def parse_audit(value: object, tag: str) -> dict:
     assert not (payload["accepted"] and feedback), (
         f"Your <{tag}> cannot accept with feedback."
     )
+    if check_ids is not None:
+        coverage = payload.get("coverage")
+        assert isinstance(coverage, list), (
+            f"Your <{tag}>.coverage must be a list."
+        )
+        coverage_ids = []
+        for index, item in enumerate(coverage):
+            assert isinstance(item, dict) and set(item) == {
+                "check_id", "predicates",
+            }, (
+                f"Your <{tag}>.coverage[{index}] must contain exactly "
+                "check_id and predicates."
+            )
+            check_id = item["check_id"]
+            predicates = item["predicates"]
+            assert isinstance(check_id, str) and check_id, (
+                f"Your <{tag}>.coverage[{index}].check_id must be a non-empty string."
+            )
+            assert isinstance(predicates, list) and predicates, (
+                f"Your <{tag}>.coverage[{index}].predicates must be a non-empty list."
+            )
+            for predicate_index, predicate in enumerate(predicates):
+                assert isinstance(predicate, dict) and set(predicate) == {
+                    "requirement", "code",
+                }, (
+                    f"Your <{tag}>.coverage[{index}].predicates[{predicate_index}] "
+                    "must contain exactly requirement and code."
+                )
+                assert (
+                    isinstance(predicate["requirement"], str) and predicate["requirement"].strip()
+                    and isinstance(predicate["code"], str)
+                ), (
+                    f"Your <{tag}>.coverage[{index}].predicates[{predicate_index}] "
+                    "must contain a non-empty requirement and a code string."
+                )
+                assert predicate["code"].strip() or check_id in feedback_ids, (
+                    f"Your <{tag}>.coverage[{index}] missing enforcement requires "
+                    "rejection feedback for that check_id."
+                )
+            coverage_ids.append(check_id)
+        assert len(coverage_ids) == len(set(coverage_ids)), (
+            f"Your <{tag}>.coverage must contain each check_id once."
+        )
+        assert set(coverage_ids) == set(check_ids), (
+            f"Your <{tag}>.coverage must cover exactly the GradeSpec check ids."
+        )
     return payload
 
 
@@ -224,28 +277,53 @@ def render_attempts(context: "GradeGenContext") -> str:
 
 
 JUDGE_EVIDENCE_LIMIT = 1200 # Longest judge rationale shown per disputed trial
+GRADE_EVIDENCE_LIMIT = 1600
+MISMATCH_DIFF_LIMIT = 2400
 
 
 def render_mismatch_rationales(context: "GradeGenContext") -> str:
     """Show the Judge's own rationale for the calibration trials the grade function contradicts."""
-    mismatches = [
-        finding for finding in context.validation_findings
-        if finding.get("kind") == "calibration_mismatch"
-    ]
+    by_key = {
+        trial_key(context.trials[index], index): context.trials[index]
+        for index in context.calibration_indices
+    }
+    mismatches = {}
+    for finding in context.validation_findings:
+        if (
+            finding.get("kind") in {"calibration_mismatch", "check_mismatch"}
+            and finding.get("trial_id") in by_key
+        ):
+            mismatches.setdefault(finding["trial_id"], []).append(finding)
     if not mismatches:
         return "None: the grade function agrees with every calibration label."
     blocks = []
-    by_key = {trial_key(trial, index): trial for index, trial in enumerate(context.trials)}
-    for finding in mismatches:
-        trial = by_key.get(finding["trial_id"], {})
-        evidence = str(trial.get("judge_evidence") or "").strip() or "(no rationale recorded)"
+    for key, findings in mismatches.items():
+        trial = by_key[key]
+        judge_evidence = str(trial.get("judge_evidence") or "").strip() or "(no rationale recorded)"
+        report = context.grade_reports.get(key)
+        relevant_ids = {
+            check_id for check_id, expected in trial.get("check_results", {}).items()
+            if expected is False
+        }
+        for finding in findings:
+            relevant_ids.update(finding.get("failed_constraints", []))
+            relevant_ids.update(finding.get("failed_subgoals", []))
+            if finding.get("check_id"):
+                relevant_ids.add(finding["check_id"])
+        grade_evidence = {
+            item["id"]: item.get("evidence", {})
+            for item in [*(report.constraints if report else []), *(report.subgoals if report else [])]
+            if item.get("id") in relevant_ids
+        }
+        problems = "\n".join(dict.fromkeys(item["problem"] for item in findings))
         blocks.append(
-            f"## {finding['trial_id']}\n"
+            f"## {key}\n"
             f"Judge verdict: {'correct' if trial.get('judge_decision') else 'incorrect'}\n"
-            f"Grade function: {finding['problem']}\n"
-            f"Failed constraints: {finding.get('failed_constraints') or 'none'}\n"
-            f"Failed subgoals: {finding.get('failed_subgoals') or 'none'}\n"
-            f"Judge rationale: {truncate_value(evidence, JUDGE_EVIDENCE_LIMIT)}"
+            f"Grade function: {problems}\n"
+            f"Relevant checks: {sorted(relevant_ids)}\n"
+            f"Grader evidence: {truncate_value(grade_evidence, GRADE_EVIDENCE_LIMIT)}\n"
+            f"State diff: {truncate_value(trial.get('state_diff') or '', MISMATCH_DIFF_LIMIT)}\n"
+            f"Judge rationale: {truncate_value(judge_evidence, JUDGE_EVIDENCE_LIMIT)}"
         )
     return "\n\n".join(blocks)
 
@@ -274,11 +352,6 @@ def render_outcomes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
             section = "constraints" if check_id in constraint_ids else "subgoals"
             value = result_value(report, section, check_id)
             cell = "T" if value else ("F" if value is False else "?")
-            # A dependency-zeroed subgoal shows T→F: predicate passed, counted as failed
-            if value and section == "subgoals":
-                counted = result_value(report, section, check_id, key="counted")
-                if counted is False:
-                    cell = "T→F"
             outcomes.append(cell)
         cells = [str(row_id), f"{report.reward:.2f}", "T" if report.success else "F", *outcomes]
         lines.append("| " + " | ".join(cells) + " |")
@@ -400,11 +473,6 @@ def evaluate_heldout(context: "GradeGenContext", grade_fcn: GradeFCN) -> List[di
 
 def _check_mismatches(trial: dict, report: GradeReport, key: str) -> list[dict]:
     """Per-check agreement for labels independently authored from the generated grader."""
-    if (
-        trial.get("provenance") == "learner"
-        or not trial.get("label_source")
-    ):
-        return []
     actual = {item["id"]: item["passed"] for item in [*report.constraints, *report.subgoals]}
     return [
         {
@@ -426,7 +494,7 @@ def validate_design_alignment(context: "GradeGenContext", spec: GradeSpec) -> No
         **{check.id: "subgoal" for check in spec.subgoals},
     }
     if actual != expected:
-        raise ValueError("GradeSpec must preserve every design check id and kind.")
+        raise ModelOutputValidationError("GradeSpec must preserve every design check id and kind.")
 
 
 def implementation_feedback(findings: List[dict]) -> dict:
@@ -465,6 +533,43 @@ def validate_audit_scope(context: "GradeGenContext", review: dict) -> None:
             f"Your <{GRADE_AUDIT_TAG}>.feedback[{index}].check_id must be one GradeSpec "
             "check id."
         )
+
+
+def validate_contrast_unique(trial: dict, comparisons) -> None:
+    """An audit flag cannot turn identical execution evidence into a held-out case."""
+    if any(
+        trial["trajectory"] == other["trajectory"]
+        and trial.get("final_state") == other.get("final_state")
+        for other in comparisons
+    ):
+        raise ValueError(f"{trial['id']} duplicates a development case.")
+
+
+def validate_contrast_labels(trial: dict, check_ids: set[str]) -> None:
+    """Shared case-local contract for generation and standalone GradeGen admission."""
+    results = trial.get("check_results")
+    if not isinstance(results, dict) or set(results) != check_ids:
+        raise ValueError("Contrast cases require complete check_results.")
+    if any(type(value) is not bool for value in results.values()):
+        raise ValueError("Contrast check_results must be boolean.")
+    if type(trial.get("judge_decision")) is not bool:
+        raise ValueError("Contrast cases require a boolean judge_decision.")
+    if all(results.values()) is not trial["judge_decision"]:
+        raise ValueError("Contrast decision must equal the conjunction of check_results.")
+    targets = trial.get("target_check_ids")
+    if (
+        not isinstance(targets, list)
+        or not targets
+        or any(not isinstance(target, str) for target in targets)
+        or not set(targets) <= check_ids
+    ):
+        raise ValueError("Contrast target_check_ids must reference design checks.")
+    if trial["judge_decision"] is False:
+        target_set = set(targets)
+        if any(results[check_id] is not False for check_id in target_set):
+            raise ValueError("A negative contrast must fail every targeted check.")
+        if any(result is not True for check_id, result in results.items() if check_id not in target_set):
+            raise ValueError("A focused negative must preserve unaffected checks.")
 
 
 def validate_context(context: "GradeGenContext") -> None:
@@ -552,47 +657,31 @@ def validate_context(context: "GradeGenContext") -> None:
                 f"decision={decision} in the "
                 f"{'development' if split is development else 'heldout'} split."
             )
-    if not any(
-        trial.get("provenance") in {"near_miss", "synthetic"}
+    heldout_negatives = [
+        trial for trial in hidden
+        if trial.get("provenance") in {"near_miss", "synthetic"}
         and trial["judge_decision"] is False
-        for trial in hidden
-    ):
+    ]
+    if not heldout_negatives:
         raise ValueError("Contrast qualification requires a meaningful held-out negative.")
+    if any(trial.get("distinct") is not True for trial in heldout_negatives):
+        raise ValueError("Held-out negatives require an independently verified failure boundary.")
+    for trial in hidden:
+        validate_contrast_unique(trial, development)
+    alternatives = [
+        trial for trial in hidden
+        if trial.get("provenance") == "alternative" and trial["judge_decision"] is True
+    ]
+    for alternative in alternatives:
+        if type(alternative.get("distinct")) is not bool:
+            raise ValueError("Held-out alternatives require an explicit distinction audit.")
 
     for trial in context.trials:
         if trial.get("provenance") not in CONTRAST_PROVENANCE:
             raise ValueError(f"Invalid contrast provenance for {trial_key(trial, 0)}.")
         if not isinstance(trial.get("label_source"), str) or not trial["label_source"].strip():
             raise ValueError("Contrast cases require label_source.")
-        results = trial.get("check_results")
-        if not isinstance(results, dict) or set(results) != check_ids:
-            raise ValueError("Contrast cases require complete check_results.")
-        if any(type(value) is not bool for value in results.values()):
-            raise ValueError("Contrast check_results must be boolean.")
-        if all(results.values()) is not trial["judge_decision"]:
-            raise ValueError("Contrast decision must equal the conjunction of check_results.")
-        targets = trial.get("target_check_ids")
-        if (
-            not isinstance(targets, list)
-            or not targets
-            or not set(targets) <= check_ids
-        ):
-            raise ValueError("Contrast target_check_ids must reference design checks.")
-        if (
-            trial.get("provenance") in {"near_miss", "alternative", "synthetic"}
-            and not isinstance(trial.get("derived_from"), str)
-        ):
-            raise ValueError("Derived contrast cases require derived_from.")
-        if trial["judge_decision"] is False:
-            target_set = set(targets)
-            if any(results[check_id] is not False for check_id in target_set):
-                raise ValueError("A negative contrast must fail every targeted check.")
-            if any(
-                result is not True
-                for check_id, result in results.items()
-                if check_id not in target_set
-            ):
-                raise ValueError("A focused negative must preserve unaffected checks.")
+        validate_contrast_labels(trial, check_ids)
     covered_negative_checks = {
         check_id
         for trial in context.trials

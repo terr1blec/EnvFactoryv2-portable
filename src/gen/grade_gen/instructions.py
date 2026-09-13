@@ -26,6 +26,12 @@ def shared_task_context(ctx) -> str:
 # Initial State
 {render_json(ctx.initial_state)}
 
+# State Input Contract
+initial_state and final_state are dictionaries mapping exact environment names to
+state dictionaries, as shown above. Access the required environment by its explicit
+key. They are not model objects or bare environment payloads; do not infer a namespace
+by scanning for familiar field names or add adapters for unsupported input shapes.
+
 # Evidence Schema
 {ctx.evidence_schema}
 

@@ -10,6 +10,32 @@ import json
 import re
 
 
+def validate_authoring_compatibility(manager, env: str) -> dict:
+    """Validate one registered environment against the host authoring consumer.
+
+    This is intentionally a consumer preflight: it checks the real ToolManager
+    default-world serialization and WorldAuthor initialization/no-op validation,
+    rather than duplicating the authoring contract in EnvGen.
+    """
+    state = manager.default_world(env)
+    if not isinstance(state, dict):
+        raise ValueError(f"{env} default world must serialize to an object")
+    # Strict round-trip through the manager's authoritative schema.
+    try:
+        strict_state = json.loads(json.dumps(state, ensure_ascii=False, allow_nan=False))
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{env} default world is not strict JSON") from exc
+    if manager.canonicalize_config(env, deepcopy(strict_state)) != strict_state:
+        raise ValueError(f"{env} default world does not round-trip strictly")
+
+    # The actual consumer performs policy validation and invokes the generated
+    # domain hook. Run both modes against isolated no-op candidates.
+    for mode in ("seed", "advance"):
+        author = WorldAuthor(manager, {env: deepcopy(state)}, [env], mode)
+        author.validate()
+    return {"environment": env, "status": "compatible"}
+
+
 def parts(path: str) -> list[str]:
     if not isinstance(path, str) or (path and not path.startswith("/")):
         raise ValueError("Use a JSON pointer, e.g. /profile/first_name.")
@@ -74,6 +100,84 @@ def replace(value, path, replacement):
     parent[key] = deepcopy(replacement)
 
 
+def _collection_ids(rows, key: str, label: str) -> list[str]:
+    """The same keyed-collection invariant at initialization and after an edit."""
+    if not isinstance(rows, (dict, list)):
+        raise ValueError(f"{label} must be a keyed object or list")
+    values = rows.values() if isinstance(rows, dict) else rows
+    ids = []
+    for row in values:
+        if not isinstance(row, dict) or key not in row:
+            raise ValueError(f"{label} row is missing key {key}")
+        ids.append(str(row[key]))
+    if len(ids) != len(set(ids)) or (isinstance(rows, dict) and set(rows) != set(ids)):
+        raise ValueError(f"Inconsistent row keys at {label}")
+    return ids
+
+
+def _counter_floor(ids: list[str], spec: dict) -> int:
+    """Derive the minimum safe counter from an environment's ID convention."""
+    base = spec.get("counter_base", 10)
+    offset = spec.get("counter_offset", 1)
+    if type(base) is not int or not 2 <= base <= 36:
+        raise ValueError("counter_base must be an integer from 2 through 36")
+    if type(offset) is not int:
+        raise ValueError("counter_offset must be an integer")
+    suffixes = []
+    alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"[:base]
+    for key in ids:
+        match = re.search(rf"([{re.escape(alphabet)}]+)$", key, flags=re.IGNORECASE)
+        if match:
+            suffixes.append(int(match.group(1), base))
+    return max([value + offset for value in suffixes] or [0])
+
+
+def _initializes_protected_collection_row(before, after, path, policy) -> bool:
+    """Allow immutable fields to be initialized only on a genuinely new keyed row."""
+    for pointer, spec in policy.get("collections", {}).items():
+        collection_path = tuple(parts(pointer))
+        if len(path) <= len(collection_path) or path[:len(collection_path)] != collection_path:
+            continue
+        protected = [
+            tuple(parts(prefix))
+            for prefix in policy.get("protected", [])
+            if overlaps(path, prefix)
+        ]
+        # A protected collection root is read-only, not immutable-after-creation.
+        if not protected or any(len(prefix) <= len(collection_path) for prefix in protected):
+            return False
+        before_rows = read(before, pointer)
+        row_key = path[len(collection_path)]
+        # A new identifier does not make replacement of an existing row a creation.
+        if (isinstance(before_rows, dict) and row_key in before_rows
+                or isinstance(before_rows, list) and int(row_key) < len(before_rows)):
+            return False
+        before_ids = set(_collection_ids(before_rows, spec["key"], pointer))
+        try:
+            row = after
+            for key in path[:len(collection_path) + 1]:
+                row = row[int(key)] if isinstance(row, list) else row[key]
+        except (KeyError, IndexError, TypeError, ValueError):
+            return False
+        return isinstance(row, dict) and str(row.get(spec["key"])) not in before_ids
+    return False
+
+
+def _validate_writable_prefix(state: dict, prefix: str, label: str) -> None:
+    """Require the concrete portion of a writable prefix to exist."""
+    value = state
+    traversed = []
+    for key in parts(prefix):
+        if key == "*":
+            return
+        traversed.append(key)
+        try:
+            value = value[int(key)] if isinstance(value, list) else value[key]
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            path = "/" + "/".join(traversed)
+            raise ValueError(f"{label} points to missing or malformed state at {path}") from exc
+
+
 class WorldAuthor:
     """One invocation's private candidate, scoped to explicit writable environments."""
 
@@ -93,14 +197,33 @@ class WorldAuthor:
                 prefixes = policy.get(kind, [])
                 if not isinstance(prefixes, list) or any(not parts(p) for p in prefixes):
                     raise ValueError(f"{env} policy {kind} must contain non-root JSON pointers")
-            for path, spec in policy.get("collections", {}).items():
-                if not parts(path) or not isinstance(spec.get("key"), str):
+                if kind != "protected":
+                    for prefix in prefixes:
+                        _validate_writable_prefix(
+                            state[env],
+                            prefix,
+                            f"{env} policy {kind} prefix {prefix}",
+                        )
+            collections = policy.get("collections", {})
+            if not isinstance(collections, dict):
+                raise ValueError(f"{env} policy collections must be an object")
+            for path, spec in collections.items():
+                if (not parts(path) or not isinstance(spec, dict)
+                        or set(spec) - {"key", "counter", "counter_base", "counter_offset"}
+                        or not isinstance(spec.get("key"), str) or not spec["key"]
+                        or any(name in spec for name in ("counter_base", "counter_offset"))
+                        and not spec.get("counter")):
                     raise ValueError(f"Invalid collection policy at {env}{path}")
-                read(state[env], path)
-                if spec.get("counter"):
-                    counter = read(state[env], spec["counter"])
-                    if type(counter) is not int:
-                        raise ValueError(f"Counter must be an integer at {env}{spec['counter']}")
+                try:
+                    ids = _collection_ids(read(state[env], path), spec["key"], f"{env}{path}")
+                    counter_path = spec.get("counter")
+                    if counter_path is not None:
+                        counter = read(state[env], counter_path)
+                        if type(counter) is not int:
+                            raise ValueError(f"Counter must be an integer at {env}{counter_path}")
+                        _counter_floor(ids, spec)
+                except (KeyError, IndexError, TypeError) as exc:
+                    raise ValueError(f"{env}{path} or its counter {spec.get('counter')} is missing or malformed") from exc
 
     def inspect(self, env: str, path: str = "", offset: int = 0, limit: int = 20,
                 snapshot: str = "candidate") -> dict:
@@ -175,13 +298,10 @@ class WorldAuthor:
             self._permissions(env, self.state[env], candidate[env], set())
             for path, spec in policy.get("collections", {}).items():
                 rows = read(candidate[env], path)
-                values = list(rows.values()) if isinstance(rows, dict) else rows
-                ids = [str(row[spec["key"]]) for row in values]
-                if len(ids) != len(set(ids)) or (isinstance(rows, dict) and set(rows) != set(ids)):
-                    raise ValueError(f"Inconsistent row keys at {env}{path}")
+                ids = _collection_ids(rows, spec["key"], f"{env}{path}")
                 counter = spec.get("counter")
                 if counter:
-                    floor = max([int(m.group(1)) + 1 for key in ids if (m := re.search(r"(\d+)$", key))] or [0])
+                    floor = _counter_floor(ids, spec)
                     replace(candidate[env], counter, max(read(candidate[env], counter), floor))
                     automatic[env].add(tuple(parts(counter)))
             candidate[env] = self.manager.canonicalize_config(env, candidate[env])
@@ -195,7 +315,10 @@ class WorldAuthor:
         for path in changes(before, after):
             if path in automatic:
                 continue
-            if (any(overlaps(path, p) for p in policy.get("protected", []))
+            protected = any(overlaps(path, p) for p in policy.get("protected", []))
+            if (protected and not _initializes_protected_collection_row(
+                    before, after, path, policy
+                )
                     or path[:1] in {("current_time",), ("current_date",)}
                     or any(path == tuple(parts(s["counter"])) for s in policy.get("collections", {}).values() if s.get("counter"))
                     or not any(matches(path, p) for p in policy.get(self.mode, []))):

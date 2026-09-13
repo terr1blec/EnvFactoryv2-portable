@@ -1,0 +1,2850 @@
+{
+  "name": "IdentityGovernanceProvisioningConsole",
+  "description": "An identity and access management provisioning and access-review console holding workforce accounts, an approved role/permission-set catalog, a requestable entitlement catalog, CAB change windows and dated provisioning sessions confined to August-September 2026, live role assignments, and access verifications that reconcile actual grants against the approved plan. Flow: create_change_window, update_change_window (approve), create_provisioning_session, assign_role / revoke_role_assignment, run_access_verification, record_verification_outcome.",
+  "domain": "security",
+  "persona_keywords": [
+    "IAM administrator",
+    "identity governance analyst",
+    "access reviewer",
+    "CAB change manager",
+    "security engineer",
+    "IT compliance officer"
+  ],
+  "entities": [
+    {
+      "name": "Account",
+      "role": "Workforce identity that can receive role/entitlement grants and acts as the principal of verification findings.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_account (status=provisioning, provisioning_state=delivering); attribute-edited, disabled or reactivated by update_account; listed by list_accounts and read by get_account; consumed by assign_role and run_access_verification; disabling requires a prior offboarding session when employee_leave_date is in the past.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque read-only stable identifier (SCIM id)."
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Client-issued IdP/HR identifier, max 255, case-exact."
+        },
+        {
+          "name": "user_name",
+          "type": "string",
+          "description": "Login identifier, required, unique, immutable, email-shaped."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Displayed name, required, max 256, cannot be cleared."
+        },
+        {
+          "name": "given_name",
+          "type": "string",
+          "description": "Given name, max 64."
+        },
+        {
+          "name": "family_name",
+          "type": "string",
+          "description": "Family or surname, max 64."
+        },
+        {
+          "name": "mail",
+          "type": "string",
+          "description": "Primary SMTP address, required on create."
+        },
+        {
+          "name": "account_enabled",
+          "type": "boolean",
+          "description": "false blocks sign-in and drives status=disabled."
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Org unit: Finance, Human Resources, IT Operations, Security, Engineering, Sales, Legal, Data Platform."
+        },
+        {
+          "name": "job_title",
+          "type": "string",
+          "description": "Job title, max 128."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "HR identifier, max 16."
+        },
+        {
+          "name": "employee_type",
+          "type": "string",
+          "description": "Employee | Contractor | Vendor | Consultant; drives privileged-access rules."
+        },
+        {
+          "name": "employee_hire_date",
+          "type": "string",
+          "description": "ISO-8601 UTC hire timestamp."
+        },
+        {
+          "name": "employee_leave_date",
+          "type": "string",
+          "description": "ISO-8601 UTC leave timestamp; non-null in the past forces an offboarding session before disable."
+        },
+        {
+          "name": "manager_id",
+          "type": "string",
+          "description": "FK to account.id of the manager."
+        },
+        {
+          "name": "office_location",
+          "type": "string",
+          "description": "Office location, max 128."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Derived lifecycle: provisioning | active | disabled | soft_deleted."
+        },
+        {
+          "name": "provisioning_state",
+          "type": "string",
+          "description": "Target delivery state: delivering | partiallyDelivered | delivered | deliveryFailed."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "How the account entered the directory: scim | hr_import | manual."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 UTC last-modified timestamp."
+        },
+        {
+          "name": "deleted_at",
+          "type": "string",
+          "description": "Soft-delete timestamp, null while live."
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "description": "Read-only weak ETag in the form W/slash-prefixed hex, used for optimistic concurrency."
+        }
+      ]
+    },
+    {
+      "name": "Catalog",
+      "role": "Container grouping approved roles and requestable entitlements; id source for role and entitlement listing.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data; read by list_catalogs; referenced by role.catalog_id and entitlement.catalog_id.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Catalog identifier, for example cat-finance."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Catalog name, required."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Catalog description."
+        },
+        {
+          "name": "catalog_type",
+          "type": "string",
+          "description": "userManaged | serviceDefault | governance."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "enabled | disabled."
+        },
+        {
+          "name": "is_externally_visible",
+          "type": "boolean",
+          "description": "Whether the catalog is exposed externally."
+        },
+        {
+          "name": "owner_ids",
+          "type": "list[string]",
+          "description": "Account ids owning the catalog."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC creation timestamp."
+        },
+        {
+          "name": "modified_at",
+          "type": "string",
+          "description": "ISO-8601 UTC modification timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Role",
+      "role": "Approved privileged or business role / AWS permission set that constrains how a grant may be made.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data; browsed by list_roles and read by get_role; its approval flag, max_assignment_days and scope are consumed by assign_role and create_provisioning_session.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Role identifier, for example rol-priv-helpdesk-admin."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Role name, required, max 128."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Role description, max 700."
+        },
+        {
+          "name": "role_type",
+          "type": "string",
+          "description": "directory_role | permission_set | app_role."
+        },
+        {
+          "name": "catalog_id",
+          "type": "string",
+          "description": "FK to catalog.id, required."
+        },
+        {
+          "name": "scope_type",
+          "type": "string",
+          "description": "tenant | administrative_unit | aws_account."
+        },
+        {
+          "name": "scope_id",
+          "type": "string",
+          "description": "Slash for tenant-wide scope, or a 12-digit AWS account id."
+        },
+        {
+          "name": "session_duration",
+          "type": "string",
+          "description": "ISO-8601 duration, default PT8H."
+        },
+        {
+          "name": "is_privileged",
+          "type": "boolean",
+          "description": "Requires justification and drives approval routing."
+        },
+        {
+          "name": "requires_approval",
+          "type": "boolean",
+          "description": "New grants start in pendingApproval."
+        },
+        {
+          "name": "max_assignment_days",
+          "type": "integer",
+          "description": "Maximum grant length in days."
+        },
+        {
+          "name": "risk_level",
+          "type": "string",
+          "description": "low | medium | high | critical."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "approved | deprecated | retired."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Entitlement",
+      "role": "Requestable access package that can be granted, carrying separation-of-duties incompatibilities.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data; browsed by list_entitlements and read by get_entitlement; its duration bounds, justification flag and incompatible_with are consumed by assign_role and create_provisioning_session.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Entitlement identifier, for example ent-sfdc-full."
+        },
+        {
+          "name": "catalog_id",
+          "type": "string",
+          "description": "FK to catalog.id, required."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Package name, required."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Package description."
+        },
+        {
+          "name": "resource_type",
+          "type": "string",
+          "description": "group | application | site | aws_account."
+        },
+        {
+          "name": "resource_id",
+          "type": "string",
+          "description": "Underlying resource identifier."
+        },
+        {
+          "name": "is_hidden",
+          "type": "boolean",
+          "description": "Whether the package is hidden from requesters."
+        },
+        {
+          "name": "is_requestable",
+          "type": "boolean",
+          "description": "Whether the package may be requested."
+        },
+        {
+          "name": "assignment_policy_id",
+          "type": "string",
+          "description": "Assignment policy identifier, nullable."
+        },
+        {
+          "name": "default_duration_days",
+          "type": "integer",
+          "description": "Default grant duration in days."
+        },
+        {
+          "name": "max_duration_days",
+          "type": "integer",
+          "description": "Maximum grant duration in days."
+        },
+        {
+          "name": "requires_justification",
+          "type": "boolean",
+          "description": "Grant requires justification of at least 10 characters."
+        },
+        {
+          "name": "approval_required",
+          "type": "boolean",
+          "description": "New grants start in pendingApproval."
+        },
+        {
+          "name": "incompatible_with",
+          "type": "list[string]",
+          "description": "Entitlement ids that may not be held together, the separation-of-duties rule."
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "FK to account.id of the owner."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "enabled | disabled."
+        }
+      ]
+    },
+    {
+      "name": "ProvisioningSession",
+      "role": "Dated batch of provisioning work carrying the approved plan of assignments.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_provisioning_session inside an open window with status=scheduled and zeroed counters; its planned_assignments are immutable once it leaves scheduled; progresses to inProgress when the window is implement and terminates completed, completedWithErrors, failed, or canceled; read by get_provisioning_session and list_provisioning_sessions; consumed by run_access_verification.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Session identifier, for example ses-2026-08-onboard-wave1."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Session name, required, unique."
+        },
+        {
+          "name": "session_type",
+          "type": "string",
+          "description": "onboarding | role_change | offboarding | bulk_sync."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "scheduled | queued | inProgress | completed | completedWithErrors | canceled | failed."
+        },
+        {
+          "name": "workflow_execution_type",
+          "type": "string",
+          "description": "scheduled | onDemand | activatedWithScope."
+        },
+        {
+          "name": "scheduled_start",
+          "type": "string",
+          "description": "ISO-8601 UTC start, inside the envelope and the linked window."
+        },
+        {
+          "name": "scheduled_end",
+          "type": "string",
+          "description": "ISO-8601 UTC end, inside the envelope and the linked window."
+        },
+        {
+          "name": "started_at",
+          "type": "string",
+          "description": "Read-only actual start timestamp."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Read-only completion timestamp."
+        },
+        {
+          "name": "last_updated_at",
+          "type": "string",
+          "description": "Read-only last update timestamp."
+        },
+        {
+          "name": "change_window_id",
+          "type": "string",
+          "description": "FK to change_window.id, required."
+        },
+        {
+          "name": "scope_department",
+          "type": "string",
+          "description": "Department scoping the session, nullable."
+        },
+        {
+          "name": "scope_account_ids",
+          "type": "list[string]",
+          "description": "Explicit account scope, max 200."
+        },
+        {
+          "name": "connector",
+          "type": "string",
+          "description": "scim | hr_import."
+        },
+        {
+          "name": "total_accounts",
+          "type": "integer",
+          "description": "Read-only count of targeted accounts."
+        },
+        {
+          "name": "successful_accounts",
+          "type": "integer",
+          "description": "Read-only count of successful accounts."
+        },
+        {
+          "name": "failed_accounts",
+          "type": "integer",
+          "description": "Read-only count of failed accounts."
+        },
+        {
+          "name": "total_operations",
+          "type": "integer",
+          "description": "Read-only count of planned operations."
+        },
+        {
+          "name": "failed_operations",
+          "type": "integer",
+          "description": "Read-only count of failed operations; greater than zero yields completedWithErrors."
+        },
+        {
+          "name": "planned_assignments",
+          "type": "list[dict]",
+          "description": "Immutable plan entries with account_id, resource_kind, resource_id, action, planned_start, planned_end, justification."
+        },
+        {
+          "name": "errors",
+          "type": "list[dict]",
+          "description": "Session errors with code, message, occurred_date_time."
+        }
+      ]
+    },
+    {
+      "name": "ChangeWindow",
+      "role": "CAB-approved change request that gates when provisioning sessions may run and grants may be made.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_change_window (normal and emergency start at new with approval requested, standard starts pre-authorized at scheduled with approval approved); advanced by update_change_window through the ITIL state machine; linked sessions derive session_ids; conflicts populated from overlapping normal or emergency windows already in scheduled or implement.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Window identifier, for example chg-0041207."
+        },
+        {
+          "name": "number",
+          "type": "string",
+          "description": "Read-only CHG plus 7 digits number."
+        },
+        {
+          "name": "short_description",
+          "type": "string",
+          "description": "Required summary."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Detailed description."
+        },
+        {
+          "name": "change_type",
+          "type": "string",
+          "description": "normal | standard | emergency."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "new | assess | authorize | scheduled | implement | review | closed | canceled."
+        },
+        {
+          "name": "risk",
+          "type": "string",
+          "description": "low | moderate | high | critical; emergency forced to at least high."
+        },
+        {
+          "name": "planned_start",
+          "type": "string",
+          "description": "ISO-8601 UTC planned start, inside the August-September 2026 envelope."
+        },
+        {
+          "name": "planned_end",
+          "type": "string",
+          "description": "ISO-8601 UTC planned end, inside the envelope and after planned_start."
+        },
+        {
+          "name": "work_start",
+          "type": "string",
+          "description": "Read-only actual start timestamp."
+        },
+        {
+          "name": "work_end",
+          "type": "string",
+          "description": "Read-only actual end timestamp, set when leaving implement."
+        },
+        {
+          "name": "requested_by",
+          "type": "string",
+          "description": "FK to account.id of the requester."
+        },
+        {
+          "name": "assignment_group",
+          "type": "string",
+          "description": "Owning group, default IAM Provisioning."
+        },
+        {
+          "name": "approval",
+          "type": "string",
+          "description": "not_requested | requested | approved | rejected."
+        },
+        {
+          "name": "approved_by",
+          "type": "string",
+          "description": "FK to account.id of the approver, nullable."
+        },
+        {
+          "name": "approval_dt",
+          "type": "string",
+          "description": "Approval timestamp, nullable."
+        },
+        {
+          "name": "close_code",
+          "type": "string",
+          "description": "Required on closed, nullable otherwise."
+        },
+        {
+          "name": "session_ids",
+          "type": "list[string]",
+          "description": "Derived list of linked session ids."
+        },
+        {
+          "name": "affected_entitlement_ids",
+          "type": "list[string]",
+          "description": "Entitlements this window authorises."
+        },
+        {
+          "name": "conflict_ids",
+          "type": "list[string]",
+          "description": "Overlapping normal or emergency windows in scheduled or implement."
+        }
+      ]
+    },
+    {
+      "name": "RoleAssignment",
+      "role": "The grant record representing actual access held by an account.",
+      "visibility": "direct",
+      "lifecycle": "Created by assign_role (pendingApproval when the resource requires approval, otherwise granted) or by remediation in record_verification_outcome; decided by decide_role_assignment; revoked by revoke_role_assignment; auto-expires when end_date_time passes; read by list_role_assignments and through get_account assignments.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Assignment identifier, for example ras-9f21c7ae."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "FK to account.id, required."
+        },
+        {
+          "name": "resource_kind",
+          "type": "string",
+          "description": "role | entitlement."
+        },
+        {
+          "name": "role_id",
+          "type": "string",
+          "description": "FK to role.id when resource_kind is role."
+        },
+        {
+          "name": "entitlement_id",
+          "type": "string",
+          "description": "FK to entitlement.id when resource_kind is entitlement."
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "adminAssign | adminUpdate | adminRemove | adminExtend | adminRenew | selfActivate | selfDeactivate."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pendingApproval | granted | denied | revoked | expired | canceled | failed."
+        },
+        {
+          "name": "assignment_state",
+          "type": "string",
+          "description": "active | eligible."
+        },
+        {
+          "name": "provisioning_status",
+          "type": "string",
+          "description": "IN_PROGRESS | SUCCEEDED | FAILED."
+        },
+        {
+          "name": "failure_reason",
+          "type": "string",
+          "description": "Reason for denial or failure, nullable."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Generated request identifier."
+        },
+        {
+          "name": "justification",
+          "type": "string",
+          "description": "Justification, at least 10 characters when privileged or required."
+        },
+        {
+          "name": "ticket_info",
+          "type": "dict",
+          "description": "Object with ticket_number and ticket_system."
+        },
+        {
+          "name": "directory_scope_id",
+          "type": "string",
+          "description": "Directory scope, default slash."
+        },
+        {
+          "name": "app_scope_id",
+          "type": "string",
+          "description": "Application scope, nullable."
+        },
+        {
+          "name": "principal_type",
+          "type": "string",
+          "description": "USER | GROUP."
+        },
+        {
+          "name": "is_validation_only",
+          "type": "boolean",
+          "description": "When true the verdict is returned without persisting."
+        },
+        {
+          "name": "start_date_time",
+          "type": "string",
+          "description": "ISO-8601 UTC grant start, required on adminAssign."
+        },
+        {
+          "name": "end_date_time",
+          "type": "string",
+          "description": "ISO-8601 UTC grant end, required on adminAssign."
+        },
+        {
+          "name": "requested_by",
+          "type": "string",
+          "description": "FK to account.id of the requester, nullable."
+        },
+        {
+          "name": "approved_by",
+          "type": "string",
+          "description": "FK to account.id of the approver, nullable."
+        },
+        {
+          "name": "approval_id",
+          "type": "string",
+          "description": "Approval identifier, nullable."
+        },
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "FK to provisioning_session.id; must match the change_window_id session."
+        },
+        {
+          "name": "change_window_id",
+          "type": "string",
+          "description": "FK to change_window.id, nullable for out-of-band grants."
+        },
+        {
+          "name": "is_planned",
+          "type": "boolean",
+          "description": "Derived: true when a matching planned_assignment exists."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC creation timestamp."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO-8601 UTC completion timestamp."
+        }
+      ]
+    },
+    {
+      "name": "AccessVerification",
+      "role": "A single reconciliation run of actual access against a session's approved plan.",
+      "visibility": "direct",
+      "lifecycle": "Created by run_access_verification in status=completed with generated findings; re-read by get_access_verification; consumed by record_verification_outcome; at most one verification per session may be inProgress.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Verification identifier."
+        },
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "FK to provisioning_session.id, required."
+        },
+        {
+          "name": "change_window_id",
+          "type": "string",
+          "description": "FK to change_window.id."
+        },
+        {
+          "name": "scope",
+          "type": "dict",
+          "description": "Object with account_ids, department, entitlement_ids, role_ids."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "initializing | notStarted | starting | inProgress | completing | completed | autoReviewing | autoReviewed."
+        },
+        {
+          "name": "start_date_time",
+          "type": "string",
+          "description": "ISO-8601 UTC verification start."
+        },
+        {
+          "name": "end_date_time",
+          "type": "string",
+          "description": "ISO-8601 UTC verification end."
+        },
+        {
+          "name": "reviewers",
+          "type": "list[dict]",
+          "description": "Reviewer scopes with id, query, user_id."
+        },
+        {
+          "name": "planned_count",
+          "type": "integer",
+          "description": "Count of planned grants in scope."
+        },
+        {
+          "name": "actual_count",
+          "type": "integer",
+          "description": "Count of actual grants in scope."
+        },
+        {
+          "name": "findings_count",
+          "type": "integer",
+          "description": "Count of generated findings."
+        },
+        {
+          "name": "variance_counts",
+          "type": "dict",
+          "description": "Counts for in_plan, excess_access, missing_access, expired_assignment, out_of_window."
+        },
+        {
+          "name": "errors",
+          "type": "list[dict]",
+          "description": "Errors with code, message, occurred_date_time."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC creation timestamp."
+        },
+        {
+          "name": "applied_at",
+          "type": "string",
+          "description": "ISO-8601 UTC application timestamp."
+        }
+      ]
+    },
+    {
+      "name": "VerificationFinding",
+      "role": "One decision item pairing a principal with a resource and the variance the reconciliation detected.",
+      "visibility": "indirect",
+      "lifecycle": "Created by run_access_verification with decision=notReviewed, decided_at=null, apply_result=new and remediation_status=open; filtered and read by get_access_verification; decided once and optionally remediated by record_verification_outcome, which may create a remediation role_assignment.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Finding identifier, for example fd-000431."
+        },
+        {
+          "name": "verification_id",
+          "type": "string",
+          "description": "FK to access_verification.id."
+        },
+        {
+          "name": "principal_id",
+          "type": "string",
+          "description": "FK to account.id of the reviewed principal."
+        },
+        {
+          "name": "principal_link",
+          "type": "string",
+          "description": "URL to the principal resource."
+        },
+        {
+          "name": "resource_kind",
+          "type": "string",
+          "description": "role | entitlement."
+        },
+        {
+          "name": "resource_id",
+          "type": "string",
+          "description": "FK to role.id or entitlement.id."
+        },
+        {
+          "name": "resource_display_name",
+          "type": "string",
+          "description": "Display name of the resource."
+        },
+        {
+          "name": "resource_link",
+          "type": "string",
+          "description": "URL to the resource."
+        },
+        {
+          "name": "variance_type",
+          "type": "string",
+          "description": "in_plan | excess_access | missing_access | expired_assignment | out_of_window."
+        },
+        {
+          "name": "recommendation",
+          "type": "string",
+          "description": "approve | deny | no_info_available."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "notReviewed | approve | deny | dontKnow."
+        },
+        {
+          "name": "justification",
+          "type": "string",
+          "description": "Reviewer justification."
+        },
+        {
+          "name": "reviewed_by",
+          "type": "string",
+          "description": "FK to account.id of the reviewer."
+        },
+        {
+          "name": "reviewed_date_time",
+          "type": "string",
+          "description": "ISO-8601 UTC review timestamp, nullable."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "ISO-8601 UTC decision timestamp, null while notReviewed."
+        },
+        {
+          "name": "apply_result",
+          "type": "string",
+          "description": "new | appliedSuccessfully | appliedWithUnknownFailure | appliedSuccessfullyButObjectNotFound | applyNotSupported."
+        },
+        {
+          "name": "apply_description",
+          "type": "string",
+          "description": "Human-readable description of the applied remediation."
+        },
+        {
+          "name": "remediation_status",
+          "type": "string",
+          "description": "none | open | error | success | manual."
+        },
+        {
+          "name": "remediation_assignment_id",
+          "type": "string",
+          "description": "FK to the role_assignment created by remediation, nullable."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_accounts",
+      "goal": "Discover account ids to verify or modify; the entry point for finding a principal before assignment or review.",
+      "behavior": "Applies the supplied filters conjunctively and case-insensitively over seeded and created accounts, returning a paginated account-summary list ordered by user_name with a nextLink cursor. Unsupported filter values return 400 invalidFilter.",
+      "parameters": [
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Filter by department name.",
+          "default": null
+        },
+        {
+          "name": "employee_type",
+          "type": "string",
+          "description": "Filter by Employee, Contractor, Vendor or Consultant.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by provisioning, active, disabled or soft_deleted.",
+          "default": null
+        },
+        {
+          "name": "account_enabled",
+          "type": "boolean",
+          "description": "Filter by sign-in-enabled flag.",
+          "default": null
+        },
+        {
+          "name": "user_name_prefix",
+          "type": "string",
+          "description": "Case-insensitive prefix match on user_name.",
+          "default": null
+        },
+        {
+          "name": "top",
+          "type": "integer",
+          "description": "Page size, max 200.",
+          "default": 25
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Opaque cursor from the previous page nextLink.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "@odata.count": 40,
+            "value": [
+              {
+                "id": "a6c7aecb-cbfd-4763-87ef-e91b4bd509d9",
+                "user_name": "bjensen@contoso.com",
+                "display_name": "Ms. Barbara J Jensen, III",
+                "department": "Finance",
+                "employee_type": "Employee",
+                "account_enabled": true,
+                "status": "active",
+                "provisioning_state": "delivered"
+              }
+            ],
+            "@odata.nextLink": "https://iam.internal/v1/accounts?after=cursor"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ValidationException",
+              "message": "Unsupported filter value.",
+              "details": [
+                {
+                  "code": "invalidFilter",
+                  "message": "status must be one of provisioning, active, disabled, soft_deleted.",
+                  "target": "status"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_account",
+      "goal": "Resolve one account by id or user_name and read its live assignments before granting or reviewing access.",
+      "behavior": "Exactly one of account_id or user_name must resolve; when include_assignments is true the response embeds the account live role and entitlement grants. An unknown identifier returns 404 ResourceNotFound.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Account id, alternative to user_name.",
+          "default": null
+        },
+        {
+          "name": "user_name",
+          "type": "string",
+          "description": "Login identifier, alternative to account_id.",
+          "default": null
+        },
+        {
+          "name": "include_assignments",
+          "type": "boolean",
+          "description": "Embed live assignments in the response.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "@odata.type": "#microsoft.graph.user",
+            "id": "a6c7aecb-cbfd-4763-87ef-e91b4bd509d9",
+            "externalId": "701984",
+            "user_name": "bjensen@contoso.com",
+            "display_name": "Ms. Barbara J Jensen, III",
+            "given_name": "Barbara",
+            "family_name": "Jensen",
+            "mail": "bjensen@contoso.com",
+            "account_enabled": true,
+            "department": "Finance",
+            "job_title": "Finance Approver",
+            "employee_id": "701984",
+            "employee_type": "Employee",
+            "employee_hire_date": "2026-08-03T00:00:00Z",
+            "employee_leave_date": null,
+            "office_location": "Charlotte",
+            "manager_id": "cb7f8e4a-2f5c-4d19-b2a6-6a1a2a9f7012",
+            "status": "active",
+            "provisioning_state": "delivered",
+            "source": "scim",
+            "created_at": "2026-08-03T09:12:44Z",
+            "updated_at": "2026-08-03T09:12:44Z",
+            "deleted_at": null,
+            "version": "W/3694e05e9dff591",
+            "assignments": [
+              {
+                "id": "ras-7781",
+                "resource_kind": "role",
+                "role_id": "rol-fin-approver",
+                "entitlement_id": null,
+                "status": "granted",
+                "assignment_state": "active",
+                "start_date_time": "2026-08-04T02:00:00Z",
+                "end_date_time": "2026-11-02T02:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ResourceNotFound",
+              "message": "Account not found.",
+              "details": [
+                {
+                  "code": "ResourceNotFound",
+                  "message": "No account matches the supplied identifier.",
+                  "target": "account_id"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_account",
+      "goal": "Onboard a workforce identity that can later receive grants and be reviewed.",
+      "behavior": "Requires user_name, display_name and mail, with user_name unique and immutable and mail SMTP-shaped. On success sets status=provisioning and provisioning_state=delivering and returns 201 with the account; creating an account never grants access. Missing display_name or mail returns 400 ValidationException; a taken user_name returns 409 ConflictException.",
+      "parameters": [
+        {
+          "name": "user_name",
+          "type": "string",
+          "description": "Unique immutable login identifier.",
+          "default": null
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Required display name, max 256.",
+          "default": null
+        },
+        {
+          "name": "mail",
+          "type": "string",
+          "description": "Required primary SMTP address.",
+          "default": null
+        },
+        {
+          "name": "given_name",
+          "type": "string",
+          "description": "Given name, max 64.",
+          "default": null
+        },
+        {
+          "name": "family_name",
+          "type": "string",
+          "description": "Family name, max 64.",
+          "default": null
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Org unit.",
+          "default": null
+        },
+        {
+          "name": "job_title",
+          "type": "string",
+          "description": "Job title, max 128.",
+          "default": null
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "HR identifier, max 16.",
+          "default": null
+        },
+        {
+          "name": "employee_type",
+          "type": "string",
+          "description": "Employee, Contractor, Vendor or Consultant.",
+          "default": "Employee"
+        },
+        {
+          "name": "employee_hire_date",
+          "type": "string",
+          "description": "ISO-8601 UTC hire timestamp.",
+          "default": null
+        },
+        {
+          "name": "manager_id",
+          "type": "string",
+          "description": "FK to the manager account.",
+          "default": null
+        },
+        {
+          "name": "office_location",
+          "type": "string",
+          "description": "Office location, max 128.",
+          "default": null
+        },
+        {
+          "name": "account_enabled",
+          "type": "boolean",
+          "description": "Sign-in enabled flag.",
+          "default": true
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Client-issued IdP or HR identifier.",
+          "default": null
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "scim, hr_import or manual.",
+          "default": "manual"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "@odata.type": "#microsoft.graph.user",
+            "id": "a6c7aecb-cbfd-4763-87ef-e91b4bd509d9",
+            "externalId": "701984",
+            "user_name": "bjensen@contoso.com",
+            "display_name": "Ms. Barbara J Jensen, III",
+            "mail": "bjensen@contoso.com",
+            "account_enabled": true,
+            "department": "Finance",
+            "employee_type": "Employee",
+            "status": "provisioning",
+            "provisioning_state": "delivering",
+            "source": "manual",
+            "created_at": "2026-08-03T09:12:44Z",
+            "updated_at": "2026-08-03T09:12:44Z",
+            "deleted_at": null,
+            "version": "W/3694e05e9dff591",
+            "assignments": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ConflictException",
+              "message": "user_name already exists.",
+              "details": [
+                {
+                  "code": "UniquenessViolation",
+                  "message": "user_name is unique and cannot be reassigned.",
+                  "target": "user_name"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_account",
+      "goal": "Correct account attributes, deactivate to block sign-in, or reactivate; also the offboarding guard point.",
+      "behavior": "Applies only the supplied attributes; user_name and source are never updated. Clearing display_name returns 400. account_enabled=false sets status=disabled and returns an advisory list of assignments that must be revoked. Setting employee_leave_date in the past when no offboarding session exists returns 409 ConflictException. Unknown id returns 404; a stale version returns 412 PreconditionFailed and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Account to update.",
+          "default": null
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "New display name; cannot be cleared.",
+          "default": null
+        },
+        {
+          "name": "given_name",
+          "type": "string",
+          "description": "New given name.",
+          "default": null
+        },
+        {
+          "name": "family_name",
+          "type": "string",
+          "description": "New family name.",
+          "default": null
+        },
+        {
+          "name": "mail",
+          "type": "string",
+          "description": "New SMTP address.",
+          "default": null
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "New department.",
+          "default": null
+        },
+        {
+          "name": "job_title",
+          "type": "string",
+          "description": "New job title.",
+          "default": null
+        },
+        {
+          "name": "employee_type",
+          "type": "string",
+          "description": "New worker type.",
+          "default": null
+        },
+        {
+          "name": "employee_leave_date",
+          "type": "string",
+          "description": "ISO-8601 UTC leave timestamp.",
+          "default": null
+        },
+        {
+          "name": "manager_id",
+          "type": "string",
+          "description": "New manager account id.",
+          "default": null
+        },
+        {
+          "name": "office_location",
+          "type": "string",
+          "description": "New office location.",
+          "default": null
+        },
+        {
+          "name": "account_enabled",
+          "type": "boolean",
+          "description": "false disables sign-in and sets status=disabled; true reactivates.",
+          "default": null
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "description": "Expected weak ETag for optimistic concurrency.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "@odata.type": "#microsoft.graph.user",
+            "id": "a6c7aecb-cbfd-4763-87ef-e91b4bd509d9",
+            "user_name": "bjensen@contoso.com",
+            "display_name": "Ms. Barbara J Jensen, III",
+            "department": "Finance",
+            "account_enabled": false,
+            "status": "disabled",
+            "provisioning_state": "delivered",
+            "updated_at": "2026-08-05T10:02:11Z",
+            "version": "W/7c1a9e0b4d2f883",
+            "advisory": {
+              "assignments_to_revoke": [
+                "ras-7781"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ConflictException",
+              "message": "employee_leave_date is in the past and no offboarding session exists for this account.",
+              "details": [
+                {
+                  "code": "OffboardingRequired",
+                  "message": "Create an offboarding provisioning session before disabling the account.",
+                  "target": "employee_leave_date"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_catalogs",
+      "goal": "Discover catalog ids that scope list_roles and list_entitlements.",
+      "behavior": "Returns catalogs filtered by state, defaulting to enabled, and by catalog_type, ordered by display_name. An unsupported catalog_type returns 400 ValidationException.",
+      "parameters": [
+        {
+          "name": "state",
+          "type": "string",
+          "description": "enabled or disabled.",
+          "default": "enabled"
+        },
+        {
+          "name": "catalog_type",
+          "type": "string",
+          "description": "userManaged, serviceDefault or governance.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "value": [
+              {
+                "id": "cat-finance",
+                "display_name": "Finance Applications",
+                "description": "Finance-owned requestable packages.",
+                "catalog_type": "userManaged",
+                "state": "enabled",
+                "is_externally_visible": false,
+                "owner_ids": [
+                  "0f5c1b16-1a4e-4f52-9c1a-2f8e6a3b77c1"
+                ],
+                "created_at": "2026-01-04T09:00:00Z",
+                "modified_at": "2026-06-01T09:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ValidationException",
+              "message": "Unsupported catalog_type.",
+              "details": [
+                {
+                  "code": "invalidFilter",
+                  "message": "catalog_type must be userManaged, serviceDefault or governance.",
+                  "target": "catalog_type"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_roles",
+      "goal": "Browse the approved role catalog to pick a role_id before assigning it or seeding a session plan.",
+      "behavior": "Filters by catalog_id, role_type, is_privileged, status defaulting to approved, and display_name_contains; returns verbose roles including session_duration, requires_approval, max_assignment_days and risk_level, paginated with top and after. An unsupported status returns 400 ValidationException.",
+      "parameters": [
+        {
+          "name": "catalog_id",
+          "type": "string",
+          "description": "Restrict to one catalog.",
+          "default": null
+        },
+        {
+          "name": "role_type",
+          "type": "string",
+          "description": "directory_role, permission_set or app_role.",
+          "default": null
+        },
+        {
+          "name": "is_privileged",
+          "type": "boolean",
+          "description": "Restrict to privileged or non-privileged roles.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "approved, deprecated or retired.",
+          "default": "approved"
+        },
+        {
+          "name": "display_name_contains",
+          "type": "string",
+          "description": "Case-insensitive substring match.",
+          "default": null
+        },
+        {
+          "name": "top",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Opaque cursor from the previous page.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "value": [
+              {
+                "id": "rol-aws-prod-deploy",
+                "display_name": "ProductionDeployRole",
+                "description": "Deploy pipeline role for the production AWS account.",
+                "role_type": "permission_set",
+                "catalog_id": "cat-aws",
+                "scope_type": "aws_account",
+                "scope_id": "123456789012",
+                "session_duration": "PT2H",
+                "is_privileged": true,
+                "requires_approval": true,
+                "max_assignment_days": 21,
+                "risk_level": "critical",
+                "status": "approved",
+                "created_at": "2026-05-11T14:22:08Z"
+              }
+            ],
+            "@odata.nextLink": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ValidationException",
+              "message": "Unsupported status filter.",
+              "details": [
+                {
+                  "code": "invalidFilter",
+                  "message": "status must be approved, deprecated or retired.",
+                  "target": "status"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_role",
+      "goal": "Read one role constraints, such as approval, max assignment days, session duration and scope, before assigning it.",
+      "behavior": "Returns the full role record including permission_set_arn and session_duration. An unknown role_id returns 404 ResourceNotFound.",
+      "parameters": [
+        {
+          "name": "role_id",
+          "type": "string",
+          "description": "Role to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "rol-aws-prod-deploy",
+            "display_name": "ProductionDeployRole",
+            "description": "Deploy pipeline role for the production AWS account; JIT-eligible only.",
+            "role_type": "permission_set",
+            "catalog_id": "cat-aws",
+            "scope_type": "aws_account",
+            "scope_id": "123456789012",
+            "permission_set_arn": "arn:aws:sso:::permissionSet/ssoins-1234567890abcdef/ps-1234567890abcdef",
+            "relay_state": "https://us-east-1.signin.aws.amazon.com/platform/saml/acs/platform",
+            "session_duration": "PT2H",
+            "is_privileged": true,
+            "requires_approval": true,
+            "max_assignment_days": 21,
+            "risk_level": "critical",
+            "status": "approved",
+            "created_at": "2026-05-11T14:22:08Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ResourceNotFound",
+              "message": "Role not found.",
+              "details": [
+                {
+                  "code": "ResourceNotFound",
+                  "message": "No role matches role_id.",
+                  "target": "role_id"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_entitlements",
+      "goal": "Browse requestable access packages to pick an entitlement_id before assigning or planning.",
+      "behavior": "Filters by catalog_id, resource_type, is_requestable, is_hidden defaulting to false, and display_name_contains, paginated with top and after. An unsupported resource_type returns 400 ValidationException.",
+      "parameters": [
+        {
+          "name": "catalog_id",
+          "type": "string",
+          "description": "Restrict to one catalog.",
+          "default": null
+        },
+        {
+          "name": "resource_type",
+          "type": "string",
+          "description": "group, application, site or aws_account.",
+          "default": null
+        },
+        {
+          "name": "is_requestable",
+          "type": "boolean",
+          "description": "Restrict to requestable packages.",
+          "default": null
+        },
+        {
+          "name": "is_hidden",
+          "type": "boolean",
+          "description": "Include hidden packages.",
+          "default": false
+        },
+        {
+          "name": "display_name_contains",
+          "type": "string",
+          "description": "Case-insensitive substring match.",
+          "default": null
+        },
+        {
+          "name": "top",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Opaque cursor from the previous page.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "value": [
+              {
+                "id": "ent-sfdc-full",
+                "catalog_id": "cat-finance",
+                "display_name": "Salesforce CRM Full License",
+                "description": "Full CRM license.",
+                "resource_type": "application",
+                "resource_id": "sfdc-prod",
+                "is_hidden": false,
+                "is_requestable": true,
+                "assignment_policy_id": null,
+                "default_duration_days": 90,
+                "max_duration_days": 90,
+                "requires_justification": true,
+                "approval_required": true,
+                "incompatible_with": [
+                  "ent-sfdc-readonly"
+                ],
+                "owner_id": "0f5c1b16-1a4e-4f52-9c1a-2f8e6a3b77c1",
+                "status": "enabled"
+              }
+            ],
+            "@odata.nextLink": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ValidationException",
+              "message": "Unsupported resource_type.",
+              "details": [
+                {
+                  "code": "invalidFilter",
+                  "message": "resource_type must be group, application, site or aws_account.",
+                  "target": "resource_type"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_entitlement",
+      "goal": "Read one package including incompatible_with, requires_justification, approval_required and duration bounds before assigning it.",
+      "behavior": "Returns the full entitlement record. An unknown entitlement_id returns 404 ResourceNotFound.",
+      "parameters": [
+        {
+          "name": "entitlement_id",
+          "type": "string",
+          "description": "Entitlement to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ent-sfdc-full",
+            "catalog_id": "cat-finance",
+            "display_name": "Salesforce CRM Full License",
+            "description": "Full CRM license.",
+            "resource_type": "application",
+            "resource_id": "sfdc-prod",
+            "is_hidden": false,
+            "is_requestable": true,
+            "assignment_policy_id": null,
+            "default_duration_days": 90,
+            "max_duration_days": 90,
+            "requires_justification": true,
+            "approval_required": true,
+            "incompatible_with": [
+              "ent-sfdc-readonly"
+            ],
+            "owner_id": "0f5c1b16-1a4e-4f52-9c1a-2f8e6a3b77c1",
+            "status": "enabled"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ResourceNotFound",
+              "message": "Entitlement not found.",
+              "details": [
+                {
+                  "code": "ResourceNotFound",
+                  "message": "No entitlement matches entitlement_id.",
+                  "target": "entitlement_id"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_change_window",
+      "goal": "Request a CAB change window inside August-September 2026 that will gate session creation and grant execution.",
+      "behavior": "Requires short_description, change_type, planned_start and planned_end; both bounds must lie inside 2026-08-01T00:00:00Z to 2026-09-30T23:59:59Z with planned_end after planned_start and planned_start at or after the current clock. normal starts at state=new with approval=requested; standard is pre-authorized with state=scheduled, approval=approved and approval_dt=now; emergency starts at state=new with approval=requested and risk forced to at least high. Populates conflict_ids with overlapping normal or emergency windows already in scheduled or implement. Missing planned times returns 400 ValidationException; overlap with an approved window for the same affected_entitlement_ids returns 409 ConflictException.",
+      "parameters": [
+        {
+          "name": "short_description",
+          "type": "string",
+          "description": "Required summary.",
+          "default": null
+        },
+        {
+          "name": "change_type",
+          "type": "string",
+          "description": "normal, standard or emergency.",
+          "default": null
+        },
+        {
+          "name": "planned_start",
+          "type": "string",
+          "description": "ISO-8601 UTC planned start inside the envelope.",
+          "default": null
+        },
+        {
+          "name": "planned_end",
+          "type": "string",
+          "description": "ISO-8601 UTC planned end inside the envelope.",
+          "default": null
+        },
+        {
+          "name": "risk",
+          "type": "string",
+          "description": "low, moderate, high or critical.",
+          "default": "moderate"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Detailed description.",
+          "default": null
+        },
+        {
+          "name": "requested_by",
+          "type": "string",
+          "description": "FK to the requesting account.",
+          "default": null
+        },
+        {
+          "name": "assignment_group",
+          "type": "string",
+          "description": "Owning group.",
+          "default": "IAM Provisioning"
+        },
+        {
+          "name": "affected_entitlement_ids",
+          "type": "list[string]",
+          "description": "Entitlements this window authorises.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "chg-0041207",
+            "number": "CHG0041207",
+            "short_description": "IAM provisioning window for privileged AWS prod deploy grant",
+            "description": "Grant ProductionDeployRole to payment-service on-call engineers.",
+            "change_type": "emergency",
+            "state": "authorize",
+            "risk": "high",
+            "planned_start": "2026-08-18T02:00:00Z",
+            "planned_end": "2026-08-18T04:00:00Z",
+            "work_start": null,
+            "work_end": null,
+            "requested_by": "0f5c1b16-1a4e-4f52-9c1a-2f8e6a3b77c1",
+            "assignment_group": "IAM Provisioning",
+            "approval": "requested",
+            "approved_by": null,
+            "approval_dt": null,
+            "affected_entitlement_ids": [
+              "ent-aws-prod"
+            ],
+            "session_ids": [],
+            "conflict_ids": [],
+            "close_code": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ValidationException",
+              "message": "The specified change request is missing the planned start and end times.",
+              "details": [
+                {
+                  "code": "MissingPlannedTimes",
+                  "message": "planned_start and planned_end are both required.",
+                  "target": "planned_start"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_change_window",
+      "goal": "Advance the ITIL state machine, record CAB approval, set actual work times, or close the window so sessions and grants can proceed.",
+      "behavior": "Forward-only transitions along the change_type-specific sequence: normal goes new to assess to authorize to scheduled to implement to review to closed, standard and emergency skip assess, and canceled is reachable only from new, assess, authorize or scheduled. Entering implement requires approval=approved and the clock at or after planned_start; leaving implement sets work_end; closed requires close_code. An illegal transition returns 400 InvalidStateTransition; advancing or canceling while a linked session is inProgress returns 409 ConflictException; an unknown id returns 404.",
+      "parameters": [
+        {
+          "name": "change_window_id",
+          "type": "string",
+          "description": "Window to advance.",
+          "default": null
+        },
+        {
+          "name": "target_state",
+          "type": "string",
+          "description": "new, assess, authorize, scheduled, implement, review, closed or canceled.",
+          "default": null
+        },
+        {
+          "name": "approval",
+          "type": "string",
+          "description": "approved or rejected.",
+          "default": null
+        },
+        {
+          "name": "approved_by",
+          "type": "string",
+          "description": "FK to the approving account.",
+          "default": null
+        },
+        {
+          "name": "work_start",
+          "type": "string",
+          "description": "ISO-8601 UTC actual start.",
+          "default": null
+        },
+        {
+          "name": "work_end",
+          "type": "string",
+          "description": "ISO-8601 UTC actual end.",
+          "default": null
+        },
+        {
+          "name": "close_code",
+          "type": "string",
+          "description": "Required when closing.",
+          "default": null
+        },
+        {
+          "name": "risk",
+          "type": "string",
+          "description": "Reassessed risk value.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "chg-0041207",
+            "number": "CHG0041207",
+            "short_description": "IAM provisioning window for privileged AWS prod deploy grant",
+            "change_type": "emergency",
+            "state": "implement",
+            "risk": "high",
+            "planned_start": "2026-08-18T02:00:00Z",
+            "planned_end": "2026-08-18T04:00:00Z",
+            "work_start": "2026-08-18T02:00:00Z",
+            "work_end": null,
+            "requested_by": "0f5c1b16-1a4e-4f52-9c1a-2f8e6a3b77c1",
+            "assignment_group": "IAM Provisioning",
+            "approval": "approved",
+            "approved_by": "0f5c1b16-1a4e-4f52-9c1a-2f8e6a3b77c1",
+            "approval_dt": "2026-08-18T01:40:00Z",
+            "affected_entitlement_ids": [
+              "ent-aws-prod"
+            ],
+            "session_ids": [
+              "ses-2026-08-rolechange-finance"
+            ],
+            "conflict_ids": [],
+            "close_code": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "InvalidStateTransition",
+              "message": "assess to implement is not allowed.",
+              "details": [
+                {
+                  "code": "InvalidStateTransition",
+                  "message": "assess to implement requires target_state authorize.",
+                  "target": "state"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_provisioning_session",
+      "goal": "Schedule a dated provisioning batch with a fixed approved plan inside an open window.",
+      "behavior": "Requires display_name, session_type, change_window_id, scheduled_start and scheduled_end; the window must be authorize, scheduled or implement for normal and emergency, and any non-canceled state for standard. Every planned_start and planned_end must fall inside scheduled_start to scheduled_end and inside the August-September 2026 envelope, each planned role must be status=approved, and each plan entry must respect max_assignment_days. The session starts at status=scheduled with zeroed counters. A closed window, a date outside the envelope, or a duration over the role maximum returns 400 ValidationException; a duplicate display_name returns 409 ConflictException.",
+      "parameters": [
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Unique session name.",
+          "default": null
+        },
+        {
+          "name": "session_type",
+          "type": "string",
+          "description": "onboarding, role_change, offboarding or bulk_sync.",
+          "default": null
+        },
+        {
+          "name": "change_window_id",
+          "type": "string",
+          "description": "FK to the gating window.",
+          "default": null
+        },
+        {
+          "name": "scheduled_start",
+          "type": "string",
+          "description": "ISO-8601 UTC start inside the window.",
+          "default": null
+        },
+        {
+          "name": "scheduled_end",
+          "type": "string",
+          "description": "ISO-8601 UTC end inside the window.",
+          "default": null
+        },
+        {
+          "name": "connector",
+          "type": "string",
+          "description": "scim or hr_import.",
+          "default": "scim"
+        },
+        {
+          "name": "scope_department",
+          "type": "string",
+          "description": "Department scoping the session.",
+          "default": null
+        },
+        {
+          "name": "scope_account_ids",
+          "type": "list[string]",
+          "description": "Explicit account scope, max 200.",
+          "default": null
+        },
+        {
+          "name": "planned_assignments",
+          "type": "list[dict]",
+          "description": "Plan entries with account_id, resource_kind, resource_id, action, planned_start, planned_end, justification.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "@odata.type": "#microsoft.graph.identityGovernance.run",
+            "id": "ses-2026-08-rolechange-finance",
+            "display_name": "August role-change wave for Finance",
+            "session_type": "role_change",
+            "connector": "scim",
+            "change_window_id": "chg-0041205",
+            "status": "scheduled",
+            "workflow_execution_type": "scheduled",
+            "scheduled_start": "2026-08-18T02:00:00Z",
+            "scheduled_end": "2026-08-18T04:00:00Z",
+            "started_at": null,
+            "completed_at": null,
+            "last_updated_at": "2026-08-12T10:05:19Z",
+            "total_accounts": 14,
+            "successful_accounts": 0,
+            "failed_accounts": 0,
+            "total_operations": 22,
+            "failed_operations": 0,
+            "scope_department": "Finance",
+            "scope_account_ids": [],
+            "planned_assignments": [
+              {
+                "account_id": "a6c7aecb-cbfd-4763-87ef-e91b4bd509d9",
+                "resource_kind": "role",
+                "resource_id": "rol-fin-approver",
+                "action": "adminAssign",
+                "planned_start": "2026-08-18T02:00:00Z",
+                "planned_end": "2026-11-16T02:00:00Z",
+                "justification": "Approved Q3 finance delegation of authority"
+              }
+            ],
+            "errors": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ValidationException",
+              "message": "Change window CHG0041206 is not open for scheduling.",
+              "details": [
+                {
+                  "code": "WindowNotOpen",
+                  "message": "The linked window must be authorize, scheduled or implement before a session can be created.",
+                  "target": "change_window_id"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_provisioning_session",
+      "goal": "Inspect a session, its fixed plan, its live actual assignments and the computed drift counters.",
+      "behavior": "Returns the session with planned_assignments and actual_assignments, each gated by its include flag, plus a computed drift object counting missing_access and excess_access from the plan-versus-actual diff. An unknown session_id returns 404 ResourceNotFound.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Session to read.",
+          "default": null
+        },
+        {
+          "name": "include_planned_assignments",
+          "type": "boolean",
+          "description": "Include the fixed plan.",
+          "default": true
+        },
+        {
+          "name": "include_actual_assignments",
+          "type": "boolean",
+          "description": "Include live assignments linked to the session.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ses-2026-08-rolechange-finance",
+            "display_name": "August role-change wave for Finance",
+            "session_type": "role_change",
+            "status": "inProgress",
+            "change_window_id": "chg-0041205",
+            "scheduled_start": "2026-08-18T02:00:00Z",
+            "scheduled_end": "2026-08-18T04:00:00Z",
+            "started_at": "2026-08-18T02:00:03Z",
+            "completed_at": null,
+            "total_operations": 22,
+            "failed_operations": 1,
+            "drift": {
+              "missing_access": 1,
+              "excess_access": 2
+            },
+            "planned_assignments": [
+              {
+                "account_id": "a6c7aecb-cbfd-4763-87ef-e91b4bd509d9",
+                "resource_kind": "role",
+                "resource_id": "rol-fin-approver",
+                "action": "adminAssign",
+                "planned_start": "2026-08-18T02:00:00Z",
+                "planned_end": "2026-11-16T02:00:00Z",
+                "justification": "Approved Q3 finance delegation of authority"
+              }
+            ],
+            "actual_assignments": [
+              {
+                "id": "ras-7781",
+                "account_id": "a6c7aecb-cbfd-4763-87ef-e91b4bd509d9",
+                "resource_kind": "role",
+                "role_id": "rol-fin-approver",
+                "status": "granted",
+                "is_planned": true
+              }
+            ],
+            "errors": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ResourceNotFound",
+              "message": "Provisioning session not found.",
+              "details": [
+                {
+                  "code": "ResourceNotFound",
+                  "message": "No session matches session_id.",
+                  "target": "session_id"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_provisioning_sessions",
+      "goal": "Find sessions covering a date range or belonging to a window, to select the session to verify.",
+      "behavior": "Filters by status, which may be a single value or a list, by session_type, by an inclusive scheduled_start range given as from and to, and by change_window_id, paginated with top and after. An inverted date range returns 400 ValidationException.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "list[string]",
+          "description": "One or more session statuses.",
+          "default": null
+        },
+        {
+          "name": "session_type",
+          "type": "string",
+          "description": "onboarding, role_change, offboarding or bulk_sync.",
+          "default": null
+        },
+        {
+          "name": "from",
+          "type": "string",
+          "description": "Inclusive lower bound on scheduled_start.",
+          "default": null
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "description": "Inclusive upper bound on scheduled_start.",
+          "default": null
+        },
+        {
+          "name": "change_window_id",
+          "type": "string",
+          "description": "Restrict to one window.",
+          "default": null
+        },
+        {
+          "name": "top",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Opaque cursor from the previous page.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "value": [
+              {
+                "id": "ses-2026-08-rolechange-finance",
+                "display_name": "August role-change wave for Finance",
+                "session_type": "role_change",
+                "status": "inProgress",
+                "change_window_id": "chg-0041205",
+                "scheduled_start": "2026-08-18T02:00:00Z",
+                "scheduled_end": "2026-08-18T04:00:00Z",
+                "total_operations": 22,
+                "failed_operations": 1
+              }
+            ],
+            "@odata.nextLink": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ValidationException",
+              "message": "from must not be after to.",
+              "details": [
+                {
+                  "code": "InvalidRange",
+                  "message": "from must be less than or equal to to.",
+                  "target": "from"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "assign_role",
+      "goal": "Grant an approved role or entitlement to an active account, creating the grant record that verification will later reconcile.",
+      "behavior": "Validates that the account is active and the resource approved or enabled; when session_id is supplied the linked window must be scheduled or implement and start_date_time must fall inside planned_start to planned_end; enforces max_assignment_days or max_duration_days; enforces separation of duties against incompatible_with; refuses a duplicate live grant of the same account and resource. Creates a role_assignment with action=adminAssign, directory_scope_id from the role, principal_type=USER, provisioning_status=SUCCEEDED and a generated request_id, with status=pendingApproval when the resource requires approval and otherwise granted with assignment_state=active. is_validation_only=true returns the verdict without persisting. A closed window returns 422 ChangeWindowNotOpen; an incompatible or duplicate grant returns 409 ConflictException.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "FK to the recipient account.",
+          "default": null
+        },
+        {
+          "name": "resource_kind",
+          "type": "string",
+          "description": "role or entitlement.",
+          "default": null
+        },
+        {
+          "name": "resource_id",
+          "type": "string",
+          "description": "FK to role.id or entitlement.id.",
+          "default": null
+        },
+        {
+          "name": "justification",
+          "type": "string",
+          "description": "Required with at least 10 characters when privileged or justification-mandated.",
+          "default": null
+        },
+        {
+          "name": "start_date_time",
+          "type": "string",
+          "description": "ISO-8601 UTC grant start, required.",
+          "default": null
+        },
+        {
+          "name": "end_date_time",
+          "type": "string",
+          "description": "ISO-8601 UTC grant end, required.",
+          "default": null
+        },
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "FK to the provisioning session gating the grant.",
+          "default": null
+        },
+        {
+          "name": "ticket_number",
+          "type": "string",
+          "description": "Ticket number recorded in ticket_info.",
+          "default": null
+        },
+        {
+          "name": "ticket_system",
+          "type": "string",
+          "description": "Ticket system recorded in ticket_info.",
+          "default": null
+        },
+        {
+          "name": "is_validation_only",
+          "type": "boolean",
+          "description": "When true, return the verdict without persisting.",
+          "default": false
+        },
+        {
+          "name": "requested_by",
+          "type": "string",
+          "description": "FK to the requesting account.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "@odata.type": "#microsoft.graph.unifiedRoleAssignmentScheduleRequest",
+            "id": "ras-9f21c7ae-11b4-4a83-9b0e-6c2f0e8ad431",
+            "status": "pendingApproval",
+            "action": "adminAssign",
+            "account_id": "a6c7aecb-cbfd-4763-87ef-e91b4bd509d9",
+            "principal_type": "USER",
+            "resource_kind": "role",
+            "role_id": "rol-aws-prod-deploy",
+            "entitlement_id": null,
+            "directory_scope_id": "/",
+            "app_scope_id": null,
+            "is_validation_only": false,
+            "justification": "Emergency fix CHG0041207 payment service hotfix, 2h window approved.",
+            "approval_id": "apr-4471",
+            "ticket_info": {
+              "ticket_number": "CHG0041207",
+              "ticket_system": "ServiceNow"
+            },
+            "start_date_time": "2026-08-18T02:00:00Z",
+            "end_date_time": "2026-08-18T04:00:00Z",
+            "created_at": "2026-08-17T16:41:02Z",
+            "completed_at": null,
+            "session_id": "ses-2026-08-rolechange-finance",
+            "change_window_id": "chg-0041207",
+            "assignment_state": null,
+            "provisioning_status": "SUCCEEDED",
+            "failure_reason": null,
+            "request_id": "b3f5e0c1-9a7d-4cd2-8f1a-1c9d0e77a6b2",
+            "is_planned": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ConflictException",
+              "message": "Separation of duties conflict: account a6c7aecb-cbfd-4763-87ef-e91b4bd509d9 already holds entitlement ent-sfdc-full, which is incompatible with ent-sfdc-readonly.",
+              "details": [
+                {
+                  "code": "SeparationOfDuties",
+                  "message": "incompatibleWith: ent-sfdc-full",
+                  "target": "ent-sfdc-readonly"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "decide_role_assignment",
+      "goal": "Recovery path that approves or denies a grant left in pendingApproval, completing the grant lifecycle.",
+      "behavior": "Valid only while status=pendingApproval: approve sets status=granted, assignment_state=active, approved_by and completed_at=now; deny sets status=denied and a failure_reason. An already-decided assignment returns 409 ConflictException; an unknown id returns 404.",
+      "parameters": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Assignment to decide.",
+          "default": null
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "approve or deny.",
+          "default": null
+        },
+        {
+          "name": "justification",
+          "type": "string",
+          "description": "Decision rationale.",
+          "default": null
+        },
+        {
+          "name": "approver_id",
+          "type": "string",
+          "description": "FK to the approving account.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "@odata.type": "#microsoft.graph.unifiedRoleAssignmentScheduleRequest",
+            "id": "ras-9f21c7ae-11b4-4a83-9b0e-6c2f0e8ad431",
+            "status": "granted",
+            "action": "adminAssign",
+            "account_id": "a6c7aecb-cbfd-4763-87ef-e91b4bd509d9",
+            "role_id": "rol-aws-prod-deploy",
+            "assignment_state": "active",
+            "approved_by": "0f5c1b16-1a4e-4f52-9c1a-2f8e6a3b77c1",
+            "completed_at": "2026-08-18T02:05:00Z",
+            "provisioning_status": "SUCCEEDED",
+            "failure_reason": null,
+            "is_planned": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ConflictException",
+              "message": "Assignment ras-9f21c7ae is already granted and cannot be re-decided.",
+              "details": [
+                {
+                  "code": "AlreadyDecided",
+                  "message": "Only pendingApproval assignments can be decided.",
+                  "target": "status"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoke_role_assignment",
+      "goal": "Remove access by revoking a grant, which the next verification surfaces as drift when the grant was planned.",
+      "behavior": "Valid for status granted or pendingApproval: sets action=adminRemove, status=revoked and completed_at=now. Revoking a planned assignment does not increment the parent session failed_operations. An assignment in any other status returns 400 ValidationException with code InvalidState; an unknown id returns 404.",
+      "parameters": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Assignment to revoke.",
+          "default": null
+        },
+        {
+          "name": "justification",
+          "type": "string",
+          "description": "Revocation rationale.",
+          "default": null
+        },
+        {
+          "name": "requested_by",
+          "type": "string",
+          "description": "FK to the requesting account.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "@odata.type": "#microsoft.graph.unifiedRoleAssignmentScheduleRequest",
+            "id": "ras-7781",
+            "status": "revoked",
+            "action": "adminRemove",
+            "account_id": "a6c7aecb-cbfd-4763-87ef-e91b4bd509d9",
+            "role_id": "rol-fin-approver",
+            "session_id": "ses-2026-08-rolechange-finance",
+            "change_window_id": "chg-0041205",
+            "is_planned": true,
+            "completed_at": "2026-08-20T09:15:00Z",
+            "provisioning_status": "SUCCEEDED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ValidationException",
+              "message": "Assignment is already revoked.",
+              "details": [
+                {
+                  "code": "InvalidState",
+                  "message": "Only granted or pendingApproval assignments can be revoked.",
+                  "target": "status"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_role_assignments",
+      "goal": "Verify the effect of grants; the only place where provisioning_status, failure_reason and living access are exposed.",
+      "behavior": "Filters by account_id, role_id, entitlement_id, status, session_id, change_window_id and is_planned; active_on returns assignments whose start_date_time is at or before it and end_date_time at or after it with status=granted; before returning, any granted assignment whose end_date_time is before the current clock is marked expired. Paginated with top and after. A malformed active_on returns 400 ValidationException.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Restrict to one account.",
+          "default": null
+        },
+        {
+          "name": "role_id",
+          "type": "string",
+          "description": "Restrict to one role.",
+          "default": null
+        },
+        {
+          "name": "entitlement_id",
+          "type": "string",
+          "description": "Restrict to one entitlement.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pendingApproval, granted, denied, revoked, expired, canceled or failed.",
+          "default": null
+        },
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Restrict to one provisioning session.",
+          "default": null
+        },
+        {
+          "name": "change_window_id",
+          "type": "string",
+          "description": "Restrict to one change window.",
+          "default": null
+        },
+        {
+          "name": "is_planned",
+          "type": "boolean",
+          "description": "Restrict to plan-matched or out-of-plan grants.",
+          "default": null
+        },
+        {
+          "name": "active_on",
+          "type": "string",
+          "description": "Return grants whose interval contains this instant.",
+          "default": null
+        },
+        {
+          "name": "top",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Opaque cursor from the previous page.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "value": [
+              {
+                "id": "ras-9f21c7ae-11b4-4a83-9b0e-6c2f0e8ad431",
+                "account_id": "a6c7aecb-cbfd-4763-87ef-e91b4bd509d9",
+                "resource_kind": "role",
+                "role_id": "rol-aws-prod-deploy",
+                "entitlement_id": null,
+                "action": "adminAssign",
+                "status": "pendingApproval",
+                "assignment_state": null,
+                "provisioning_status": "SUCCEEDED",
+                "failure_reason": null,
+                "request_id": "b3f5e0c1-9a7d-4cd2-8f1a-1c9d0e77a6b2",
+                "justification": "Emergency fix CHG0041207 payment service hotfix, 2h window approved.",
+                "ticket_info": {
+                  "ticket_number": "CHG0041207",
+                  "ticket_system": "ServiceNow"
+                },
+                "directory_scope_id": "/",
+                "principal_type": "USER",
+                "start_date_time": "2026-08-18T02:00:00Z",
+                "end_date_time": "2026-08-18T04:00:00Z",
+                "session_id": "ses-2026-08-rolechange-finance",
+                "change_window_id": "chg-0041207",
+                "is_planned": true,
+                "created_at": "2026-08-17T16:41:02Z",
+                "completed_at": null
+              }
+            ],
+            "@odata.nextLink": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ValidationException",
+              "message": "active_on must be an ISO-8601 UTC timestamp.",
+              "details": [
+                {
+                  "code": "InvalidTimestamp",
+                  "message": "Expected the 2026-08-18T02:00:00Z form.",
+                  "target": "active_on"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_access_verification",
+      "goal": "Reconcile a session live assignments against its approved plan and raise one decision finding per principal and resource pair.",
+      "behavior": "Refuses unless the session is inProgress, completed or completedWithErrors and no other verification for the session is inProgress. At least one reviewer is required; end_date_time defaults to the session scheduled_end. Builds one finding per account and resource pair ordered excess_access, missing_access, expired_assignment, out_of_window, in_plan, where an actual grant matching a plan entry is in_plan with recommendation approve, a live grant absent from the plan is excess_access with recommendation deny, a plan entry with no live grant is missing_access with recommendation approve, a grant whose end_date_time is before now is expired_assignment with recommendation deny, and a grant whose start_date_time falls outside any window is out_of_window with recommendation deny. Each finding starts at decision=notReviewed, apply_result=new, remediation_status=open and decided_at=null, and the call returns 201 with the verification at status=completed plus all findings. A concurrent run returns 409 VerificationAlreadyRunning, an ineligible session returns 409 SessionNotVerifiable, and missing scope or reviewers returns 400 ValidationException.",
+      "parameters": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Session to reconcile, required.",
+          "default": null
+        },
+        {
+          "name": "scope",
+          "type": "dict",
+          "description": "Object with account_ids, department, entitlement_ids and role_ids.",
+          "default": null
+        },
+        {
+          "name": "reviewers",
+          "type": "list[dict]",
+          "description": "Reviewer scopes with id, user_id and query; at least one required.",
+          "default": null
+        },
+        {
+          "name": "end_date_time",
+          "type": "string",
+          "description": "ISO-8601 UTC review end, defaulting to the session scheduled_end.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "@odata.type": "#microsoft.graph.accessReviewInstance",
+            "id": "av-2026-08-fin-01",
+            "session_id": "ses-2026-08-rolechange-finance",
+            "change_window_id": "chg-0041205",
+            "status": "completed",
+            "start_date_time": "2026-08-18T02:00:00Z",
+            "end_date_time": "2026-08-31T23:59:59Z",
+            "reviewers": [
+              {
+                "query": "/users/0f5c1b16-1a4e-4f52-9c1a-2f8e6a3b77c1",
+                "id": null,
+                "user_id": "0f5c1b16-1a4e-4f52-9c1a-2f8e6a3b77c1"
+              }
+            ],
+            "scope": {
+              "department": "Finance",
+              "entitlement_ids": [],
+              "role_ids": [
+                "rol-fin-approver",
+                "rol-sap-fin-viewer"
+              ],
+              "account_ids": []
+            },
+            "planned_count": 12,
+            "actual_count": 15,
+            "findings_count": 7,
+            "variance_counts": {
+              "in_plan": 12,
+              "excess_access": 2,
+              "missing_access": 1,
+              "expired_assignment": 2,
+              "out_of_window": 0
+            },
+            "applied_at": null,
+            "created_at": "2026-08-31T09:00:00Z",
+            "errors": [],
+            "findings": [
+              {
+                "id": "fd-000431",
+                "verification_id": "av-2026-08-fin-01",
+                "principal_id": "bb19d5ac-3b41-4d92-8c77-9e1f0c5d2245",
+                "principal_link": "https://iam.internal/v1/accounts/bb19d5ac-3b41-4d92-8c77-9e1f0c5d2245",
+                "resource_kind": "entitlement",
+                "resource_id": "ent-snowflake-analyst",
+                "resource_display_name": "Snowflake Analyst",
+                "resource_link": "https://iam.internal/v1/entitlements/ent-snowflake-analyst",
+                "variance_type": "excess_access",
+                "recommendation": "deny",
+                "decision": "notReviewed",
+                "justification": null,
+                "reviewed_by": null,
+                "reviewed_date_time": null,
+                "decided_at": null,
+                "apply_result": "new",
+                "apply_description": "",
+                "remediation_status": "open",
+                "remediation_assignment_id": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SessionNotVerifiable",
+              "message": "Session ses-2026-09-onboard-wave2 is in state scheduled and cannot be verified.",
+              "details": [
+                {
+                  "code": "InvalidState",
+                  "message": "Verification requires status inProgress, completed or completedWithErrors.",
+                  "target": "status"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_access_verification",
+      "goal": "Re-read a verification, its variance counts and its findings, optionally filtered by decision, variance, principal or apply result.",
+      "behavior": "Returns the verification, its variance_counts and the filtered findings, paginated with top and after. An unknown verification_id returns 404 ResourceNotFound.",
+      "parameters": [
+        {
+          "name": "verification_id",
+          "type": "string",
+          "description": "Verification to read.",
+          "default": null
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "notReviewed, approve, deny or dontKnow.",
+          "default": null
+        },
+        {
+          "name": "variance_type",
+          "type": "string",
+          "description": "in_plan, excess_access, missing_access, expired_assignment or out_of_window.",
+          "default": null
+        },
+        {
+          "name": "principal_id",
+          "type": "string",
+          "description": "Restrict to one reviewed principal.",
+          "default": null
+        },
+        {
+          "name": "apply_result",
+          "type": "string",
+          "description": "new, appliedSuccessfully, appliedWithUnknownFailure, appliedSuccessfullyButObjectNotFound or applyNotSupported.",
+          "default": null
+        },
+        {
+          "name": "top",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Opaque cursor from the previous page.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "av-2026-08-fin-01",
+            "session_id": "ses-2026-08-rolechange-finance",
+            "change_window_id": "chg-0041205",
+            "status": "completed",
+            "planned_count": 12,
+            "actual_count": 15,
+            "findings_count": 7,
+            "variance_counts": {
+              "in_plan": 12,
+              "excess_access": 2,
+              "missing_access": 1,
+              "expired_assignment": 2,
+              "out_of_window": 0
+            },
+            "created_at": "2026-08-31T09:00:00Z",
+            "applied_at": null,
+            "findings": [
+              {
+                "id": "fd-000431",
+                "verification_id": "av-2026-08-fin-01",
+                "principal_id": "bb19d5ac-3b41-4d92-8c77-9e1f0c5d2245",
+                "resource_kind": "entitlement",
+                "resource_id": "ent-snowflake-analyst",
+                "resource_display_name": "Snowflake Analyst",
+                "variance_type": "excess_access",
+                "recommendation": "deny",
+                "decision": "notReviewed",
+                "justification": null,
+                "reviewed_by": null,
+                "reviewed_date_time": null,
+                "decided_at": null,
+                "apply_result": "new",
+                "apply_description": "",
+                "remediation_status": "open",
+                "remediation_assignment_id": null
+              }
+            ],
+            "@odata.nextLink": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ResourceNotFound",
+              "message": "Access verification not found.",
+              "details": [
+                {
+                  "code": "ResourceNotFound",
+                  "message": "No verification matches verification_id.",
+                  "target": "verification_id"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_verification_outcome",
+      "goal": "Record reviewer decisions for undecided findings and optionally apply the remediation that closes the governance loop.",
+      "behavior": "Each finding must belong to the verification and still be decision=notReviewed; sets decision, justification, reviewed_by, reviewed_date_time and decided_at. On applied=true it sets apply_result=appliedSuccessfully, or applyNotSupported when the resource cannot be remediated in-console, and drives remediation: deny on excess_access, expired_assignment or out_of_window creates an adminRemove assignment and sets remediation_status=success; approve on missing_access creates an adminAssign request, which is pendingApproval for a privileged role and requires decide_role_assignment, and returns its id; approve on in_plan yields remediation_status=none; dontKnow yields manual. Returns per-finding results plus a summary with eligibleReviewRecordCount, appliedCount, failedCount and status. An unknown verification or finding returns 404, a malformed payload returns 400, an all-decided verification returns 409 VerificationClosed, and a remediation grant colliding with an incompatible assignment returns 409 ConflictException.",
+      "parameters": [
+        {
+          "name": "verification_id",
+          "type": "string",
+          "description": "Verification to decide against, required.",
+          "default": null
+        },
+        {
+          "name": "findings",
+          "type": "list[dict]",
+          "description": "Required array of objects with finding_id, decision of approve, deny, dontKnow or notReviewed, justification and applied.",
+          "default": null
+        },
+        {
+          "name": "reviewer_id",
+          "type": "string",
+          "description": "FK to the reviewing account, required.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Reviewer note, max 300.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "COMPLETED",
+            "eligibleReviewRecordCount": 7,
+            "appliedCount": 7,
+            "failedCount": 0,
+            "jobId": "aae3l2XZ300xRq1rV0g3",
+            "results": [
+              {
+                "findingId": "fd-000431",
+                "decision": "deny",
+                "applyResult": "appliedSuccessfully",
+                "remediationStatus": "success",
+                "remediationAssignmentId": "ras-9f21c7ae-11b4-4a83-9b0e-6c2f0e8ad431"
+              },
+              {
+                "findingId": "fd-000432",
+                "decision": "approve",
+                "applyResult": "appliedSuccessfully",
+                "remediationStatus": "success",
+                "remediationAssignmentId": "ras-3d77c1a0-9b52-4f1e-a0d5-77c2e9b1a5f8"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VerificationClosed",
+              "message": "All findings in verification av-2026-08-fin-01 are already decided.",
+              "details": [
+                {
+                  "code": "AlreadyDecided",
+                  "message": "A finding can be decided once.",
+                  "target": "findings"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

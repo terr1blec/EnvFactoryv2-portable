@@ -3,17 +3,16 @@ import json
 import random
 import re
 import traceback
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from uuid import uuid4
 
 from dotenv import load_dotenv
 
-from agents import Agent, RunContextWrapper, function_tool, set_tracing_disabled
+from agents import Agent, set_tracing_disabled
 
 from src.gen import Gen, GenConfig, WorldBlocked
-from src.gen.env_gen import EnvGen, EnvGenConfig
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig, QueryGenContext
 from src.gen.lifecycle.runtime import LifecycleRuntime
@@ -26,30 +25,25 @@ from src.gen.query_gen.query import (
     validate_event_plan,
 )
 from src.gen.scen_gen.instructions import get_plan_agent_instructions
+from src.gen.scen_gen.ecosystem import (
+    load_ecosystems, register_ecosystem, render_ecosystem, validate_ecosystem,
+)
 from src.gen.scen_gen.prompts import (
     PLAN_AGENT_USER_PROMPT, PLAN_REPLAN_USER_PROMPT,
     SEED_AGENT_PROMPT, SEED_AGENT_USER_PROMPT,
-    MERGE_AGENT_PROMPT, MERGE_AGENT_USER_PROMPT,
+    ECOSYSTEM_AGENT_PROMPT, ECOSYSTEM_AGENT_USER_PROMPT,
 )
 from src.tools.tool_manager import ToolManager
-from src.utils.agent_tools import search
-from src.utils.decorator import retry
+from src.tools.world_author import matches, parts, validate_authoring_compatibility
+from src.utils.decorator import ModelOutputValidationError, retry
+from src.utils.agent_tools import search, extract
 from src.utils.parser import parse_iso_time
-from src.utils.sketch import load_sketch, load_sketches_from_config
+from src.utils.sketch import load_sketches_from_config
 
 load_dotenv()
 set_tracing_disabled(True)
 
-PhaseBinding = Tuple[QueryGenContext, Phase]
-
-_MIN_PERSONA_AGE = 18 # The fleet models adult accounts, enrollments, and employment
-_MAX_PERSONA_CHARS = 300
 _ISO_DATE_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}")
-_WORD = re.compile(r"[a-z][a-z0-9]+")
-_GENERIC_PERSONA_WORDS = frozenset({
-    "candidate", "certification", "certified", "environment", "professional",
-    "portal", "service", "system", "tool", "user", "workflow",
-})
 
 
 def _collect_dates(value, out: List[str]) -> None:
@@ -64,28 +58,18 @@ def _collect_dates(value, out: List[str]) -> None:
             _collect_dates(item, out)
 
 
-def _read_registry(path: str | Path) -> dict:
-    """Read the environment config registry, tolerating a missing or invalid file."""
-    try:
-        registry = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        registry = {}
-    return registry if isinstance(registry, dict) else {}
-
-
 @dataclass
 class ScenGenConfig(GenConfig):
     # Model configuration
     plan_model: str = "deepseek"
+    ecosystem_model: str = "deepseek"
     seed_model: str = "deepseek"
-    merge_model: str = "deepseek"
 
     # Pipeline configuration
-    seed: Optional[int] = None # None draws fresh personas every process
+    seed: Optional[int] = None
     max_retries: int = 3
     max_interaction_steps: int = 30 # Tool rounds SeedAgent may spend building one environment
-    num_persona: int = 10
-    enable_env_gen: bool = True
+    num_lifecycles: int = 10
     max_lifecycle_envs: int = 8 # Distinct-env cap across one lifecycle ladder
     max_phases: int = 4
     plan_temperature: float = 0.2
@@ -93,7 +77,8 @@ class ScenGenConfig(GenConfig):
     # File management
     environment_config_path: str = "configs/environment_config.json"
     sketch_folder: str = "envs/sketches"
-    persona_pool_path: str = "data/persona/persona.jsonl"
+    ecosystem_config_path: str = "configs/ecosystem_config.json"
+    ecosystem_name: Optional[str] = None # Reuse this name, or generate it if absent
 
     def __post_init__(self):
         super().__post_init__()
@@ -103,9 +88,16 @@ class ScenGenConfig(GenConfig):
             )
         if not 0 <= self.plan_temperature <= 2:
             raise ValueError("plan_temperature must satisfy 0 <= plan_temperature <= 2.")
+        if self.max_lifecycle_envs < 1:
+            raise ValueError("max_lifecycle_envs must be >= 1.")
         self.environment_config_path = Path(self.environment_config_path)
         self.sketch_folder = Path(self.sketch_folder)
-        self.persona_pool_path = Path(self.persona_pool_path)
+        self.ecosystem_config_path = Path(self.ecosystem_config_path)
+        if self.ecosystem_name is not None and (
+            not isinstance(self.ecosystem_name, str)
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", self.ecosystem_name)
+        ):
+            raise ValueError("ecosystem_name must start with a letter and contain only letters, digits, _ or -")
 
 
 @dataclass
@@ -114,13 +106,6 @@ class ScenGenContext:
     config: ScenGenConfig
     id: str
 
-    phases: List[PhaseBinding] = field(default_factory=list)
-
-    @property
-    def misses(self) -> List[PhaseBinding]:
-        """The phases PlanAgent could not bind to an existing environment."""
-        return [(chain, item) for chain, item in self.phases if not item.envs]
-
 
 class ScenGen(Gen):
     def __init__(
@@ -128,22 +113,28 @@ class ScenGen(Gen):
         config: ScenGenConfig,
         query_gen_config: QueryGenConfig,
         grade_gen_config: GradeGenConfig,
-        env_gen_config: EnvGenConfig,
     ):
         self.tool_manager = ToolManager(str(config.environment_config_path))
         self.query_gen = QueryGen(query_gen_config, grade_gen_config, tool_manager=self.tool_manager)
-        self.env_gen_config = env_gen_config
         super().__init__(config)
         self._rng = random.Random(self.config.seed)
+        self.ecosystem = {}
+        self.last_batch_summary = {}
+        self._stages = {}
 
     def load_models(self):
         """Load models and settings through litellm interface."""
         self.plan_model = self._load_model(self.config.plan_model, replay_reasoning=False)
+        self.ecosystem_model = self._load_model(self.config.ecosystem_model, replay_reasoning=False)
         self.seed_model = self._load_model(self.config.seed_model, replay_reasoning=False)
-        self.merge_model = self._load_model(self.config.merge_model, replay_reasoning=False)
 
     def load_agents(self):
         """Load and initialize agents using OpenAI Agent SDK."""
+        self.ecosystem_agent = Agent(
+            name="EcosystemAgent", model=self.ecosystem_model,
+            model_settings=self.model_settings, instructions=ECOSYSTEM_AGENT_PROMPT,
+            tools=[search, extract],
+        )
         self.plan_agent = Agent(
             name="PlanAgent",
             model=self.plan_model,
@@ -151,7 +142,6 @@ class ScenGen(Gen):
                 self.model_settings, temperature=self.config.plan_temperature
             ),
             instructions=get_plan_agent_instructions,
-            tools=[search],
         )
         self.seed_agent = Agent(
             name="SeedAgent",
@@ -159,151 +149,10 @@ class ScenGen(Gen):
             model_settings=self.model_settings,
             instructions=get_world_agent_instructions,
         )
-        self.merge_agent = Agent(
-            name="MergeAgent",
-            model=self.merge_model,
-            model_settings=self.non_think_model_settings,
-            instructions=MERGE_AGENT_PROMPT,
-        )
 
-    async def _run_agent(self, agent: Agent, **kwargs):
-        if agent is self.plan_agent:
-            # Session history carries the budget across output retries and replanning.
-            # A closure per run prevents parallel chains from sharing a search budget.
-            session = kwargs.get("session")
-            history = await session.get_items() if session else []
-            used = any(
-                item.get("type") == "function_call" and item.get("name") == "search"
-                for item in history
-            )
-
-            @function_tool(name_override="search")
-            async def plan_search(ctx: RunContextWrapper, query: str) -> str:
-                """Optional single search for a naming convention, title, or light background.
-
-                Simulator facts must come from the supplied environment, never web search.
-                """
-                nonlocal used
-                if used:
-                    return "Search budget exhausted. Finalize from the supplied capability."
-                used = True  # Reserve before awaiting, including parallel tool calls.
-                return await search.on_invoke_tool(ctx, json.dumps({"query": query}))
-
-            agent = agent.clone(tools=[plan_search])
-        return await super()._run_agent(agent, **kwargs)
-
-    def _load_personas(self) -> List[dict]:
-        """Load concise adult-compatible persona seeds from JSONL."""
-        rows = []
-        for raw in self.config.persona_pool_path.read_text(
-            encoding="utf-8"
-        ).splitlines():
-            if not raw.strip():
-                continue
-            row = json.loads(raw)
-            if not isinstance(row, dict):
-                continue
-            persona = row.get("persona")
-            if not isinstance(persona, str):
-                continue
-            persona = persona.strip()
-            if (
-                not persona
-                or len(persona) > _MAX_PERSONA_CHARS
-                or isinstance(row.get("age"), int)
-                and row["age"] < _MIN_PERSONA_AGE
-            ):
-                continue
-            rows.append({**row, "persona": persona})
-        return rows
-
-    def _draw_personas(self, n: int) -> List[dict]:
-        """Randomly draw persona seeds for open-world planning."""
-        rows = self._load_personas()
-        return self._rng.sample(rows, min(n, len(rows))) if rows else []
-
-    def _persona_keywords(self, envs: List[str]) -> List[str]:
-        """Return sketch-owned matching hints, with a conservative text fallback."""
-        phrases = []
-        for env in envs:
-            sketch = load_sketch(env, self.config.sketch_folder)
-            declared = sketch.get("persona_keywords") or []
-            if isinstance(declared, list):
-                phrases.extend(
-                    item.strip().lower()
-                    for item in declared
-                    if isinstance(item, str) and item.strip()
-                )
-            if not declared:
-                text = f"{sketch.get('domain', '')} {sketch.get('description', '')}"
-                phrases.extend(
-                    token for token in _WORD.findall(text.lower())
-                    if len(token) >= 5 and token not in _GENERIC_PERSONA_WORDS
-                )
-        return list(dict.fromkeys(phrases))
-
-    @staticmethod
-    def _persona_score(persona: str, keywords: List[str]) -> int:
-        """Score explicit phrase matches above incidental token overlap."""
-        words = _WORD.findall(persona.lower())
-        text = " " + " ".join(words) + " "
-        tokens = set(words)
-        score = 0
-        for phrase in keywords:
-            phrase_words = _WORD.findall(phrase)
-            if not phrase_words:
-                continue
-            if " " + " ".join(phrase_words) + " " in text:
-                score += 100
-            else:
-                score += len(tokens & set(phrase_words))
-        return score
-
-    def _fixed_environment_scopes(self, n: int) -> List[List[str]]:
-        """Choose an existing capability before persona selection."""
-        anchors = list(self.tool_manager.servers)
-        self._rng.shuffle(anchors)
-        return [[anchors[index % len(anchors)]] for index in range(n)]
-
-    def _draw_fixed_pairs(self, n: int) -> List[Tuple[dict, List[str]]]:
-        """Pair each preselected capability with a matching short persona seed."""
-        rows = self._load_personas()
-        if not rows:
-            return []
-        scopes = self._fixed_environment_scopes(n)
-        remaining = list(rows)
-        pairs = []
-        for scope in scopes:
-            keywords = self._persona_keywords(scope)
-            scored = [
-                (self._persona_score(row["persona"], keywords), index, row)
-                for index, row in enumerate(remaining)
-            ]
-            # Sample compatible personas, not only the global argmax (often one row
-            # in the entire pool). Prefer full phrases over incidental word overlap.
-            candidates = [item for item in scored if item[0] >= 100]
-            candidates = candidates or [item for item in scored if item[0] > 0]
-            candidates = candidates or scored
-            _, index, row = self._rng.choices(
-                candidates, weights=[max(1, item[0]) for item in candidates], k=1,
-            )[0]
-            pairs.append((row, scope))
-            remaining.pop(index)
-            if not remaining:
-                break
-        return pairs
-
-    def _log_env_stats(self, chains: int, phases: List[PhaseBinding], misses: List[PhaseBinding], gaps: int) -> None:
-        """Log the batch's environment plan before EnvGen runs."""
-        reused = len(phases) - len(misses)
-        gap_rate = len(misses) / len(phases) if phases else 0.0
-        self.logger.logger.info(
-            "🧭 Envs | plans %d | phases %d | reused %d | missed %d | gap rate %.2f | new envs needed %d",
-            chains, len(phases), reused, len(misses), gap_rate, gaps,
-        )
 
     def _load_phases(self, chain: QueryGenContext, raw_items: list) -> List[Phase]:
-        """Parse and validate a planned ladder: unique ids, and every phase bound to existing envs (or a gap when EnvGen may still fill one)."""
+        """Parse a ladder served entirely by its preselected ecosystem scope."""
         assert isinstance(raw_items, list), "Plan phases must be a JSON array."
         for item in raw_items:
             assert isinstance(item, dict), "Every phase must be a JSON object."
@@ -326,13 +175,10 @@ class ScenGen(Gen):
         known_envs = set(self.tool_manager.servers)
         for item in phases:
             gap = item.gap if isinstance(item.gap, str) else ""
-            if self.config.enable_env_gen:
-                assert bool(item.envs) != bool(gap.strip()), f"Phase '{item.id}' must carry exactly one of a non-empty 'envs' list (existing environments that serve it) or a non-empty 'gap' direction (the new environment it needs)."
-            else:
-                assert item.envs and not gap.strip(), f"Phase '{item.id}' must carry a non-empty 'envs' list and no 'gap'; environment generation is disabled, so every phase must be served by existing environments."
+            assert item.envs and not gap.strip(), f"Phase '{item.id}' must carry a non-empty 'envs' list and no 'gap'; develop missing capabilities separately with EnvGen."
             missing = sorted(set(item.envs) - known_envs)
             assert not missing, f"Phase '{item.id}' names non-existent environment(s) {missing}; only pick names from the given environment descriptions."
-            if not self.config.enable_env_gen and chain.planning_envs:
+            if chain.planning_envs:
                 outside = sorted(set(item.envs) - set(chain.planning_envs))
                 assert not outside, (
                     f"Phase '{item.id}' names environment(s) outside its preselected "
@@ -352,6 +198,9 @@ class ScenGen(Gen):
             f"1-{self.config.max_phases} phases; got {len(phases)}."
         )
         for index, item in enumerate(phases):
+            assert item.envs and not item.gap.strip(), (
+                f"Phase '{item.id}' must use existing environments; develop missing capabilities separately."
+            )
             assert item.objective, f"Phase '{item.id}' needs a non-empty objective."
             assert len(item.envs) <= 2, (
                 f"Phase '{item.id}' binds {len(item.envs)} environments; at most 2 per phase."
@@ -370,6 +219,15 @@ class ScenGen(Gen):
         assert len(union) <= self.config.max_lifecycle_envs, (
             f"The ladder uses {len(union)} distinct environments; at most {self.config.max_lifecycle_envs}."
         )
+        for env in sorted(union):
+            default = self.tool_manager.default_world(env)
+            for field_name in ("current_time", "current_date"):
+                current = default.get(field_name)
+                if isinstance(current, str):
+                    assert LifecycleRuntime._compare_times(current, start_time) <= 0, (
+                        f"Scenario start_time {start_time} precedes {env}'s "
+                        f"{field_name} {current}; lifecycle clocks cannot move backward."
+                    )
         try:
             validate_event_plan(phases, start_time)
         except ValueError as exc:
@@ -421,6 +279,55 @@ class ScenGen(Gen):
             items.append(f"{key}={len(rows)} rows{suffix}")
         return "; ".join(items) or "no top-level collections"
 
+    @staticmethod
+    def _summarize_protected_identity_anchors(default: dict, protected: list) -> str:
+        """Expose bounded identities that Seed cannot invent or replace."""
+        identity_collections = {
+            "accounts", "contacts", "customers", "employees", "members",
+            "patients", "people", "persons", "students", "users", "workers",
+        }
+        protected_roots = {
+            parts[0]
+            for path in protected
+            if len(parts := [part for part in str(path).split("/") if part]) == 1
+            and parts[0] in identity_collections
+        }
+        groups = []
+        for collection in sorted(protected_roots):
+            rows = default.get(collection)
+            if not isinstance(rows, dict):
+                continue
+            anchors = []
+            for key, row in sorted(rows.items(), key=lambda item: str(item[0]))[:24]:
+                if not isinstance(row, dict):
+                    continue
+                identifier = next(
+                    (
+                        row.get(field)
+                        for field in ("employee_id", "user_id", "account_id", "id")
+                        if row.get(field) is not None
+                    ),
+                    key,
+                )
+                name = next(
+                    (
+                        row.get(field)
+                        for field in ("display_name", "name", "full_name", "user_name", "email")
+                        if row.get(field)
+                    ),
+                    None,
+                )
+                if name is None:
+                    name = " ".join(
+                        str(row.get(field, "")).strip()
+                        for field in ("first_name", "last_name")
+                    ).strip()
+                anchors.append(f"{identifier}={name}" if name else str(identifier))
+            if anchors:
+                suffix = f", +{len(rows) - len(anchors)} more" if len(rows) > len(anchors) else ""
+                groups.append(f"{collection}[{', '.join(anchors)}{suffix}]")
+        return "; ".join(groups) or "none"
+
     def _seeded_rows(self, env_names: Optional[List[str]] = None) -> Dict[str, str]:
         """Summarize fixture timing and authoring capabilities without raw policy JSON."""
         notes = {}
@@ -429,11 +336,20 @@ class ScenGen(Gen):
             dates: List[str] = []
             _collect_dates(default, dates)
             policy = self.tool_manager.authoring_policy(env)
+            seed_paths = [
+                path for path in policy.get("seed", [])
+                if not any(
+                    matches(tuple(parts(path)), protected)
+                    for protected in policy.get("protected", [])
+                )
+            ]
             notes[env] = (
                 f"Clock: {default.get('current_time') or default.get('current_date') or 'none'}. "
                 f"Dated state: {min(dates) + '..' + max(dates) if dates else 'none'}. "
                 f"Default inventory: {self._summarize_default_inventory(default)}. "
-                f"Seed may establish: {self._summarize_paths(policy.get('seed', []))}. "
+                f"Protected identity anchors: "
+                f"{self._summarize_protected_identity_anchors(default, policy.get('protected', []))}. "
+                f"Seed may establish: {self._summarize_paths(seed_paths)}. "
                 f"Later Events may change: {self._summarize_paths(policy.get('advance', []))}. "
                 "All other state is authoritative."
             )
@@ -441,12 +357,14 @@ class ScenGen(Gen):
 
     def _planning_catalog(self, chain: QueryGenContext) -> str:
         env_names = chain.planning_envs or None
-        return load_sketches_from_config(
+        catalog = load_sketches_from_config(
             self.config.environment_config_path,
             self.config.sketch_folder,
             self._seeded_rows(env_names),
             env_names=env_names,
         )
+        brief = render_ecosystem(getattr(self, "ecosystem", {}))
+        return f"{brief}\n\n{catalog}" if brief else catalog
 
     @retry("plan_agent")
     async def _plan_scenario(self, chain: QueryGenContext, *, context: ScenGenContext) -> None:
@@ -465,9 +383,9 @@ class ScenGen(Gen):
         )
         plan = output_json["plan"]
         assert isinstance(plan, dict), "<plan> must contain one JSON object."
-        for field_name in ("scenario", "objective", "time", "phases"):
+        for field_name in ("persona", "scenario", "objective", "time", "phases"):
             assert field_name in plan, f"<plan> must include '{field_name}'."
-        for field_name in ("scenario", "objective", "time"):
+        for field_name in ("persona", "scenario", "objective", "time"):
             assert isinstance(plan[field_name], str) and plan[field_name].strip(), f"Plan {field_name} must be a non-empty string."
         start_time = parse_iso_time(plan["time"])
         assert start_time is not None, "<time> must be an ISO 8601 timestamp, e.g. 2026-08-04T09:00:00."
@@ -478,6 +396,7 @@ class ScenGen(Gen):
 
         narrative = str(plan["scenario"]).strip()
         assert narrative, "<scenario> must be non-empty."
+        chain.persona = plan["persona"].strip()
         chain.scenarios.append(Scenario(
             narrative=narrative,
             start_time=start_time,
@@ -508,108 +427,18 @@ class ScenGen(Gen):
             (str(step.get("content") or "") for step in reversed(trajectory)
              if step.get("role") == "assistant" and not step.get("tools")), "",
         )
+        # Optional private hint, not an admission gate. Keep preamble in logs;
+        # missing/ambiguous tags must not turn it into downstream authority.
+        summaries = re.findall(r"<summary>(.*?)</summary>", summary, flags=re.DOTALL)
         scenario.state = state
-        scenario.seed_notes = {"world": summary}
+        scenario.seed_notes = (
+            {"world": summaries[0].strip()}
+            if len(summaries) == 1 and summaries[0].strip() else {}
+        )
         scenario.seed_baseline = baseline
         scenario.seed_calls = calls
         self.logger.logger.info("🌱 Seeded %d environment(s) atomically with %d edit batch(es).", len(chain.envs), len(calls))
 
-    @retry("merge_agent")
-    async def _merge_gaps(self, context: ScenGenContext) -> None:
-        """Merge near-duplicate environment gaps, rewriting each phase's gap to its merged direction."""
-        # Phase ids are unique within one ladder only; the batch keys them by chain as well
-        by_id = {f"{chain.id}.{item.id}": item for chain, item in context.misses}
-
-        agent = self.merge_agent
-
-        def build_prompt() -> str:
-            directions = "\n".join(
-                f"{key} | {item.objective} | {item.gap}" for key, item in by_id.items()
-            )
-            return MERGE_AGENT_USER_PROMPT.format(gap_directions=directions)
-
-        output_json = await self._run_stage(
-            agent, id=context.id, sub_id=agent.name,
-            context=context, tags=("merged",), build_prompt=build_prompt,
-        )
-        merged = output_json["merged"]
-        assert isinstance(merged, list), "<merged> must be a JSON array."
-        covered_ids = []
-        for entry in merged:
-            ids = entry.get("ids")
-            assert isinstance(ids, list) and ids, "Every merged entry must carry a non-empty 'ids' list."
-            assert entry.get("gap"), "Every merged entry must carry a non-empty 'gap'."
-            covered_ids.extend(ids)
-        mismatched = sorted(set(covered_ids) ^ set(by_id))
-        assert not mismatched, f"The merged entries' ids must together be exactly the input ids; mismatched: {mismatched}."
-        assert len(covered_ids) == len(set(covered_ids)), "Every input id must be absorbed by exactly one output entry."
-
-        # Post-process the merged results
-        for entry in merged:
-            for phase_id in entry["ids"]:
-                by_id[phase_id].gap = entry["gap"]
-        self.logger.logger.info("🧬 Merged %d gap(s) into %d.", len(by_id), len(merged))
-
-    async def _build_gap_envs(self, context: ScenGenContext, chains: int) -> None:
-        """Merge the batch's gap directions and build one new environment per distinct gap."""
-        all_misses = context.misses
-
-        # 1. Merge the batch's gaps in one cross-domain pass; on failure each miss keeps its own gap
-        if all_misses:
-            try:
-                await self._merge_gaps(context)
-            except Exception as e:
-                self.logger.logger.error(
-                    "❌ Gap merge failed; building one env per raw gap (%d instead of a merged set): %s", len(all_misses), e,
-                )
-
-        # 2. Build one new environment per distinct gap using EnvGen
-        gap_groups: Dict[str, List[PhaseBinding]] = {}
-        for chain, item in all_misses:
-            gap_groups.setdefault(item.gap, []).append((chain, item))
-        self._log_env_stats(chains, context.phases, all_misses, len(gap_groups))
-        envs = await asyncio.gather(
-            *(EnvGen(self.env_gen_config).gen(user_guidance=gap) for gap in gap_groups), return_exceptions=True
-        )
-        created = 0
-        registry = _read_registry(self.env_gen_config.environment_config_path)
-        for (gap, sources), env in zip(gap_groups.items(), envs):
-            if isinstance(env, Exception):
-                self.logger.logger.warning("⚠️ Env generation failed: %s", env)
-                env = None
-            entry = registry.get(env)
-            if not (env and entry and self.tool_manager.register_server(env, entry["path"])):
-                self.logger.logger.warning("⚠️ EnvGen produced no usable env for gap: %s", gap)
-                continue
-            self.logger.logger.info("🧩 Built %s for gap: %s", env, gap)
-            created += 1
-            for chain, item in sources:
-                item.envs.append(env)
-                if env not in chain.envs:
-                    chain.envs.append(env)
-
-        # Skip every miss no environment resolved so it cannot poison its chain
-        for _chain, item in all_misses:
-            if not item.envs:
-                item.status = "skipped"
-                item.skip_reason = "gap_unfilled"
-        self.logger.logger.info("🏗️ Built %d/%d new env(s).", created, len(gap_groups))
-
-    def _cut_unfilled_gaps(self, chains: List[QueryGenContext]) -> None:
-        """An ordered ladder cannot skip a rung: end each ladder before its first unfilled gap."""
-        for chain in chains:
-            scenario = chain.current_scenario
-            cut = next((i for i, item in enumerate(scenario.phases) if item.skip_reason == "gap_unfilled"), None)
-            if cut is None:
-                continue
-            dropped = [item.id for item in scenario.phases[cut:]]
-            scenario.phases = scenario.phases[:cut]
-            chain.envs = list(dict.fromkeys(env for item in scenario.phases for env in item.envs))
-            if scenario.phases:
-                self.logger.logger.warning("⚠️ Chain %s ladder cut before unfilled gap: dropped %s", chain.id[:8], ", ".join(dropped))
-            else:
-                chain.error = f"lifecycle_gap_unfilled:{dropped[0]}"
-                self.logger.logger.warning("⚠️ Chain %s rejected: %s", chain.id[:8], chain.error)
 
     async def _replan(self, blocked: List[Tuple[QueryGenContext, WorldBlocked]], *, context: ScenGenContext) -> List[QueryGenContext]:
         """Re-plan the chains whose opening world the Seed could not build, with the block reason in the planner's mailbox."""
@@ -633,17 +462,14 @@ class ScenGen(Gen):
             return_exceptions=True,
         )
         planned = self._survivors(chains, results, "re-planning")
-        for chain in planned:
-            # EnvGen has already run for this batch: a re-plan must stay within existing environments
-            gap = next((item for item in chain.current_scenario.phases if item.gap.strip()), None)
-            if gap is not None:
-                chain.error = f"replan_gap:{gap.id}"
-                self.logger.logger.warning("⚠️ Chain %s rejected: %s", chain.id[:8], chain.error)
         return [chain for chain in planned if chain.error is None and chain.envs]
 
     def _survivors(self, chains: List[QueryGenContext], results: list, stage: str) -> List[QueryGenContext]:
         """Keep the chains whose gathered `stage` result is not an exception; record and log the rest."""
         for chain, result in zip(chains, results):
+            if isinstance(result, asyncio.CancelledError):
+                chain.error = f"{stage} cancelled: {result}"
+                raise result
             if isinstance(result, Exception):
                 chain.error = (
                     f"{stage} blocked: {result}" if isinstance(result, WorldBlocked)
@@ -653,139 +479,220 @@ class ScenGen(Gen):
         return [chain for chain, result in zip(chains, results) if not isinstance(result, Exception)]
 
     async def _run_batch(self, context: ScenGenContext, chains: List[QueryGenContext]) -> List[QueryGenContext]:
-        """Plan, materialize, and execute one lifecycle for each chain."""
-        # 1. Plan each chain's lifecycle ladder.
+        """Plan and execute isolated lifecycles; never build systems during production."""
+        self._stages = {chain.id: "planning" for chain in chains}
         results = await asyncio.gather(
             *(self._plan_scenario(chain, context=context) for chain in chains),
             return_exceptions=True,
         )
-        planned = [
-            chain for chain in self._survivors(chains, results, "planning")
-            if chain.current_scenario.pending_phases
-        ]
-        context.phases = [
-            (chain, item)
-            for chain in planned
-            for item in chain.current_scenario.pending_phases
-        ]
-
-        # 2. Resolve any environment gaps before state materialization.
-        if self.config.enable_env_gen:
-            await self._build_gap_envs(context, len(planned))
-        else:
-            self._log_env_stats(len(planned), context.phases, [], 0)
-
-        self._cut_unfilled_gaps(planned)
-        # Generated gap envs count toward the same distinct-env cap.
-        for chain in planned:
-            if chain.error:
-                continue
-            union = {env for item in chain.current_scenario.phases for env in item.envs}
-            if len(union) > self.config.max_lifecycle_envs:
-                chain.error = f"lifecycle_env_overflow:{len(union)}"
-                self.logger.logger.warning("⚠️ Chain %s rejected: %s", chain.id[:8], chain.error)
-                continue
-            # Gap phases had no concrete envs at Plan time. Check their actual
-            # capabilities now, before spending Seed/QueryGen calls on the chain.
-            try:
-                self._validate_ladder(
-                    chain.current_scenario.phases,
-                    start_time=chain.current_scenario.start_time,
-                )
-            except AssertionError as exc:
-                chain.error = f"lifecycle_capability:{exc}"
-                self.logger.logger.warning("⚠️ Chain %s rejected: %s", chain.id[:8], chain.error)
-        planned = [chain for chain in planned if chain.error is None]
-
-        # 3. Materialize each lifecycle's opening world; a plan the Seed cannot realize is re-planned once.
-        seedable = [
-            chain for chain in planned
-            if chain.current_scenario.pending_phases and chain.envs
-        ]
+        planned = self._survivors(chains, results, "planning")
+        seedable = [chain for chain in planned if chain.error is None and chain.envs]
+        self._stages.update({chain.id: "seeding" for chain in seedable})
         seed_results = await asyncio.gather(
-            *(self.seed(chain) for chain in seedable),
-            return_exceptions=True,
+            *(self.seed(chain) for chain in seedable), return_exceptions=True,
         )
         ready = self._survivors(seedable, seed_results, "seeding")
-        blocked = [(chain, result) for chain, result in zip(seedable, seed_results) if isinstance(result, WorldBlocked)]
+        blocked = [(chain, result) for chain, result in zip(seedable, seed_results)
+                   if isinstance(result, WorldBlocked)]
         if blocked:
+            self._stages.update({chain.id: "re-planning" for chain, _ in blocked})
             replanned = await self._replan(blocked, context=context)
+            self._stages.update({chain.id: "seeding" for chain in replanned})
             seed_results = await asyncio.gather(
-                *(self.seed(chain) for chain in replanned),
-                return_exceptions=True,
+                *(self.seed(chain) for chain in replanned), return_exceptions=True,
             )
             ready += self._survivors(replanned, seed_results, "seeding")
 
-        # 4. Let QueryGen walk each chain's ladder to completion.
-        self.logger.logger.info("🚀 Handing off %d/%d persona chain(s) to QueryGen.", len(ready), len(chains))
+        self.logger.logger.info("🚀 Handing off %d/%d lifecycle(s) to QueryGen.", len(ready), len(chains))
+        self._stages.update({chain.id: "QueryGen" for chain in ready})
         run_results = await asyncio.gather(
-            *(self.query_gen.gen(context=chain) for chain in ready),
-            return_exceptions=True,
+            *(self.query_gen.gen(context=chain) for chain in ready), return_exceptions=True,
         )
-        for chain in self._survivors(ready, run_results, "QueryGen"):
-            if chain.error:
-                self.logger.logger.warning("⚠️ Chain %s (envs: %s) failed: %s", chain.id[:8], ", ".join(chain.envs), chain.error.splitlines()[-1])
+        self._survivors(ready, run_results, "QueryGen")
         return ready
 
     def _validate_setup(self) -> None:
-        """Fail fast on a setup the batch could never run with."""
+        """Check actual consumer compatibility before spending production model calls."""
         config = self.config
-        if min(config.num_persona, config.max_retries) < 1:
-            raise ValueError("❌ Both num_persona and max_retries must be >= 1.")
-        if not config.persona_pool_path.exists():
-            raise ValueError(f"❌ Persona pool not found: {config.persona_pool_path}.")
-        if not config.enable_env_gen and not self.tool_manager.servers:
-            raise ValueError("❌ Using enable_env_gen=False requires at least one existing environments.")
+        if min(config.num_lifecycles, config.max_retries) < 1:
+            raise ValueError("num_lifecycles and max_retries must be >= 1.")
+        self._admitted_envs, self._admission_errors = [], {}
+        registry = json.loads(config.environment_config_path.read_text(encoding="utf-8"))
+        if not isinstance(registry, dict):
+            raise ValueError("Environment registry must be a JSON object.")
+        envs = list(registry)
+        for env in envs:
+            try:
+                if env not in self.tool_manager.servers:
+                    raise ValueError("Not registered; build this system with run_envgen.py first.")
+                validate_authoring_compatibility(self.tool_manager, env)
+            except Exception as exc:
+                # Isolate broken modules, without retrying them as model output.
+                self._admission_errors[env] = str(exc)
+                self.logger.logger.warning("⚠️ Excluding incompatible environment %s: %s", env, exc)
+            else:
+                self._admitted_envs.append(env)
+        if not self._admitted_envs:
+            raise ValueError("No compatible ecosystem environments. Run environment development first.")
+
+    async def _prepare_ecosystem(self, context: ScenGenContext, registry: dict) -> None:
+        """Reuse an entire compatible ecosystem, or author one before planning lifecycles."""
+        def usable(spec):
+            return (len(spec["environments"]) <= self.config.max_lifecycle_envs
+                    and set(spec["environments"]) <= set(self._admitted_envs))
+
+        requested = self.config.ecosystem_name
+        if requested in registry:
+            spec = registry[requested]
+            if not usable(spec):
+                raise ValueError(
+                    f"Ecosystem {requested!r} exceeds max_lifecycle_envs or contains unavailable "
+                    "environments. Fix/build its members first; its scope will not be silently reduced."
+                )
+        elif requested is None and (choices := [s for s in registry.values() if usable(s)]):
+            spec = self._rng.choice(choices)
+        else:
+            spec = await self._generate_ecosystem(context, registry)
+            # Persistence failures are infrastructure errors, not model-correctable retries.
+            register_ecosystem(self.config.ecosystem_config_path, spec)
+            self.ecosystem, self._ecosystem_source = spec, "generated"
+            return
+        self.ecosystem, self._ecosystem_source = spec, "reused"
+
+    @retry("ecosystem_agent")
+    async def _generate_ecosystem(self, context: ScenGenContext, registry: dict) -> dict:
+        agent = self.ecosystem_agent
+
+        def build_prompt():
+            return ECOSYSTEM_AGENT_USER_PROMPT.format(
+                previous=json.dumps(registry, ensure_ascii=False, indent=2),
+                requested_name=self.config.ecosystem_name or "Choose a new unique name.",
+                max_envs=self.config.max_lifecycle_envs,
+                sketches=load_sketches_from_config(
+                    self.config.environment_config_path, self.config.sketch_folder,
+                    self._seeded_rows(self._admitted_envs), env_names=self._admitted_envs,
+                ),
+            )
+
+        output = await self._run_stage(
+            agent, id=context.id, sub_id=agent.name, context=context,
+            tags=("ecosystem",), build_prompt=build_prompt,
+        )
+        try:
+            spec = validate_ecosystem(output["ecosystem"])
+        except ValueError as exc:
+            raise ModelOutputValidationError(str(exc)) from exc
+        assert spec["name"] not in registry, "Choose a unique ecosystem name; existing entries are immutable here."
+        assert not self.config.ecosystem_name or spec["name"] == self.config.ecosystem_name, (
+            f"Use the requested ecosystem name exactly: {self.config.ecosystem_name}"
+        )
+        assert len(spec["environments"]) <= self.config.max_lifecycle_envs, "Ecosystem exceeds max_lifecycle_envs."
+        unknown = sorted(set(spec["environments"]) - set(self._admitted_envs))
+        assert not unknown, f"Choose only supplied compatible environments; unavailable: {unknown}."
+        return spec
+
+    def _write_batch_summary(self, context: ScenGenContext, chains: List[QueryGenContext],
+                             batch_error: str | None = None) -> None:
+        """Durable accounting includes failures before Seed or QueryGen can log anything."""
+        rows = []
+        for chain in chains:
+            tasks = [turn.best_task for turn in chain.turns if turn.best_task is not None]
+            valid = [task for task in tasks if task.validity_status == "valid"]
+            rows.append({
+                "id": chain.id,
+                "stage": self._stages.get(chain.id, "pending"),
+                "outcome": chain.outcome or ("failed" if chain.error else "incomplete"),
+                "error": chain.error,
+                "persona": chain.persona,
+                "planning_envs": chain.planning_envs,
+                "envs": chain.envs,
+                "phases_done": sum(phase.status == "done" for phase in chain.phases),
+                "phases_planned": len(chain.phases),
+                "valid_tasks": len(valid),
+                "qualified_graders": sum(task.grade_trustworthy is True for task in valid),
+                "artifacts": sorted(str(path) for folder in (
+                    self.config.log_folder, self.query_gen.config.log_folder,
+                    self.query_gen.grade_gen.config.log_folder,
+                    self.query_gen.config.save_folder,
+                ) for path in Path(folder).glob(f"*_id{chain.id[:8]}.json")),
+            })
+        self.last_batch_summary = {
+            "id": context.id, "error": batch_error,
+            "environment_config_path": str(self.config.environment_config_path),
+            "ecosystem_config_path": str(self.config.ecosystem_config_path),
+            "ecosystem": getattr(self, "ecosystem", {}),
+            "ecosystem_source": getattr(self, "_ecosystem_source", None),
+            "admission_errors": getattr(self, "_admission_errors", {}),
+            "chains": rows,
+            "lifecycles_attempted": len(rows),
+            "lifecycles_completed": sum(row["outcome"] == "succeeded" for row in rows),
+            "valid_tasks": sum(row["valid_tasks"] for row in rows),
+            "qualified_graders": sum(row["qualified_graders"] for row in rows),
+        }
+        path = self.config.log_folder / f"batch_{context.id}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(self.last_batch_summary, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.logger.logger.info("📊 Batch summary: %s | valid tasks %d | qualified graders %d",
+                                path, self.last_batch_summary["valid_tasks"],
+                                self.last_batch_summary["qualified_graders"])
 
     async def gen(self, **overrides) -> List[QueryGenContext]:
-        # 1. Validate the setup, then draw N unused personas
+        if ("environment_config_path" in overrides
+                and Path(overrides["environment_config_path"]) != self.config.environment_config_path):
+            raise ValueError("Construct a new ScenGen to change its loaded environment registry.")
         self._replace_config(**overrides)
-        self._validate_setup()
-        if self.config.enable_env_gen:
-            pairs = [
-                (persona, [])
-                for persona in self._draw_personas(self.config.num_persona)
-            ]
-        else:
-            pairs = self._draw_fixed_pairs(self.config.num_persona)
-        if not pairs:
-            self.logger.logger.warning("⚠️ No personas remain in the pool.")
-            return []
-        active = [
-            QueryGenContext(
-                config=self.query_gen.config,
-                id=uuid4().hex,
-                persona=persona["persona"],
-                planning_envs=planning_envs,
-            )
-            for persona, planning_envs in pairs
-        ]
-        for chain in active:
-            if chain.planning_envs:
-                self.logger.logger.info(
-                    "🔗 Fixed capability %s paired with persona: %s",
-                    ", ".join(chain.planning_envs),
-                    chain.persona,
-                )
-
-        # 2. Run the batch: one planned lifecycle per chain
+        if "seed" in overrides:
+            self._rng = random.Random(self.config.seed)
         context = ScenGenContext(config=self.config, id=uuid4().hex)
-        chains: List[QueryGenContext] = []
-        # An interrupt mid-batch must still reach the dump in the finally
+        active: List[QueryGenContext] = []
+        batch_error = None
+        self._stages = {}
+        self.ecosystem = {}
+        self._ecosystem_source = None
+        self._admission_errors = {}
         try:
-            self.logger.logger.info("🗺️ Plan %d Chain(s).", len(active))
-            chains = await self._run_batch(context, active)
-
-            # 3. Finalize every chain that ran, keeping whatever turns it managed
-            for chain in chains:
-                if chain.status != "finalized":
+            # Read the registry before any model work; malformed files are not regeneration requests.
+            registry = load_ecosystems(self.config.ecosystem_config_path)
+            self._validate_setup()
+            await self._prepare_ecosystem(context, registry)
+            active = [
+                QueryGenContext(config=self.query_gen.config, id=uuid4().hex,
+                                planning_envs=list(self.ecosystem["environments"]))
+                for _ in range(self.config.num_lifecycles)
+            ]
+            self.logger.logger.info("🗺️ Plan %d isolated lifecycle(s).", len(active))
+            await self._run_batch(context, active)
+        except BaseException as exc:
+            batch_error = f"{type(exc).__name__}: {exc}"
+            raise
+        finally:
+            # Preserve committed prefixes even if orchestration was interrupted.
+            for chain in active:
+                if chain.turns and chain.status != "finalized":
                     try:
                         await self.query_gen.gen(context=chain, finalize=True)
-                    except Exception:
+                    except Exception as exc:
+                        finalization_error = f"finalization: {type(exc).__name__}: {exc}"
+                        chain.error = (
+                            f"{chain.error}\n{finalization_error}"
+                            if chain.error else finalization_error
+                        )
                         self.logger.logger.exception("⚠️ Finalize failed for chain %s.", chain.id[:8])
-        finally:
-            # Every nested logger: planning, QueryGen, and GradeGen leftover from an interrupt
-            await self.dump_pending_logs()
-            await self.query_gen.dump_pending_logs()
-            await self.query_gen.grade_gen.dump_pending_logs()
-        return chains
+            try:
+                await self.dump_pending_logs()
+                await self.query_gen.dump_pending_logs()
+                await self.query_gen.grade_gen.dump_pending_logs()
+            finally:
+                summary_error = None
+                try:
+                    self._write_batch_summary(context, active, batch_error)
+                except Exception as exc:
+                    summary_error = exc
+                    self.logger.logger.exception("Failed to write batch summary.")
+                finally:
+                    self.context_manager.close_session(context.id)
+                    for chain in active:
+                        self.context_manager.close_session(chain.id)
+                if summary_error is not None and batch_error is None:
+                    raise summary_error
+        return active

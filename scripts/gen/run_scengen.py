@@ -1,39 +1,10 @@
 import asyncio
-import logging
 import os
 import sys
-from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from src.gen import Gen
-from src.gen.env_gen import EnvGenConfig
-from src.gen.grade_gen import GradeGenConfig
-from src.gen.query_gen import QueryGenConfig
-from src.gen.scen_gen import ScenGen, ScenGenConfig
-
-logger = logging.getLogger(__name__)
-
-# Batch configuration
-NUM_BATCHES = 1
-CONFIG_FOLDER = Path(__file__).resolve().parents[2] / "configs" / "gen"
-
-
-async def main():
-    scen_gen = ScenGen(
-        Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml"),
-        query_gen_config=Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml"),
-        grade_gen_config=Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml"),
-        env_gen_config=Gen.load_config(EnvGenConfig, CONFIG_FOLDER / "env_gen.yaml"),
-    )
-
-    for batch in range(NUM_BATCHES):
-        logger.info("🚀 Starting batch %d", batch)
-        try:
-            await scen_gen.gen()
-            logger.info("✅ Finished batch %d", batch)
-        except Exception:
-            logger.exception("❌ Batch %d failed", batch)
+from scripts.gen.run_gen import run_scengen as main
 
 
 if __name__ == "__main__":

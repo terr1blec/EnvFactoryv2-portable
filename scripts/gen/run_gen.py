@@ -7,7 +7,6 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from src.gen import Gen
-from src.gen.env_gen import EnvGenConfig
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
 from src.gen.scen_gen import ScenGen, ScenGenConfig
@@ -24,13 +23,15 @@ MAX_CONCURRENT_QUERYGEN_RUNS = 1
 
 
 async def run_scengen() -> None:
-    """Run the full pipeline: ScenGen plans personas, EnvGen fills gaps, QueryGen writes chains."""
+    """Produce isolated lifecycles from existing ecosystem capabilities."""
     scen_overrides = {}
     shared_overrides = {}
     if seed := os.getenv("SCENGEN_SEED"):
         scen_overrides["seed"] = int(seed)
-    if os.getenv("DISABLE_ENVGEN") == "1":
-        scen_overrides["enable_env_gen"] = False
+    if ecosystem_config := os.getenv("ECOSYSTEM_CONFIG_PATH"):
+        scen_overrides["ecosystem_config_path"] = ecosystem_config
+    if ecosystem_name := os.getenv("ECOSYSTEM_NAME"):
+        scen_overrides["ecosystem_name"] = ecosystem_name
     if environment_config := os.getenv("ENVIRONMENT_CONFIG_PATH"):
         shared_overrides["environment_config_path"] = environment_config
         scen_overrides.update(shared_overrides)
@@ -40,18 +41,25 @@ async def run_scengen() -> None:
             QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml", **shared_overrides
         ),
         grade_gen_config=Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml"),
-        env_gen_config=Gen.load_config(
-            EnvGenConfig, CONFIG_FOLDER / "env_gen.yaml", **shared_overrides
-        ),
     )
 
+    failures = []
     for batch in range(NUM_BATCHES):
         logger.info("🚀 Starting batch %d", batch)
         try:
             await scen_gen.gen()
-            logger.info("✅ Finished batch %d", batch)
-        except Exception:
+            summary = scen_gen.last_batch_summary
+            report = logger.info if summary["valid_tasks"] else logger.warning
+            report("Batch %d ended | completed lifecycles %d/%d | valid tasks %d | qualified graders %d",
+                   batch, summary["lifecycles_completed"], summary["lifecycles_attempted"],
+                   summary["valid_tasks"], summary["qualified_graders"])
+        except Exception as exc:
+            failures.append((batch, exc))
             logger.exception("❌ Batch %d failed", batch)
+    if failures:
+        raise RuntimeError(
+            f"{len(failures)}/{NUM_BATCHES} ScenGen batch(es) failed."
+        ) from failures[-1][1]
 
 
 async def run_querygen() -> None:

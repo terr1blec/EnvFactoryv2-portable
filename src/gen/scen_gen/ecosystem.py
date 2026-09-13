@@ -1,0 +1,108 @@
+"""Named, reusable ecosystems; the environment registry owns implementation paths."""
+
+import json
+import os
+import re
+import tempfile
+from pathlib import Path
+
+
+_ENVIRONMENT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]*")
+
+
+def validate_ecosystem(raw: dict) -> dict:
+    """The same four-field contract serves agent output and registry entries."""
+    if not isinstance(raw, dict):
+        raise ValueError("ecosystem must be a JSON object")
+    name = raw.get("name")
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", name):
+        raise ValueError("ecosystem name must start with a letter and contain only letters, digits, _ or -")
+    description = raw.get("description")
+    if not isinstance(description, str) or not description.strip():
+        raise ValueError("ecosystem description must be non-empty prose")
+    keywords = raw.get("keywords")
+    if (not isinstance(keywords, list) or not keywords
+            or any(not isinstance(k, str) or not k.strip() for k in keywords)):
+        raise ValueError("ecosystem keywords must be a non-empty array of phrases")
+    environments = raw.get("environments")
+    if (not isinstance(environments, dict) or not environments
+            or any(not isinstance(k, str) or not _ENVIRONMENT_NAME.fullmatch(k)
+                   or not isinstance(v, str) or not v.strip() for k, v in environments.items())):
+        raise ValueError(
+            "ecosystem environments must map alphanumeric environment names "
+            "starting with a letter to responsibility descriptions"
+        )
+    lowered = [name.lower() for name in environments]
+    if len(lowered) != len(set(lowered)):
+        raise ValueError("ecosystem environment names must be unique ignoring case")
+    return {
+        "name": name, "description": description.strip(),
+        "keywords": list(dict.fromkeys(k.strip() for k in keywords)),
+        "environments": {k: v.strip() for k, v in environments.items()},
+    }
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate ecosystem registry key: {key!r}")
+        result[key] = value
+    return result
+
+
+def load_ecosystems(path: str | Path) -> dict:
+    """Missing registry means first use; malformed registries fail without being overwritten."""
+    path = Path(path)
+    if not path.exists():
+        return {}
+    raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+    if not isinstance(raw, dict):
+        raise ValueError("ecosystem registry must be a JSON object keyed by unique name")
+    result = {}
+    for name, value in raw.items():
+        if not isinstance(value, dict):
+            raise ValueError(f"ecosystem {name!r} must be an object")
+        if "name" in value and value["name"] != name:
+            raise ValueError(f"ecosystem name does not match registry key {name!r}")
+        result[name] = validate_ecosystem({**value, "name": name})
+    return result
+
+
+def register_ecosystem(path: str | Path, spec: dict) -> None:
+    """Append without overwriting a name; atomically publish the complete registry.
+
+    This synchronous transaction has no await boundary. Like environment development,
+    registry writes should be owned by one orchestrator process.
+    """
+    spec = validate_ecosystem(spec)
+    path = Path(path)
+    registry = load_ecosystems(path)
+    if spec["name"] in registry:
+        raise ValueError(f"ecosystem name already registered: {spec['name']}")
+    registry[spec["name"]] = spec
+    payload = {name: {k: v for k, v in entry.items() if k != "name"}
+               for name, entry in registry.items()}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=f".{path.name}.", delete=False) as output:
+            temporary = Path(output.name)
+            json.dump(payload, output, ensure_ascii=False, indent=2, allow_nan=False)
+            output.write("\n")
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def render_ecosystem(spec: dict) -> str:
+    if not spec:
+        return ""
+    return "\n".join([
+        f"Ecosystem: {spec['name']}", spec["description"],
+        "Keywords: " + ", ".join(spec["keywords"]),
+        "Environment responsibilities:",
+        *(f"- {name}: {role}" for name, role in spec["environments"].items()),
+    ])
