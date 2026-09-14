@@ -47,14 +47,6 @@ class LifecycleRuntime:
         return compare_times(left_value, right_value)
 
     @classmethod
-    def _same_time(cls, actual: str, expected: str) -> bool:
-        if cls._time(actual) is None or cls._time(expected) is None:
-            return False
-        if "T" not in actual.strip():
-            return cls._time(actual).date() == cls._time(expected).date()
-        return cls._compare_times(actual, expected) == 0
-
-    @classmethod
     def discover_clocks(cls, state: State) -> dict[tuple[str, str], str]:
         """Return parseable top-level lifecycle clocks keyed by environment and field."""
         clocks = {}

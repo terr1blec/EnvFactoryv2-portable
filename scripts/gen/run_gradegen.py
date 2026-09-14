@@ -29,14 +29,19 @@ from src.gen.query_gen import candidate_input_identity  # noqa: E402
 from src.gen.query_gen.query import load_turn, render_turns  # noqa: E402
 
 
-# Debug target. Change these constants directly when switching checkpoints/tasks.
-# ENV_CONFIG_PATH must match the config generation the checkpoint was produced with.
-CKPT_PATH = ROOT / "data/queries_llm/20260813_033127_evo_deepseek_sol_deepseek_id16062028.json"
-ENV_CONFIG_PATH = ROOT / "configs/environment_config_v4.json"
+# Debug target. Environment variables override these defaults.
+CKPT_PATH = Path(os.getenv(
+    "GRADEGEN_CKPT_PATH",
+    ROOT / "data/queries_llm/20260813_033127_evo_deepseek_sol_deepseek_id16062028.json",
+))
+ENV_CONFIG_PATH = Path(os.getenv(
+    "ENVIRONMENT_CONFIG_PATH",
+    ROOT / "configs/environment_config_v4.json",
+))
 GRADE_CONFIG_PATH = ROOT / "configs/gen/grade_gen.yaml"
-SCENARIO_INDEX = 0
-TURN_INDEX = 0
-TASK_INDEX = 1
+SCENARIO_INDEX = int(os.getenv("GRADEGEN_SCENARIO_INDEX", "0"))
+TURN_INDEX = int(os.getenv("GRADEGEN_TURN_INDEX", "0"))
+TASK_INDEX = int(os.getenv("GRADEGEN_TASK_INDEX", "1"))
 
 LOG_FOLDER = ROOT / "log_v3/GradeGenDebug"
 RESULT_FOLDER = ROOT / "data_v3/gradegen_debug"

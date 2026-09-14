@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from agents import Agent
@@ -8,10 +8,9 @@ from agents import Agent
 from src.gen import Gen, GenConfig
 from src.gen.task_contract import DesignNote
 from src.gen.grade_gen.instructions import (
+    get_contract_review_agent_instructions,
     get_grade_audit_agent_instructions,
     get_grade_implement_agent_instructions,
-    get_spec_audit_agent_instructions,
-    get_spec_design_agent_instructions,
 )
 from src.gen.grade_gen.grade import (
     GradeFCN,
@@ -19,36 +18,33 @@ from src.gen.grade_gen.grade import (
     GradeSpec,
     bind_grade_spec,
     compile_grade_fcn,
+    grade_spec_from_contract,
     validate_grade_implementation,
-    validate_grade_spec,
 )
 from src.gen.grade_gen.prompts import (
+    CONTRACT_REVIEW_AGENT_USER_PROMPT,
+    CONTRACT_REVIEW_TAG,
     GRADE_AUDIT_AGENT_USER_PROMPT,
     GRADE_AUDIT_TAG,
     GRADE_FUNCTION_TAG,
     GRADE_IMPLEMENT_AGENT_USER_PROMPT,
     GRADE_IMPLEMENT_REVISE_PROMPT,
-    SPEC_AUDIT_AGENT_USER_PROMPT,
-    SPEC_AUDIT_TAG,
-    SPEC_DESIGN_AGENT_USER_PROMPT,
-    SPEC_DESIGN_REVISE_PROMPT,
-    SPEC_DESIGN_TAG,
 )
 from src.gen.grade_gen.state import (
     IMPLEMENTATION_FINDING_KINDS,
+    evaluate_audit_challenges,
     evaluate_heldout,
     evaluate_trials,
     implementation_feedback,
     last_payload,
     parse_audit,
-    parse_grade_spec,
     render_attempts,
+    render_challenge_base,
     render_json,
     render_mismatch_rationales,
     render_outcomes,
     validate_audit_scope,
     validate_context,
-    validate_design_alignment,
 )
 from src.utils.decorator import retry
 from src.utils.parser import strip_code_fences
@@ -56,11 +52,10 @@ from src.utils.parser import strip_code_fences
 
 @dataclass
 class GradeGenConfig(GenConfig):
-    """Configuration for the spec-first grade-function pipeline."""
+    """Configuration for the contract-first grade-function pipeline."""
 
     # Model configuration
-    spec_design_model: str = "deepseek"
-    spec_audit_model: str = "deepseek"
+    contract_review_model: str = "deepseek"
     grade_implement_model: str = "deepseek"
     grade_audit_model: str = "deepseek"
 
@@ -85,7 +80,9 @@ class GradeGenContext:
 
     query: str = ""
     design_note: Optional[DesignNote] = None
+    decision_sketch: Dict[str, Any] = field(default_factory=dict)
     history: str = ""
+    phase_scope: str = ""
     initial_state: Dict[str, dict] = field(default_factory=dict)
     evidence_schema: str = ""
     trials: List[dict] = field(default_factory=list)
@@ -96,11 +93,11 @@ class GradeGenContext:
 
     grade_spec: GradeSpec | None = None
     grade_fcn: str = ""
-    spec_revision: int = 0
     grade_reports: Dict[str, GradeReport] = field(default_factory=dict)
-    spec_feedback: Dict[str, Any] = field(default_factory=dict)
+    contract_review: Dict[str, Any] = field(default_factory=dict)
     grade_feedback: Dict[str, Any] = field(default_factory=dict)
     validation_findings: List[dict] = field(default_factory=list)
+    challenge_reports: Dict[str, dict] = field(default_factory=dict)
 
     separation: Optional[float] = None
     trustworthy: bool = False
@@ -119,24 +116,19 @@ class GradeGen(Gen):
 
     def load_models(self) -> None:
         """Load models and settings through litellm interface."""
-        self.spec_design_model = self._load_model(self.config.spec_design_model, replay_reasoning=False)
-        self.spec_audit_model = self._load_model(self.config.spec_audit_model, replay_reasoning=False)
+        self.contract_review_model = self._load_model(
+            self.config.contract_review_model, replay_reasoning=False,
+        )
         self.grade_implement_model = self._load_model(self.config.grade_implement_model, replay_reasoning=False)
         self.grade_audit_model = self._load_model(self.config.grade_audit_model, replay_reasoning=False)
 
     def load_agents(self) -> None:
         """Load and initialize agents using OpenAI Agent SDK."""
-        self.spec_design_agent = Agent(
-            name="SpecDesignAgent",
-            model=self.spec_design_model,
-            model_settings=self.model_settings,
-            instructions=get_spec_design_agent_instructions,
-        )
-        self.spec_audit_agent = Agent(
-            name="SpecAuditAgent",
-            model=self.spec_audit_model,
+        self.contract_review_agent = Agent(
+            name="ContractReviewAgent",
+            model=self.contract_review_model,
             model_settings=self.non_think_model_settings,
-            instructions=get_spec_audit_agent_instructions,
+            instructions=get_contract_review_agent_instructions,
         )
         self.grade_implement_agent = Agent(
             name="GradeImplementAgent",
@@ -152,54 +144,31 @@ class GradeGen(Gen):
         )
 
     def _agent_sub_id(self, context: GradeGenContext, agent: Agent) -> str:
-        """Session key per agent and task run, revision-scoped for the code stages."""
-        base = f"{agent.name}:{context.run_id}" if context.run_id else agent.name
-        if agent is self.grade_implement_agent or agent is self.grade_audit_agent:
-            return f"{base}:spec{context.spec_revision}"
-        return base
+        """Session key per agent and task run."""
+        return f"{agent.name}:{context.run_id}" if context.run_id else agent.name
 
-    @retry("spec_design_agent")
-    async def _design_spec(
+    @retry("contract_review_agent")
+    async def review_contract(
         self,
         context: GradeGenContext,
         *,
-        sub_id: str,
-        feedback: Optional[dict] = None,
-    ) -> GradeSpec:
-        """Design the GradeSpec, or revise it against structured audit feedback."""
-        def build_prompt() -> str:
-            if feedback is None:
-                return SPEC_DESIGN_AGENT_USER_PROMPT
-            return SPEC_DESIGN_REVISE_PROMPT.format(
-                feedback=render_json(feedback.get("feedback", [])),
-            )
-
-        output_json = await self._run_stage(
-            self.spec_design_agent, id=context.id, sub_id=sub_id, context=context,
-            tags=(SPEC_DESIGN_TAG,), build_prompt=build_prompt,
-        )
-        spec = parse_grade_spec(output_json[SPEC_DESIGN_TAG])
-        validate_design_alignment(context, spec)
-        return spec
-
-    @retry("spec_audit_agent")
-    async def _audit_spec(
-        self,
-        context: GradeGenContext,
-        *,
-        sub_id: str,
+        sub_id: Optional[str] = None,
     ) -> dict:
-        """Independently audit the proposed GradeSpec before code generation."""
-        def build_prompt() -> str:
-            return SPEC_AUDIT_AGENT_USER_PROMPT.format(
-                grade_spec=render_json(asdict(context.grade_spec)),
-            )
-
+        """Independently review the authoritative contract before execution evidence exists."""
+        if context.design_note is None:
+            raise ValueError("Contract review requires a design note.")
         output_json = await self._run_stage(
-            self.spec_audit_agent, id=context.id, sub_id=sub_id, context=context,
-            tags=(SPEC_AUDIT_TAG,), build_prompt=build_prompt,
+            self.contract_review_agent,
+            id=context.id,
+            sub_id=sub_id or self._agent_sub_id(context, self.contract_review_agent),
+            context=context,
+            tags=(CONTRACT_REVIEW_TAG,),
+            build_prompt=lambda: CONTRACT_REVIEW_AGENT_USER_PROMPT,
         )
-        return parse_audit(output_json[SPEC_AUDIT_TAG], SPEC_AUDIT_TAG)
+        review = parse_audit(output_json[CONTRACT_REVIEW_TAG], CONTRACT_REVIEW_TAG)
+        validate_audit_scope(context, review, tag=CONTRACT_REVIEW_TAG)
+        context.contract_review = review
+        return review
 
     @retry("grade_implement_agent")
     async def _implement_grade(
@@ -209,7 +178,7 @@ class GradeGen(Gen):
         sub_id: str,
         feedback: Optional[dict] = None,
     ) -> str:
-        """Implement the GradeSpec, or revise it against confirmed defects."""
+        """Implement the accepted outcome contract, or revise confirmed code defects."""
         def build_prompt() -> str:
             if feedback is None:
                 return GRADE_IMPLEMENT_AGENT_USER_PROMPT.format(
@@ -249,26 +218,29 @@ class GradeGen(Gen):
                 outcomes=render_outcomes(context, grade_fcn),
                 findings=render_json(context.validation_findings),
                 disputes=render_mismatch_rationales(context),
+                challenge_base=render_challenge_base(context),
             )
 
         output_json = await self._run_stage(
             self.grade_audit_agent, id=context.id, sub_id=sub_id, context=context,
             tags=(GRADE_AUDIT_TAG,), build_prompt=build_prompt,
         )
-        check_ids = [
-            check.id
-            for check in context.grade_spec.constraints + context.grade_spec.subgoals
-        ]
+        check_ids = [check.id for check in context.design_note.checks]
+        predicate_ids_by_check = {
+            check.id: [predicate.id for predicate in check.predicates]
+            for check in context.design_note.checks
+        }
         review = parse_audit(
             output_json[GRADE_AUDIT_TAG],
             GRADE_AUDIT_TAG,
             check_ids=check_ids,
+            predicate_ids_by_check=predicate_ids_by_check,
         )
         validate_audit_scope(context, review)
         return review
 
     async def gen(self, context: GradeGenContext, **overrides) -> str:
-        """Design, audit, implement, and validate one trustworthy grade function."""
+        """Compile and qualify a grader against the frozen outcome contract."""
         self._replace_config(**overrides)
         context.config = self.config
         context.trustworthy = False
@@ -279,37 +251,17 @@ class GradeGen(Gen):
             await self.dump_log(context.id, *((tag,) if tag else ()))
 
     async def _generate(self, context: GradeGenContext) -> str:
-        """Run the design / audit / implement loop; `gen` persists the agent log."""
+        """Review the contract, then implement, test, and audit; `gen` persists logs."""
         validate_context(context)
 
-        # The GradeSpec is settled by static review alone; calibration never reopens it
-        context.grade_spec = await self._design_spec(
-            context, sub_id=self._agent_sub_id(context, self.spec_design_agent),
-        )
-        design_repairs = 0
-        while True:
-            validate_grade_spec(context.grade_spec)
-            validate_design_alignment(context, context.grade_spec)
-            context.spec_feedback = await self._audit_spec(
-                context, sub_id=self._agent_sub_id(context, self.spec_audit_agent),
-            )
-            if context.spec_feedback["accepted"]:
-                break
-            self.logger.logger.info(
-                "⚠️ GradeSpec rejected: %d feedback items", len(context.spec_feedback["feedback"]),
-            )
-            if design_repairs >= self.config.max_repairs:
-                raise ValueError("SpecAuditAgent rejected GradeSpec after repair budget")
-            context.grade_spec = await self._design_spec(
-                context,
-                sub_id=self._agent_sub_id(context, self.spec_design_agent),
-                feedback=context.spec_feedback,
-            )
-            design_repairs += 1
-            context.spec_revision += 1
+        if not context.contract_review.get("accepted"):
+            review = await self.review_contract(context)
+            if not review["accepted"]:
+                raise ValueError("ContractReviewAgent rejected the outcome contract")
 
+        context.grade_spec = grade_spec_from_contract(context.design_note)
         self.logger.logger.info(
-            "✅ GradeSpec accepted | %d constraints | %d subgoals",
+            "✅ Outcome contract accepted | %d constraints | %d subgoals",
             len(context.grade_spec.constraints), len(context.grade_spec.subgoals),
         )
         context.grade_fcn = await self._implement_grade(
@@ -359,6 +311,40 @@ class GradeGen(Gen):
                 )
 
             if context.grade_feedback["accepted"]:
+                challenge_findings = evaluate_audit_challenges(
+                    context,
+                    grade_fcn,
+                    context.grade_feedback,
+                )
+                if challenge_findings:
+                    context.validation_findings.extend(challenge_findings)
+                    if any(
+                        finding["kind"] == "challenge_not_isolated"
+                        for finding in challenge_findings
+                    ):
+                        # Fail qualification without rewriting code to accommodate
+                        # an unproven challenge. No additional retry policy here.
+                        raise ValueError(
+                            "Executable challenge isolation is unverified; "
+                            "correct the audit challenge before repairing the grader"
+                        )
+                    context.grade_feedback = implementation_feedback(challenge_findings)
+                    if implementation_repairs >= self.config.max_repairs:
+                        raise ValueError(
+                            "Grade implementation failed executable predicate challenges"
+                        )
+                    self.logger.logger.info(
+                        "➡️ Repair implementation after executable challenges (%d/%d)",
+                        implementation_repairs + 1,
+                        self.config.max_repairs,
+                    )
+                    context.grade_fcn = await self._implement_grade(
+                        context,
+                        sub_id=self._agent_sub_id(context, self.grade_implement_agent),
+                        feedback=context.grade_feedback,
+                    )
+                    implementation_repairs += 1
+                    continue
                 # Agreement is a trust gate, not something static approval can waive.
                 disputed = {
                     finding["trial_id"] for finding in context.validation_findings

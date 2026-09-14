@@ -1,7 +1,5 @@
 """Prompts for the ScenGen pipeline."""
 
-from src.gen.query_gen.prompts import WORLD_AGENT_PROMPT
-
 ECOSYSTEM_AGENT_PROMPT = """# Role
 Design one coherent, reusable ecosystem of available tool environments, not a persona,
 task, phase ladder, or new implementation. It is a shared setting for many different
@@ -66,10 +64,17 @@ support. Environment truth comes first, task coherence second, and persona flavo
   across lifecycles, not fixture facts. There is no external biography to accommodate.
   The persona is context, not proof of eligibility or a private task requirement.
   A role, employer, industry or location must not contradict the authoritative fixture.
+  If the capability supplies a named fixture anchor, use only its listed role, department,
+  account and status facts. Otherwise keep the person's role generic; never promote a fixture
+  employee into an operator, owner, approver or administrator for narrative convenience.
   Any preference necessary for task success must later appear in the user request;
   downstream agents must not grade unstated persona preferences.
   Put every opening fact needed by Seed into the scenario itself; a persona description
   alone must not require new records, eligibility, or history.
+  If a user action must persist the persona as requester, reviewer, owner, approver, or another
+  foreign-key actor, the opening scenario must require a matching discoverable identity record.
+  Otherwise keep the persona out of that actor role; never file work under an unrelated fixture
+  account while describing it as the persona's account.
 - When Seed may establish identity in every participating identity store, assign a plausible
   fictional name. If any participating system owns a protected/read-only identity projection,
   bind the scenario to one of its listed protected identity anchors. Keep the person generic only
@@ -105,8 +110,21 @@ support. Environment truth comes first, task coherence second, and persona flavo
 4. Prefer one phase. Add a later phase only when it consumes the previous outcome and
    cannot start until a new external fact arrives. A later timestamp, a different tool,
    or a desire for more complexity does not justify another phase.
+   A required decision by a manager, catalog owner, approver, reviewer or other independent
+   actor is such an external fact unless the fixture proves the persona is that authorized actor.
+   Do not let one phase impersonate both the requester/operator and an independent approver.
 5. Each phase objective is an outcome, not a procedure, and every required operation
    maps to an explicit user-facing tool.
+   The persona must be authorized for every decision attributed to them. A tool parameter that
+   accepts an approver or owner id records who decided; it does not authorize the persona to act
+   as that person. Move an independent decision to a later Event or choose a fixture-supported
+   authorized persona.
+   Do not call an outcome traceable, linked, sourced from, or under another record unless a
+   persisted structured relationship can represent that claim. Matching names, resource ids,
+   dates, receipts in another system, ticket text, or free-form justification are not such a link.
+   Distinguish a bounded execution, reservation, or change window from the longer validity interval
+   of the effect it enables. Name which operation the window covers; do not describe it as covering
+   the full resulting assignment, subscription, or access lifetime unless the tools require that.
 6. Every phase has one external `event` representable by the bound environment.
    - Phase 1's Event is already present at opening and `scheduled_at` equals `time`.
    - A later Event is a genuinely new counterparty action caused by the prior outcome.
@@ -179,26 +197,47 @@ has no writable paths, choose an opening Event already true in the authoritative
 # Seed Agent
 # =============================================================================
 
-SEED_AGENT_PROMPT = WORLD_AGENT_PROMPT + """
-# Task: Opening World
-Build the whole lifecycle opening from the runtime-timed default fixtures. Bind the scenario's
-footprint where the policy permits it. Include only stated supporting history and the opening
-event; leave every phase objective undone. Later Events are Advance's job; do not pre-write them.
-Keep shared identity, dates and references consistent across environments in this single
-transaction. Do not invent prior achievements to make the account eligible. A default world
-that already meets the opening contract can remain unchanged. Optional decision enrichment
-may be omitted when unsupported or unobservable.
-For a cross-system workflow, anchor the person to every protected/read-only identity projection
-first, then create or align only the writable copies. Do not create a new identity in one system
-when another required system cannot represent the same person.
-Materialize every prerequisite claimed by the opening Event. In particular, a task described as
-pending or ready for a named actor must be in the exact actionable status and owned by that actor;
-a later approval stage still marked WAITING is not pending. Complete and audit any earlier stage
-needed to activate it in the same atomic seed batch, or return <blocked>.
+SEED_AGENT_PROMPT = """# Role
+You construct one lifecycle opening as declarative JSON. You have no tools and do not describe
+edits. The host merges your state-shaped projection into authoritative timed defaults, owns
+clocks and counters, canonicalizes the result, and validates permissions and domain invariants.
+
+# Rules
+1. Materialize only the persona footprint, stated supporting history, prerequisites, and Phase
+   1 opening Event. Leave every phase objective and every later Event undone.
+2. Preserve omitted baseline state. Under a declared keyed collection, return each complete row
+   you need to add or replace, keyed exactly as the database is keyed. For another writable path,
+   return its complete replacement value at that same path. Never emit op/path/value actions.
+3. Do not return clocks, counters, authoritative catalogs, protected identity facts, or unrelated
+   fixture rows. The host preserves them and rejects unauthorized changes.
+4. Keep identities, foreign keys, dates, histories, derived companion records, and cross-system
+   references consistent in the single proposal. Do not invent capabilities absent from the
+   public tool contracts.
+5. Required facts need an ordinary public list/search/navigation route from the scenario or a
+   legitimately known reference. A private row id is not a discovery route.
+6. A pending or ready action for a named actor must be in the exact actionable status and owned
+   by that same discoverable actor. Do not substitute another fixture account for the persona.
+   A later approval stage still marked WAITING is not pending: materialize the required earlier
+   approval and audit facts together, or block.
+7. A default opening that already satisfies the contract needs an empty environment projection.
+   Do not create records merely to show activity.
+8. If the opening cannot be represented within the supplied scope and public capabilities, return
+   `<blocked>specific unsupported requirement</blocked>`.
+
+# Output
+Return exactly one `<seed>` tag containing strict JSON:
+{"environments": {"ExactEnvironmentName": {"collection": {"row-id": {"complete": "row"}}}},
+ "summary": "Concise opening facts and public discovery routes."}
+
+`environments` may omit unchanged environments and may be empty. `summary` is a claim for logs,
+not admission evidence. Emit no tool calls and no other final tag.
 """
 
 SEED_AGENT_USER_PROMPT = """# Scenario
 {scenario}
+
+# User Persona
+{persona}
 
 # Opening Time (already established by runtime)
 {time}
@@ -209,6 +248,15 @@ SEED_AGENT_USER_PROMPT = """# Scenario
 # Phase Ladder (all user objectives remain undone)
 {ladder}
 
+# Timed authoritative baseline
+{baseline}
+
+# Declarative Seed scope
+{scope}
+
 # State schemas
 {schema}
+
+# Public tool contracts
+{public_tools}
 """

@@ -26,7 +26,7 @@ from agents.result import RunResult
 
 from src.gen.prompts import FINALIZING_PROMPT, TOOL_PARSE_ERROR
 from src.tools.tool_manager import AUTHOR_ENV, CLOCK_ENV
-from src.tools.world_author import WorldAuthor
+from src.tools.world_author import WorldAuthor, changed_record_paths, parts
 from src.tools.tool_template import get_template
 from src.utils.litellm import DegenGuardLitellmModel
 from src.utils.mapping import PROVIDER_MAPPING
@@ -48,6 +48,51 @@ class WorldAuthoringExhausted(RuntimeError):
     """Operational budget exhaustion, not evidence that a world is impossible."""
 
 # Configure logging from environment
+def _parse_world_audit_verdict(result: dict) -> tuple[bool, str] | None:
+    """Return one canonical world-audit verdict, or None for a format failure."""
+    payload = result.get("world_audit")
+    if (
+        not isinstance(payload, dict)
+        or set(payload) != {"valid", "evidence"}
+        or type(payload["valid"]) is not bool
+        or not isinstance(payload["evidence"], str)
+        or not payload["evidence"].strip()
+    ):
+        return None
+    return payload["valid"], payload["evidence"].strip()
+
+
+def _is_discovery_error(result: object) -> bool:
+    """Recognize explicit call failures without treating domain statuses as errors."""
+    if not isinstance(result, str):
+        return False
+    if result.startswith("Error calling "):
+        return True
+    try:
+        payload = json.loads(result)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    if (
+        "error" in payload
+        or payload.get("success") is False
+        or isinstance(payload.get("errorCode"), str)
+        or isinstance(payload.get("errorSummary"), str)
+    ):
+        return True
+    issues = payload.get("issue")
+    return (
+        payload.get("resourceType") == "OperationOutcome"
+        and isinstance(issues, list)
+        and any(
+            isinstance(issue, dict)
+            and issue.get("severity") in {"error", "fatal"}
+            for issue in issues
+        )
+    )
+
+
 LOGGING_LEVEL = os.getenv("LOGGING_LEVEL", "INFO").upper()
 logging.getLogger("LiteLLM").setLevel(logging.WARNING)
 logging.basicConfig(
@@ -148,12 +193,13 @@ class GenLogger:
             return
 
         self._log_discarded(id)
+        # Detach before the await. Concurrent work for the same id starts a new
+        # pending bucket instead of being deleted when this write completes.
+        payload = self.logs.pop(id)
         self.log_folder.mkdir(parents=True, exist_ok=True)
         log_path = self.log_folder / name
         async with aiofiles.open(log_path, 'w', encoding='utf-8') as f:
-            await f.write(json.dumps(self.logs[id], ensure_ascii=True, indent=2))
-
-        self.logs.pop(id)
+            await f.write(json.dumps(payload, ensure_ascii=True, indent=2))
 
     def _log_discarded(self, id: str) -> None:
         """Attach the unkept spend since the last dump to this run's log.
@@ -672,12 +718,13 @@ class Gen(ABC):
         })
         return output_json
 
-    async def _author_world(
+    async def _advance_world(
         self, agent: Agent, *, id: str, sub_id: str, context, system_prompt: str, prompt: str,
-        state: Dict[str, dict], envs: list, mode: str, max_steps: int,
-        probe_envs: list | None = None,
+        public_contract: str, state: Dict[str, dict], envs: list, max_steps: int,
+        probe_envs: list | None = None, boundary_context: str = "",
     ) -> Tuple[list, Dict[str, dict], list]:
-        """Shared Seed/Advance implementation: construct privately, verify on a clone."""
+        """Apply one later Event as replayable edits, then verify on a clone."""
+        mode = "advance"
         author = WorldAuthor(self.tool_manager, state, envs, mode)
         # A replan is a new construction, never a continuation of an abandoned candidate.
         sub_id = f"{sub_id}:{uuid4().hex[:8]}"
@@ -739,93 +786,288 @@ class Gen(ABC):
             raise ValueError("World authoring replay diverged")
         await self._verify_authored_world(
             agent, id=id, sub_id=f"{sub_id}:audit", context=context,
-            author=author, contract=contract, max_steps=max_steps,
+            author=author, public_contract=public_contract,
+            private_contract=(
+                contract
+                + (
+                    "\n\n# Host clock transition before authoring\n"
+                    + boundary_context
+                    if boundary_context else ""
+                )
+            ),
+            max_steps=max_steps,
             probe_envs=envs if probe_envs is None else probe_envs,
         )
         return trajectory, author.state, calls
 
+    async def _run_world_audit_pass(
+        self, agent: Agent, *, id: str, sub_id: str, context, system_prompt: str,
+        tools: list, prompt: str, call_tool: Callable, gate: Callable[[], bool],
+        gate_message: str, max_steps: int, mode: str,
+    ) -> tuple[str, list]:
+        """Run one bounded audit pass with one mechanical evidence gate."""
+        from src.gen.prompts import WORLD_AUDIT_FORMAT_PROMPT
+
+        context.world_prompt = self.template.build_system(system_prompt, tools)
+        session = self.context_manager.get_session(id=id, sub_id=sub_id)
+        trajectory = [{"role": "user", "content": prompt}]
+        self.logger.reset_run(id, sub_id, agent)
+        current_prompt = prompt
+        try:
+            for _ in range(max_steps):
+                output = await self._run_agent(
+                    agent,
+                    input=current_prompt,
+                    session=session,
+                    context=context,
+                    max_turns=self.config.max_agent_turns,
+                )
+                result = await self.log(
+                    id=id, sub_id=sub_id, agent=agent, output=output, aggregate=True,
+                )
+                current_prompt, _ = self._handle_agent_output(
+                    trajectory,
+                    output.final_output,
+                    result["reasoning_content"],
+                    call_tool,
+                )
+                if current_prompt is not None:
+                    continue
+                verdict = _parse_world_audit_verdict(result)
+                if verdict is not None:
+                    valid, evidence = verdict
+                    if not valid:
+                        raise WorldBlocked(f"World audit rejected {mode}: {evidence}")
+                    if gate():
+                        return evidence, trajectory
+                elif gate():
+                    result = await self._finalize(
+                        trajectory,
+                        agent,
+                        WORLD_AUDIT_FORMAT_PROMPT,
+                        session=session,
+                        context=context,
+                        id=id,
+                        sub_id=sub_id,
+                        max_turns=self.config.max_agent_turns,
+                        aggregate=True,
+                    )
+                    verdict = _parse_world_audit_verdict(result)
+                    if verdict is None:
+                        raise WorldAuthoringExhausted(
+                            f"{agent.name} exhausted world audit verdict formatting"
+                        )
+                    valid, evidence = verdict
+                    if not valid:
+                        raise WorldBlocked(f"World audit rejected {mode}: {evidence}")
+                    return evidence, trajectory
+                current_prompt = gate_message
+                trajectory.append({"role": "user", "content": current_prompt})
+
+            result = await self._finalize(
+                trajectory,
+                agent,
+                current_prompt,
+                session=session,
+                context=context,
+                id=id,
+                sub_id=sub_id,
+                max_turns=self.config.max_agent_turns,
+                aggregate=True,
+            )
+            verdict = _parse_world_audit_verdict(result)
+            if verdict is None:
+                raise WorldAuthoringExhausted(
+                    f"{agent.name} exhausted world audit verdict formatting"
+                )
+            valid, evidence = verdict
+            if not valid:
+                raise WorldBlocked(f"World audit rejected {mode}: {evidence}")
+            if gate():
+                return evidence, trajectory
+            raise WorldAuthoringExhausted(
+                f"{agent.name} exhausted world validation: {gate_message}"
+            )
+        finally:
+            self.logger.flush_run(id, sub_id)
+
     async def _verify_authored_world(
         self, agent: Agent, *, id: str, sub_id: str, context, author: WorldAuthor,
-        contract: str, max_steps: int,
+        public_contract: str, max_steps: int,
+        private_contract: str | None = None,
         probe_envs: list | None = None,
     ) -> None:
-        """Independent session; all user-tool effects are confined to disposable clients."""
-        from src.gen.prompts import WORLD_AUDIT_PROMPT
-        # Future/locked environments may be inspected for consistency, but must
-        # never be used to prove discovery that the next Solve cannot perform.
-        envs = list(author.policies) if probe_envs is None else probe_envs
-        inspector = [t for t in self.tool_manager.filter_tools([AUTHOR_ENV])
-                     if t["function"]["name"] == "author_inspect_state"]
-        tools = self.tool_manager.filter_tools([e for e in envs if e not in {AUTHOR_ENV, CLOCK_ENV}])
-        context.world_prompt = self.template.build_system(WORLD_AUDIT_PROMPT, tools + inspector)
-        session = self.context_manager.get_session(id=id, sub_id=sub_id)
-        prompt = contract
-        trajectory = [{"role": "user", "content": prompt}]
-        clients = {}
-        inspected_candidate = False
-        probed_user_tools = False
-        self.logger.reset_run(id, sub_id, agent)
+        """Verify public discovery before exposing private authored state."""
+        from src.gen.prompts import (
+            PRIVATE_WORLD_AUDIT_PROMPT,
+            PUBLIC_WORLD_AUDIT_PROMPT,
+        )
 
-        def call_tool(tc):
-            nonlocal inspected_candidate, probed_user_tools
+        envs = list(author.policies) if probe_envs is None else probe_envs
+        public_tools = self.tool_manager.filter_tools(
+            [env for env in envs if env not in {AUTHOR_ENV, CLOCK_ENV}]
+        )
+        clients = {}
+        public_calls = []
+        public_probed = False
+
+        def call_public_tool(tc):
+            nonlocal public_probed
             try:
                 args = json.loads(tc.arguments) if isinstance(tc.arguments, str) else tc.arguments
-                if tc.name == "author_inspect_state":
-                    value = author.inspect(**args)
-                    if args.get("snapshot", "candidate") == "candidate" and "value" in value:
-                        inspected_candidate = True
-                    return json.dumps(value, ensure_ascii=False)
+                if not isinstance(args, dict):
+                    raise ValueError("Arguments must be an object")
                 env = self.tool_manager.resolve_server(tc.name)
                 if env not in envs or env in {AUTHOR_ENV, CLOCK_ENV}:
-                    raise ValueError("Unknown validation tool")
+                    raise ValueError("Unknown discovery tool")
                 if env not in clients:
-                    clients[env] = f"{env}-{id}-{sub_id}"
-                    self.tool_manager.get_or_create_client(clients[env], deepcopy(author.state[env]))
+                    clients[env] = f"{env}-{id}-{sub_id}:public"
+                    self.tool_manager.get_or_create_client(
+                        clients[env], deepcopy(author.state[env]),
+                    )
+                before = self.tool_manager.get_config(clients[env])
                 result = self.tool_manager.call_tool(clients[env], tc.name, args)
-                if not str(result).startswith("Error calling"):
-                    probed_user_tools = True
+                after = self.tool_manager.get_config(clients[env])
+                if after != before:
+                    raise WorldAuthoringExhausted(
+                        "Public discovery tool changed disposable state; "
+                        "the audit candidate was discarded."
+                    )
+                if not _is_discovery_error(result):
+                    public_probed = True
+                    public_calls.append({
+                        "name": tc.name,
+                        "arguments": deepcopy(args),
+                        "result": str(result)[:8000],
+                    })
                 return result
             except (ValueError, KeyError, TypeError, IndexError) as exc:
                 return json.dumps({"error": str(exc)})
 
+        public_steps = max(1, min(max_steps, 4))
         try:
-            for _ in range(max_steps):
-                output = await self._run_agent(
-                    agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
-                )
-                result = await self.log(id=id, sub_id=sub_id, agent=agent, output=output, aggregate=True)
-                prompt, _ = self._handle_agent_output(
-                    trajectory, output.final_output, result["reasoning_content"], call_tool,
-                )
-                if prompt is not None:
-                    continue
-                valid = result.get("valid")
-                evidence = str(result.get("evidence") or "").strip()
-                if valid in (True, "true", "True") and evidence and inspected_candidate and probed_user_tools:
-                    return
-                if valid in (False, "false", "False") and evidence:
-                    raise WorldBlocked(f"World audit rejected {author.mode}: {evidence}")
-                prompt = (
-                    "A pass requires inspecting actual candidate state and probing required discovery through "
-                    "available user tools. These probes are necessary, not sufficient: verify the full contract. "
-                    "Return <valid>true or false</valid> and <evidence>specific verified facts or defect</evidence>."
-                )
-                trajectory.append({"role": "user", "content": prompt})
-            result = await self._finalize(
-                trajectory, agent, prompt, session=session, context=context, id=id,
-                sub_id=sub_id, max_turns=self.config.max_agent_turns, aggregate=True,
+            public_evidence, _ = await self._run_world_audit_pass(
+                agent,
+                id=id,
+                sub_id=f"{sub_id}:public",
+                context=context,
+                system_prompt=PUBLIC_WORLD_AUDIT_PROMPT,
+                tools=public_tools,
+                prompt=public_contract,
+                call_tool=call_public_tool,
+                gate=lambda: public_probed,
+                gate_message=(
+                    "A pass requires at least one successful public discovery call and no "
+                    "state-changing probe. Return a false verdict when the required actor, "
+                    "target, or prerequisite cannot be discovered."
+                ),
+                max_steps=public_steps,
+                mode=author.mode,
             )
-            valid = result.get("valid")
-            evidence = str(result.get("evidence") or "").strip()
-            if valid in (True, "true", "True") and evidence and inspected_candidate and probed_user_tools:
-                return
-            if valid in (False, "false", "False") and evidence:
-                raise WorldBlocked(f"World audit rejected {author.mode}: {evidence}")
-            raise WorldAuthoringExhausted(f"{agent.name} exhausted world validation rounds")
         finally:
             for client in clients.values():
-                self.tool_manager.close_client(client)  # intentionally discard probe effects
-            self.logger.flush_run(id, sub_id)
+                self.tool_manager.close_client(client)
+
+        changed = {
+            env: changed_record_paths(
+                author.baseline[env],
+                author.state[env],
+                author.policies[env],
+            )
+            for env in author.policies
+        }
+        private_prompt = (
+            (private_contract or public_contract)
+            + "\n\n# Recorded public discovery\n"
+            + json.dumps({
+                "verdict_evidence": public_evidence,
+                "calls": public_calls,
+            }, ensure_ascii=False, indent=2)
+            + "\n\n# Host changed-path summary\n"
+            + json.dumps(changed, ensure_ascii=False, indent=2)
+            + "\n\n# Host authoring policy\n"
+            + json.dumps(author.policies, ensure_ascii=False, indent=2)
+        )
+        inspector = [
+            tool for tool in self.tool_manager.filter_tools([AUTHOR_ENV])
+            if tool["function"]["name"] == "author_inspect_state"
+        ]
+        inspected_candidate = False
+        required_changed = {
+            (env, path)
+            for env, paths_ in changed.items()
+            for path in paths_
+        }
+        inspected_changed = set()
+        inspected_pages = {}
+
+        def call_private_tool(tc):
+            nonlocal inspected_candidate
+            try:
+                args = json.loads(tc.arguments) if isinstance(tc.arguments, str) else tc.arguments
+                if tc.name != "author_inspect_state" or not isinstance(args, dict):
+                    raise ValueError("Only author_inspect_state is available")
+                value = author.inspect(**args)
+                if args.get("snapshot", "candidate") == "candidate" and "value" in value:
+                    inspected_candidate = True
+                    env = args.get("env")
+                    inspected_path = args.get("path", "")
+                    inspected_parts = tuple(parts(inspected_path))
+                    for required_env, required_path in required_changed:
+                        required_parts = tuple(parts(required_path))
+                        if (
+                            required_env != env
+                            or required_parts[:len(inspected_parts)] != inspected_parts
+                        ):
+                            continue
+                        nested = value["value"]
+                        suffix = required_parts[len(inspected_parts):]
+                        offset = args.get("offset", 0)
+                        if not suffix:
+                            # The inspector paginates only its top-level value. A
+                            # record id alone is not evidence of its unseen fields.
+                            size = len(nested) if isinstance(nested, (dict, list, str)) else 1
+                            seen = inspected_pages.setdefault((env, required_path), set())
+                            seen.update(range(offset, offset + size))
+                            if len(seen) != value["total"]:
+                                continue
+                        try:
+                            for index, key in enumerate(suffix):
+                                if isinstance(nested, list):
+                                    position = int(key) - (offset if index == 0 else 0)
+                                    if position < 0:
+                                        raise IndexError("Record precedes the returned page")
+                                    nested = nested[position]
+                                else:
+                                    nested = nested[key]
+                        except (KeyError, IndexError, TypeError, ValueError):
+                            continue
+                        inspected_changed.add((required_env, required_path))
+                return json.dumps(value, ensure_ascii=False)
+            except (ValueError, KeyError, TypeError, IndexError) as exc:
+                return json.dumps({"error": str(exc)})
+
+        await self._run_world_audit_pass(
+            agent,
+            id=id,
+            sub_id=f"{sub_id}:private",
+            context=context,
+            system_prompt=PRIVATE_WORLD_AUDIT_PROMPT,
+            tools=inspector,
+            prompt=private_prompt,
+            call_tool=call_private_tool,
+            gate=lambda: (
+                inspected_candidate
+                and required_changed.issubset(inspected_changed)
+            ),
+            gate_message=(
+                "A pass requires observing every candidate record path named by the changed-path "
+                "summary, either directly or in a complete parent result, and binding those rows "
+                "to the recorded public discovery."
+            ),
+            max_steps=max(1, min(max_steps, 4)),
+            mode=author.mode,
+        )
 
     async def dump_log(self, id: str, *tags: str) -> str:
         """Dump one run's accumulated agent logs to `{timestamp}_{tags}_id{id[:8]}.json` in the log folder."""

@@ -32,6 +32,7 @@ from src.gen.grade_gen.state import (
 )
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
+from src.tools.world_author import parts
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, retry
 from src.utils.parser import truncate
 from src.gen.query_gen.instructions import (
@@ -99,7 +100,7 @@ class QueryGenConfig(GenConfig):
     bind_max_tokens: int = 8192
 
     # File management
-    environment_config_path: str = "config/environment_config.json"
+    environment_config_path: str = "configs/environment_config.json"
     save_folder: str = "data/queries"
 
     def __post_init__(self):
@@ -241,16 +242,23 @@ def _parse_judge_verdict(output: dict) -> Tuple[bool, str]:
 
 def _contrast_brief(case: dict) -> dict:
     """Keep comparison prompts focused on behavior instead of repeating whole states."""
+    trajectory = case.get("trajectory", [])
+    final_reply = next(
+        (
+            event.get("result")
+            for event in reversed(trajectory)
+            if event.get("name") == "final_reply"
+        ),
+        "",
+    )
     return {
-        "id": case.get("id"),
-        "target_check_ids": case.get("target_check_ids", []),
         "tool_sequence": [
             event.get("name")
-            for event in case.get("trajectory", [])
+            for event in trajectory
             if isinstance(event, dict)
         ],
         "state_diff": truncate(str(case.get("state_diff") or ""), 2000),
-        "judge_evidence": truncate(str(case.get("judge_evidence") or ""), 1500),
+        "final_reply": truncate(str(final_reply or ""), 1200),
     }
 
 
@@ -341,6 +349,37 @@ def _sha256_json(value: object) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def qualification_evidence_digest(task: Task | dict) -> str:
+    """Hash the reviewed execution evidence without derived grader reports."""
+    value = asdict(task) if is_dataclass(task) else task
+    construction = value.get("construction") or {}
+
+    def attempt_payload(attempt: dict | None) -> dict | None:
+        if not isinstance(attempt, dict):
+            return None
+        return {
+            key: attempt.get(key)
+            for key in (
+                "trajectory",
+                "final_state",
+                "state_diff",
+                "termination_reason",
+                "judge",
+            )
+        }
+
+    return _sha256_json({
+        "contract_review": construction.get("contract_review"),
+        "reference": attempt_payload(value.get("reference")),
+        "witness": attempt_payload(value.get("witness")),
+        "cases": construction.get("cases"),
+        "challenges": construction.get("grade_challenges"),
+        "noop_check_results": construction.get("noop_check_results"),
+        "calibration_indices": value.get("grade_calibration_indices"),
+        "heldout_indices": value.get("grade_heldout_indices"),
+    })
+
+
 def candidate_input_identity(
     tool_manager: ToolManager,
     *,
@@ -409,6 +448,29 @@ def _compact_state(value, depth: int = 0):
 def render_state(state: dict) -> str:
     """Render an Environment State for Evolve prompts; citation paths into the shown rows stay valid."""
     return json.dumps(_compact_state(state), ensure_ascii=False, indent=2)
+
+
+def render_seed_records(scenario: Scenario, active_envs: set[str]) -> str:
+    """Render exact Seed-created/changed records omitted by normal state compaction."""
+    records = {}
+    changed = scenario.seed_receipt.get("changed_paths", {})
+    if not isinstance(changed, dict):
+        return "None."
+    for env, paths in changed.items():
+        if env not in active_envs or not isinstance(paths, list):
+            continue
+        env_state = scenario.state.get(env, {})
+        for path in paths:
+            if not isinstance(path, str) or not path.startswith("/"):
+                continue
+            value = env_state
+            try:
+                for part in parts(path):
+                    value = value[int(part)] if isinstance(value, list) else value[part]
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+            records[f"{env}{path}"] = deepcopy(value)
+    return json.dumps(records, ensure_ascii=False, indent=2) if records else "None."
 
 
 class QueryGen(Gen):
@@ -556,11 +618,13 @@ class QueryGen(Gen):
         pending = context.current_scenario.pending_phases
         return BIND_CONTEXT_USER_PROMPT.format(
             scenario=context.current_scenario.narrative,
+            persona=context.persona,
             ladder=render_ladder(context.current_scenario),
             clock=context.current_time or "unspecified",
             event=pending[0].event.description,
             tools=render_tools(context.assistant_tools, mode="md"),
             init_state=render_state({env: state for env, state in turn.init_state.items() if env in active}),
+            seed_upserts=render_seed_records(context.current_scenario, active),
             history=self._render_turns(context.turns),
             seed_notes=json.dumps(
                 {
@@ -610,6 +674,7 @@ class QueryGen(Gen):
                 )
             return SKETCH_USER_PROMPT.format(
                 scenario=context.current_scenario.narrative,
+                persona=context.persona,
                 ladder=render_ladder(context.current_scenario),
                 clock=context.current_time or "unspecified",
                 event=pending[0].event.description,
@@ -657,7 +722,7 @@ class QueryGen(Gen):
         active = self._active_envs(context)
         turn_idx, step = len(context.turns), len(turn.tasks)
         task = Task(
-            evolve_step=step, mode="ground", covered=[pending[0].id],
+            evolve_step=step, covered=[pending[0].id],
             construction={"sketch": asdict(sketch)},
         )
         turn.tasks.append(task)
@@ -676,7 +741,49 @@ class QueryGen(Gen):
         task.query, task.design_note = proposal["query"], proposal["design_note"]
         decision = task.construction["decision"] = proposal["decision"]
 
-        # The contract is frozen here; execution evidence below never edits it
+        # Review and freeze the authoritative contract before execution evidence can bias it.
+        review_context = GradeGenContext(
+            config=self.grade_gen.config,
+            id=context.id,
+            run_id=f"{turn_idx}:{step}",
+            query=task.query,
+            design_note=task.design_note,
+            decision_sketch=deepcopy(task.construction["sketch"]),
+            history=self._render_turns(context.turns),
+            phase_scope=render_ladder(context.current_scenario),
+            initial_state={
+                env: turn.init_state[env]
+                for env in active
+                if env in turn.init_state
+            },
+            evidence_schema=(
+                "# Tools\n"
+                + render_tools(
+                    self.tool_manager.filter_tools(active),
+                    mode="compact",
+                )
+                + "\n\n# State Schema\n"
+                + self.tool_manager.get_config_schema(active, mode="Python")
+            ),
+        )
+        try:
+            review = await self.grade_gen.review_contract(review_context)
+        except Exception as exc:
+            return self._reject(
+                task,
+                "unverified",
+                f"Contract review failed: {type(exc).__name__}: {exc}",
+            )
+        task.construction["contract_review"] = review
+        if not review["accepted"]:
+            return self._reject(
+                task,
+                "defect",
+                "Contract review: "
+                + json.dumps(review["feedback"], ensure_ascii=False),
+            )
+
+        # The accepted contract is frozen here; execution evidence below never edits it.
         prefix = f"{turn_idx}:{step}:reference"
         sub_id = f"{self.solve_agent.name}:{prefix}"
         brief = REFERENCE_USER_PROMPT.format(
@@ -840,7 +947,6 @@ class QueryGen(Gen):
                     pending = context.current_scenario.pending_phases
                     task = Task(
                         evolve_step=len(turn.tasks),
-                        mode="sketch",
                         covered=[pending[0].id],
                         validity_status="unverified",
                         validity_evidence=str(exc),
@@ -1140,7 +1246,7 @@ class QueryGen(Gen):
                     continue
                 task.construction.pop("failed_case", None)
                 cases.append(case)
-                return
+                return case
 
         await add_case(
             expected=False, split="development",
@@ -1163,8 +1269,8 @@ class QueryGen(Gen):
                 ),
                 target_check_ids=[check_id],
             )
-        await add_case(
-            expected=True, split="heldout",
+        development_alternative = await add_case(
+            expected=True, split="development",
             case_id="alternative",
             provenance="alternative",
             instruction=(
@@ -1174,6 +1280,23 @@ class QueryGen(Gen):
             ),
             target_check_ids=list(task.witness.judge.check_results),
             contrast_against=[reference_case, witness_case],
+        )
+        await add_case(
+            expected=True, split="heldout",
+            case_id="heldout_alternative",
+            provenance="alternative",
+            instruction=(
+                "Complete every obligation correctly in a fresh execution. Use a natural final reply "
+                "that reports every requested value, but do not copy the wording of earlier positive "
+                "cases. If the world supports only one action path, execute it independently without "
+                "artificial extra work."
+            ),
+            target_check_ids=list(task.witness.judge.check_results),
+            contrast_against=[
+                reference_case,
+                witness_case,
+                development_alternative,
+            ],
         )
         await add_case(
             expected=False, split="heldout",
@@ -1248,6 +1371,8 @@ class QueryGen(Gen):
                 task.construction["qualification"] = {
                     "status": "qualified",
                     "input_sha256": task.construction["input_identity"]["digest"],
+                    "contract_sha256": _sha256_json(asdict(task.design_note)),
+                    "evidence_sha256": qualification_evidence_digest(task),
                     "grade_spec_sha256": _sha256_json(task.grade_spec),
                     "grade_fcn_sha256": hashlib.sha256(task.grade_fcn.encode("utf-8")).hexdigest(),
                 }
@@ -1280,15 +1405,31 @@ class QueryGen(Gen):
             effective_at=effective_at,
             objective=next_phase.objective,
             scenario=context.current_scenario.narrative,
+            persona=context.persona,
             history=self._render_turns(context.turns + [context.current_turn]),
             schema=self.tool_manager.get_config_schema(envs, mode="Python") if envs else "(none)",
         )
+        public_contract = (
+            f"# Scenario\n{context.current_scenario.narrative}\n\n"
+            f"# User Persona\n{context.persona}\n\n"
+            "# Conversation through the just-completed turn\n"
+            f"{self._render_turns(context.turns + [context.current_turn])}\n\n"
+            f"# Event\n{next_phase.event.description}\n\n"
+            f"# Effective Time\n{effective_at}\n\n"
+            "# Next Phase Objective (the user's work; leave it undone)\n"
+            f"{next_phase.objective}"
+        )
 
-        _, next_state, calls = await self._author_world(
+        _, next_state, calls = await self._advance_world(
             agent, id=context.id, sub_id=f"{agent.name}:{turn_idx}" + (f":retry{attempt}" if attempt else ""),
-            context=context, system_prompt=ADVANCE_AGENT_PROMPT, prompt=prompt, state=base,
-            envs=envs, mode="advance", max_steps=self.config.max_interaction_steps,
+            context=context, system_prompt=ADVANCE_AGENT_PROMPT, prompt=prompt,
+            public_contract=public_contract, state=base,
+            envs=envs, max_steps=self.config.max_interaction_steps,
             probe_envs=list(dict.fromkeys(self._active_envs(context) + envs)),
+            boundary_context=truncate(
+                render_state_diff(final_state, base),
+                12000,
+            ),
         )
         # The record must rebuild the same world from the checkpoint without the agent
         replayed = self.lifecycle_runtime.apply_boundary(
@@ -1410,17 +1551,33 @@ class QueryGen(Gen):
         """Mechanically replay persisted actions and verify the state chain."""
         validate_scenario_progress(scenario)
         current = deepcopy(scenario.state)
-        if scenario.seed_baseline or scenario.seed_calls:
-            from src.gen.lifecycle.runtime import replay_author_calls
-            opening = replay_author_calls(
-                self.tool_manager,
-                scenario.seed_baseline,
-                scenario.seed_calls,
-                mode="seed",
-                envs=list(scenario.seed_baseline),
-            )
-            if opening != scenario.state:
-                raise ValueError("Seed state does not match deterministic replay")
+        if scenario.seed_receipt:
+            required_receipt = {
+                "status",
+                "changed_paths",
+                "automatic_counter_adjustments",
+                "state_sha256",
+            }
+            if (
+                not isinstance(scenario.seed_receipt, dict)
+                or not required_receipt.issubset(scenario.seed_receipt)
+                or scenario.seed_receipt.get("status") != "materialized"
+                or not isinstance(scenario.seed_receipt.get("changed_paths"), dict)
+                or not isinstance(
+                    scenario.seed_receipt.get("automatic_counter_adjustments"),
+                    dict,
+                )
+            ):
+                raise ValueError("Seed snapshot receipt is malformed")
+            for env, state in scenario.state.items():
+                canonical = self.tool_manager.canonicalize_config(env, deepcopy(state))
+                if _sha256_json(canonical) != _sha256_json(state):
+                    raise ValueError(f"Seed snapshot for {env} is not canonical")
+            expected_seed_hash = scenario.seed_receipt.get("state_sha256")
+            if not expected_seed_hash:
+                raise ValueError("Seed snapshot receipt is missing state_sha256")
+            if expected_seed_hash != _sha256_json(scenario.state):
+                raise ValueError("Seed snapshot hash does not match its receipt")
         for index, turn in enumerate(scenario.turns):
             if turn.init_state != current:
                 raise ValueError(
@@ -1601,6 +1758,15 @@ class QueryGen(Gen):
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
         if prompt is None:
             scenario = context.current_scenario
+            normalized_trajectory = normalize_trajectory(attempt.trajectory)
+            final_reply = next(
+                (
+                    event.get("result")
+                    for event in reversed(normalized_trajectory)
+                    if event.get("name") == "final_reply"
+                ),
+                "",
+            )
             phase_index = next(
                 (
                     index
@@ -1615,11 +1781,15 @@ class QueryGen(Gen):
                 query=task.query,
                 phase_objective=scenario.phases[phase_index].objective,
                 future_objectives=", ".join(
-                    phase.objective
+                    (
+                        f"{phase.objective} [entry event at "
+                        f"{phase.event.scheduled_at}: {phase.event.description}]"
+                    )
                     for phase in scenario.phases[phase_index + 1:]
                 ) or "None",
                 design_note=render_design_note(task.design_note),
-                trajectory=json.dumps(normalize_trajectory(attempt.trajectory), ensure_ascii=False, indent=2),
+                trajectory=json.dumps(normalized_trajectory, ensure_ascii=False, indent=2),
+                final_reply=final_reply or "(missing)",
                 verification_contract=(
                     (
                         WITNESS_AUDIT_PROMPT
@@ -1633,10 +1803,7 @@ class QueryGen(Gen):
             )
             if contrast_against:
                 # Labels and private author instructions must not influence the comparison audit.
-                comparison = [
-                    {"trajectory": case["trajectory"], "final_state": case["final_state"]}
-                    for case in contrast_against
-                ]
+                comparison = [_contrast_brief(case) for case in contrast_against]
                 prompt += (
                     "\n# Development behaviors (comparison only, not candidate work)\n"
                     + json.dumps(comparison, ensure_ascii=False, indent=2)
@@ -1878,6 +2045,7 @@ class QueryGen(Gen):
             query=task.query,
             design_note=task.design_note,
             history=self._render_turns(context.turns),
+            phase_scope=render_ladder(context.current_scenario),
             initial_state=initial_state,
             evidence_schema=(
                 "# Tools\n"
@@ -1896,6 +2064,7 @@ class QueryGen(Gen):
             heldout_indices=heldout,
             noop_check_results=deepcopy(task.construction["noop_check_results"]),
             input_identity=deepcopy(task.construction["input_identity"]),
+            contract_review=deepcopy(task.construction.get("contract_review") or {}),
         )
 
         try:
@@ -1908,6 +2077,9 @@ class QueryGen(Gen):
                 case_id: report.to_dict()
                 for case_id, report in grade_context.grade_reports.items()
             }
+            task.construction["grade_challenges"] = deepcopy(
+                grade_context.challenge_reports
+            )
             witness_report = grade_context.grade_reports.get("witness")
             if witness_report is not None and task.witness is not None:
                 task.witness.grade_score = witness_report.reward
@@ -1929,7 +2101,9 @@ class QueryGen(Gen):
         """Persist final artifacts, dump the run log, and close sessions."""
         # Dump the log first so the sample below shares its filename
         name = await self.dump_log(context.id, f"evo_{self.config.evolve_model}", f"sol_{self.config.solve_model}")
-        await self.grade_gen.dump_pending_logs()
+        # ContractReview runs before GradeGen and may leave a task-local log.
+        # Never flush other concurrently running lifecycle ids here.
+        await self.grade_gen.dump_log(context.id, "contract_reviews")
 
         all_done = bool(context.phases) and all(
             phase.status == "done" for phase in context.phases
@@ -1973,6 +2147,7 @@ class QueryGen(Gen):
             "outcome": outcome,
             "completed": completed,
             "error": error,
+            "environment_config_path": str(self.config.environment_config_path),
             "envs": context.envs,
             "persona": context.persona,
             "scenarios": [asdict(scenario) for scenario in context.scenarios],
@@ -2013,6 +2188,12 @@ class QueryGen(Gen):
                 ckpt = json.loads(Path(ckpt_path).read_text(encoding="utf-8"))
                 context.envs = ckpt["envs"]
                 context.persona = ckpt.get("persona", "")
+                for index, item in enumerate(ckpt.get("scenarios", [])):
+                    if not isinstance(item, dict) or not item.get("seed_receipt"):
+                        raise ValueError(
+                            f"Scenario {index} is missing a declarative Seed receipt and "
+                            "cannot be resumed or qualified."
+                        )
                 context.scenarios = [
                     load_scenario(item) for item in ckpt.get("scenarios", [])
                 ]

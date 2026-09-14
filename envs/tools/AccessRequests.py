@@ -3275,4 +3275,12 @@ class AccessRequests:
         return {table: tables[table]}
 
 
+def advance(state: dict, new_time: str) -> dict:
+    """Apply clock-driven request expiry and approval escalation at the boundary."""
+    environment = AccessRequests(state)
+    environment.config.current_time = new_time
+    environment._apply_time_rules()
+    return environment.config.model_dump(mode="json")
+
+
 TOOL_CLASS = AccessRequests

@@ -25,7 +25,7 @@ def validate_authoring_compatibility(manager, env: str) -> dict:
         strict_state = json.loads(json.dumps(state, ensure_ascii=False, allow_nan=False))
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{env} default world is not strict JSON") from exc
-    if manager.canonicalize_config(env, deepcopy(strict_state)) != strict_state:
+    if not _same_json_value(manager.canonicalize_config(env, deepcopy(strict_state)), strict_state):
         raise ValueError(f"{env} default world does not round-trip strictly")
 
     # The actual consumer performs policy validation and invokes the generated
@@ -73,7 +73,7 @@ def changes(before, after, path=()):
                 yield from leaves(after[i] if i < len(after) else before[i], path + (str(i),))
             else:
                 yield from changes(before[i], after[i], path + (str(i),))
-    elif before != after:
+    elif type(before) is not type(after) or before != after:
         yield path
 
 
@@ -119,14 +119,22 @@ def _counter_floor(ids: list[str], spec: dict) -> int:
     """Derive the minimum safe counter from an environment's ID convention."""
     base = spec.get("counter_base", 10)
     offset = spec.get("counter_offset", 1)
+    prefix = spec.get("counter_prefix", "")
     if type(base) is not int or not 2 <= base <= 36:
         raise ValueError("counter_base must be an integer from 2 through 36")
     if type(offset) is not int:
         raise ValueError("counter_offset must be an integer")
+    if not isinstance(prefix, str):
+        raise ValueError("counter_prefix must be a string")
     suffixes = []
     alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"[:base]
     for key in ids:
-        match = re.search(rf"([{re.escape(alphabet)}]+)$", key, flags=re.IGNORECASE)
+        if prefix and not key.startswith(prefix):
+            continue
+        key = key[len(prefix):]
+        matcher = re.fullmatch if prefix else re.search
+        pattern = rf"([{re.escape(alphabet)}]+)" + ("" if prefix else "$")
+        match = matcher(pattern, key, flags=re.IGNORECASE)
         if match:
             suffixes.append(int(match.group(1), base))
     return max([value + offset for value in suffixes] or [0])
@@ -178,6 +186,98 @@ def _validate_writable_prefix(state: dict, prefix: str, label: str) -> None:
             raise ValueError(f"{label} points to missing or malformed state at {path}") from exc
 
 
+_MISSING = object()
+
+
+def _pointer(path: tuple[str, ...]) -> str:
+    """Encode path segments as one RFC 6901 pointer."""
+    return "/" + "/".join(
+        str(part).replace("~", "~0").replace("/", "~1")
+        for part in path
+    )
+
+
+def _same_json_value(left, right) -> bool:
+    """Compare JSON values without Python's bool/int or int/float coercion."""
+    options = {
+        "sort_keys": True,
+        "separators": (",", ":"),
+        "ensure_ascii": False,
+        "allow_nan": False,
+    }
+    return json.dumps(left, **options) == json.dumps(right, **options)
+
+
+def _projection_value(projection: dict, path: str):
+    """Read an optional concrete path from a partial state projection."""
+    value = projection
+    for key in parts(path):
+        if not isinstance(value, dict) or key not in value:
+            return _MISSING
+        value = value[key]
+    return value
+
+
+def _projection_matches(projection: dict, pattern: str):
+    """Yield concrete proposal values matching one wildcard policy path."""
+    expected = parts(pattern)
+
+    def walk(value, index, path):
+        if index == len(expected):
+            yield tuple(path), value
+            return
+        if not isinstance(value, dict):
+            return
+        segment = expected[index]
+        if segment == "*":
+            for key, item in value.items():
+                yield from walk(item, index + 1, [*path, str(key)])
+        elif segment in value:
+            yield from walk(value[segment], index + 1, [*path, segment])
+
+    yield from walk(projection, 0, [])
+
+
+def _proposal_rows(value, key_field: str, label: str) -> list[tuple[str, dict]]:
+    """Normalize declarative collection rows while requiring complete keyed objects."""
+    if isinstance(value, dict):
+        rows = [(str(key), row) for key, row in value.items()]
+    elif isinstance(value, list):
+        rows = [
+            (str(row.get(key_field)), row)
+            for row in value
+            if isinstance(row, dict)
+        ]
+        if len(rows) != len(value):
+            raise ValueError(f"{label} must contain only row objects")
+    else:
+        raise ValueError(f"{label} must be an object or list of complete rows")
+    for key, row in rows:
+        if not isinstance(row, dict) or str(row.get(key_field)) != key:
+            raise ValueError(f"{label} row {key_field} must match key {key!r}")
+    if len({key for key, _ in rows}) != len(rows):
+        raise ValueError(f"{label} contains duplicate row keys")
+    return rows
+
+
+def changed_record_paths(before: dict, after: dict, policy: dict) -> list[str]:
+    """Return stable changed record roots for a compact authoring receipt."""
+    collection_paths = sorted(
+        (tuple(parts(pointer)) for pointer in policy.get("collections", {})),
+        key=len,
+        reverse=True,
+    )
+    result = set()
+    for path in changes(before, after):
+        summarized = path
+        for collection in collection_paths:
+            if len(path) > len(collection) and path[:len(collection)] == collection:
+                summarized = path[:len(collection) + 1]
+                break
+        result.add(_pointer(summarized))
+    return sorted(result)
+
+
 class WorldAuthor:
     """One invocation's private candidate, scoped to explicit writable environments."""
 
@@ -209,9 +309,14 @@ class WorldAuthor:
                 raise ValueError(f"{env} policy collections must be an object")
             for path, spec in collections.items():
                 if (not parts(path) or not isinstance(spec, dict)
-                        or set(spec) - {"key", "counter", "counter_base", "counter_offset"}
+                        or set(spec) - {
+                            "key", "counter", "counter_base", "counter_offset",
+                            "counter_prefix",
+                        }
                         or not isinstance(spec.get("key"), str) or not spec["key"]
-                        or any(name in spec for name in ("counter_base", "counter_offset"))
+                        or any(name in spec for name in (
+                            "counter_base", "counter_offset", "counter_prefix",
+                        ))
                         and not spec.get("counter")):
                     raise ValueError(f"Invalid collection policy at {env}{path}")
                 try:
@@ -255,7 +360,6 @@ class WorldAuthor:
         if not isinstance(edits, list) or not 1 <= len(edits) <= 50:
             raise ValueError("Provide between 1 and 50 edits in one atomic batch.")
         candidate = deepcopy(self.state)
-        automatic = {env: set() for env in self.policies}
         for edit in edits:
             if not isinstance(edit, dict) or set(edit) - {"env", "op", "path", "key", "value"}:
                 raise ValueError("Invalid edit fields")
@@ -293,6 +397,104 @@ class WorldAuthor:
                     raise ValueError("Declared collection is not a list or dictionary")
             else:
                 raise ValueError("op must be replace or upsert")
+        receipt = self._commit(candidate)
+        return {"status": "applied", "edits": len(edits), **receipt}
+
+    def materialize_seed(self, projection: dict) -> dict:
+        """Merge a declarative Seed projection into the timed authoritative baseline.
+
+        Keyed collections contain complete rows to upsert. Other declared Seed
+        paths contain complete replacement values. Omitted state is preserved.
+        """
+        if self.mode != "seed":
+            raise ValueError("Declarative materialization is available only in seed mode")
+        if not isinstance(projection, dict):
+            raise ValueError("Seed environments must be an object")
+        unknown_envs = sorted(set(projection) - set(self.policies))
+        if unknown_envs:
+            raise ValueError(f"Seed projection names unbound environments: {unknown_envs}")
+
+        candidate = deepcopy(self.state)
+        for env, env_projection in projection.items():
+            if not isinstance(env_projection, dict):
+                raise ValueError(f"Seed projection for {env} must be an object")
+            policy = self.policies[env]
+            collections = policy.get("collections", {})
+
+            for path, spec in collections.items():
+                proposed = _projection_value(env_projection, path)
+                if proposed is _MISSING:
+                    continue
+                rows = read(candidate[env], path)
+                proposed_rows = _proposal_rows(proposed, spec["key"], f"{env}{path}")
+                for key, row in proposed_rows:
+                    if isinstance(rows, dict):
+                        existing = rows.get(key)
+                        if isinstance(existing, dict):
+                            missing = sorted(set(existing) - set(row))
+                            if missing:
+                                raise ValueError(
+                                    f"{env}{path}/{key} replacement omits fields: {missing}"
+                                )
+                        rows[key] = deepcopy(row)
+                    elif isinstance(rows, list):
+                        index = next(
+                            (i for i, item in enumerate(rows)
+                             if str(item[spec["key"]]) == key),
+                            len(rows),
+                        )
+                        if index == len(rows):
+                            rows.append(deepcopy(row))
+                        else:
+                            existing = rows[index]
+                            missing = sorted(set(existing) - set(row))
+                            if missing:
+                                raise ValueError(
+                                    f"{env}{path}/{key} replacement omits fields: {missing}"
+                                )
+                            rows[index] = deepcopy(row)
+                    else:
+                        raise ValueError(f"{env}{path} is not a keyed collection")
+
+            collection_paths = [tuple(parts(path)) for path in collections]
+            handled_prefixes = []
+            for prefix in policy.get("seed", []):
+                prefix_path = tuple(parts(prefix))
+                if any(prefix_path == collection for collection in collection_paths):
+                    continue
+                if "*" in prefix_path:
+                    matched = list(_projection_matches(env_projection, prefix))
+                    for path, value in matched:
+                        replace(candidate[env], _pointer(path), value)
+                    if matched:
+                        handled_prefixes.append(prefix)
+                    continue
+                value = _projection_value(env_projection, prefix)
+                if value is not _MISSING:
+                    replace(candidate[env], prefix, value)
+                    handled_prefixes.append(prefix)
+
+            for path in leaves(env_projection, ()):
+                if not path:
+                    continue
+                if any(
+                    len(path) >= len(collection)
+                    and path[:len(collection)] == collection
+                    for collection in collection_paths
+                ):
+                    continue
+                if not any(matches(path, prefix) for prefix in handled_prefixes):
+                    raise ValueError(
+                        f"Seed projection path {env}/{'/'.join(path)} is not writable"
+                    )
+
+        receipt = self._commit(candidate)
+        return {"status": "materialized", **receipt}
+
+    def _commit(self, candidate: dict) -> dict:
+        """Validate and commit one candidate, reconciling runtime-owned counters."""
+        automatic = {env: set() for env in self.policies}
+        automatic_changes = {}
         for env, policy in self.policies.items():
             # Validate author-controlled deltas BEFORE applying runtime-owned counters.
             self._permissions(env, self.state[env], candidate[env], set())
@@ -302,13 +504,41 @@ class WorldAuthor:
                 counter = spec.get("counter")
                 if counter:
                     floor = _counter_floor(ids, spec)
-                    replace(candidate[env], counter, max(read(candidate[env], counter), floor))
+                    previous = read(candidate[env], counter)
+                    adjusted = max(previous, floor)
+                    replace(candidate[env], counter, adjusted)
                     automatic[env].add(tuple(parts(counter)))
-            candidate[env] = self.manager.canonicalize_config(env, candidate[env])
+                    if adjusted != previous:
+                        automatic_changes[f"{env}{counter}"] = {
+                            "before": previous,
+                            "after": adjusted,
+                        }
+            canonical = self.manager.canonicalize_config(env, deepcopy(candidate[env]))
+            if not _same_json_value(canonical, candidate[env]):
+                mismatches = sorted(_pointer(path) for path in changes(candidate[env], canonical))
+                detail = ", ".join(mismatches[:12])
+                if len(mismatches) > 12:
+                    detail += f", +{len(mismatches) - 12} more"
+                raise ValueError(
+                    f"{env} canonicalization would change the authored candidate; "
+                    f"provide complete schema-valid values. Changed paths: {detail}"
+                )
+            candidate[env] = canonical
             self._permissions(env, self.state[env], candidate[env], automatic[env])
             self.manager.validate_authoring(env, self.baseline[env], candidate[env], self.mode)
+        changed_paths = {
+            env: changed_record_paths(
+                self.state[env],
+                candidate[env],
+                self.policies[env],
+            )
+            for env in self.policies
+        }
         self.state = candidate
-        return {"status": "applied", "edits": len(edits)}
+        return {
+            "changed_paths": changed_paths,
+            "automatic_counter_adjustments": automatic_changes,
+        }
 
     def _permissions(self, env, before, after, automatic):
         policy = self.policies[env]

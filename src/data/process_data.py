@@ -6,7 +6,11 @@ import re
 from pathlib import Path
 
 from src.gen.query_gen.prompts import SOLVE_AGENT_PROMPT as INSTRUCTION
-from src.gen.query_gen import candidate_input_identity, _sha256_json
+from src.gen.query_gen import (
+    _sha256_json,
+    candidate_input_identity,
+    qualification_evidence_digest,
+)
 from src.gen.query_gen.query import load_turn, render_turns
 from src.tools.tool_manager import ToolManager
 from src.utils.parser import to_JSON
@@ -16,6 +20,19 @@ from src.utils.query_sample import is_query_sample, sample_turns
 # The uni-agent scenario these rows are executed by, written into every row so
 # routing is visible in the data instead of depending on the launcher's shell.
 SLIME_SCENARIO = "toolagent"
+
+
+def _sample_tool_manager(sample: dict, tool_manager=None):
+    """Use an explicit manager, or rebuild the exact registry recorded by QueryGen."""
+    if tool_manager is not None:
+        return tool_manager
+    config_path = sample.get("environment_config_path")
+    if not isinstance(config_path, str) or not config_path.strip():
+        raise ValueError(
+            "Trusted export requires environment_config_path in the sample "
+            "or an explicit ToolManager."
+        )
+    return ToolManager(config_path, check_determinism=False)
 
 
 _MALFORMED_CALL_RE = re.compile(
@@ -154,6 +171,9 @@ def _task_and_attempts(
             or qualification.get("input_sha256") != input_identity.get("digest")
             or not task.get("grade_fcn")
             or qualification.get("grade_fcn_sha256") != hashlib.sha256(task["grade_fcn"].encode("utf-8")).hexdigest()
+            or not task.get("design_note")
+            or qualification.get("contract_sha256") != _sha256_json(task["design_note"])
+            or qualification.get("evidence_sha256") != qualification_evidence_digest(task)
             or not task.get("grade_spec")
             or qualification.get("grade_spec_sha256") != _sha256_json(task["grade_spec"])
         ):
@@ -169,8 +189,7 @@ def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None) -> 
         identity = None
         task = turn.get("best_task") or {}
         if require_trust and task.get("grade_trustworthy") is True:
-            if tool_manager is None:
-                tool_manager = ToolManager("configs/environment_config_v4.json", check_determinism=False)
+            tool_manager = _sample_tool_manager(sample, tool_manager)
             active = set(unlocked_envs(phases, turn, turn.get("init_state") or {}))
             identity = candidate_input_identity(
                 tool_manager,
@@ -225,8 +244,17 @@ def split_raw_data(samples: list, train_val_split_ratio: float = 0.9):
     return train, val
 
 
-def convert_to_verl_format(sample: dict, data_source: str = "tool_agent", agent_name: str = "tool_agent", *, tool_manager=None) -> list:
+def convert_to_verl_format(
+    sample: dict,
+    data_source: str = "tool_agent",
+    agent_name: str = "tool_agent",
+    *,
+    tool_manager=None,
+    environment_config_path: str | None = None,
+) -> list:
     """Convert one sample into verl RL rows, one per solvable task, with prior turns as frozen history."""
+    if tool_manager is None and environment_config_path:
+        tool_manager = ToolManager(environment_config_path, check_determinism=False)
     rows = []
     history = []
     for turn, phases, exportable in _training_turns(sample, require_trust=True, tool_manager=tool_manager):
@@ -255,6 +283,9 @@ def convert_to_verl_format(sample: dict, data_source: str = "tool_agent", agent_
                 "reward_model": {"style": "rule", "ground_truth": json.dumps(gold_calls, ensure_ascii=False)},
                 "extra_info": {
                     "need_tools_kwargs": False,
+                    "environment_config_path": (
+                        environment_config_path or sample.get("environment_config_path")
+                    ),
                     "initial_state": initial_state,
                     "final_state": json.dumps(witness.get("final_state") or {}, ensure_ascii=False),
                     "grade_fcn": task.get("grade_fcn") or "",
@@ -273,7 +304,14 @@ def convert_to_verl_format(sample: dict, data_source: str = "tool_agent", agent_
     return rows
 
 
-def convert_to_slime_format(sample: dict, scenario: str = SLIME_SCENARIO, image: str = None, *, tool_manager=None) -> list:
+def convert_to_slime_format(
+    sample: dict,
+    scenario: str = SLIME_SCENARIO,
+    image: str = None,
+    *,
+    tool_manager=None,
+    environment_config_path: str | None = None,
+) -> list:
     """Convert one sample into slime RL rows, one per solvable task, with prior turns as frozen history.
 
     `scenario` and `image` travel in each row's metadata because slime's uni-agent
@@ -281,6 +319,8 @@ def convert_to_slime_format(sample: dict, scenario: str = SLIME_SCENARIO, image:
     receive an allow-listed subset of the launcher's environment -- a scenario or
     image exported at launch time never reaches them.
     """
+    if tool_manager is None and environment_config_path:
+        tool_manager = ToolManager(environment_config_path, check_determinism=False)
     rows = []
     history = []
     for turn, phases, exportable in _training_turns(sample, require_trust=True, tool_manager=tool_manager):
@@ -306,6 +346,9 @@ def convert_to_slime_format(sample: dict, scenario: str = SLIME_SCENARIO, image:
                 "label": {"ground_truth": gold_calls},
                 "metadata": {
                     "scenario": scenario,
+                    "environment_config_path": (
+                        environment_config_path or sample.get("environment_config_path")
+                    ),
                     "envs": unlocked,
                     "initial_state": init_state,
                     "final_state": witness.get("final_state") or {},
@@ -452,13 +495,20 @@ def convert_to_swift_format(
 
 
 def convert_to_rl_data(samples: list, output_path, shuffle: bool = False, seed: int = 42,
-                       environment_config_path: str = "configs/environment_config_v4.json") -> list:
+                       environment_config_path: str | None = None) -> list:
     """Convert a split to verl RL rows, write them as JSONL, and return them."""
     rows = []
-    tool_manager = ToolManager(str(environment_config_path), check_determinism=False)
+    tool_manager = (
+        ToolManager(str(environment_config_path), check_determinism=False)
+        if environment_config_path else None
+    )
     for path, sample in samples:
         try:
-            rows.extend(convert_to_verl_format(sample, tool_manager=tool_manager))
+            rows.extend(convert_to_verl_format(
+                sample,
+                tool_manager=tool_manager,
+                environment_config_path=environment_config_path,
+            ))
         except Exception as e:
             print(f"⚠️ RL conversion error ({path}): {e}")
 
@@ -475,14 +525,23 @@ def convert_to_rl_data(samples: list, output_path, shuffle: bool = False, seed: 
 def convert_to_slime_data(
     samples: list, output_path, shuffle: bool = False, seed: int = 42,
     scenario: str = SLIME_SCENARIO, image: str = None,
-    environment_config_path: str = "configs/environment_config_v4.json",
+    environment_config_path: str | None = None,
 ) -> list:
     """Convert a split to slime RL rows, write them as JSONL, and return them."""
     rows = []
-    tool_manager = ToolManager(str(environment_config_path), check_determinism=False)
+    tool_manager = (
+        ToolManager(str(environment_config_path), check_determinism=False)
+        if environment_config_path else None
+    )
     for path, sample in samples:
         try:
-            rows.extend(convert_to_slime_format(sample, scenario=scenario, image=image, tool_manager=tool_manager))
+            rows.extend(convert_to_slime_format(
+                sample,
+                scenario=scenario,
+                image=image,
+                tool_manager=tool_manager,
+                environment_config_path=environment_config_path,
+            ))
         except Exception as e:
             print(f"⚠️ slime conversion error ({path}): {e}")
 
@@ -499,20 +558,23 @@ def convert_to_slime_data(
 def convert_to_swift_data(
     samples: list,
     output_path,
-    environment_config_path: str = "configs/environment_config_v4.json",
+    environment_config_path: str | None = None,
     shuffle: bool = False,
     seed: int = 42,
 ) -> list:
     """Convert a split to MS-Swift agent-format SFT rows, write them as JSONL, and return them."""
-    environment_config_path = Path(environment_config_path)
-    if not environment_config_path.exists():
-        raise FileNotFoundError(f"Environment config not found: {environment_config_path}.")
-    tool_manager = ToolManager(str(environment_config_path), check_determinism=False)
+    tool_manager = (
+        ToolManager(str(environment_config_path), check_determinism=False)
+        if environment_config_path else None
+    )
 
     rows = []
     for path, sample in samples:
         try:
-            rows.extend(convert_to_swift_format(sample, tool_manager))
+            rows.extend(convert_to_swift_format(
+                sample,
+                _sample_tool_manager(sample, tool_manager),
+            ))
         except Exception as e:
             print(f"⚠️ Swift SFT conversion error ({path}): {e}")
 
@@ -601,7 +663,15 @@ def parse_args():
                         help="sandbox image written into every slime row's metadata; "
                              "omit to let the scenario fall back to its own default")
     parser.add_argument("--swift_sft_output_path", type=str, default=None)
-    parser.add_argument("--environment_config_path", type=str, default="configs/environment_config_v4.json")
+    parser.add_argument(
+        "--environment_config_path",
+        type=str,
+        default=None,
+        help=(
+            "Override the environment registry for all inputs. By default each sample's "
+            "recorded environment_config_path is used."
+        ),
+    )
     parser.add_argument("--train_val_split_ratio", type=float, default=0.9)
     parser.add_argument("--shuffle", action="store_true", default=False, help="Shuffle the rows of each written file.")
     parser.add_argument("--seed", type=int, default=42)

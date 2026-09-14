@@ -4,7 +4,7 @@ from dataclasses import dataclass, field, fields
 from datetime import datetime
 from typing import Dict, List, Literal, Optional
 
-from src.gen.task_contract import DesignNote, TaskCheck
+from src.gen.task_contract import DesignNote, TaskCheck, TaskPredicate
 
 Message = Dict[str, object]
 State = Dict[str, dict]
@@ -28,7 +28,6 @@ class Phase:
     skip_reason: str = ""
 
     envs: List[str] = field(default_factory=list)
-    gap: str = ""
 
 
 @dataclass
@@ -49,8 +48,7 @@ class Scenario:
     phases: List[Phase] = field(default_factory=list)
     state: State = field(default_factory=dict)
     seed_notes: Dict[str, str] = field(default_factory=dict)
-    seed_baseline: State = field(default_factory=dict) # Exact boundary fixture, not future defaults
-    seed_calls: List[dict] = field(default_factory=list)
+    seed_receipt: Dict[str, object] = field(default_factory=dict)
     turns: List[Turn] = field(default_factory=list)
 
     @property
@@ -120,7 +118,6 @@ class Task:
     query: str = ""
 
     evolve_step: int = 0
-    mode: str = "ground"
     covered: List[str] = field(default_factory=list) # Ids of the phases this task addresses
     design_note: Optional[DesignNote] = None
     witness: Optional[Attempt] = None
@@ -175,7 +172,6 @@ def load_authored_phase(data: dict) -> Phase:
         objective=str(data.get("objective") or "").strip(),
         event=load_event(data.get("event") or {}),
         envs=list(data.get("envs") or []),
-        gap=data.get("gap") if isinstance(data.get("gap"), str) else "",
     )
 
 
@@ -217,7 +213,16 @@ def _load_task(data: dict) -> Task:
     task = Task(**{k: v for k, v in data.items() if k in names})
     if data.get("design_note"):
         task.design_note = DesignNote(checks=[
-            TaskCheck(**item) for item in data["design_note"]["checks"]
+            TaskCheck(
+                **{
+                    **item,
+                    "predicates": [
+                        TaskPredicate(**predicate)
+                        for predicate in item.get("predicates", [])
+                    ],
+                }
+            )
+            for item in data["design_note"]["checks"]
         ])
     if data.get("witness"):
         task.witness = _load_attempt(data["witness"])
@@ -266,6 +271,12 @@ def load_turn(data: dict) -> Turn:
 
 def load_scenario(data: dict) -> Scenario:
     """Load the nested lifecycle checkpoint schema."""
+    legacy = sorted({"seed_baseline", "seed_calls"} & set(data))
+    if legacy:
+        raise ValueError(
+            "Legacy replay-based Seed checkpoint is not resumable; "
+            f"found {', '.join(legacy)}. Regenerate it with a declarative Seed snapshot."
+        )
     scenario = Scenario(
         narrative=data.get("narrative", ""),
         start_time=data.get("start_time", ""),
@@ -273,8 +284,7 @@ def load_scenario(data: dict) -> Scenario:
         phases=[load_phase(item) for item in data.get("phases", [])],
         state=data.get("state", {}),
         seed_notes=data.get("seed_notes", {}),
-        seed_baseline=data.get("seed_baseline", {}),
-        seed_calls=data.get("seed_calls", []),
+        seed_receipt=data.get("seed_receipt", {}),
         turns=[load_turn(item) for item in data.get("turns", [])],
     )
     validate_scenario_progress(scenario)
@@ -282,6 +292,10 @@ def load_scenario(data: dict) -> Scenario:
 
 
 def _event_time(value: str, phase_id: str) -> datetime:
+    if not isinstance(value, str) or "T" not in value:
+        raise ValueError(
+            f"Phase {phase_id!r} Event scheduled_at must be a full ISO 8601 timestamp."
+        )
     try:
         return datetime.fromisoformat(value)
     except (TypeError, ValueError) as exc:
@@ -330,6 +344,9 @@ def validate_scenario_progress(scenario: Scenario) -> None:
     validate_event_plan(scenario.phases, scenario.start_time)
 
     statuses = [phase.status for phase in scenario.phases]
+    invalid_statuses = sorted(set(statuses) - {"pending", "done", "skipped"})
+    if invalid_statuses:
+        raise ValueError(f"Invalid phase status values: {invalid_statuses}.")
     done_count = 0
     while done_count < len(statuses) and statuses[done_count] == "done":
         done_count += 1
@@ -344,8 +361,14 @@ def validate_scenario_progress(scenario: Scenario) -> None:
         raise ValueError(
             "Committed turns must correspond one-to-one with the done phase prefix."
         )
+    expected_start = scenario.start_time
     for index, turn in enumerate(scenario.turns):
         phase = scenario.phases[index]
+        start = _event_time(turn.start_time, phase.id)
+        if compare_times(start, _event_time(expected_start, phase.id)) != 0:
+            raise ValueError(
+                f"Turn {index} start_time does not match the lifecycle boundary."
+            )
         covered = (turn.best_task.covered if turn.best_task else [])
         if covered != [phase.id]:
             raise ValueError(
@@ -370,6 +393,13 @@ def validate_scenario_progress(scenario: Scenario) -> None:
             or not isinstance(turn.advance.calls, list)
         ):
             raise ValueError(f"Turn {index} carries an invalid advance record.")
+        expected_end = turn.advance.effective_at if turn.advance is not None else turn.start_time
+        end = _event_time(turn.end_time, phase.id)
+        if compare_times(end, _event_time(expected_end, phase.id)) != 0:
+            raise ValueError(
+                f"Turn {index} end_time does not match its Advance boundary."
+            )
+        expected_start = turn.end_time
 
 
 def render_ladder(scenario: Scenario) -> str:
@@ -377,13 +407,18 @@ def render_ladder(scenario: Scenario) -> str:
     lines = [f"Objective: {scenario.objective}"] if scenario.objective else []
     now_marked = False
     for item in scenario.phases:
+        event = (
+            f" | entry event at {item.event.scheduled_at}: {item.event.description}"
+            if item.event.description or item.event.scheduled_at
+            else ""
+        )
         if item.status == "done":
-            lines.append(f"[done]    {item.id}: {item.objective}")
+            lines.append(f"[done]    {item.id}: {item.objective}{event}")
         elif item.status == "skipped":
-            lines.append(f"[skipped] {item.id}: {item.objective}")
+            lines.append(f"[skipped] {item.id}: {item.objective}{event}")
         elif not now_marked:
-            lines.append(f">> NOW    {item.id}: {item.objective}")
+            lines.append(f">> NOW    {item.id}: {item.objective}{event}")
             now_marked = True
         else:
-            lines.append(f"[future]  {item.id}: {item.objective}")
+            lines.append(f"[future]  {item.id}: {item.objective}{event}")
     return "\n".join(lines) if lines else "No phases."

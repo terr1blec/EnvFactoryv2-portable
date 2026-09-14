@@ -17,11 +17,20 @@ The user request authorizes the work; the private design note explains how to te
   An explicit May booking must not become an April booking because April is available.
   Conflicting instructions require an authoring repair or clear conditional authorization.
 - Requested reported values must be correct; accept equivalent renderings. Unsolicited
-  prose quality is diagnostic, not an additional executable reward condition.
+  prose quality is diagnostic, not an additional executable reward condition. A correct
+  token does not satisfy a report predicate when the same reply explicitly assigns a
+  conflicting value to that requested subject.
 - Accept all supported solutions proving the outcome. Never require witness-generated IDs,
   its exact call sequence, or values learned only from the attempt being evaluated.
 - Irreversible unauthorized harm fails; recovered reversible mistakes alone do not.
 """
+
+
+@dataclass
+class TaskPredicate:
+    id: str
+    assertion: str
+    evidence: str
 
 
 @dataclass
@@ -34,6 +43,7 @@ class TaskCheck:
     expected: str
     failure: str
     kind: str = "subgoal"
+    predicates: list[TaskPredicate] = field(default_factory=list)
 
 
 @dataclass
@@ -96,7 +106,22 @@ def parse_design_note(value, *, query: str, state: dict) -> DesignNote:
         if not isinstance(item, dict):
             raise ModelOutputValidationError("Each design check must be an object.")
         try:
-            check = TaskCheck(**item)
+            predicate_items = item.get("predicates")
+            if not isinstance(predicate_items, list) or not predicate_items:
+                raise ModelOutputValidationError(
+                    f"{item.get('id', 'check')}.predicates must be a non-empty list."
+                )
+            check = TaskCheck(
+                **{
+                    **item,
+                    "predicates": [
+                        predicate
+                        if isinstance(predicate, TaskPredicate)
+                        else TaskPredicate(**predicate)
+                        for predicate in predicate_items
+                    ],
+                }
+            )
         except TypeError as exc:
             raise ModelOutputValidationError(
                 f"Each design check must match the required schema: {exc}"
@@ -119,6 +144,28 @@ def parse_design_note(value, *, query: str, state: dict) -> DesignNote:
             )
         if not isinstance(check.facts, list) or not check.facts:
             raise ModelOutputValidationError(f"{check.id} needs state facts.")
+        predicate_ids = []
+        for predicate in check.predicates:
+            if (
+                not isinstance(predicate.id, str)
+                or not re.fullmatch(r"[a-z][a-z0-9_]*", predicate.id)
+            ):
+                raise ModelOutputValidationError(
+                    f"{check.id} predicate ids must be snake_case."
+                )
+            if not isinstance(predicate.assertion, str) or not predicate.assertion.strip():
+                raise ModelOutputValidationError(
+                    f"{check.id}.{predicate.id}.assertion must be non-empty text."
+                )
+            if not isinstance(predicate.evidence, str) or not predicate.evidence.strip():
+                raise ModelOutputValidationError(
+                    f"{check.id}.{predicate.id}.evidence must be non-empty text."
+                )
+            predicate_ids.append(predicate.id)
+        if len(predicate_ids) != len(set(predicate_ids)):
+            raise ModelOutputValidationError(
+                f"{check.id} predicate ids must be unique within the check."
+            )
         for fact in check.facts:
             if not isinstance(fact, dict) or set(fact) != {"path", "value"}:
                 raise ModelOutputValidationError(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import json
 import signal
 import threading
 from contextlib import contextmanager
@@ -11,6 +12,7 @@ from typing import Callable, Dict, Iterator, List, cast
 
 from src.utils.code import get_namespace
 from src.utils.diff import diff_dict
+from src.gen.task_contract import DesignNote
 
 
 
@@ -55,6 +57,31 @@ class CheckSpec:
 class GradeSpec:
     constraints: List[CheckSpec] = field(default_factory=list)
     subgoals: List[CheckSpec] = field(default_factory=list)
+
+
+def grade_spec_from_contract(contract: DesignNote) -> GradeSpec:
+    """Create the temporary executable adapter without reinterpreting the task contract."""
+    constraints = []
+    subgoals = []
+    for check in contract.checks:
+        predicates = "\n".join(
+            f"- {predicate.id}: {predicate.assertion} "
+            f"[evidence: {predicate.evidence}]"
+            for predicate in check.predicates
+        )
+        spec = CheckSpec(
+            id=check.id,
+            description=check.outcome,
+            evidence=(
+                f"Discovery: {check.discovery}\n"
+                f"Grounded facts: {json.dumps(check.facts, ensure_ascii=False, sort_keys=True)}\n"
+                f"Required predicates:\n{predicates}"
+            ),
+        )
+        (constraints if check.kind == "constraint" else subgoals).append(spec)
+    result = GradeSpec(constraints=constraints, subgoals=subgoals)
+    validate_grade_spec(result)
+    return result
 
 
 @dataclass
@@ -455,6 +482,8 @@ class GradeFCN:
             return GradeReport(
                 error=f"TimeoutError: evaluate exceeded {self.execution_timeout}s"
             )
+        except (SystemExit, GeneratorExit) as exc:
+            return GradeReport(error=f"{type(exc).__name__}: {exc}")
         except Exception as exc:
             return GradeReport(error=f"{type(exc).__name__}: {exc}")
 
@@ -471,6 +500,10 @@ def compile_grade_fcn(
     except _GradeExecutionTimeout as exc:
         raise TimeoutError(
             f"grade module execution exceeded {execution_timeout}s"
+        ) from exc
+    except (SystemExit, GeneratorExit) as exc:
+        raise ValueError(
+            f"grade module aborted during initialization: {type(exc).__name__}: {exc}"
         ) from exc
     constraints, subgoals, evaluate_fn = validate_grade_fcn(namespace)
     return GradeFCN(

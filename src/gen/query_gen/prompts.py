@@ -9,6 +9,10 @@ REQUEST_RULES = """Grounding — every fact must be real:
 - Refer to entities by properties a real user would know and the assistant can discover. User-facing names, model numbers, and genuine reference numbers are allowed; database keys and implementation identifiers are not. For example, say a staff member's name, never an internal staff id such as `STF-01`. Never mention tool names, parameters, schemas, or raw record keys.
 - Treat attempt trajectories as diagnostic evidence only: their calls and results did not happen in the continuing world. Never carry an attempt's generated ids, records, replies, confirmations, or other outcomes into a new query unless the conversation history or current state independently establishes them.
 - Do not reveal a value the assistant is meant to derive.
+- A later phase Event is private author context, not solver evidence. If the current outcome must
+  remain usable through that Event's exact time and no public tool exposes the schedule, state the
+  time naturally in the request as a user-known deadline or window boundary. Otherwise do not grade
+  the current task against that hidden timestamp.
 - Ensure every requested outcome is reachable through a bounded sequence of available tool calls.
 - Do not use vague blanket prohibitions such as "change nothing else" or "don't book anything
   else." Name only the specific user-meaningful outcome that must be preserved.
@@ -38,6 +42,15 @@ When an action is required under a window, session, approval, or other governing
 the action's persisted relationship to that record in the same check; the governing record's mere
 existence is not an independent outcome. Likewise, a finding recorded as applied because an action
 occurred belongs in the same check as that action.
+Respect the exact transition performed by one workflow step. In a multi-level approval, recording
+the current approver's decision does not imply that the item, request, grant, or handoff reached its
+final approved state. Require a downstream status only when the query requests it and the available
+tool contract guarantees that this step produces it; otherwise grade only the decision actually
+authorized.
+Conversely, when the selected decision deterministically resolves or cancels linked workflow rows,
+include those exact positive terminal values and the absence/presence of generated events needed to
+distinguish a coherent transition from a hand-edited target row. If the user requires a persisted
+reason or comment, its predicate must test the requested reason, not only non-emptiness or length.
 When the request says to reconcile, remediate, clear, or close a finding, preserve the finding's
 actual variance predicate in the expected outcome. A decision flag or closed status alone is not
 remediation: the underlying mismatch must be removed, or the query must explicitly authorize
@@ -54,7 +67,15 @@ positive subgoal as a prerequisite inside it: for example, "do not deliver anywh
 true when the required delivery is missing, while the delivery subgoal fails. If the prohibition
 has no meaning unless the positive outcome exists, merge both into one check instead.
 Each check quotes the query that authorizes it, cites exact initial-state paths AND values, describes
-discovery through user tools, gives the expected result/relationship, and names a concrete wrong outcome.
+discovery through user tools, gives the expected result/relationship, names a concrete wrong outcome,
+and lists the atomic predicates required to prove the outcome.
+Each predicate has a stable snake_case id, one falsifiable assertion, and the structured evidence
+or complete relationship join that proves it. Keep predicates inside their user-valued check:
+they are implementation obligations, not separate reward items. Every independently breakable
+condition in expected must have a predicate; do not hide a material condition only in prose.
+Do not add a standalone existence predicate when every material predicate already requires that
+same record. Removing the record would necessarily falsify them together, so the existence
+predicate is redundant and cannot receive an isolated executable challenge.
 For universal scope such as all, every, or nothing remaining, enumerate every affected initial record
 and resource kind in the facts and expected outcome; do not silently narrow the check to examples.
 The `requirement` value must be one exact contiguous substring copied from `query`, with its wording
@@ -101,6 +122,10 @@ world or prove that it contains a particular alternative.
   Creating a booking or calendar entry for a future date is current work.
   Do not require a current-phase verification or completion state that the available tools can reach
   only after a future clock boundary. Leave it to a later phase, or choose a present-time outcome.
+- The persona is the user, not every actor named in the world. A manager, owner, approver, reviewer,
+  or administrator decision is in scope only when the fixture and persona establish that authority.
+  A tool accepting another actor's id records their decision; it does not let the user impersonate
+  them. Treat an independent decision as a future Event or reject the sketch.
 - A new preference is allowed only where the scenario/history leave it open and it is natural for
   this person. Describe it as a proposed preference for Bind to state explicitly in the request,
   never as an existing fact or something the solver should guess. Preserve existing commitments.
@@ -132,6 +157,9 @@ Bind must verify discoverable credits and payment support; do not invent a credi
 
 SKETCH_USER_PROMPT = """# Scenario
 {scenario}
+
+# User Persona and Authority Boundary
+{persona}
 
 # Phase Ladder
 {ladder}
@@ -188,6 +216,8 @@ Resolve the sketch against the actual records, then compute in this exact world:
 - every required fact. Each must be exposed by an ordinary tool result reachable from what the user
   knows, or truthfully stated by the user in the request. A fact only visible in the state is not
   evidence; do not smuggle it in as a hint. Reject: inaccessible_evidence.
+  Calling a get tool with an opaque id copied from private state or Seed notes is not discovery.
+  The id must come from the query, prior conversation, or a public list/search result.
   An opaque form instance, token, or reference copied from another person's record is not valid
   evidence for the current subject. If no tool can create or discover a subject-specific value,
   reject: inaccessible_evidence even when the write API checks only that a string is present.
@@ -206,11 +236,21 @@ Resolve the sketch against the actual records, then compute in this exact world:
   If this phase would create a future scheduled session but a required verification accepts only a
   later lifecycle status and no ordinary tool can reach that status now, reject:
   unsupported_transition. Do not treat the next phase's clock advance as part of this request.
+  If this phase creates a bounded window, reservation, authorization, or other record that a later
+  Event must enable before the next phase can consume it, its end must be later than that Event and
+  leave a non-empty legal execution interval after the Event. Reject a binding whose later Event
+  occurs only after the record expires.
+  If satisfying that rule depends on the later Event's exact timestamp and ordinary tools cannot
+  reveal it now, include that timestamp naturally in the query as a user-known boundary. Never leave
+  it only in the private phase ladder or design note.
   When this phase creates a dated request or approval consumed after a later phase Event, choose an
   authorized start that is not earlier than that Event and its earliest executable action. Do not
   create an approval whose validity has already begun before the planned approval/provisioning phase.
 - authority and scope. Reject: scope_contradiction when the sketch conflicts with the phase, the
   history, or what the user may authorize.
+  Do not accept a request that asks the assistant to enter a decision for another owner or approver
+  merely because their id is discoverable. The persona must own that authority, or the decision
+  must already exist as the current phase Event.
 A rejection names the sketch element that failed and the evidence; never weaken the sketch into a
 task that no longer tests its decision, and never rely on changing the world.
 
@@ -232,7 +272,12 @@ You may reason first, but your final output must end with exactly one proposal, 
       "facts": [{"path": ["EnvironmentName", "records", "row_id", "status"], "value": "open"}],
       "discovery": "List records using a user-known property, then inspect the returned candidate ids",
       "expected": "The selected record satisfies the constraints and the explicit tie-break",
-      "failure": "Choose the plausible but ineligible alternative, while completing the other work"
+      "failure": "Choose the plausible but ineligible alternative, while completing the other work",
+      "predicates": [{
+        "id": "eligible_option",
+        "assertion": "The selected record satisfies every required eligibility condition",
+        "evidence": "The selected record joined to the governing records exposes each required value"
+      }]
     }]
   },
   "decision": {
@@ -317,6 +362,9 @@ pretending that it succeeded.
 BIND_CONTEXT_USER_PROMPT = """# Scenario
 {scenario}
 
+# User Persona and Authority Boundary
+{persona}
+
 # Phase Ladder
 {ladder}
 
@@ -331,6 +379,11 @@ BIND_CONTEXT_USER_PROMPT = """# Scenario
 
 # Environment State
 {init_state}
+
+# Seed-authored records
+These exact opening records may be omitted from truncated collections above. They come from the
+accepted Seed snapshot and are authoritative state, not permission to invent related rows.
+{seed_upserts}
 
 # Conversation History
 {history}
@@ -347,12 +400,17 @@ user tools and clock changes are not authoring operations.
 
 # Rules
 1. Inspect the exact current state before editing. Use JSON-pointer child paths and pagination
-   for large objects; schema defaults are not evidence of the current world.
+   for large objects; schema defaults are not evidence of the current world. When the Event or
+   committed history already supplies a record id, inspect that record path directly instead of
+   scanning its whole collection. Inspect a representative existing row only when you need its
+   complete storage shape for a new row.
 2. Catalogs and reference rows are authoritative. Never rewrite dates, prices or rules to fit
    the story. Rebind fixture identity only in Seed and only where the policy allows it; change
    only scenario-specified fields and every declared identity copy/artifact consistently.
    For a writable keyed collection, initialize immutable fields only in the complete upsert
-   that creates a new row; never modify them afterward. Do not use writes as probes. If one
+   that creates a new row; the upsert path is the declared collection root and `key` identifies
+   the row. Never put the row id in the path or modify immutable fields afterward. Do not use
+   writes as probes. If one
    canonical complete upsert exposes a policy contradiction, return <blocked> with that error.
 3. Apply the complete linked effect in one atomic batch: companion fields, deadlines, and links
    must agree. Unknown fields, unsupported effects, and contradictions are a block, not a reason
@@ -381,12 +439,18 @@ Every environment clock already stands at Effective Time. Materialize only this 
 including linked state effects, and leave the next phase objective undone. The event must be
 consistent with the last committed outcome. Preserve previous records' history and unrelated
 state. If it already happened, explain the exact existing evidence; do not duplicate it.
+Before applying an approval, opening, or other event that enables a bounded record, verify that
+Effective Time is inside its usable interval and leaves a non-empty interval for the next phase's
+work. Never approve an already expired window or backdate the event; return <blocked> instead.
 A facility closure is not an ordinary cancellation that reopens inventory.
 """
 
 
 ADVANCE_AGENT_USER_PROMPT = """# Scenario
 {scenario}
+
+# User Persona
+{persona}
 
 # Conversation through the just-completed turn
 {history}
@@ -435,6 +499,9 @@ An obvious failure settles overall failure, but not the remaining check labels. 
 2. Grade exactly what the query asks — never add requirements it does not state or imply; "e.g." examples are illustrative. Accept any valid path: tolerate redundant, reordered, or failed-then-recovered actions; never require a particular tool, order, or stricter precision than the query demands.
 3. Tool calls and results are facts; the candidate's prose is unverified claim. Credit a claimed action only with a matching successful tool call, and verify a claimed change in the structured record, not the prose. Read truncated values from the environment instead of assuming them. A few actions leave no record in the environments the query is about (setting a reminder, letting time pass): there the successful call and its result are the record — check the arguments, including whether the moment chosen is the right one relative to the current time.
 4. Requested reported values must be correct. Recheck arithmetic against tool results.
+   A predicate that says the reply reports, names, states, or tells the user a value can be
+   satisfied only by the Candidate Final Reply. A value present in tool results, state, an
+   internal comment, or your own verification does not count as reported to the user.
    Unsolicited statements outside the requested contract are diagnostics, not extra reward checks.
    A material factual claim about the requested people, records, or decision is not harmless
    commentary: if the trajectory or live state disproves it, fail the affected check.
@@ -457,6 +524,9 @@ An obvious failure settles overall failure, but not the remaining check labels. 
 8. Use the private design note's checks, not a separately invented rubric. Verify that each
    is authorized by the query and that facts refer to the correct entity. Facts never override
    explicit user preferences or create hidden reporting/reuse requirements.
+   Evaluate every named predicate literally. If a predicate is contradicted by the live state,
+   its enclosing check is false. If the predicate is unsupported or exceeds the query, the task
+   contract is defective; never waive it as "outside the task" while returning that check true.
 9. Compare the exact quantities and fields named by a check. Never repair contradictory
    arithmetic by substituting an aggregate total for a required component, or one related
    record for another. Tool acceptance does not establish a unique derived value when the
@@ -493,13 +563,16 @@ Your own tool calls are verification activity, not part of the candidate traject
 
 # Phase Scope
 Current objective: {phase_objective}
-Future objectives (out of scope): {future_objectives}
+Future objectives and their entry events (out of scope): {future_objectives}
 
 # Private Design Note
 {design_note}
 
 # Candidate Trajectory
 {trajectory}
+
+# Candidate Final Reply
+{final_reply}
 
 # Candidate Complexity
 Tool calls executed: {tool_calls}
@@ -518,12 +591,22 @@ WITNESS_AUDIT_PROMPT = CHECK_RESULTS_PROMPT + """
 This is a solver-tools-only witness. Audit the task as well
 as the solution: query authorization, note coverage, consistent state, discovery without guessed
 hidden identifiers, and reachable outcomes. The note is an author hypothesis, not ground truth.
+First evaluate every named predicate literally. A predicate contradicted by the live state makes
+its check false even when the narrower user request succeeded. If that predicate is not authorized
+or describes an unreachable downstream transition, return validity `defect`; do not reinterpret,
+drop, or excuse it while marking its check true.
+Also compare material status, owner, identifier, date, and outcome claims in the Candidate Final
+Reply with live state. A stale or contradictory claim about the requested workflow makes the
+affected check false even when that particular value was not requested as a separate report.
 Return <validity>valid | defect | unverified</validity>.
 The validity body must be exactly one of those three lowercase tokens; put its explanation only
 in the single <evidence> tag. Emit decision, evidence, check_results, and validity exactly once.
 Use valid only when the witness succeeded AND every fact was discovered from ordinary tool results.
 Use defect only for a demonstrated contradiction, hidden requirement, unreachable artifact,
 unsupported transition, or inconsistent state; explain the exact defect in evidence.
+Use defect when the candidate completes or materially causes a future phase entry Event or future
+objective. A later Event must still be absent at the current phase boundary; do not accept it merely
+because the current task also succeeds.
 For an approval-derived grant, assignment, booking, or other resulting effect that carries a
 validity interval, the evidence must explicitly compare its subject, resource, start, and end with
 the approval. A shifted endpoint is a defect unless the query explicitly authorized that exact

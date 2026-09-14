@@ -334,7 +334,10 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
         from src.eval.backend import create_eval_manager
         eval_manager = create_eval_manager(args, metadata)
     else:
-        environment_config_path = _cfg(args, "environment_config_path") or metadata.get("environment_config_path")
+        environment_config_path = (
+            metadata.get("environment_config_path")
+            or _cfg(args, "environment_config_path")
+        )
         assert environment_config_path, "The `environment_config_path` must be set for tool-agent rollout."
         tool_manager = get_tool_manager(environment_config_path)
 

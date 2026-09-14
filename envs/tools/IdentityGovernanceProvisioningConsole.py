@@ -142,6 +142,63 @@ def _error(code: str, message: str, details: Optional[List[dict]] = None) -> dic
     return {"error": {"code": code, "message": message, "details": details or []}}
 
 
+def verification_readiness(
+    state: dict,
+    session_id: str,
+    at_time: Optional[str] = None,
+) -> dict:
+    """Return the pure temporal/workflow blocker for one verification."""
+    sessions = state.get("provisioning_sessions")
+    windows = state.get("change_windows")
+    if not isinstance(sessions, dict) or not isinstance(windows, dict):
+        return {"ok": False, "reason": "malformed_state"}
+    session = sessions.get(session_id)
+    if not isinstance(session, dict):
+        return {"ok": False, "reason": "unknown_session", "session_id": session_id}
+    status = session.get("status")
+    if status in ("inProgress", "completed", "completedWithErrors"):
+        return {
+            "ok": True,
+            "reason": "ready",
+            "session_id": session_id,
+            "session_status": status,
+        }
+    result = {
+        "ok": False,
+        "reason": "invalid_session_status",
+        "session_id": session_id,
+        "session_status": status,
+    }
+    if status not in ("scheduled", "queued"):
+        return result
+    window = windows.get(session.get("change_window_id"))
+    if not isinstance(window, dict):
+        result["reason"] = "missing_change_window"
+        return result
+    now = _parse_ts(at_time if at_time is not None else state.get("current_time"))
+    starts = [
+        value
+        for value in (
+            _parse_ts(window.get("planned_start")),
+            _parse_ts(session.get("scheduled_start")),
+        )
+        if value is not None
+    ]
+    if now is None or not starts:
+        result["reason"] = "malformed_schedule"
+        return result
+    earliest = max(starts)
+    result.update(
+        change_window_id=window.get("id"),
+        change_window_state=window.get("state"),
+        earliest_reachable_at=_fmt(earliest),
+    )
+    result["reason"] = (
+        "blocked_by_clock" if now < earliest else "requires_window_implement"
+    )
+    return result
+
+
 # --------------------------------------------------------------------------------------
 # Database schema
 # --------------------------------------------------------------------------------------
@@ -462,7 +519,6 @@ AUTHORING_POLICY = {
         "/role_assignments",
         "/access_verifications",
         "/verification_findings",
-        "/counters",
     ],
     "advance": [
         "/accounts",
@@ -474,17 +530,32 @@ AUTHORING_POLICY = {
     ],
     "protected": [
         "/current_time",
+        "/catalogs",
+        "/roles",
+        "/entitlements",
     ],
     "collections": {
-        "/accounts": {"key": "id"},
+        "/accounts": {
+            "key": "id", "counter": "/counters/account", "counter_prefix": "acct-",
+        },
         "/catalogs": {"key": "id"},
         "/roles": {"key": "id"},
         "/entitlements": {"key": "id"},
-        "/provisioning_sessions": {"key": "id"},
-        "/change_windows": {"key": "id"},
-        "/role_assignments": {"key": "id"},
-        "/access_verifications": {"key": "id"},
-        "/verification_findings": {"key": "id"},
+        "/provisioning_sessions": {
+            "key": "id", "counter": "/counters/session", "counter_prefix": "ses-",
+        },
+        "/change_windows": {
+            "key": "id", "counter": "/counters/change", "counter_prefix": "chg-",
+        },
+        "/role_assignments": {
+            "key": "id", "counter": "/counters/assignment", "counter_prefix": "ras-",
+        },
+        "/access_verifications": {
+            "key": "id", "counter": "/counters/verification", "counter_prefix": "av-",
+        },
+        "/verification_findings": {
+            "key": "id", "counter": "/counters/finding", "counter_prefix": "fd-",
+        },
     },
 }
 
@@ -675,6 +746,10 @@ def validate_authoring(before: dict, after: dict, mode: str) -> None:
     protected = AUTHORING_POLICY["protected"]
 
     for root in _changed_roots(before_state, after_state):
+        # WorldAuthor owns counter reconciliation after validating agent-controlled
+        # deltas. Counters are not present in either mode's writable paths.
+        if root == "/counters":
+            continue
         if any(_matches(root, prefix) for prefix in protected):
             raise ValueError(f"{root} is runtime-owned and cannot be authored")
         if not any(_matches(root, prefix) for prefix in writable):
@@ -682,13 +757,6 @@ def validate_authoring(before: dict, after: dict, mode: str) -> None:
 
     if before_state.get("current_time") != after_state.get("current_time"):
         raise ValueError("current_time is runtime-owned")
-
-    if mode == "advance":
-        counts_before = before_state.get("counters") or {}
-        counts_after = after_state.get("counters") or {}
-        for key in sorted(set(counts_before) | set(counts_after)):
-            if counts_before.get(key) != counts_after.get(key):
-                raise ValueError(f"counter {key} is runtime-owned and cannot be authored")
 
     for pointer in sorted(AUTHORING_POLICY["collections"]):
         key = AUTHORING_POLICY["collections"][pointer]["key"]
@@ -910,10 +978,15 @@ class IdentityGovernanceProvisioningConsole:
     def _live_assignments_for(self, account_id: str, kind: str, resource_id: str) -> List[RoleAssignment]:
         """Ordered live grants for one account/resource pair."""
         found = []
+        now = self._now_dt()
         for assignment in sorted(self.config.role_assignments.values(), key=lambda a: (a.created_at, a.id)):
             if assignment.account_id != account_id or assignment.resource_kind != kind:
                 continue
             if assignment.status != "granted" or assignment.action != "adminAssign":
+                continue
+            start = _parse_ts(assignment.start_date_time)
+            end = _parse_ts(assignment.end_date_time)
+            if start is None or end is None or not (start <= now <= end):
                 continue
             target = assignment.role_id if kind == "role" else assignment.entitlement_id
             if target == resource_id:
@@ -2240,7 +2313,9 @@ class IdentityGovernanceProvisioningConsole:
                              description: Optional[str] = None, requested_by: Optional[str] = None,
                              assignment_group: str = "IAM Provisioning",
                              affected_entitlement_ids: Optional[List[str]] = None) -> dict:
-        """Request a CAB change window inside August-September 2026.
+        """Request a CAB execution window of at most 24 hours inside August-September 2026.
+
+        The window covers the provisioning operation, not the resulting access lifetime.
 
         Args:
             short_description: Required summary.
@@ -2360,10 +2435,12 @@ class IdentityGovernanceProvisioningConsole:
             )
 
         now = self._now()
-        sequence = self.config.counters.get("change", 41209)
+        sequence = self._next("change")
         window_id = f"chg-{sequence:07d}"
+        while window_id in self.config.change_windows:
+            sequence = self._next("change")
+            window_id = f"chg-{sequence:07d}"
         number = f"CHG{sequence:07d}"
-        self._next("change")
 
         state = "new"
         approval = "requested"
@@ -2412,6 +2489,10 @@ class IdentityGovernanceProvisioningConsole:
                              work_end: Optional[str] = None, close_code: Optional[str] = None,
                              risk: Optional[str] = None) -> dict:
         """Advance the ITIL state machine, record CAB approval, or close a change window.
+
+        Approval and execution scheduling are rejected after planned_end.
+        Entering implement also requires CAB approval and current_time at or
+        after planned_start. Linked scheduled sessions become inProgress only then.
 
         Args:
             change_window_id: Window to advance.
@@ -2467,6 +2548,24 @@ class IdentityGovernanceProvisioningConsole:
         current = window.state
         sequence = SEQUENCES[window.change_type]
         effective_approval = approval if approval is not None else window.approval
+        planned_end_dt = _parse_ts(window.planned_end)
+        if (
+            planned_end_dt is not None
+            and self._now_dt() > planned_end_dt
+            and (
+                approval == "approved"
+                or target_state in {"scheduled", "implement"}
+            )
+        ):
+            return _error(
+                "ValidationException",
+                "The change window has expired.",
+                [_detail(
+                    "WindowExpired",
+                    "Approval and execution scheduling must occur no later than planned_end.",
+                    "planned_end",
+                )],
+            )
 
         if target_state is not None and target_state != current:
             if target_state == "canceled":
@@ -3026,6 +3125,16 @@ class IdentityGovernanceProvisioningConsole:
                 "Resource not found.",
                 [_detail("ResourceNotFound", "No role or entitlement matches resource_id.", "resource_id")],
             )
+        if requested_by is not None and requested_by not in self.config.accounts:
+            return _error(
+                "ValidationException",
+                "requested_by does not resolve to an account.",
+                [_detail(
+                    "InvalidReference",
+                    "requested_by must reference an existing account.",
+                    "requested_by",
+                )],
+            )
         if not start_date_time or not end_date_time:
             return _error(
                 "ValidationException",
@@ -3450,11 +3559,48 @@ class IdentityGovernanceProvisioningConsole:
     # ------------------------------------------------------------------ verification tools
 
     @tool
+    def get_verification_readiness(
+        self,
+        session_id: Optional[str] = None,
+        at_time: Optional[str] = None,
+    ) -> dict:
+        """Check when a provisioning session can be access-verified.
+
+        Args:
+            session_id: Session to inspect, required.
+            at_time: Optional ISO-8601 time to evaluate instead of current_time.
+
+        Returns:
+            A pure readiness result with the workflow blocker and earliest reachable time.
+        """
+        if not session_id:
+            return _error(
+                "ValidationException",
+                "session_id is required.",
+                [_detail("MissingField", "Provide a provisioning session id.", "session_id")],
+            )
+        if at_time is not None and _parse_ts(at_time) is None:
+            return _error(
+                "ValidationException",
+                "at_time must be an ISO-8601 timestamp.",
+                [_detail("InvalidTimestamp", "Provide a valid at_time.", "at_time")],
+            )
+        return verification_readiness(
+            self.config.model_dump(mode="json"),
+            session_id,
+            at_time,
+        )
+
+    @tool
     def run_access_verification(self, session_id: Optional[str] = None,
                                 scope: Optional[Dict[str, Union[str, List[str]]]] = None,
                                 reviewers: Optional[List[Dict[str, Optional[str]]]] = None,
                                 end_date_time: Optional[str] = None) -> dict:
         """Reconcile a session's live assignments against its approved plan.
+
+        The session must already be inProgress, completed, or completedWithErrors.
+        A future scheduled session is not verifiable until its linked window enters
+        implement at or after planned_start.
 
         Args:
             session_id: Session to reconcile, required.
@@ -3530,11 +3676,24 @@ class IdentityGovernanceProvisioningConsole:
                 "end_date_time must be an ISO-8601 UTC timestamp.",
                 [_detail("InvalidTimestamp", "Expected the 2026-08-31T23:59:59Z form.", "end_date_time")],
             )
-        if session.status not in ("inProgress", "completed", "completedWithErrors"):
+        readiness = verification_readiness(
+            self.config.model_dump(mode="json"),
+            session.id,
+        )
+        if not readiness["ok"]:
             return _error(
                 "SessionNotVerifiable",
                 f"Session {session.id} is in state {session.status} and cannot be verified.",
-                [_detail("InvalidState", "Verification requires status inProgress, completed or completedWithErrors.", "status")],
+                [_detail(
+                    "InvalidState",
+                    "Verification requires status inProgress, completed or completedWithErrors. "
+                    f"Readiness: {readiness['reason']}"
+                    + (
+                        f"; earliest reachable at {readiness['earliest_reachable_at']}."
+                        if readiness.get("earliest_reachable_at") else "."
+                    ),
+                    "status",
+                )],
             )
         for verification in sorted(self.config.access_verifications.values(), key=lambda v: v.id):
             if verification.session_id == session.id and verification.status == "inProgress":
@@ -3583,6 +3742,100 @@ class IdentityGovernanceProvisioningConsole:
         payload = verification.model_dump()
         payload["findings"] = [finding.model_dump() for finding in findings]
         return payload
+
+    @tool
+    def list_access_verifications(self, session_id: Optional[str] = None,
+                                  status: Optional[List[str]] = None,
+                                  change_window_id: Optional[str] = None,
+                                  from_: Optional[str] = None, to: Optional[str] = None,
+                                  top: int = 25, after: Optional[str] = None) -> dict:
+        """Find access verifications by their public session, window, status or creation time.
+
+        Args:
+            session_id: Restrict to one provisioning session.
+            status: One or more access verification statuses.
+            change_window_id: Restrict to one change window.
+            from_: Inclusive lower bound on created_at.
+            to: Inclusive upper bound on created_at.
+            top: Page size.
+            after: Opaque cursor from the previous page.
+
+        Returns:
+            Dictionary with verification summaries and @odata.nextLink.
+        """
+        statuses = _as_list_of_str(status)
+        if statuses is None:
+            return _error(
+                "ValidationException",
+                "status must be a list of access verification statuses.",
+                [_detail("invalidFilter", "status must be a list of strings.", "status")],
+            )
+        for value in statuses:
+            if value not in VERIFICATION_STATUSES:
+                return _error(
+                    "ValidationException",
+                    "Unsupported access verification status.",
+                    [_detail(
+                        "invalidFilter",
+                        "status must be an access verification status value.",
+                        "status",
+                    )],
+                )
+        lower = _parse_ts(from_) if from_ is not None else None
+        upper = _parse_ts(to) if to is not None else None
+        if from_ is not None and lower is None:
+            return _error(
+                "ValidationException",
+                "from must be an ISO-8601 UTC timestamp.",
+                [_detail("InvalidTimestamp", "Provide a valid from timestamp.", "from")],
+            )
+        if to is not None and upper is None:
+            return _error(
+                "ValidationException",
+                "to must be an ISO-8601 UTC timestamp.",
+                [_detail("InvalidTimestamp", "Provide a valid to timestamp.", "to")],
+            )
+        if lower is not None and upper is not None and lower > upper:
+            return _error(
+                "ValidationException",
+                "from must not be after to.",
+                [_detail("InvalidRange", "from must be less than or equal to to.", "from")],
+            )
+
+        rows = []
+        for verification in sorted(
+            self.config.access_verifications.values(),
+            key=lambda row: (row.created_at, row.id),
+        ):
+            if session_id is not None and verification.session_id != session_id:
+                continue
+            if statuses and verification.status not in statuses:
+                continue
+            if (
+                change_window_id is not None
+                and verification.change_window_id != change_window_id
+            ):
+                continue
+            created_at = _parse_ts(verification.created_at)
+            if lower is not None and (created_at is None or created_at < lower):
+                continue
+            if upper is not None and (created_at is None or created_at > upper):
+                continue
+            session = self.config.provisioning_sessions.get(verification.session_id)
+            rows.append({
+                "id": verification.id,
+                "session_id": verification.session_id,
+                "session_display_name": session.display_name if session else None,
+                "change_window_id": verification.change_window_id,
+                "status": verification.status,
+                "start_date_time": verification.start_date_time,
+                "end_date_time": verification.end_date_time,
+                "findings_count": verification.findings_count,
+                "variance_counts": verification.variance_counts.model_dump(),
+                "created_at": verification.created_at,
+                "applied_at": verification.applied_at,
+            })
+        return _page(rows, top, after, "https://iam.internal/v1/accessVerifications")
 
     @tool
     def get_access_verification(self, verification_id: Optional[str] = None,
