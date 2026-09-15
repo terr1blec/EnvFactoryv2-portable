@@ -27,6 +27,8 @@ def validate_authoring_compatibility(manager, env: str) -> dict:
         raise ValueError(f"{env} default world is not strict JSON") from exc
     if not _same_json_value(manager.canonicalize_config(env, deepcopy(strict_state)), strict_state):
         raise ValueError(f"{env} default world does not round-trip strictly")
+    if hasattr(manager, "validate_state"):
+        manager.validate_state(env, strict_state)
 
     # The actual consumer performs policy validation and invokes the generated
     # domain hook. Run both modes against isolated no-op candidates.
@@ -120,21 +122,32 @@ def _counter_floor(ids: list[str], spec: dict) -> int:
     base = spec.get("counter_base", 10)
     offset = spec.get("counter_offset", 1)
     prefix = spec.get("counter_prefix", "")
+    counter_pattern = spec.get("counter_pattern")
     if type(base) is not int or not 2 <= base <= 36:
         raise ValueError("counter_base must be an integer from 2 through 36")
     if type(offset) is not int:
         raise ValueError("counter_offset must be an integer")
     if not isinstance(prefix, str):
         raise ValueError("counter_prefix must be a string")
+    if counter_pattern is not None and not isinstance(counter_pattern, str):
+        raise ValueError("counter_pattern must be a string")
     suffixes = []
     alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"[:base]
     for key in ids:
+        if counter_pattern is not None:
+            match = re.fullmatch(counter_pattern, key)
+            if match is None:
+                continue
+            if len(match.groups()) != 1:
+                raise ValueError("counter_pattern must contain exactly one capture group")
+            suffixes.append(int(match.group(1), base))
+            continue
         if prefix and not key.startswith(prefix):
             continue
         key = key[len(prefix):]
         matcher = re.fullmatch if prefix else re.search
-        pattern = rf"([{re.escape(alphabet)}]+)" + ("" if prefix else "$")
-        match = matcher(pattern, key, flags=re.IGNORECASE)
+        suffix_pattern = rf"([{re.escape(alphabet)}]+)" + ("" if prefix else "$")
+        match = matcher(suffix_pattern, key, flags=re.IGNORECASE)
         if match:
             suffixes.append(int(match.group(1), base))
     return max([value + offset for value in suffixes] or [0])
@@ -278,6 +291,68 @@ def changed_record_paths(before: dict, after: dict, policy: dict) -> list[str]:
     return sorted(result)
 
 
+def materialize_seed_states(
+    manager,
+    states: dict,
+    envs: list[str],
+    effective_at: str,
+) -> tuple[dict, dict]:
+    """Validate complete states for environments entering a lifecycle."""
+    expected = set(envs)
+    if not expected or set(states) != expected:
+        missing = sorted(expected - set(states))
+        extra = sorted(set(states) - expected)
+        raise ValueError(
+            "Seed states must cover exactly the new environments; "
+            f"missing={missing}, extra={extra}"
+        )
+
+    result = {}
+    automatic_changes = {}
+    for env in envs:
+        authored = states[env]
+        if not isinstance(authored, dict):
+            raise ValueError(f"Seed state for {env} must be an object")
+        canonical = manager.canonicalize_config(env, deepcopy(authored))
+        if not _same_json_value(canonical, authored):
+            mismatches = sorted(_pointer(path) for path in changes(authored, canonical))
+            detail = ", ".join(mismatches[:12])
+            if len(mismatches) > 12:
+                detail += f", +{len(mismatches) - 12} more"
+            raise ValueError(
+                f"{env} is not a complete canonical database state. "
+                f"Changed paths: {detail}"
+            )
+
+        candidate = manager.advance_state(env, canonical, effective_at)
+        policy = manager.authoring_policy(env)
+        for path, spec in policy.get("collections", {}).items():
+            rows = read(candidate, path)
+            ids = _collection_ids(rows, spec["key"], f"{env}{path}")
+            counter = spec.get("counter")
+            if not counter:
+                continue
+            floor = _counter_floor(ids, spec)
+            previous = read(candidate, counter)
+            adjusted = max(previous, floor)
+            replace(candidate, counter, adjusted)
+            if adjusted != previous:
+                automatic_changes[f"{env}{counter}"] = {
+                    "before": previous,
+                    "after": adjusted,
+                }
+
+        candidate = manager.canonicalize_config(env, candidate)
+        manager.validate_state(env, candidate)
+        result[env] = candidate
+
+    return result, {
+        "status": "seeded",
+        "envs": list(envs),
+        "automatic_counter_adjustments": automatic_changes,
+    }
+
+
 class WorldAuthor:
     """One invocation's private candidate, scoped to explicit writable environments."""
 
@@ -311,11 +386,12 @@ class WorldAuthor:
                 if (not parts(path) or not isinstance(spec, dict)
                         or set(spec) - {
                             "key", "counter", "counter_base", "counter_offset",
-                            "counter_prefix",
+                            "counter_prefix", "counter_pattern",
                         }
                         or not isinstance(spec.get("key"), str) or not spec["key"]
                         or any(name in spec for name in (
                             "counter_base", "counter_offset", "counter_prefix",
+                            "counter_pattern",
                         ))
                         and not spec.get("counter")):
                     raise ValueError(f"Invalid collection policy at {env}{path}")

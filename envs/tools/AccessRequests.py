@@ -1125,14 +1125,17 @@ AUTHORING_POLICY = {
         "/approval_tasks": {
             "key": "approval_id", "counter": "/counters/approval_seq",
             "counter_base": 16, "counter_offset": 0,
+            "counter_pattern": r"^apr-00000000-0000-4000-8000-([0-9a-fA-F]{12})$",
         },
         "/events": {
             "key": "event_id", "counter": "/counters/event_seq",
             "counter_base": 16, "counter_offset": 0,
+            "counter_pattern": r"^evt-00000000-0000-4000-8000-([0-9a-fA-F]{12})$",
         },
         "/audit_entries": {
             "key": "audit_id", "counter": "/counters/audit_seq",
             "counter_base": 16, "counter_offset": 0,
+            "counter_pattern": r"^aud-00000000-0000-4000-8000-([0-9a-fA-F]{12})$",
         },
     },
 }

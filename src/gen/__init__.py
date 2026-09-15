@@ -720,10 +720,9 @@ class Gen(ABC):
 
     async def _advance_world(
         self, agent: Agent, *, id: str, sub_id: str, context, system_prompt: str, prompt: str,
-        public_contract: str, state: Dict[str, dict], envs: list, max_steps: int,
-        probe_envs: list | None = None, boundary_context: str = "",
+        state: Dict[str, dict], envs: list, max_steps: int,
     ) -> Tuple[list, Dict[str, dict], list]:
-        """Apply one later Event as replayable edits, then verify on a clone."""
+        """Apply one later Event as replayable, deterministically validated edits."""
         mode = "advance"
         author = WorldAuthor(self.tool_manager, state, envs, mode)
         # A replan is a new construction, never a continuation of an abandoned candidate.
@@ -784,20 +783,6 @@ class Gen(ABC):
         from src.gen.lifecycle.runtime import replay_author_calls
         if replay_author_calls(self.tool_manager, state, calls, mode=mode, envs=envs) != author.state:
             raise ValueError("World authoring replay diverged")
-        await self._verify_authored_world(
-            agent, id=id, sub_id=f"{sub_id}:audit", context=context,
-            author=author, public_contract=public_contract,
-            private_contract=(
-                contract
-                + (
-                    "\n\n# Host clock transition before authoring\n"
-                    + boundary_context
-                    if boundary_context else ""
-                )
-            ),
-            max_steps=max_steps,
-            probe_envs=envs if probe_envs is None else probe_envs,
-        )
         return trajectory, author.state, calls
 
     async def _run_world_audit_pass(
@@ -1024,8 +1009,6 @@ class Gen(ABC):
                         suffix = required_parts[len(inspected_parts):]
                         offset = args.get("offset", 0)
                         if not suffix:
-                            # The inspector paginates only its top-level value. A
-                            # record id alone is not evidence of its unseen fields.
                             size = len(nested) if isinstance(nested, (dict, list, str)) else 1
                             seen = inspected_pages.setdefault((env, required_path), set())
                             seen.update(range(offset, offset + size))

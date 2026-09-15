@@ -4,26 +4,23 @@ import json
 import random
 import re
 import traceback
-from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional
 from uuid import uuid4
 
 from dotenv import load_dotenv
 
 from agents import Agent, set_tracing_disabled
 
-from src.gen import Gen, GenConfig, WorldBlocked
+from src.gen import Gen, GenConfig
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig, QueryGenContext
-from src.gen.lifecycle.runtime import LifecycleRuntime
 from src.gen.query_gen.instructions import get_world_agent_instructions
 from src.gen.query_gen.query import (
+    Event,
     Phase,
     Scenario,
-    load_authored_phase,
-    render_ladder,
     validate_event_plan,
 )
 from src.gen.scen_gen.instructions import get_plan_agent_instructions
@@ -31,15 +28,13 @@ from src.gen.scen_gen.ecosystem import (
     load_ecosystems, register_ecosystem, render_ecosystem, validate_ecosystem,
 )
 from src.gen.scen_gen.prompts import (
-    PLAN_AGENT_USER_PROMPT, PLAN_REPLAN_USER_PROMPT,
+    PLAN_AGENT_USER_PROMPT,
     SEED_AGENT_PROMPT, SEED_AGENT_USER_PROMPT,
     ECOSYSTEM_AGENT_PROMPT, ECOSYSTEM_AGENT_USER_PROMPT,
 )
 from src.tools.tool_manager import ToolManager
 from src.tools.world_author import (
-    WorldAuthor,
-    matches,
-    parts,
+    materialize_seed_states,
     validate_authoring_compatibility,
 )
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, retry
@@ -49,21 +44,6 @@ from src.utils.sketch import load_sketches_from_config
 
 load_dotenv()
 set_tracing_disabled(True)
-
-_ISO_DATE_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}")
-
-
-def _collect_dates(value, out: List[str]) -> None:
-    """Collect YYYY-MM-DD prefixes from ISO-like strings in a dumped state."""
-    if isinstance(value, str) and _ISO_DATE_PREFIX.match(value):
-        out.append(value[:10])
-    elif isinstance(value, dict):
-        for item in value.values():
-            _collect_dates(item, out)
-    elif isinstance(value, list):
-        for item in value:
-            _collect_dates(item, out)
-
 
 def _seed_proposal(value) -> dict:
     """Select the final Seed tag and parse its strict JSON object."""
@@ -76,15 +56,8 @@ def _seed_proposal(value) -> dict:
             raise ModelOutputValidationError(
                 f"<seed> must contain valid JSON: {exc.msg}"
             ) from exc
-    if (
-        not isinstance(value, dict)
-        or set(value) != {"environments", "summary"}
-        or not isinstance(value["environments"], dict)
-        or not isinstance(value["summary"], str)
-    ):
-        raise ModelOutputValidationError(
-            "<seed> must contain exactly object environments and string summary"
-        )
+    if not isinstance(value, dict):
+        raise ModelOutputValidationError("<seed> must contain one JSON object")
     return value
 
 
@@ -98,11 +71,9 @@ class ScenGenConfig(GenConfig):
     # Pipeline configuration
     seed: Optional[int] = None
     max_retries: int = 3
-    max_interaction_steps: int = 30 # Tool rounds SeedAgent may spend building one environment
     num_lifecycles: int = 10
     max_lifecycle_envs: int = 8 # Distinct-env cap across one lifecycle ladder
     max_phases: int = 4
-    plan_temperature: float = 0.2
 
     # File management
     environment_config_path: str = "configs/environment_config.json"
@@ -116,8 +87,6 @@ class ScenGenConfig(GenConfig):
             raise ValueError(
                 "max_phases must satisfy 1 <= max_phases <= 4."
             )
-        if not 0 <= self.plan_temperature <= 2:
-            raise ValueError("plan_temperature must satisfy 0 <= plan_temperature <= 2.")
         if self.max_lifecycle_envs < 1:
             raise ValueError("max_lifecycle_envs must be >= 1.")
         self.environment_config_path = Path(self.environment_config_path)
@@ -146,6 +115,7 @@ class ScenGen(Gen):
     ):
         self.tool_manager = ToolManager(str(config.environment_config_path))
         self.query_gen = QueryGen(query_gen_config, grade_gen_config, tool_manager=self.tool_manager)
+        self.query_gen.seed_environments = self._seed_environment_states
         super().__init__(config)
         self._rng = random.Random(self.config.seed)
         self.ecosystem = {}
@@ -168,10 +138,9 @@ class ScenGen(Gen):
         self.plan_agent = Agent(
             name="PlanAgent",
             model=self.plan_model,
-            model_settings=replace(
-                self.model_settings, temperature=self.config.plan_temperature
-            ),
+            model_settings=self.model_settings,
             instructions=get_plan_agent_instructions,
+            tools=[search, extract],
         )
         self.seed_agent = Agent(
             name="SeedAgent",
@@ -184,29 +153,30 @@ class ScenGen(Gen):
     def _load_phases(self, chain: QueryGenContext, raw_items: list) -> List[Phase]:
         """Parse a ladder served entirely by its preselected ecosystem scope."""
         assert isinstance(raw_items, list), "Plan phases must be a JSON array."
-        for item in raw_items:
+        phases = []
+        for index, item in enumerate(raw_items):
             assert isinstance(item, dict), "Every phase must be a JSON object."
-            assert set(item) == {"id", "objective", "event", "envs"}, (
-                "Every phase must contain exactly id, objective, event, and envs."
+            assert set(item) == {"at", "event", "envs"}, (
+                "Every phase must contain exactly at, event, and envs."
             )
-            for key in ("id", "objective"):
-                assert isinstance(item.get(key), str) and item[key].strip(), f"Phase {key} must be a non-empty string."
-            assert isinstance(item.get("event"), dict), "Phase event must be a JSON object."
-            assert set(item["event"]) == {"description", "scheduled_at"}, (
-                "Phase event must contain exactly description and scheduled_at."
+            assert isinstance(item["at"], str) and item["at"].strip(), (
+                "Phase at must be a non-empty ISO timestamp."
             )
-            for key in ("description", "scheduled_at"):
-                assert isinstance(item["event"].get(key), str) and item["event"][key].strip(), f"Event {key} must be a non-empty string."
+            assert isinstance(item["event"], str) and item["event"].strip(), (
+                "Phase event must be a non-empty string."
+            )
             envs = item.get("envs", [])
             assert isinstance(envs, list) and all(isinstance(env, str) and env.strip() for env in envs), "Phase envs must be an array of environment names."
             assert len(envs) == len(set(envs)), "Phase envs must not contain duplicates."
-        phases = [load_authored_phase(item) for item in raw_items]
+            phases.append(Phase(
+                id=f"phase_{index + 1}",
+                event=Event(
+                    description=item["event"].strip(),
+                    scheduled_at=item["at"].strip(),
+                ),
+                envs=list(envs),
+            ))
         assert phases, "<phases> must contain at least one phase."
-        known = set()
-        for item in phases:
-            assert item.id, "Every phase must carry a short, unique snake_case id."
-            assert item.id not in known, f"Phase id '{item.id}' is already used; ids must be unique across the whole ladder."
-            known.add(item.id)
         known_envs = set(self.tool_manager.servers)
         for item in phases:
             assert item.envs, (
@@ -238,33 +208,17 @@ class ScenGen(Gen):
             assert item.envs, (
                 f"Phase '{item.id}' must use existing environments; develop missing capabilities separately."
             )
-            assert item.objective, f"Phase '{item.id}' needs a non-empty objective."
-            assert len(item.envs) <= 2, (
-                f"Phase '{item.id}' binds {len(item.envs)} environments; at most 2 per phase."
-            )
-            if index and item.envs:
-                event_writers = [
-                    env for env in item.envs
-                    if self.tool_manager.authoring_policy(env).get("advance")
-                ]
-                assert event_writers, (
-                    f"Phase '{item.id}' requires a new external Event, but none of "
-                    "its environments declares Advance authoring capability. Merge "
-                    "this work into phase 1 or remove it."
+            if index:
+                previous = set(phases[index - 1].envs)
+                current = set(item.envs)
+                assert previous <= current, (
+                    f"Phase '{item.id}' removes environments "
+                    f"{sorted(previous - current)}; phase envs must grow monotonically."
                 )
         union = {env for item in phases for env in item.envs}
         assert len(union) <= self.config.max_lifecycle_envs, (
             f"The ladder uses {len(union)} distinct environments; at most {self.config.max_lifecycle_envs}."
         )
-        for env in sorted(union):
-            default = self.tool_manager.default_world(env)
-            for field_name in ("current_time", "current_date"):
-                current = default.get(field_name)
-                if isinstance(current, str):
-                    assert LifecycleRuntime._compare_times(current, start_time) <= 0, (
-                        f"Scenario start_time {start_time} precedes {env}'s "
-                        f"{field_name} {current}; lifecycle clocks cannot move backward."
-                    )
         try:
             validate_event_plan(phases, start_time)
         except ValueError as exc:
@@ -273,133 +227,23 @@ class ScenGen(Gen):
     @staticmethod
     def _commit_phases(chain: QueryGenContext, phases: List[Phase]) -> None:
         """Register the current scenario's validated environment bindings."""
-        for item in phases:
-            for env in item.envs:
-                if env not in chain.envs:
-                    chain.envs.append(env)
+        chain.envs = list(phases[-1].envs)
 
-    @staticmethod
-    def _summarize_paths(paths: list) -> str:
-        labels = []
-        for path in paths:
-            label = str(path).strip("/").replace("/*/", " ").replace("/", " ")
-            if label:
-                labels.append(label)
-        return ", ".join(labels) if labels else "none"
-
-    @staticmethod
-    def _summarize_default_inventory(default: dict) -> str:
-        """Expose compact fixture facts needed to keep Plan openings realizable."""
-        items = []
-        for key, value in default.items():
-            if not isinstance(value, dict):
-                continue
-            if not value:
-                items.append(f"{key}=empty")
-                continue
-            rows = list(value.values())
-            if not all(isinstance(row, dict) for row in rows):
-                continue
-            details = []
-            for field_name in ("status", "verification_status"):
-                counts: Dict[str, int] = {}
-                for row in rows:
-                    if field_name in row:
-                        label = str(row[field_name])
-                        counts[label] = counts.get(label, 0) + 1
-                if counts:
-                    rendered = ",".join(
-                        f"{label}:{count}" for label, count in sorted(counts.items())
-                    )
-                    details.append(f"{field_name}[{rendered}]")
-            suffix = f" ({'; '.join(details)})" if details else ""
-            items.append(f"{key}={len(rows)} rows{suffix}")
-        return "; ".join(items) or "no top-level collections"
-
-    @staticmethod
-    def _summarize_protected_identity_anchors(default: dict, protected: list) -> str:
-        """Expose bounded identities that Seed cannot invent or replace."""
-        identity_collections = {
-            "accounts", "contacts", "customers", "employees", "members",
-            "patients", "people", "persons", "students", "users", "workers",
-        }
-        protected_roots = {
-            parts[0]
-            for path in protected
-            if len(parts := [part for part in str(path).split("/") if part]) == 1
-            and parts[0] in identity_collections
-        }
-        groups = []
-        for collection in sorted(protected_roots):
-            rows = default.get(collection)
-            if not isinstance(rows, dict):
-                continue
-            anchors = []
-            for key, row in sorted(rows.items(), key=lambda item: str(item[0]))[:24]:
-                if not isinstance(row, dict):
-                    continue
-                identifier = next(
-                    (
-                        row.get(field)
-                        for field in ("employee_id", "user_id", "account_id", "id")
-                        if row.get(field) is not None
-                    ),
-                    key,
-                )
-                name = next(
-                    (
-                        row.get(field)
-                        for field in ("display_name", "name", "full_name", "user_name", "email")
-                        if row.get(field)
-                    ),
-                    None,
-                )
-                if name is None:
-                    name = " ".join(
-                        str(row.get(field, "")).strip()
-                        for field in ("first_name", "last_name")
-                    ).strip()
-                qualifiers = [
-                    f"{field}={row[field]}"
-                    for field in (
-                        "department", "job_title", "employee_type",
-                        "status", "account_enabled",
-                    )
-                    if row.get(field) not in (None, "")
-                ]
-                rendered = f"{identifier}={name}" if name else str(identifier)
-                if qualifiers:
-                    rendered += f" ({', '.join(qualifiers)})"
-                anchors.append(rendered)
-            if anchors:
-                suffix = f", +{len(rows) - len(anchors)} more" if len(rows) > len(anchors) else ""
-                groups.append(f"{collection}[{', '.join(anchors)}{suffix}]")
-        return "; ".join(groups) or "none"
-
-    def _seeded_rows(self, env_names: Optional[List[str]] = None) -> Dict[str, str]:
-        """Summarize fixture timing and authoring capabilities without raw policy JSON."""
+    def _planning_notes(self, env_names: Optional[List[str]]) -> dict:
+        """Expose only the existing-state paths available to later events."""
         notes = {}
         for env in env_names or self.tool_manager.servers:
-            default = self.tool_manager.default_world(env)
-            dates: List[str] = []
-            _collect_dates(default, dates)
-            policy = self.tool_manager.authoring_policy(env)
-            seed_paths = [
-                path for path in policy.get("seed", [])
-                if not any(
-                    matches(tuple(parts(path)), protected)
-                    for protected in policy.get("protected", [])
-                )
+            paths = self.tool_manager.authoring_policy(env).get("advance", [])
+            labels = [
+                str(path).strip("/").replace("/*/", " ").replace("/", " ")
+                for path in paths
+                if str(path).strip("/")
             ]
             notes[env] = (
-                f"Clock: {default.get('current_time') or default.get('current_date') or 'none'}. "
-                f"Dated state: {min(dates) + '..' + max(dates) if dates else 'none'}. "
-                f"Default inventory: {self._summarize_default_inventory(default)}. "
-                f"Protected identity anchors: "
-                f"{self._summarize_protected_identity_anchors(default, policy.get('protected', []))}. "
-                f"Seed may establish: {self._summarize_paths(seed_paths)}. "
-                f"Later Events may change: {self._summarize_paths(policy.get('advance', []))}. "
-                "All other state is authoritative."
+                "When this environment is new, Seed constructs its complete state. "
+                "Later external events may change: "
+                + (", ".join(labels) if labels else "nothing except runtime clock effects")
+                + "."
             )
         return notes
 
@@ -408,7 +252,7 @@ class ScenGen(Gen):
         catalog = load_sketches_from_config(
             self.config.environment_config_path,
             self.config.sketch_folder,
-            self._seeded_rows(env_names),
+            self._planning_notes(env_names),
             env_names=env_names,
         )
         brief = render_ecosystem(getattr(self, "ecosystem", {}))
@@ -416,7 +260,7 @@ class ScenGen(Gen):
 
     @retry("plan_agent")
     async def _plan_scenario(self, chain: QueryGenContext, *, context: ScenGenContext) -> None:
-        """Plan the persona's lifecycle: objective, opening narrative, and phase ladder."""
+        """Plan the persona, background, and cumulative phase events."""
         agent = self.plan_agent
 
         def build_prompt() -> str:
@@ -431,15 +275,17 @@ class ScenGen(Gen):
         )
         plan = output_json["plan"]
         assert isinstance(plan, dict), "<plan> must contain one JSON object."
-        for field_name in ("persona", "scenario", "objective", "time", "phases"):
-            assert field_name in plan, f"<plan> must include '{field_name}'."
-        for field_name in ("persona", "scenario", "objective", "time"):
+        assert set(plan) == {"persona", "scenario", "phases"}, (
+            "<plan> must contain exactly persona, scenario, and phases."
+        )
+        for field_name in ("persona", "scenario"):
             assert isinstance(plan[field_name], str) and plan[field_name].strip(), f"Plan {field_name} must be a non-empty string."
-        start_time = parse_iso_time(plan["time"])
-        assert start_time is not None, "<time> must be an ISO 8601 timestamp, e.g. 2026-08-04T09:00:00."
         phases = self._load_phases(chain, plan["phases"])
-        objective = str(plan["objective"]).strip()
-        assert objective, "<objective> must be one non-empty sentence."
+        start_time = parse_iso_time(phases[0].event.scheduled_at)
+        assert start_time is not None, (
+            "The first phase at must be an ISO 8601 timestamp, "
+            "e.g. 2026-08-04T09:00:00."
+        )
         self._validate_ladder(phases, start_time=start_time)
 
         narrative = str(plan["scenario"]).strip()
@@ -448,80 +294,40 @@ class ScenGen(Gen):
         chain.scenarios.append(Scenario(
             narrative=narrative,
             start_time=start_time,
-            objective=objective,
             phases=phases,
         ))
         self._commit_phases(chain, phases)
 
-    def _seed_scope(self, envs: List[str]) -> dict:
-        """Render the existing authoring policy as a declarative Seed contract."""
-        result = {}
-        for env in envs:
-            policy = self.tool_manager.authoring_policy(env)
-            counter_paths = {
-                spec["counter"]
-                for spec in policy.get("collections", {}).values()
-                if spec.get("counter")
-            }
-            protected = policy.get("protected", [])
-            writable = [
-                path for path in policy.get("seed", [])
-                if path not in {"/current_time", "/current_date", *counter_paths}
-                and not any(
-                    path == "/counters" or counter.startswith(path.rstrip("/") + "/")
-                    for counter in counter_paths
-                )
-                and not any(
-                    tuple(parts(path)) == tuple(parts(locked))
-                    for locked in protected
-                )
-            ]
-            result[env] = {
-                "writable_paths": writable,
-                "keyed_collections": {
-                    path: {"key": spec["key"]}
-                    for path, spec in policy.get("collections", {}).items()
-                    if path in writable
-                },
-                "protected_paths": protected,
-            }
-        return result
-
-    async def seed(self, chain: QueryGenContext) -> None:
-        """Generate one declarative opening snapshot, then validate and publish it."""
+    async def _seed_environment_states(
+        self,
+        chain: QueryGenContext,
+        envs: List[str],
+        phase: Phase,
+        effective_at: str,
+        existing_state: Optional[dict] = None,
+    ) -> tuple[dict, dict]:
+        """Generate and validate complete states for newly introduced environments."""
         scenario = chain.current_scenario
-        assert scenario is not None, "seed() requires a planned Scenario."
-        defaults = {env: self.tool_manager.default_world(env) for env in chain.envs}
-        baseline = LifecycleRuntime(self.tool_manager).advance_clocks(defaults, scenario.start_time)
-
-        scope = self._seed_scope(chain.envs)
+        assert scenario is not None, "Seed requires a planned Scenario."
+        assert envs, "Seed requires at least one new environment."
         prompt = SEED_AGENT_USER_PROMPT.format(
             scenario=scenario.narrative, persona=chain.persona,
-            time=scenario.start_time,
-            opening_event=scenario.phases[0].event.description,
-            ladder=render_ladder(scenario),
-            baseline=json.dumps(baseline, ensure_ascii=False, indent=2),
-            scope=json.dumps(scope, ensure_ascii=False, indent=2),
-            schema=self.tool_manager.get_config_schema(chain.envs, mode="JSON"),
+            time=effective_at,
+            opening_event=phase.event.description,
+            envs=json.dumps(envs, ensure_ascii=False),
+            existing_state=json.dumps(existing_state or {}, ensure_ascii=False, indent=2),
+            schema=self.tool_manager.get_config_schema(envs, mode="JSON"),
             public_tools=json.dumps(
-                self.tool_manager.filter_tools(chain.envs),
+                self.tool_manager.filter_tools(envs),
                 ensure_ascii=False,
                 indent=2,
             ),
         )
-        audit_contract = (
-            f"# Scenario\n{scenario.narrative}\n\n"
-            f"# Persona\n{chain.persona}\n\n"
-            f"# Opening Time\n{scenario.start_time}\n\n"
-            f"# Opening Event\n{scenario.phases[0].event.description}\n\n"
-            f"# Phase Ladder\n{render_ladder(scenario)}"
-        )
+        chain.world_prompt = SEED_AGENT_PROMPT
         candidate_prompt = prompt
-        for semantic_attempt in range(2):
+        for attempt in range(2):
             candidate_sub_id = f"{self.seed_agent.name}:{uuid4().hex[:8]}"
             try:
-                # Audit passes replace these dynamic instructions, even on rejection.
-                chain.world_prompt = SEED_AGENT_PROMPT
                 output = await self._run_stage(
                     self.seed_agent,
                     id=chain.id,
@@ -529,58 +335,55 @@ class ScenGen(Gen):
                     context=chain,
                     build_prompt=lambda: candidate_prompt,
                 )
-                if "blocked" in output:
-                    raise WorldBlocked(str(output["blocked"]).strip() or "no reason given")
                 if "seed" not in output:
                     raise ModelOutputValidationError(
-                        "Your final output must include <seed></seed> or a specific <blocked> reason"
+                        "Your final output must include exactly one <seed></seed> block"
                     )
                 proposal = _seed_proposal(output["seed"])
-
-                author = WorldAuthor(self.tool_manager, baseline, chain.envs, "seed")
                 try:
-                    receipt = author.materialize_seed(proposal["environments"])
+                    state, receipt = materialize_seed_states(
+                        self.tool_manager,
+                        proposal,
+                        envs,
+                        effective_at,
+                    )
                 except (ValueError, KeyError, TypeError, IndexError) as exc:
                     raise ModelOutputValidationError(
-                        f"Declarative Seed proposal is invalid: {exc}"
+                        f"Complete Seed state is invalid: {exc}"
                     ) from exc
-                await self._verify_authored_world(
-                    self.seed_agent,
-                    id=chain.id,
-                    sub_id=f"{candidate_sub_id}:audit",
-                    context=chain,
-                    author=author,
-                    public_contract=audit_contract,
-                    max_steps=self.config.max_interaction_steps,
-                    probe_envs=scenario.phases[0].envs,
-                )
-            except (ModelOutputValidationError, WorldBlocked) as exc:
-                if semantic_attempt:
-                    if isinstance(exc, WorldBlocked):
-                        raise
+            except ModelOutputValidationError as exc:
+                if attempt:
                     raise ModelOutputError(
                         f"Max output retries reached for {self.seed_agent.name}: {exc}"
                     ) from exc
                 self.logger.logger.warning(
-                    "⚠️ Seed candidate rejected; correcting once within the same Plan: %s",
+                    "⚠️ Seed state rejected; regenerating once from deterministic errors: %s",
                     exc,
                 )
                 candidate_prompt = (
                     prompt
-                    + "\n\n# Rejected candidate audit\n"
+                    + "\n\n# Deterministic validation error\n"
                     + str(exc)
-                    + "\n\nProduce a new complete Seed projection for the same Plan and timed "
-                    "baseline. Repair only this demonstrated opening defect. Do not change the "
-                    "persona, Event, phase objectives, or authoring scope. If the defect cannot "
-                    "be repaired within that scope, return a specific <blocked> reason. You still "
-                    "have no tools: do not inspect, call, or describe tools. Your final response "
-                    "must be exactly one <seed> JSON block or one <blocked> text block."
+                    + "\n\nRegenerate the complete states for the same environments. "
+                    "Do not emit patches, summaries, tool calls, or a blocked response."
                 )
                 continue
             finally:
                 self.context_manager.clear_prompt_contract(chain.id, candidate_sub_id)
             break
-        state = deepcopy(author.state)
+        return state, receipt
+
+    async def seed(self, chain: QueryGenContext) -> None:
+        """Generate complete opening states for the first phase."""
+        scenario = chain.current_scenario
+        assert scenario is not None, "seed() requires a planned Scenario."
+        envs = list(scenario.phases[0].envs)
+        state, receipt = await self._seed_environment_states(
+            chain,
+            envs,
+            scenario.phases[0],
+            scenario.start_time,
+        )
         receipt["state_sha256"] = hashlib.sha256(
             json.dumps(
                 state,
@@ -590,43 +393,11 @@ class ScenGen(Gen):
             ).encode("utf-8")
         ).hexdigest()
         scenario.state = state
-        scenario.seed_notes = (
-            {"world": proposal["summary"].strip()}
-            if proposal["summary"].strip() else {}
-        )
         scenario.seed_receipt = receipt
-        changed = sum(len(paths) for paths in receipt["changed_paths"].values())
         self.logger.logger.info(
-            "🌱 Seeded %d environment(s) declaratively with %d changed path(s).",
-            len(chain.envs),
-            changed,
+            "🌱 Seeded %d complete environment state(s).",
+            len(envs),
         )
-
-
-    async def _replan(self, blocked: List[Tuple[QueryGenContext, WorldBlocked]], *, context: ScenGenContext) -> List[QueryGenContext]:
-        """Re-plan the chains whose opening world the Seed could not build, with the block reason in the planner's mailbox."""
-        chains = [chain for chain, _reason in blocked]
-        for chain, reason in blocked:
-            self.context_manager.set_prompt(
-                chain.id,
-                self.plan_agent.name,
-                PLAN_REPLAN_USER_PROMPT.format(
-                    reason=reason,
-                    persona=chain.persona,
-                    sketches=self._planning_catalog(chain),
-                ),
-            )
-            chain.scenarios.pop()
-            chain.envs.clear()
-            chain.error = None
-        self.logger.logger.info("♻️ Re-planning %d chain(s) whose opening world was blocked.", len(chains))
-        results = await asyncio.gather(
-            *(self._plan_scenario(chain, context=context) for chain in chains),
-            return_exceptions=True,
-        )
-        planned = self._survivors(chains, results, "re-planning")
-        return [chain for chain in planned if chain.error is None and chain.envs]
-
     def _survivors(self, chains: List[QueryGenContext], results: list, stage: str) -> List[QueryGenContext]:
         """Keep the chains whose gathered `stage` result is not an exception; record and log the rest."""
         for chain, result in zip(chains, results):
@@ -634,10 +405,7 @@ class ScenGen(Gen):
                 chain.error = f"{stage} cancelled: {result}"
                 raise result
             if isinstance(result, Exception):
-                chain.error = (
-                    f"{stage} blocked: {result}" if isinstance(result, WorldBlocked)
-                    else "".join(traceback.format_exception(result))
-                )
+                chain.error = "".join(traceback.format_exception(result))
                 self.logger.logger.warning("⚠️ Chain %s failed at %s: %s", chain.id[:8], stage, result)
         return [chain for chain, result in zip(chains, results) if not isinstance(result, Exception)]
 
@@ -655,16 +423,6 @@ class ScenGen(Gen):
             *(self.seed(chain) for chain in seedable), return_exceptions=True,
         )
         ready = self._survivors(seedable, seed_results, "seeding")
-        blocked = [(chain, result) for chain, result in zip(seedable, seed_results)
-                   if isinstance(result, WorldBlocked)]
-        if blocked:
-            self._stages.update({chain.id: "re-planning" for chain, _ in blocked})
-            replanned = await self._replan(blocked, context=context)
-            self._stages.update({chain.id: "seeding" for chain in replanned})
-            seed_results = await asyncio.gather(
-                *(self.seed(chain) for chain in replanned), return_exceptions=True,
-            )
-            ready += self._survivors(replanned, seed_results, "seeding")
 
         self.logger.logger.info("🚀 Handing off %d/%d lifecycle(s) to QueryGen.", len(ready), len(chains))
         self._stages.update({chain.id: "QueryGen" for chain in ready})
@@ -733,7 +491,7 @@ class ScenGen(Gen):
                 max_envs=self.config.max_lifecycle_envs,
                 sketches=load_sketches_from_config(
                     self.config.environment_config_path, self.config.sketch_folder,
-                    self._seeded_rows(self._admitted_envs), env_names=self._admitted_envs,
+                    {}, env_names=self._admitted_envs,
                 ),
             )
 

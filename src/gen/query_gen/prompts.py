@@ -179,22 +179,19 @@ SKETCH_USER_PROMPT = """# Scenario
 # Rejected Sketches (propose a different decision)
 {rejected}
 
-Sketch the decision that a request for the CURRENT phase's outcome should test.
+Sketch one user-valued decision grounded in the CURRENT phase's event, state, and tools.
 The solver may take at most {max_required_steps} interaction rounds; there is no minimum.
 """
 
 SKETCH_STATE_USER_PROMPT = """
 # Environment State (visible arm; the sketch still leaves record-dependent values unbound)
 {init_state}
-
-# Seed Decision Notes (private hints, revalidate against current state)
-{seed_notes}
 """
 
 
 BIND_AGENT_PROMPT = """# Role
 You bind a private decision sketch to the concrete world: write the request the person living in the
-scenario would naturally make now for the CURRENT phase's outcome, and its private design note. The
+scenario would naturally make now, and its private design note. The
 sketch fixes WHICH decision the task tests; you choose the records, values, and wording that realize
 it. Do not redesign the decision, and do not add independent business threads.
 - Do not mention internal or system details and tool names or parameters. Speak as a real user.
@@ -380,23 +377,15 @@ BIND_CONTEXT_USER_PROMPT = """# Scenario
 # Environment State
 {init_state}
 
-# Seed-authored records
-These exact opening records may be omitted from truncated collections above. They come from the
-accepted Seed snapshot and are authoritative state, not permission to invent related rows.
-{seed_upserts}
-
 # Conversation History
 {history}
-
-# Seed Decision Notes (private hints, revalidate against current state)
-{seed_notes}
 """
 
 
 WORLD_AGENT_PROMPT = """# Role
 You author a simulated state transition using only author_inspect_state and author_apply_changes.
-The runtime supplies a boundary baseline and explicit Seed/Advance permissions. Environment
-user tools and clock changes are not authoring operations.
+The runtime supplies the boundary state and explicit Advance permissions. Environment user
+tools and clock changes are not authoring operations.
 
 # Rules
 1. Inspect the exact current state before editing. Use JSON-pointer child paths and pagination
@@ -405,8 +394,7 @@ user tools and clock changes are not authoring operations.
    scanning its whole collection. Inspect a representative existing row only when you need its
    complete storage shape for a new row.
 2. Catalogs and reference rows are authoritative. Never rewrite dates, prices or rules to fit
-   the story. Rebind fixture identity only in Seed and only where the policy allows it; change
-   only scenario-specified fields and every declared identity copy/artifact consistently.
+   the story. Change only event-specified fields and every linked copy/artifact consistently.
    For a writable keyed collection, initialize immutable fields only in the complete upsert
    that creates a new row; the upsert path is the declared collection root and `key` identifies
    the row. Never put the row id in the path or modify immutable fields afterward. Do not use
@@ -415,19 +403,16 @@ user tools and clock changes are not authoring operations.
 3. Apply the complete linked effect in one atomic batch: companion fields, deadlines, and links
    must agree. Unknown fields, unsupported effects, and contradictions are a block, not a reason
    to substitute a notice. Never invent table names or patch unrelated records.
-4. Never do the user's work. The current/next phase objective and later events remain undone.
+4. Never do the user's work. Materialize only the stated external event; later events remain undone.
    In Advance preserve committed identity and history except the stated event's required effects.
 5. The runtime owns time. Historical timestamps belong in records, never in a clock rewind.
 6. A no-op is valid if the required facts already hold. Do not create records just to show activity.
    Optional difficulty enrichment may be omitted; no mandatory forks, distractors or stale records.
-7. Required facts must have a real user-tool discovery route from ordinary navigation or known
-   references. A privately authored ID or a row visible only through inspection is insufficient.
-   A separate validation session probes observability on a disposable copy.
-8. If the contract cannot be realized within the policy and domain rules, return
+7. If the contract cannot be realized within the policy and domain rules, return
    <blocked>specific unsupported requirement</blocked>. Otherwise return
-   <summary>realized facts, relevant paths and discovery routes</summary>.
-   For an unchanged valid opening/event, use <summary>No changes required: [existing evidence
-   and discovery routes]. The user's remaining work is still undone.</summary>.
+   <summary>realized facts and relevant paths</summary>.
+   For an unchanged valid event, use <summary>No changes required: [existing evidence].
+   The user's remaining work is still undone.</summary>.
    Never emit a blocked tag for "none", no changes, or absent edit permissions when the
    required facts already hold. Your summary is a claim, not validation.
 """
@@ -436,9 +421,9 @@ user tools and clock changes are not authoring operations.
 ADVANCE_AGENT_PROMPT = WORLD_AGENT_PROMPT + """
 # Task: Phase Boundary Event
 Every environment clock already stands at Effective Time. Materialize only this external event,
-including linked state effects, and leave the next phase objective undone. The event must be
-consistent with the last committed outcome. Preserve previous records' history and unrelated
-state. If it already happened, explain the exact existing evidence; do not duplicate it.
+including linked state effects. The event must be consistent with the last committed outcome.
+Preserve previous records' history and unrelated state. If it already happened, explain the
+exact existing evidence; do not duplicate it.
 Before applying an approval, opening, or other event that enables a bounded record, verify that
 Effective Time is inside its usable interval and leaves a non-empty interval for the next phase's
 work. Never approve an already expired window or backdate the event; return <blocked> instead.
@@ -460,9 +445,6 @@ ADVANCE_AGENT_USER_PROMPT = """# Scenario
 
 # Effective Time
 {effective_at}
-
-# Next Phase Objective (the user's work; leave it undone)
-{objective}
 
 # State schema
 {schema}
@@ -562,8 +544,8 @@ Your own tool calls are verification activity, not part of the candidate traject
 {query}
 
 # Phase Scope
-Current objective: {phase_objective}
-Future objectives and their entry events (out of scope): {future_objectives}
+Current entry event: {phase_event}
+Future entry events (out of scope): {future_events}
 
 # Private Design Note
 {design_note}
@@ -604,9 +586,9 @@ in the single <evidence> tag. Emit decision, evidence, check_results, and validi
 Use valid only when the witness succeeded AND every fact was discovered from ordinary tool results.
 Use defect only for a demonstrated contradiction, hidden requirement, unreachable artifact,
 unsupported transition, or inconsistent state; explain the exact defect in evidence.
-Use defect when the candidate completes or materially causes a future phase entry Event or future
-objective. A later Event must still be absent at the current phase boundary; do not accept it merely
-because the current task also succeeds.
+Use defect when the candidate materially causes a future phase entry Event. A later Event must
+still be absent at the current phase boundary; do not accept it merely because the current task
+also succeeds.
 For an approval-derived grant, assignment, booking, or other resulting effect that carries a
 validity interval, the evidence must explicitly compare its subject, resource, start, and end with
 the approval. A shifted endpoint is a defect unless the query explicitly authorized that exact

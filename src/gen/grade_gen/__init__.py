@@ -240,7 +240,7 @@ class GradeGen(Gen):
         return review
 
     async def gen(self, context: GradeGenContext, **overrides) -> str:
-        """Compile and qualify a grader against the frozen outcome contract."""
+        """Design, audit, implement, and validate one trustworthy grade function."""
         self._replace_config(**overrides)
         context.config = self.config
         context.trustworthy = False
@@ -251,7 +251,7 @@ class GradeGen(Gen):
             await self.dump_log(context.id, *((tag,) if tag else ()))
 
     async def _generate(self, context: GradeGenContext) -> str:
-        """Review the contract, then implement, test, and audit; `gen` persists logs."""
+        """Run the design / audit / implement loop; `gen` persists the agent log."""
         validate_context(context)
 
         if not context.contract_review.get("accepted"):
@@ -318,16 +318,6 @@ class GradeGen(Gen):
                 )
                 if challenge_findings:
                     context.validation_findings.extend(challenge_findings)
-                    if any(
-                        finding["kind"] == "challenge_not_isolated"
-                        for finding in challenge_findings
-                    ):
-                        # Fail qualification without rewriting code to accommodate
-                        # an unproven challenge. No additional retry policy here.
-                        raise ValueError(
-                            "Executable challenge isolation is unverified; "
-                            "correct the audit challenge before repairing the grader"
-                        )
                     context.grade_feedback = implementation_feedback(challenge_findings)
                     if implementation_repairs >= self.config.max_repairs:
                         raise ValueError(

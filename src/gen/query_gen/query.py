@@ -21,7 +21,6 @@ class Event:
 @dataclass
 class Phase:
     id: str = ""
-    objective: str = "" # One user-recognizable outcome, not an action list
     event: Event = field(default_factory=Event)
 
     status: Literal["pending", "done", "skipped"] = "pending"
@@ -35,7 +34,9 @@ class AdvanceRecord:
     target_phase_id: str = ""
     effective_at: str = ""
     calls: List[dict] = field(default_factory=list) # Tool calls that materialized the Event, replayable in order
-    envs: List[str] = field(default_factory=list)
+    envs: List[str] = field(default_factory=list) # Existing environments changed by Advance
+    seeded_envs: List[str] = field(default_factory=list) # Complete snapshots live in Turn.next_state
+    seeded_state_sha256: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -44,10 +45,8 @@ class Scenario:
 
     narrative: str = ""
     start_time: str = ""
-    objective: str = "" # Directional context for the phase ladder, not a completion contract
     phases: List[Phase] = field(default_factory=list)
     state: State = field(default_factory=dict)
-    seed_notes: Dict[str, str] = field(default_factory=dict)
     seed_receipt: Dict[str, object] = field(default_factory=dict)
     turns: List[Turn] = field(default_factory=list)
 
@@ -165,11 +164,10 @@ class Turn:
         return self.tasks[-1] if self.tasks else None
 
 
-def load_authored_phase(data: dict) -> Phase:
+def load_authored_phase(data: dict, index: int) -> Phase:
     """Load model-authored fields without accepting runtime progress injection."""
     return Phase(
-        id=str(data.get("id") or "").strip(),
-        objective=str(data.get("objective") or "").strip(),
+        id=f"phase_{index + 1}",
         event=load_event(data.get("event") or {}),
         envs=list(data.get("envs") or []),
     )
@@ -280,10 +278,8 @@ def load_scenario(data: dict) -> Scenario:
     scenario = Scenario(
         narrative=data.get("narrative", ""),
         start_time=data.get("start_time", ""),
-        objective=data.get("objective", ""),
         phases=[load_phase(item) for item in data.get("phases", [])],
         state=data.get("state", {}),
-        seed_notes=data.get("seed_notes", {}),
         seed_receipt=data.get("seed_receipt", {}),
         turns=[load_turn(item) for item in data.get("turns", [])],
     )
@@ -341,6 +337,17 @@ def validate_scenario_progress(scenario: Scenario) -> None:
     phase_ids = [phase.id for phase in scenario.phases]
     if not all(phase_ids) or len(set(phase_ids)) != len(phase_ids):
         raise ValueError("Phase ids must be non-empty and unique.")
+    for previous, current in zip(scenario.phases, scenario.phases[1:]):
+        if not set(previous.envs) <= set(current.envs):
+            raise ValueError("Phase environments must grow monotonically.")
+    strict_env_scope = scenario.seed_receipt.get("status") == "seeded"
+    if (
+        strict_env_scope
+        and set(scenario.state) != set(scenario.phases[0].envs)
+    ):
+        raise ValueError(
+            "Opening state environments must match the first phase exactly."
+        )
     validate_event_plan(scenario.phases, scenario.start_time)
 
     statuses = [phase.status for phase in scenario.phases]
@@ -364,6 +371,10 @@ def validate_scenario_progress(scenario: Scenario) -> None:
     expected_start = scenario.start_time
     for index, turn in enumerate(scenario.turns):
         phase = scenario.phases[index]
+        if strict_env_scope and set(turn.init_state) != set(phase.envs):
+            raise ValueError(
+                f"Turn {index} state environments do not match phase {phase.id!r}."
+            )
         start = _event_time(turn.start_time, phase.id)
         if compare_times(start, _event_time(expected_start, phase.id)) != 0:
             raise ValueError(
@@ -393,6 +404,15 @@ def validate_scenario_progress(scenario: Scenario) -> None:
             or not isinstance(turn.advance.calls, list)
         ):
             raise ValueError(f"Turn {index} carries an invalid advance record.")
+        expected_envs = (
+            scenario.phases[index + 1].envs
+            if turn.advance is not None
+            else phase.envs
+        )
+        if strict_env_scope and set(turn.next_state) != set(expected_envs):
+            raise ValueError(
+                f"Turn {index} next_state environments do not match its boundary."
+            )
         expected_end = turn.advance.effective_at if turn.advance is not None else turn.start_time
         end = _event_time(turn.end_time, phase.id)
         if compare_times(end, _event_time(expected_end, phase.id)) != 0:
@@ -403,22 +423,18 @@ def validate_scenario_progress(scenario: Scenario) -> None:
 
 
 def render_ladder(scenario: Scenario) -> str:
-    """Render the phase ladder: objective, done phases, the current phase, and future phases."""
-    lines = [f"Objective: {scenario.objective}"] if scenario.objective else []
+    """Render phase events and progress without pre-authoring task goals."""
+    lines = []
     now_marked = False
     for item in scenario.phases:
-        event = (
-            f" | entry event at {item.event.scheduled_at}: {item.event.description}"
-            if item.event.description or item.event.scheduled_at
-            else ""
-        )
+        event = f"{item.event.scheduled_at}: {item.event.description}"
         if item.status == "done":
-            lines.append(f"[done]    {item.id}: {item.objective}{event}")
+            lines.append(f"[done]    {item.id} | {event}")
         elif item.status == "skipped":
-            lines.append(f"[skipped] {item.id}: {item.objective}{event}")
+            lines.append(f"[skipped] {item.id} | {event}")
         elif not now_marked:
-            lines.append(f">> NOW    {item.id}: {item.objective}{event}")
+            lines.append(f">> NOW    {item.id} | {event}")
             now_marked = True
         else:
-            lines.append(f"[future]  {item.id}: {item.objective}{event}")
+            lines.append(f"[future]  {item.id} | {event}")
     return "\n".join(lines) if lines else "No phases."

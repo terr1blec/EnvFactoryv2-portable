@@ -398,7 +398,9 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
   `counter` (exact JSON pointer to its numeric ID counter). The host assumes a base-10 numeric suffix
   and stores the next ID by default. Declare `counter_prefix` when only IDs with one exact prefix
   participate in that allocator. If the environment differs, declare `counter_base` (2-36) and
-  `counter_offset` (0 for a last-issued counter, 1 for a next-ID counter). Counters and clocks are
+  `counter_offset` (0 for a last-issued counter, 1 for a next-ID counter). For structured IDs such
+  as deterministic UUID-shaped values, declare `counter_pattern` with exactly one captured numeric
+  group; unrelated IDs must not affect the counter. Counters and clocks are
   runtime-owned.
   Add pure `validate_authoring(before: dict, after: dict, mode: str) -> None` that raises ValueError
   for invalid links, conflicting identity copies, incomplete domain effects or changed committed

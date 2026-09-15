@@ -32,7 +32,6 @@ from src.gen.grade_gen.state import (
 )
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
-from src.tools.world_author import parts
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, retry
 from src.utils.parser import truncate
 from src.gen.query_gen.instructions import (
@@ -450,29 +449,6 @@ def render_state(state: dict) -> str:
     return json.dumps(_compact_state(state), ensure_ascii=False, indent=2)
 
 
-def render_seed_records(scenario: Scenario, active_envs: set[str]) -> str:
-    """Render exact Seed-created/changed records omitted by normal state compaction."""
-    records = {}
-    changed = scenario.seed_receipt.get("changed_paths", {})
-    if not isinstance(changed, dict):
-        return "None."
-    for env, paths in changed.items():
-        if env not in active_envs or not isinstance(paths, list):
-            continue
-        env_state = scenario.state.get(env, {})
-        for path in paths:
-            if not isinstance(path, str) or not path.startswith("/"):
-                continue
-            value = env_state
-            try:
-                for part in parts(path):
-                    value = value[int(part)] if isinstance(value, list) else value[part]
-            except (KeyError, IndexError, TypeError, ValueError):
-                continue
-            records[f"{env}{path}"] = deepcopy(value)
-    return json.dumps(records, ensure_ascii=False, indent=2) if records else "None."
-
-
 class QueryGen(Gen):
     def __init__(
         self,
@@ -537,18 +513,15 @@ class QueryGen(Gen):
         )
 
     def _active_envs(self, context: QueryGenContext) -> List[str]:
-        """The envs visible this turn: the monotonically growing union of phases up to the
-        current one, so a turn cannot solve ahead with tools it has not earned while earlier
-        artifacts stay reachable."""
+        """Return the current phase's cumulative active environment set."""
         scenario = context.current_scenario
         if not scenario or not scenario.phases:
             return context.envs
-        boundary = next(
-            (i for i, item in enumerate(scenario.phases) if item.status == "pending"),
-            len(scenario.phases) - 1,
+        phase = next(
+            (item for item in scenario.phases if item.status == "pending"),
+            scenario.phases[-1],
         )
-        unlocked = {env for item in scenario.phases[: boundary + 1] for env in item.envs}
-        return [env for env in context.envs if env in unlocked]
+        return list(phase.envs)
 
     def _prepare_context(self, context: QueryGenContext) -> None:
         """Get assistant tools and system prompt from the currently unlocked environments."""
@@ -624,16 +597,7 @@ class QueryGen(Gen):
             event=pending[0].event.description,
             tools=render_tools(context.assistant_tools, mode="md"),
             init_state=render_state({env: state for env, state in turn.init_state.items() if env in active}),
-            seed_upserts=render_seed_records(context.current_scenario, active),
             history=self._render_turns(context.turns),
-            seed_notes=json.dumps(
-                {
-                    env: note
-                    for env, note in context.current_scenario.seed_notes.items()
-                    if env in active or env == "world"
-                },
-                ensure_ascii=False,
-            ),
         )
 
     @retry("sketch_agent", max_retries=1)
@@ -663,14 +627,6 @@ class QueryGen(Gen):
                     init_state=render_state({
                         env: turn.init_state[env] for env in active if env in turn.init_state
                     }),
-                    seed_notes=json.dumps(
-                        {
-                            env: note
-                            for env, note in context.current_scenario.seed_notes.items()
-                            if env in active or env == "world"
-                        },
-                        ensure_ascii=False,
-                    ),
                 )
             return SKETCH_USER_PROMPT.format(
                 scenario=context.current_scenario.narrative,
@@ -1392,59 +1348,74 @@ class QueryGen(Gen):
         turn_idx: int,
         attempt: int = 0,
     ) -> tuple[dict, AdvanceRecord]:
-        """Advance clocks once, then author and validate the external event privately."""
+        """Materialize one boundary by seeding new envs and advancing existing ones."""
         effective_at = self.lifecycle_runtime.effective_time(
             next_phase.event.scheduled_at,
             final_state,
         )
+        existing_envs = [env for env in next_phase.envs if env in final_state]
+        new_envs = [env for env in next_phase.envs if env not in final_state]
         base = self.lifecycle_runtime.advance_clocks(final_state, effective_at)
-        envs = [env for env in next_phase.envs if env in base]
+        seeded_states = {}
+        if new_envs:
+            seed_environments = getattr(self, "seed_environments", None)
+            if seed_environments is None:
+                raise ValueError(
+                    "This lifecycle introduces new environments but no Seed provider is attached."
+                )
+            seeded_states, _ = await seed_environments(
+                context,
+                new_envs,
+                next_phase,
+                effective_at,
+                existing_state=base,
+            )
+            base.update(deepcopy(seeded_states))
+
         agent = self.advance_agent
         prompt = ADVANCE_AGENT_USER_PROMPT.format(
             event_description=next_phase.event.description,
             effective_at=effective_at,
-            objective=next_phase.objective,
             scenario=context.current_scenario.narrative,
             persona=context.persona,
             history=self._render_turns(context.turns + [context.current_turn]),
-            schema=self.tool_manager.get_config_schema(envs, mode="Python") if envs else "(none)",
-        )
-        public_contract = (
-            f"# Scenario\n{context.current_scenario.narrative}\n\n"
-            f"# User Persona\n{context.persona}\n\n"
-            "# Conversation through the just-completed turn\n"
-            f"{self._render_turns(context.turns + [context.current_turn])}\n\n"
-            f"# Event\n{next_phase.event.description}\n\n"
-            f"# Effective Time\n{effective_at}\n\n"
-            "# Next Phase Objective (the user's work; leave it undone)\n"
-            f"{next_phase.objective}"
-        )
-
-        _, next_state, calls = await self._advance_world(
-            agent, id=context.id, sub_id=f"{agent.name}:{turn_idx}" + (f":retry{attempt}" if attempt else ""),
-            context=context, system_prompt=ADVANCE_AGENT_PROMPT, prompt=prompt,
-            public_contract=public_contract, state=base,
-            envs=envs, max_steps=self.config.max_interaction_steps,
-            probe_envs=list(dict.fromkeys(self._active_envs(context) + envs)),
-            boundary_context=truncate(
-                render_state_diff(final_state, base),
-                12000,
+            schema=(
+                self.tool_manager.get_config_schema(existing_envs, mode="Python")
+                if existing_envs else "(none)"
             ),
         )
+        if existing_envs:
+            _, next_state, calls = await self._advance_world(
+                agent, id=context.id, sub_id=f"{agent.name}:{turn_idx}" + (f":retry{attempt}" if attempt else ""),
+                context=context, system_prompt=ADVANCE_AGENT_PROMPT, prompt=prompt,
+                state=base,
+                envs=existing_envs, max_steps=self.config.max_interaction_steps,
+            )
+        else:
+            next_state, calls = base, []
         # The record must rebuild the same world from the checkpoint without the agent
-        replayed = self.lifecycle_runtime.apply_boundary(
-            final_state,
+        from src.gen.lifecycle.runtime import replay_author_calls
+        replayed = self.lifecycle_runtime.advance_clocks(final_state, effective_at)
+        replayed.update(deepcopy(seeded_states))
+        replayed = replay_author_calls(
+            self.tool_manager,
+            replayed,
             calls,
-            effective_at,
-            envs=envs,
-        )
+            mode="advance",
+            envs=existing_envs,
+        ) if existing_envs else replayed
         if replayed != next_state:
             raise ValueError("Advance replay diverged from the authored state; the environment is not deterministic.")
         return next_state, AdvanceRecord(
             target_phase_id=next_phase.id,
             effective_at=effective_at,
             calls=calls,
-            envs=envs,
+            envs=existing_envs,
+            seeded_envs=new_envs,
+            seeded_state_sha256={
+                env: _sha256_json(state)
+                for env, state in seeded_states.items()
+            },
         )
 
     async def _persist_selected_turn(
@@ -1554,15 +1525,15 @@ class QueryGen(Gen):
         if scenario.seed_receipt:
             required_receipt = {
                 "status",
-                "changed_paths",
+                "envs",
                 "automatic_counter_adjustments",
                 "state_sha256",
             }
             if (
                 not isinstance(scenario.seed_receipt, dict)
                 or not required_receipt.issubset(scenario.seed_receipt)
-                or scenario.seed_receipt.get("status") != "materialized"
-                or not isinstance(scenario.seed_receipt.get("changed_paths"), dict)
+                or scenario.seed_receipt.get("status") != "seeded"
+                or scenario.seed_receipt.get("envs") != scenario.phases[0].envs
                 or not isinstance(
                     scenario.seed_receipt.get("automatic_counter_adjustments"),
                     dict,
@@ -1592,9 +1563,7 @@ class QueryGen(Gen):
                 raise ValueError(f"Turn {index} requires a valid completed witness.")
             if turn.final_state != task.witness.final_state:
                 raise ValueError(f"Turn {index} final_state differs from its witness.")
-            active = list(dict.fromkeys(
-                env for phase in scenario.phases[:index + 1] for env in phase.envs
-            ))
+            active = list(scenario.phases[index].envs)
             divergence = replay_public_calls(
                 self.tool_manager, turn.init_state, active,
                 f"checkpoint-{uuid4().hex}:{index}", task.witness.trajectory,
@@ -1606,8 +1575,16 @@ class QueryGen(Gen):
                 expected_state = deepcopy(turn.final_state)
             else:
                 next_phase = scenario.phases[index + 1]
-                if set(turn.advance.envs) != set(next_phase.envs):
-                    raise ValueError("Advance record scope differs from the next phase")
+                existing_envs = list(scenario.phases[index].envs)
+                new_envs = [
+                    env for env in next_phase.envs
+                    if env not in set(existing_envs)
+                ]
+                if (
+                    turn.advance.envs != existing_envs
+                    or turn.advance.seeded_envs != new_envs
+                ):
+                    raise ValueError("Boundary record scope differs from the phase transition")
                 expected_time = self.lifecycle_runtime.effective_time(
                     next_phase.event.scheduled_at,
                     turn.final_state,
@@ -1616,12 +1593,35 @@ class QueryGen(Gen):
                     raise ValueError(
                         f"Turn {index} effective_at does not match replayed clocks."
                     )
-                expected_state = self.lifecycle_runtime.apply_boundary(
+                expected_state = self.lifecycle_runtime.advance_clocks(
                     turn.final_state,
-                    turn.advance.calls,
                     turn.advance.effective_at,
-                    envs=next_phase.envs,
                 )
+                for env in new_envs:
+                    seeded = turn.next_state.get(env)
+                    if not isinstance(seeded, dict):
+                        raise ValueError(f"Boundary is missing seeded state for {env}.")
+                    if (
+                        turn.advance.seeded_state_sha256.get(env)
+                        != _sha256_json(seeded)
+                    ):
+                        raise ValueError(f"Boundary Seed hash differs for {env}.")
+                    canonical = self.tool_manager.canonicalize_config(
+                        env,
+                        deepcopy(seeded),
+                    )
+                    if _sha256_json(canonical) != _sha256_json(seeded):
+                        raise ValueError(f"Boundary Seed state for {env} is not canonical.")
+                    self.tool_manager.validate_state(env, seeded)
+                    expected_state[env] = deepcopy(seeded)
+                from src.gen.lifecycle.runtime import replay_author_calls
+                expected_state = replay_author_calls(
+                    self.tool_manager,
+                    expected_state,
+                    turn.advance.calls,
+                    mode="advance",
+                    envs=existing_envs,
+                ) if existing_envs else expected_state
             if turn.next_state != expected_state:
                 raise ValueError(
                     f"Turn {index} next_state does not match deterministic replay."
@@ -1779,11 +1779,10 @@ class QueryGen(Gen):
                 clock=context.current_time or "unspecified",
                 history=self._render_evidence_history(context.turns),
                 query=task.query,
-                phase_objective=scenario.phases[phase_index].objective,
-                future_objectives=", ".join(
+                phase_event=scenario.phases[phase_index].event.description,
+                future_events=", ".join(
                     (
-                        f"{phase.objective} [entry event at "
-                        f"{phase.event.scheduled_at}: {phase.event.description}]"
+                        f"{phase.event.scheduled_at}: {phase.event.description}"
                     )
                     for phase in scenario.phases[phase_index + 1:]
                 ) or "None",
@@ -2210,11 +2209,11 @@ class QueryGen(Gen):
             if not finalize:
                 if not context.phases:
                     raise ValueError("QueryGen.gen() requires a checkpoint or an already-planned context.")
-                missing = sorted(env for env in context.envs if env not in context.init_state)
-                if missing:
+                opening_envs = context.current_scenario.phases[0].envs
+                if set(context.init_state) != set(opening_envs):
                     raise ValueError(
-                        "QueryGen requires ScenGen to materialize every environment state; "
-                        f"missing: {missing}."
+                        "QueryGen requires ScenGen to materialize exactly the first "
+                        f"phase environments: {opening_envs}."
                     )
                 self._validate_checkpoint_replay(context.current_scenario)
                 self._prepare_context(context)

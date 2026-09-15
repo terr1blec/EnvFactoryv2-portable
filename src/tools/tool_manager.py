@@ -258,6 +258,20 @@ class ToolManager:
         if hook is not None:
             hook(deepcopy(before), deepcopy(after), mode)
 
+    def validate_state(self, server_name: str, state: dict) -> None:
+        """Validate one complete state without applying transition permissions."""
+        module = self._servers[server_name]["module"]
+        hook = getattr(module, "validate_state", None)
+        if hook is not None:
+            hook(deepcopy(state))
+            return
+        authoring_hook = getattr(module, "validate_authoring", None)
+        if authoring_hook is not None:
+            # Existing environment hooks validate domain invariants over `after`.
+            # An identical before/after bypasses transition-only permission checks.
+            snapshot = deepcopy(state)
+            authoring_hook(snapshot, deepcopy(snapshot), "seed")
+
     def advance_state(self, server_name: str, state: dict, new_time: str) -> dict:
         """Move a server's saved state to `new_time`.
 

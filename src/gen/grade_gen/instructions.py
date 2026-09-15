@@ -17,7 +17,7 @@ from src.gen.task_contract import OUTCOME_CONTRACT, render_design_note
 
 
 def shared_task_context(ctx) -> str:
-    """Cache-shared prefix for ContractReview, GradeImplement, and GradeAudit."""
+    """Cache-shared prefix: must stay byte-identical across the four agents."""
     return f"""You are one agent in the GradeGen grading pipeline. The shared task context comes first; your specific role and rules follow at the end.
 
 # Initial State

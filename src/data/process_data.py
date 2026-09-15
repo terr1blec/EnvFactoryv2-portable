@@ -126,21 +126,16 @@ def turns_with_phases(sample: dict) -> list:
 
 
 def unlocked_envs(phases: list, turn: dict, init_state: dict) -> list:
-    """The envs unlocked at this turn: union of phases up to the one it covers.
-
-    Gold traces run under progressively unlocked toolsets, so each training row must
-    rebuild exactly that toolset — never the full init_state key set, which keeps
-    still-locked environments.
-    """
+    """Return the covered phase's cumulative active environment set."""
     covered = set((turn.get("best_task") or {}).get("covered") or [])
-    boundary = max(
-        (i for i, phase in enumerate(phases) if phase.get("id") in covered),
-        default=None,
+    phase = next(
+        (phase for phase in phases if phase.get("id") in covered),
+        None,
     )
-    if boundary is None:
+    if phase is None:
         return []
-    unlocked = {env for phase in phases[: boundary + 1] for env in phase.get("envs") or []}
-    return [env for env in init_state if env in unlocked]
+    active = set(phase.get("envs") or [])
+    return [env for env in init_state if env in active]
 
 
 def _task_and_attempts(

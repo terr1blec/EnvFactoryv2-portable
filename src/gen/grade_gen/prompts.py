@@ -33,8 +33,8 @@ state that meaning without weakening or expanding it.
   decision, its required evidence, or its plausible mistake instead of expressing it in the query
   and contract.
 - Enforce the supplied Phase Boundary. Reject a contract that authorizes, requires, or rewards a
-  future phase objective or entry Event during the current phase, even if the query phrases that
-  work as convenient preparation.
+  future phase entry Event during the current phase, even if the query phrases that work as
+  convenient preparation.
 - Treat the Phase Boundary as private author context, not solver evidence. Reject any predicate
   whose exact threshold comes only from a later Event timestamp unless the query states that
   boundary or an ordinary public tool can reveal it in the current phase.
