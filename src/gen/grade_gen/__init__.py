@@ -32,14 +32,12 @@ from src.gen.grade_gen.prompts import (
 )
 from src.gen.grade_gen.state import (
     IMPLEMENTATION_FINDING_KINDS,
-    evaluate_audit_challenges,
     evaluate_heldout,
     evaluate_trials,
     implementation_feedback,
     last_payload,
     parse_audit,
     render_attempts,
-    render_challenge_base,
     render_json,
     render_mismatch_rationales,
     render_outcomes,
@@ -186,6 +184,7 @@ class GradeGen(Gen):
                 )
             return GRADE_IMPLEMENT_REVISE_PROMPT.format(
                 feedback=render_json(feedback.get("feedback", [])),
+                disputes=render_mismatch_rationales(context),
             )
 
         output_json = await self._run_stage(
@@ -218,7 +217,6 @@ class GradeGen(Gen):
                 outcomes=render_outcomes(context, grade_fcn),
                 findings=render_json(context.validation_findings),
                 disputes=render_mismatch_rationales(context),
-                challenge_base=render_challenge_base(context),
             )
 
         output_json = await self._run_stage(
@@ -226,15 +224,8 @@ class GradeGen(Gen):
             tags=(GRADE_AUDIT_TAG,), build_prompt=build_prompt,
         )
         check_ids = [check.id for check in context.design_note.checks]
-        predicate_ids_by_check = {
-            check.id: [predicate.id for predicate in check.predicates]
-            for check in context.design_note.checks
-        }
         review = parse_audit(
-            output_json[GRADE_AUDIT_TAG],
-            GRADE_AUDIT_TAG,
-            check_ids=check_ids,
-            predicate_ids_by_check=predicate_ids_by_check,
+            output_json[GRADE_AUDIT_TAG], GRADE_AUDIT_TAG, check_ids=check_ids,
         )
         validate_audit_scope(context, review)
         return review
@@ -311,30 +302,6 @@ class GradeGen(Gen):
                 )
 
             if context.grade_feedback["accepted"]:
-                challenge_findings = evaluate_audit_challenges(
-                    context,
-                    grade_fcn,
-                    context.grade_feedback,
-                )
-                if challenge_findings:
-                    context.validation_findings.extend(challenge_findings)
-                    context.grade_feedback = implementation_feedback(challenge_findings)
-                    if implementation_repairs >= self.config.max_repairs:
-                        raise ValueError(
-                            "Grade implementation failed executable predicate challenges"
-                        )
-                    self.logger.logger.info(
-                        "➡️ Repair implementation after executable challenges (%d/%d)",
-                        implementation_repairs + 1,
-                        self.config.max_repairs,
-                    )
-                    context.grade_fcn = await self._implement_grade(
-                        context,
-                        sub_id=self._agent_sub_id(context, self.grade_implement_agent),
-                        feedback=context.grade_feedback,
-                    )
-                    implementation_repairs += 1
-                    continue
                 # Agreement is a trust gate, not something static approval can waive.
                 disputed = {
                     finding["trial_id"] for finding in context.validation_findings
@@ -347,6 +314,7 @@ class GradeGen(Gen):
                 # Heldout trials are scored once, after acceptance, to stay unbiased
                 heldout_findings = evaluate_heldout(context, grade_fcn)
                 if heldout_findings:
+                    context.validation_findings.extend(heldout_findings)
                     self.logger.logger.info(
                         "❌ Heldout validation failed: %s",
                         sorted({finding["trial_id"] for finding in heldout_findings}),

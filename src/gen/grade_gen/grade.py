@@ -75,7 +75,8 @@ def grade_spec_from_contract(contract: DesignNote) -> GradeSpec:
             evidence=(
                 f"Discovery: {check.discovery}\n"
                 f"Grounded facts: {json.dumps(check.facts, ensure_ascii=False, sort_keys=True)}\n"
-                f"Required predicates:\n{predicates}"
+                f"Expected: {check.expected}\nFailure: {check.failure}\n"
+                f"Supporting predicates (when provided):\n{predicates}"
             ),
         )
         (constraints if check.kind == "constraint" else subgoals).append(spec)

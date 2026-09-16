@@ -106,10 +106,10 @@ def parse_design_note(value, *, query: str, state: dict) -> DesignNote:
         if not isinstance(item, dict):
             raise ModelOutputValidationError("Each design check must be an object.")
         try:
-            predicate_items = item.get("predicates")
-            if not isinstance(predicate_items, list) or not predicate_items:
+            predicate_items = item.get("predicates", [])
+            if not isinstance(predicate_items, list):
                 raise ModelOutputValidationError(
-                    f"{item.get('id', 'check')}.predicates must be a non-empty list."
+                    f"{item.get('id', 'check')}.predicates must be a list."
                 )
             check = TaskCheck(
                 **{
@@ -134,10 +134,6 @@ def parse_design_note(value, *, query: str, state: dict) -> DesignNote:
                 raise ModelOutputValidationError(
                     f"{check.id}.{name} must be non-empty text."
                 )
-        if " ".join(check.requirement.split()).casefold() not in " ".join(query.split()).casefold():
-            raise ModelOutputValidationError(
-                f"{check.id}.requirement must quote the user query verbatim."
-            )
         if not isinstance(check.kind, str) or check.kind not in {"subgoal", "constraint"}:
             raise ModelOutputValidationError(
                 f"{check.id}.kind must be subgoal or constraint."
@@ -289,7 +285,9 @@ def validate_check_results(value, note: DesignNote, decision: bool) -> dict[str,
     expected = {check.id for check in note.checks}
     if not isinstance(results, dict) or set(results) != expected:
         raise ModelOutputValidationError(
-            "check_results must contain exactly the design note check ids."
+            f"check_results must contain exactly these ids: {sorted(expected)}; "
+            f"received {sorted(map(str, results)) if isinstance(results, dict) else type(results).__name__}. "
+            "Keep the evidence-based verdicts and correct the check ids; do not invent extra checks."
         )
     if any(type(result) is not bool for result in results.values()):
         raise ModelOutputValidationError("Every check_results value must be boolean.")

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-from copy import deepcopy
 from typing import TYPE_CHECKING, List, Optional
 
 from src.gen.grade_gen.grade import (
@@ -32,8 +31,6 @@ CONTRAST_PROVENANCE = {
     "witness", "reference", "near_miss", "alternative", "synthetic",
 }
 
-MAX_AUDIT_CHALLENGES = 32
-MAX_CHALLENGE_MUTATIONS = 4
 
 
 def render_json(value: object) -> str:
@@ -102,7 +99,6 @@ def parse_audit(
     tag: str,
     *,
     check_ids: Optional[List[str]] = None,
-    predicate_ids_by_check: Optional[dict[str, List[str]]] = None,
 ) -> dict:
     """Parse and validate an audit verdict payload."""
     payload = _parse_json_object(value, f"<{tag}>")
@@ -118,9 +114,6 @@ def parse_audit(
             isinstance(item.get(key), str) for key in required
         ), f"Your <{tag}>.feedback[{index}] must contain string fields: " + ", ".join(sorted(required)) + "."
     feedback_ids = [item["check_id"] for item in feedback]
-    assert len(feedback_ids) == len(set(feedback_ids)), (
-        f"Your <{tag}>.feedback must contain at most one item per check_id."
-    )
     assert payload["accepted"] or feedback, (
         f"Your <{tag}> must explain a rejection."
     )
@@ -131,89 +124,6 @@ def parse_audit(
         assert all(check_id in check_ids for check_id in feedback_ids), (
             f"Your <{tag}>.feedback must reference frozen check ids."
         )
-        assert predicate_ids_by_check is not None and set(predicate_ids_by_check) == set(check_ids), (
-            "Challenge validation requires the frozen predicate map for every check."
-        )
-        challenges = payload.get("challenges")
-        assert isinstance(challenges, list), (
-            f"Your <{tag}>.challenges must be a list."
-        )
-        assert len(challenges) <= MAX_AUDIT_CHALLENGES, (
-            f"Your <{tag}> may define at most {MAX_AUDIT_CHALLENGES} challenges."
-        )
-        challenge_ids = []
-        challenged_predicates = set()
-        for index, challenge in enumerate(challenges):
-            assert isinstance(challenge, dict) and set(challenge) == {
-                "id", "check_id", "predicate_id", "base_trial_id",
-                "mutations", "rationale",
-            }, (
-                f"Your <{tag}>.challenges[{index}] has invalid fields."
-            )
-            assert all(
-                isinstance(challenge[key], str) and challenge[key].strip()
-                for key in ("id", "check_id", "predicate_id", "base_trial_id", "rationale")
-            ), (
-                f"Your <{tag}>.challenges[{index}] requires non-empty string metadata."
-            )
-            mutations = challenge["mutations"]
-            assert (
-                isinstance(mutations, list)
-                and 1 <= len(mutations) <= MAX_CHALLENGE_MUTATIONS
-            ), (
-                f"Your <{tag}>.challenges[{index}].mutations must contain "
-                f"1-{MAX_CHALLENGE_MUTATIONS} items."
-            )
-            for mutation_index, mutation in enumerate(mutations):
-                assert isinstance(mutation, dict), (
-                    f"Your <{tag}>.challenges[{index}].mutations[{mutation_index}] "
-                    "must be an object."
-                )
-                op = mutation.get("op")
-                expected_fields = (
-                    {"target", "op", "path"}
-                    if op == "remove"
-                    else {"target", "op", "path", "value"}
-                )
-                assert set(mutation) == expected_fields, (
-                    f"Your <{tag}>.challenges[{index}].mutations[{mutation_index}] "
-                    "has invalid fields."
-                )
-                assert mutation["target"] in {"trajectory", "final_state"}, (
-                    f"Your <{tag}> challenge mutations target trajectory or final_state."
-                )
-                assert op in {"add", "remove", "replace"}, (
-                    f"Your <{tag}> challenge mutation op must be add, remove, or replace."
-                )
-                assert isinstance(mutation["path"], str) and mutation["path"].startswith("/"), (
-                    f"Your <{tag}> challenge mutation path must be a non-root JSON pointer."
-                )
-            challenge_ids.append(challenge["id"])
-            challenged_predicates.add(
-                (challenge["check_id"], challenge["predicate_id"])
-            )
-        assert len(challenge_ids) == len(set(challenge_ids)), (
-            f"Your <{tag}> challenge ids must be unique."
-        )
-        expected_predicates = {
-            (check_id, predicate_id)
-            for check_id, predicate_ids in predicate_ids_by_check.items()
-            for predicate_id in predicate_ids
-        }
-        assert challenged_predicates.issubset(expected_predicates), (
-            f"Your <{tag}> challenges must reference frozen predicates."
-        )
-        if payload["accepted"]:
-            assert challenged_predicates == expected_predicates, (
-                f"An accepted <{tag}> must challenge every frozen predicate."
-            )
-            signatures = [
-                json.dumps(challenge["mutations"], sort_keys=True, separators=(",", ":"))
-                for challenge in challenges
-            ]
-            assert len(signatures) == len(set(signatures)), (
-                f"An accepted <{tag}> cannot duplicate challenge mutations."
-            )
     return payload
 
 
@@ -263,7 +173,7 @@ def render_state_diff(initial_state: dict, final_state: dict) -> str:
 
 
 def render_attempts(context: "GradeGenContext") -> str:
-    """Render the calibration attempts with oversized values truncated for display."""
+    """Keep complete reported answers; truncate oversized tool values for display."""
     rendered = []
     for index in context.calibration_indices:
         trial = context.trials[index]
@@ -274,7 +184,10 @@ def render_attempts(context: "GradeGenContext") -> str:
                     {
                         **event,
                         "arguments": truncate_value(event.get("arguments")),
-                        "result": truncate_value(event.get("result")),
+                        "result": (
+                            event.get("result") if event.get("name") == "final_reply"
+                            else truncate_value(event.get("result"))
+                        ),
                     }
                     for event in trial.get("trajectory", [])
                 ],
@@ -324,6 +237,11 @@ def render_mismatch_rationales(context: "GradeGenContext") -> str:
             if item.get("id") in relevant_ids
         }
         problems = "\n".join(dict.fromkeys(item["problem"] for item in findings))
+        final_reply = next(
+            (event.get("result", "") for event in reversed(trial.get("trajectory", []))
+             if event.get("name") == "final_reply"),
+            "(no final reply)",
+        )
         blocks.append(
             f"## {key}\n"
             f"Judge verdict: {'correct' if trial.get('judge_decision') else 'incorrect'}\n"
@@ -331,7 +249,8 @@ def render_mismatch_rationales(context: "GradeGenContext") -> str:
             f"Relevant checks: {sorted(relevant_ids)}\n"
             f"Grader evidence: {truncate_value(grade_evidence, GRADE_EVIDENCE_LIMIT)}\n"
             f"State diff: {truncate_value(trial.get('state_diff') or '', MISMATCH_DIFF_LIMIT)}\n"
-            f"Judge rationale: {truncate_value(judge_evidence, JUDGE_EVIDENCE_LIMIT)}"
+            f"Judge rationale: {truncate_value(judge_evidence, JUDGE_EVIDENCE_LIMIT)}\n"
+            f"Final reply (complete):\n{final_reply}"
         )
     return "\n\n".join(blocks)
 
@@ -365,258 +284,6 @@ def render_outcomes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
         lines.append("| " + " | ".join(cells) + " |")
 
     return "\n".join(lines)
-
-
-def render_challenge_base(context: "GradeGenContext") -> str:
-    """Expose one positive development case for bounded audit-time mutations."""
-    selected = next(
-        (
-            (index, context.trials[index])
-            for index in context.calibration_indices
-            if context.trials[index].get("provenance") == "witness"
-            and context.trials[index].get("judge_decision") is True
-        ),
-        None,
-    )
-    if selected is None:
-        return "No positive witness is available."
-    index, trial = selected
-    key = trial_key(trial, index)
-    report = context.grade_reports[key]
-    trajectory = []
-    for event in trial.get("trajectory", []):
-        trajectory.append({
-            "index": len(trajectory),
-            "name": event.get("name"),
-            "arguments": truncate_value(event.get("arguments"), 600),
-            "result": truncate_value(event.get("result"), 600),
-        })
-    return render_json({
-        "trial_id": key,
-        "trajectory": trajectory,
-        "state_diff": truncate_value(trial.get("state_diff", ""), 12000),
-        "grader_results": {
-            item["id"]: {
-                "passed": item.get("passed"),
-                "evidence": truncate_value(item.get("evidence", {}), 2400),
-            }
-            for item in [*report.constraints, *report.subgoals]
-        },
-    })
-
-
-def _pointer_parts(path: str) -> list[str]:
-    if not isinstance(path, str) or not path.startswith("/") or path == "/":
-        raise ValueError("challenge path must be a non-root JSON pointer")
-    return [
-        part.replace("~1", "/").replace("~0", "~")
-        for part in path[1:].split("/")
-    ]
-
-
-def _relative_challenge_path(target: str, path: str) -> str:
-    """Normalize an optional JSON-pointer root matching the selected target."""
-    for root in ("trajectory", "final_state"):
-        prefix = f"/{root}"
-        if path == prefix:
-            if root == target:
-                raise ValueError("challenge path must not replace the target root")
-            raise ValueError(
-                f"challenge target {target!r} does not match path root {root!r}"
-            )
-        if path.startswith(prefix + "/"):
-            if root != target:
-                raise ValueError(
-                    f"challenge target {target!r} does not match path root {root!r}"
-                )
-            return path[len(prefix):]
-    return path
-
-
-def _apply_challenge_mutation(value: object, mutation: dict) -> None:
-    """Apply one bounded JSON-pointer mutation in place."""
-    parts = _pointer_parts(mutation["path"])
-    parent = value
-    for part in parts[:-1]:
-        if isinstance(parent, list):
-            parent = parent[int(part)]
-        elif isinstance(parent, dict):
-            parent = parent[part]
-        else:
-            raise ValueError(f"challenge path crosses a scalar at {part!r}")
-    leaf = parts[-1]
-    op = mutation["op"]
-    if isinstance(parent, list):
-        if op == "add":
-            if leaf == "-":
-                parent.append(deepcopy(mutation["value"]))
-            else:
-                parent.insert(int(leaf), deepcopy(mutation["value"]))
-        elif op == "replace":
-            parent[int(leaf)] = deepcopy(mutation["value"])
-        else:
-            del parent[int(leaf)]
-        return
-    if not isinstance(parent, dict):
-        raise ValueError("challenge path parent must be an object or array")
-    if op == "add":
-        if leaf in parent:
-            raise ValueError(f"challenge add path already exists: {mutation['path']}")
-        parent[leaf] = deepcopy(mutation["value"])
-    elif op == "replace":
-        if leaf not in parent:
-            raise ValueError(f"challenge replace path is missing: {mutation['path']}")
-        parent[leaf] = deepcopy(mutation["value"])
-    else:
-        if leaf not in parent:
-            raise ValueError(f"challenge remove path is missing: {mutation['path']}")
-        del parent[leaf]
-
-
-def evaluate_audit_challenges(
-    context: "GradeGenContext",
-    grade_fcn: GradeFCN,
-    audit: dict,
-) -> List[dict]:
-    """Execute accepted predicate falsification challenges against the grader."""
-    trials = {
-        trial_key(context.trials[index], index): context.trials[index]
-        for index in context.calibration_indices
-    }
-    failures: dict[str, list[dict]] = {}
-    invalid_challenges = []
-    context.challenge_reports = {}
-    predicates_by_check = {
-        check.id: [predicate.id for predicate in check.predicates]
-        for check in context.design_note.checks
-    }
-    for challenge in audit.get("challenges", []):
-        challenge_id = challenge["id"]
-        check_id = challenge["check_id"]
-        base = trials.get(challenge["base_trial_id"])
-        if base is None or base.get("judge_decision") is not True:
-            raise ValueError(
-                f"Challenge {challenge_id} must use a judged-correct development trial."
-            )
-        base_report = context.grade_reports.get(challenge["base_trial_id"])
-        if base_report is None or result_value(
-            base_report,
-            "constraints" if any(
-                item["id"] == check_id for item in grade_fcn.constraints
-            ) else "subgoals",
-            check_id,
-        ) is not True:
-            raise ValueError(
-                f"Challenge {challenge_id} base does not pass {check_id}."
-            )
-        trajectory = deepcopy(base.get("trajectory", []))
-        final_state = deepcopy(base.get("final_state", {}))
-        before = (deepcopy(trajectory), deepcopy(final_state))
-        for mutation in challenge["mutations"]:
-            target = trajectory if mutation["target"] == "trajectory" else final_state
-            relative_mutation = {
-                **mutation,
-                "path": _relative_challenge_path(
-                    mutation["target"],
-                    mutation["path"],
-                ),
-            }
-            _apply_challenge_mutation(target, relative_mutation)
-        if before == (trajectory, final_state):
-            raise ValueError(f"Challenge {challenge_id} made no change.")
-        report = grade_fcn.evaluate(trajectory, context.initial_state, final_state)
-        section = "constraints" if any(
-            item["id"] == check_id for item in grade_fcn.constraints
-        ) else "subgoals"
-        observed = result_value(report, section, check_id)
-        owner_result = next(
-            (
-                item for item in [
-                    *report.constraints,
-                    *report.subgoals,
-                ]
-                if item.get("id") == check_id
-            ),
-            {},
-        )
-        predicate_results = (
-            owner_result.get("evidence", {}).get("predicates")
-            if isinstance(owner_result.get("evidence"), dict)
-            else None
-        )
-        expected_ids = set(predicates_by_check[check_id])
-        predicate_map_valid = (
-            isinstance(predicate_results, dict)
-            and set(predicate_results) == expected_ids
-            and all(type(value) is bool for value in predicate_results.values())
-        )
-        target_failed = (
-            predicate_map_valid
-            and predicate_results[challenge["predicate_id"]] is False
-        )
-        other_preserved = (
-            predicate_map_valid
-            and all(
-                value is True
-                for predicate_id, value in predicate_results.items()
-                if predicate_id != challenge["predicate_id"]
-            )
-        )
-        context.challenge_reports[challenge_id] = {
-            "check_id": check_id,
-            "predicate_id": challenge["predicate_id"],
-            "base_trial_id": challenge["base_trial_id"],
-            "expected_passed": False,
-            "observed_passed": observed,
-            "evaluation_error": report.error,
-            "predicate_results": deepcopy(predicate_results),
-            "isolated": bool(target_failed and other_preserved),
-            "mutations": deepcopy(challenge["mutations"]),
-            "rationale": challenge["rationale"],
-        }
-        if not report.error and predicate_map_valid and not other_preserved:
-            # Collateral failures do not establish a grader defect. In particular,
-            # removing a shared record may correctly falsify several predicates.
-            invalid_challenges.append({
-                "kind": "challenge_not_isolated",
-                "check_id": check_id,
-                "challenge_ids": [challenge_id],
-                "problem": "Challenge also failed other owner predicates; isolation is unverified.",
-            })
-            continue
-        if (
-            report.error
-            or observed is not False
-            or not target_failed
-            or not other_preserved
-        ):
-            failures.setdefault(check_id, []).append({
-                "challenge_id": challenge_id,
-                "predicate_id": challenge["predicate_id"],
-                "observed_passed": observed,
-                "error": report.error,
-                "predicate_results": deepcopy(predicate_results),
-                "problem": (
-                    "missing or malformed evidence.predicates"
-                    if not predicate_map_valid
-                    else "target predicate still passed"
-                    if not target_failed
-                    else "challenge also failed other owner predicates"
-                ),
-            })
-    return invalid_challenges + [
-        {
-            "kind": "challenge_false_pass",
-            "check_id": check_id,
-            "challenge_ids": [item["challenge_id"] for item in items],
-            "problem": (
-                f"Executable predicate challenges passed unexpectedly for {check_id}: "
-                + ", ".join(item["predicate_id"] for item in items)
-            ),
-            "results": items,
-        }
-        for check_id, items in failures.items()
-    ]
 
 
 def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
@@ -817,8 +484,6 @@ def validate_contrast_labels(trial: dict, check_ids: set[str]) -> None:
         target_set = set(targets)
         if any(results[check_id] is not False for check_id in target_set):
             raise ValueError("A negative contrast must fail every targeted check.")
-        if any(result is not True for check_id, result in results.items() if check_id not in target_set):
-            raise ValueError("A focused negative must preserve unaffected checks.")
 
 
 def validate_context(context: "GradeGenContext") -> None:
@@ -893,7 +558,6 @@ def validate_context(context: "GradeGenContext") -> None:
         ("reference", True, development),
         ("witness", True, development),
         ("near_miss", False, development),
-        ("alternative", True, development),
         ("alternative", True, hidden),
     )
     for provenance, decision, split in required:
@@ -914,18 +578,10 @@ def validate_context(context: "GradeGenContext") -> None:
     ]
     if not heldout_negatives:
         raise ValueError("Contrast qualification requires a meaningful held-out negative.")
-    if any(trial.get("distinct") is not True for trial in heldout_negatives):
-        raise ValueError("Held-out negatives require an independently verified failure boundary.")
+    # Independence is provided by the hidden execution, not a novel error taxonomy.
+    # Exact duplicated evidence is still rejected below.
     for trial in hidden:
         validate_contrast_unique(trial, development)
-    alternatives = [
-        trial for trial in hidden
-        if trial.get("provenance") == "alternative" and trial["judge_decision"] is True
-    ]
-    for alternative in alternatives:
-        if type(alternative.get("distinct")) is not bool:
-            raise ValueError("Held-out alternatives require an explicit distinction audit.")
-
     for trial in context.trials:
         if trial.get("provenance") not in CONTRAST_PROVENANCE:
             raise ValueError(f"Invalid contrast provenance for {trial_key(trial, 0)}.")

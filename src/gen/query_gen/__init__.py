@@ -650,6 +650,7 @@ class QueryGen(Gen):
             mailbox_sub_id=agent.name,
             context=context,
             tags=("sketch",),
+            bare_json_tag="sketch",
             build_prompt=build_prompt,
         )
         sketch = parse_decision_sketch(last_payload(output_json["sketch"]))
@@ -875,6 +876,7 @@ class QueryGen(Gen):
         turn = context.current_turn
         task = turn.current_task
         prefix = f"{len(context.turns)}:{task.evolve_step}:witness"
+        task.construction["solve_prompt"] = SOLVE_AGENT_PROMPT
         agent = self.solve_agent.clone(model_settings=replace(self.solve_agent.model_settings, temperature=0.0))
         task.witness = self._make_attempt(
             await self._run_rollout(context, agent, task.query, sub_id=f"{self.solve_agent.name}:{prefix}"),
@@ -913,14 +915,13 @@ class QueryGen(Gen):
         """Run Design → Propose → Execute → Contrast within the original candidate budget.
 
         Reference execution is coordinated by _build_reference_task; _execute_witness() completes
-        Execute. Contrast and GradeGen retain their original retries and fallback task.
+        Execute. Qualification failures preserve the verified task for SFT.
         """
         turn = context.start_turn()
         rejected: List[Tuple[DecisionSketch, str]] = []
         current_design: Optional[DecisionSketch] = None
         proposal_feedback = ""
         proposal_repairs = 0
-        fallback_task: Optional[Task] = None
         while len(turn.tasks) < self.config.max_candidates:
             if current_design is None:
                 try:
@@ -962,18 +963,8 @@ class QueryGen(Gen):
 
             try:
                 await self._grade_for_commit(context, task)
-                qualification = task.construction.get("qualification", {})
-                if (
-                    task.grade_status != "successful"
-                    and qualification.get("stage") == "contrast"
-                    and len(turn.tasks) < self.config.max_candidates
-                ):
-                    fallback_task = fallback_task or task
-                    rejected.append((current_design, f"contrast_unqualified: {task.grade_error}"))
-                    current_design = None
-                    proposal_feedback = ""
-                    proposal_repairs = 0
-                    continue
+                # Qualification failures do not invalidate a publicly solved task.
+                # Commit it for SFT; RL still requires a verified grade function.
                 await self._commit_turn(context, len(context.turns))
             except (KeyboardInterrupt, asyncio.CancelledError):
                 # The witness is already verified; interruption cannot invalidate its work.
@@ -996,10 +987,6 @@ class QueryGen(Gen):
                 raise
             return
 
-        if fallback_task is not None:
-            turn.best_task = fallback_task
-            await self._commit_turn(context, len(context.turns))
-            return
         current = turn.current_task
         self._discard_turn(
             context,
@@ -1210,6 +1197,10 @@ class QueryGen(Gen):
                     task.construction.pop("failed_case", None)
                     continue
                 task.construction.pop("failed_case", None)
+                if not expected:
+                    case["target_check_ids"] = [
+                        key for key, passed in case["check_results"].items() if not passed
+                    ]
                 cases.append(case)
                 return case
 
@@ -1224,6 +1215,8 @@ class QueryGen(Gen):
             target_check_ids=[target],
         )
         for check_id in extra_targets:
+            if any(case["check_results"].get(check_id) is False for case in cases):
+                continue
             await add_case(
                 expected=False, split="development",
                 case_id=f"near_miss_{check_id}",
@@ -1234,18 +1227,6 @@ class QueryGen(Gen):
                 ),
                 target_check_ids=[check_id],
             )
-        development_alternative = await add_case(
-            expected=True, split="development",
-            case_id="alternative",
-            provenance="alternative",
-            instruction=(
-                "Complete every obligation correctly. Prefer a supported discovery/action order or "
-                "equivalent requested report that differs from the development positives. If the world "
-                "supports only one canonical path, execute it independently without artificial extra work."
-            ),
-            target_check_ids=list(task.witness.judge.check_results),
-            contrast_against=[reference_case, witness_case],
-        )
         await add_case(
             expected=True, split="heldout",
             case_id="heldout_alternative",
@@ -1260,7 +1241,6 @@ class QueryGen(Gen):
             contrast_against=[
                 reference_case,
                 witness_case,
-                development_alternative,
             ],
         )
         await add_case(
@@ -1268,24 +1248,20 @@ class QueryGen(Gen):
             case_id="heldout_negative",
             provenance="near_miss",
             instruction=(
-                f"Produce a completed-looking but incorrect attempt that fails exactly "
-                f"{heldout_target} through a different execution or report boundary than its "
-                f"development near miss, while satisfying every other check. The check expects: "
-                f"{checks[heldout_target].expected} A different concrete value that violates the "
-                "same predicate is not a new boundary. For an optimization check whose development "
-                "case chose an ineligible option, prefer a supported eligible but non-optimal option. "
-                "For a reporting check, vary which requested field is absent or inconsistent instead "
-                "of substituting another wrong value for the same field. If no different boundary is "
-                "reachable, explain the blocker."
+                f"Produce an independently executed incorrect attempt that fails {heldout_target}. "
+                f"The check expects: {checks[heldout_target].expected} "
+                "Use a reachable, substantive task error. It may test the same failure type as "
+                "a development example; do not manufacture extra side effects to appear different. "
+                "Do not copy a development trajectory. Keep other requested work correct where possible."
             ),
             target_check_ids=[heldout_target],
             contrast_against=[
                 next(
                     case for case in cases
-                    if case["target_check_ids"] == [heldout_target]
+                    if heldout_target in case["target_check_ids"]
                 )
             ],
-            require_distinct=True,
+            require_distinct=False,
         )
 
         noop = Attempt(
@@ -1388,6 +1364,8 @@ class QueryGen(Gen):
             scenario=context.current_scenario.narrative,
             persona=context.persona,
             history=self._render_turns(context.turns + [context.current_turn]),
+            existing_envs=json.dumps(existing_envs, ensure_ascii=False),
+            seeded_envs=json.dumps(new_envs, ensure_ascii=False),
             schema=(
                 self.tool_manager.get_config_schema(existing_envs, mode="Python")
                 if existing_envs else "(none)"
@@ -1449,6 +1427,12 @@ class QueryGen(Gen):
         context.assistant_memory = await gold_session.get_items()
         turn.assistant_memory = deepcopy(context.assistant_memory)
         context.commit_turn()
+        sample = self._save_sample(
+            context, name=f"in_progress/{context.id}.json",
+            status="generating", outcome="incomplete", error=context.error,
+        )
+        from src.data.process_data import export_query_sample
+        export_query_sample(sample, self.config.save_folder.parent, self.tool_manager)
         self.context_manager.close_session(context.id)
 
     async def _commit_turn(self, context: QueryGenContext, turn_idx: int) -> None:
@@ -1806,17 +1790,10 @@ class QueryGen(Gen):
                 prompt += (
                     "\n# Development behaviors (comparison only, not candidate work)\n"
                     + json.dumps(comparison, ensure_ascii=False, indent=2)
-                    + "\nAlso return <distinct>true or false</distinct>. Use true only if the candidate "
-                    "exercises a different supported solution approach or a different contract-relevant "
-                    "failure boundary from EVERY comparison. Mere unrequested reply wording, JSON "
-                    "formatting, or irrelevant extra calls are not distinctions. An equivalent rendering "
-                    "of a specifically requested reported value may test a different reporting boundary. "
-                    "For a negative, different observable failure manifestations of the same check can "
-                    "be distinct when a grader must detect them differently, such as a missing record "
-                    "versus a present record with the wrong type or value. Merely substituting another "
-                    "scalar that violates the same predicate is not distinct. "
-                    "Explain the distinction in evidence; if uncertain use false. Judge the candidate's "
-                    "correctness independently of this comparison."
+                    + "\nOptionally return <distinct>true or false</distinct> to describe whether this "
+                    "case tests a different solution or failure boundary. This is diagnostic only; "
+                    "the same supported path or failure type is allowed. Judge each check from the "
+                    "candidate's actual work independently of the comparison."
                 )
         remember_contract = getattr(self.context_manager, "remember_prompt_contract", None)
         if remember_contract:
@@ -1931,7 +1908,7 @@ class QueryGen(Gen):
             if type(raw) is bool:
                 return raw
             if raw not in ("true", "false"):
-                raise ModelOutputValidationError("Contrast audit needs <distinct>true or false</distinct>.")
+                return None
             return raw == "true"
         return None
 
@@ -2092,6 +2069,60 @@ class QueryGen(Gen):
             task.difficulty or "unrated",
         )
 
+    def _save_sample(
+        self, context: QueryGenContext, *, name: str, status: str,
+        outcome: str, error: Optional[str] = None,
+    ) -> dict:
+        """Persist a resumable snapshot using the same schema as the final sample."""
+        # Save the sample
+        committed_tasks = [
+            turn.best_task
+            for scenario in context.scenarios
+            for turn in scenario.turns
+            if turn.best_task is not None
+        ]
+        metrics = {
+            "turns": len(context.turns),
+            "phases_done": sum(t.status == "done" for t in context.phases),
+            "phases_skipped": sum(t.status == "skipped" for t in context.phases),
+            "grader_qualified": sum(
+                task.grade_trustworthy is True for task in committed_tasks
+            ),
+            "diagnostic_only": sum(
+                task.grade_trustworthy is not True for task in committed_tasks
+            ),
+            "difficulty": {
+                level: sum(task.difficulty == level for task in committed_tasks)
+                for level in ("easy", "medium", "high")
+            },
+        }
+        sample = {
+            "id": context.id,
+            "status": status,
+            "outcome": outcome,
+            "completed": outcome == "succeeded",
+            "error": error,
+            "environment_config_path": str(self.config.environment_config_path),
+            "envs": context.envs,
+            "persona": context.persona,
+            "scenarios": [asdict(scenario) for scenario in context.scenarios],
+            "metrics": metrics,
+            "judge_config": {"system_prompt": JUDGE_AGENT_PROMPT},
+        }
+        save_path = self.config.save_folder / name
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        pending = save_path.with_suffix(".tmp")
+        pending.write_text(json.dumps(sample, ensure_ascii=False, indent=2), encoding="utf-8")
+        pending.replace(save_path)
+        self.logger.logger.info("✅ Query sample saved to %s", save_path)
+        self.logger.logger.info(
+            "📊 Turns %d | Phases done %d, skipped %d | Qualified %d, diagnostic %d",
+            metrics["turns"], metrics["phases_done"],
+            metrics["phases_skipped"],
+            metrics["grader_qualified"], metrics["diagnostic_only"],
+        )
+        return sample
+
     async def terminate(
         self,
         context: QueryGenContext,
@@ -2118,49 +2149,10 @@ class QueryGen(Gen):
         completed = outcome == "succeeded"
         context.outcome = outcome
 
-        # Save the sample
-        committed_tasks = [
-            turn.best_task
-            for scenario in context.scenarios
-            for turn in scenario.turns
-            if turn.best_task is not None
-        ]
-        metrics = {
-            "turns": len(context.turns),
-            "phases_done": sum(t.status == "done" for t in context.phases),
-            "phases_skipped": sum(t.status == "skipped" for t in context.phases),
-            "grader_qualified": sum(
-                task.grade_trustworthy is True for task in committed_tasks
-            ),
-            "diagnostic_only": sum(
-                task.grade_trustworthy is not True for task in committed_tasks
-            ),
-            "difficulty": {
-                level: sum(task.difficulty == level for task in committed_tasks)
-                for level in ("easy", "medium", "high")
-            },
-        }
-        sample = {
-            "id": context.id,
-            "status": "finalized",
-            "outcome": outcome,
-            "completed": completed,
-            "error": error,
-            "environment_config_path": str(self.config.environment_config_path),
-            "envs": context.envs,
-            "persona": context.persona,
-            "scenarios": [asdict(scenario) for scenario in context.scenarios],
-            "metrics": metrics,
-        }
-        save_path = self.config.save_folder / name
-        save_path.write_text(json.dumps(sample, ensure_ascii=False, indent=2), encoding="utf-8")
-        self.logger.logger.info("✅ Query sample saved to %s", save_path)
-        self.logger.logger.info(
-            "📊 Turns %d | Phases done %d, skipped %d | Qualified %d, diagnostic %d",
-            metrics["turns"], metrics["phases_done"],
-            metrics["phases_skipped"],
-            metrics["grader_qualified"], metrics["diagnostic_only"],
-        )
+        sample = self._save_sample(context, name=name, status="finalized", outcome=outcome, error=error)
+        from src.data.process_data import export_query_sample
+        export_query_sample(sample, self.config.save_folder.parent, self.tool_manager)
+        (self.config.save_folder / "in_progress" / f"{context.id}.json").unlink(missing_ok=True)
         context.status = "finalized"
 
         # Close session

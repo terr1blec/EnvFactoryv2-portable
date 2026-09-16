@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from src.data.process_data import turns_with_phases, unlocked_envs
+from src.data.process_data import _write_jsonl, turns_with_phases, unlocked_envs
 from src.gen.env_gen.prompts import AGENT_JUDGE_PROMPT as ENVGEN_AGENT_JUDGE_PROMPT
 from src.gen.query_gen.prompts import AGENT_JUDGE_PROMPT as QUERYGEN_AGENT_JUDGE_PROMPT
 from src.tools.tool_manager import ToolManager
@@ -377,9 +377,7 @@ def export_judge_sft(
     querygen_rows = collect_querygen_rows(data_dirs or [], environment_config_path)
 
     all_rows = envgen_rows + querygen_rows
-    with output_path.open("w", encoding="utf-8") as f:
-        for row in all_rows:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    _write_jsonl(output_path, all_rows)
 
     return {
         "rows": len(all_rows),

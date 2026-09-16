@@ -22,6 +22,25 @@ from src.utils.query_sample import is_query_sample, sample_turns
 SLIME_SCENARIO = "toolagent"
 
 
+def export_query_sample(sample: dict, data_root: str | Path, tool_manager) -> dict:
+    """Replace cumulative exports; a result with zero rows has no file at its path."""
+    from src.data.process_judge_sft import convert_querygen_sample_to_rows
+
+    data_root = Path(data_root)
+    outputs = {
+        "sft": ("sft", convert_to_swift_format(sample, tool_manager)),
+        "judge_sft": ("sft", convert_querygen_sample_to_rows(sample, tool_manager=tool_manager)),
+        "rl": ("rl", convert_to_verl_format(sample, tool_manager=tool_manager)),
+        "slime_rl": ("rl", convert_to_slime_format(sample, tool_manager=tool_manager)),
+    }
+    result = {}
+    for kind, (folder, rows) in outputs.items():
+        path = data_root / folder / f"query_{sample['id']}_{kind}.jsonl"
+        _write_jsonl(path, rows)
+        result[kind] = {"path": str(path), "rows": len(rows)}
+    return result
+
+
 def _sample_tool_manager(sample: dict, tool_manager=None):
     """Use an explicit manager, or rebuild the exact registry recorded by QueryGen."""
     if tool_manager is not None:
@@ -85,13 +104,20 @@ def _trajectory_to_messages(trajectory: list) -> list:
 
 
 def _write_jsonl(path: Path, rows: list, shuffle: bool = False, seed: int = 42) -> None:
-    """Serialize rows to a JSON Lines file, shuffling them in place first if asked."""
+    """Replace an export with eligible rows, or remove it when none remain."""
+    if not rows:
+        path.unlink(missing_ok=True)
+        print(f"No eligible rows; no export file -> {path}")
+        return
     if shuffle:
         random.Random(seed).shuffle(rows)
         print(f"✅ Shuffled {len(rows)} row(s) with seed {seed}")
-    with open(path, "w", encoding="utf-8") as f:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pending = path.with_suffix(".tmp")
+    with pending.open("w", encoding="utf-8") as f:
         for row in rows:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    pending.replace(path)
     print(f"✅ Saved {len(rows)} rows -> {path}")
 
 
@@ -266,7 +292,7 @@ def convert_to_verl_format(
                 continue
             query = task.get("query", "")
 
-            prompt = [{"role": "system", "content": INSTRUCTION}]
+            prompt = [{"role": "system", "content": (task.get("construction") or {}).get("solve_prompt") or INSTRUCTION}]
             prompt.extend(history)
             prompt.append({"role": "user", "content": query})
 
@@ -331,7 +357,7 @@ def convert_to_slime_format(
                 continue
             query = task.get("query", "")
 
-            prompt = [{"role": "system", "content": INSTRUCTION}]
+            prompt = [{"role": "system", "content": (task.get("construction") or {}).get("solve_prompt") or INSTRUCTION}]
             prompt.extend(history)
             prompt.append({"role": "user", "content": query})
 
@@ -471,7 +497,7 @@ def convert_to_swift_format(
                 if not _is_trainable(attempt):
                     continue
                 messages = (
-                    [{"role": "system", "content": INSTRUCTION}]
+                    [{"role": "system", "content": (task.get("construction") or {}).get("solve_prompt") or INSTRUCTION}]
                     + history
                     + _trajectory_to_swift_messages(trajectory=attempt["trajectory"])
                 )
