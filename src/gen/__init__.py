@@ -188,6 +188,20 @@ class GenLogger:
 
         self.logs[id][sub_id].append(log)
 
+    def save_progress(self, id: str) -> None:
+        """Snapshot completed agent results without consuming logs or settling usage."""
+        if id not in self.logs:
+            return
+        path = self.log_folder / "in_progress" / f"{id}.json"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            # Replace a complete snapshot so readers never see half-written JSON.
+            pending = path.with_suffix(".tmp")
+            pending.write_text(json.dumps(self.logs[id], ensure_ascii=True, indent=2), encoding="utf-8")
+            pending.replace(path)
+        except OSError as exc:
+            self.logger.warning("Could not save progress log %s: %s", path, exc)
+
     async def dump_log(self, id: str, name: str):
         if id not in self.logs:
             return
@@ -200,6 +214,11 @@ class GenLogger:
         log_path = self.log_folder / name
         async with aiofiles.open(log_path, 'w', encoding='utf-8') as f:
             await f.write(json.dumps(payload, ensure_ascii=True, indent=2))
+        if id not in self.logs:
+            try:
+                (self.log_folder / "in_progress" / f"{id}.json").unlink(missing_ok=True)
+            except OSError as exc:
+                self.logger.warning("Could not remove progress log for %s: %s", id, exc)
 
     def _log_discarded(self, id: str) -> None:
         """Attach the unkept spend since the last dump to this run's log.
@@ -1109,6 +1128,7 @@ class Gen(ABC):
             self.logger.merge_log(id, sub_id, content)
         else:
             self.logger.add_log(id, sub_id, content)
+        self.logger.save_progress(id)
 
         # Parse the structured output and attach the latest reasoning content
         structured_output = parse_structured_output(output.final_output)

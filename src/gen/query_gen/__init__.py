@@ -55,15 +55,15 @@ from src.gen.query_gen.query import (
 from src.gen.query_gen.prompts import (
     ADVANCE_AGENT_PROMPT,
     ADVANCE_AGENT_USER_PROMPT,
-    BIND_AGENT_PROMPT,
-    BIND_CONTEXT_USER_PROMPT,
-    BIND_USER_PROMPT,
+    PROPOSE_AGENT_PROMPT,
+    PROPOSE_CONTEXT_USER_PROMPT,
+    PROPOSE_USER_PROMPT,
     CONTRAST_USER_PROMPT,
     CONTRAST_AGENT_PROMPT,
     REFERENCE_USER_PROMPT,
-    SKETCH_AGENT_PROMPT,
-    SKETCH_STATE_USER_PROMPT,
-    SKETCH_USER_PROMPT,
+    DESIGN_AGENT_PROMPT,
+    DESIGN_STATE_USER_PROMPT,
+    DESIGN_USER_PROMPT,
     SOLVE_AGENT_PROMPT,
     JUDGE_AGENT_PROMPT, JUDGE_AGENT_USER_PROMPT,
     CHECK_RESULTS_PROMPT,
@@ -92,7 +92,7 @@ class QueryGenConfig(GenConfig):
     max_repeated_results: int = 3 # Identical call/result triples tolerated before the futility fuse warns; 2x hard-stops the attempt
     max_required_steps: int = 30
 
-    # Two-stage proposal
+    # Design / Propose; retain legacy config keys for existing callers and checkpoints.
     max_candidates: int = 3
     sketch_max_tokens: int = 4096
     sketch_hides_state: bool = True
@@ -472,26 +472,26 @@ class QueryGen(Gen):
         # Verdicts are short (p99 under 10k tokens); the cap bounds a degenerate completion
         self.judge_model_settings = self._load_model_setting(max_tokens=min(self.config.max_tokens, _JUDGE_MAX_TOKENS))
         # Sketch and binding are compact serializations; their ceilings are separate from the solver budget
-        self.sketch_model_settings = self._load_model_setting(
+        self.design_model_settings = self._load_model_setting(
             max_tokens=min(self.config.max_tokens, self.config.sketch_max_tokens)
         )
-        self.bind_model_settings = self._load_model_setting(
+        self.propose_model_settings = self._load_model_setting(
             max_tokens=min(self.config.max_tokens, self.config.bind_max_tokens)
         )
 
     def load_agents(self):
         """Load and initialize agents using OpenAI Agent SDK."""
-        self.sketch_agent = Agent(
-            name="SketchAgent",
+        self.design_agent = Agent(
+            name="DesignAgent",
             model=self.evolve_model,
-            model_settings=self.sketch_model_settings,
-            instructions=SKETCH_AGENT_PROMPT,
+            model_settings=self.design_model_settings,
+            instructions=DESIGN_AGENT_PROMPT,
         )
-        self.bind_agent = Agent(
-            name="BindAgent",
+        self.propose_agent = Agent(
+            name="ProposeAgent",
             model=self.evolve_model,
-            model_settings=self.bind_model_settings,
-            instructions=BIND_AGENT_PROMPT,
+            model_settings=self.propose_model_settings,
+            instructions=PROPOSE_AGENT_PROMPT,
         )
         self.solve_agent = Agent(
             name="SolveAgent",
@@ -589,7 +589,7 @@ class QueryGen(Gen):
         turn = context.current_turn
         active = set(self._active_envs(context))
         pending = context.current_scenario.pending_phases
-        return BIND_CONTEXT_USER_PROMPT.format(
+        return PROPOSE_CONTEXT_USER_PROMPT.format(
             scenario=context.current_scenario.narrative,
             persona=context.persona,
             ladder=render_ladder(context.current_scenario),
@@ -600,13 +600,13 @@ class QueryGen(Gen):
             history=self._render_turns(context.turns),
         )
 
-    @retry("sketch_agent", max_retries=1)
-    async def sketch(
+    @retry("design_agent", max_retries=1)
+    async def design(
         self,
         context: QueryGenContext,
         rejected: Sequence[Tuple[DecisionSketch, str]] = (),
     ) -> DecisionSketch:
-        """Stage 1: sketch the decision the current phase's request should test, unbound to records.
+        """Design: choose the current phase's decision without binding concrete records.
 
         The sketch is private construction input; it becomes a task only after Stage 2 binds and
         executes it. `rejected` carries earlier sketches with their classified failure so the
@@ -618,17 +618,17 @@ class QueryGen(Gen):
         # A new turn may unlock the next phase's environments
         self._prepare_context(context)
         active = self._active_envs(context)
-        agent = self.sketch_agent
+        agent = self.design_agent
 
         def build_prompt() -> str:
             state = ""
             if not self.config.sketch_hides_state:
-                state = SKETCH_STATE_USER_PROMPT.format(
+                state = DESIGN_STATE_USER_PROMPT.format(
                     init_state=render_state({
                         env: turn.init_state[env] for env in active if env in turn.init_state
                     }),
                 )
-            return SKETCH_USER_PROMPT.format(
+            return DESIGN_USER_PROMPT.format(
                 scenario=context.current_scenario.narrative,
                 persona=context.persona,
                 ladder=render_ladder(context.current_scenario),
@@ -653,17 +653,17 @@ class QueryGen(Gen):
             build_prompt=build_prompt,
         )
         sketch = parse_decision_sketch(last_payload(output_json["sketch"]))
-        self.logger.logger.info("✏️ Sketch | %s", sketch.decision)
+        self.logger.logger.info("✏️ Design | %s", sketch.decision)
         return sketch
 
-    async def ground(
+    async def _build_reference_task(
         self,
         context: QueryGenContext,
         sketch: DecisionSketch,
         *,
         feedback: str = "",
     ) -> Task:
-        """Stage 2: bind the sketch to the frozen opening, then prove it with an executed reference.
+        """Coordinate Propose and the reference part of Execute on one frozen opening.
 
         Every call consumes one candidate slot and appends a Task. A grounded task carries its
         query, design note, author-proposed decision, and a replayable reference that passed the
@@ -675,7 +675,6 @@ class QueryGen(Gen):
         pending = context.current_scenario.pending_phases
         assert pending, "ground requires a pending phase."
         self._prepare_context(context)
-        active = self._active_envs(context)
         turn_idx, step = len(context.turns), len(turn.tasks)
         task = Task(
             evolve_step=step, covered=[pending[0].id],
@@ -684,10 +683,10 @@ class QueryGen(Gen):
         turn.tasks.append(task)
 
         try:
-            proposal = await self._bind(
+            proposal = await self._propose(
                 context,
                 sketch,
-                sub_id=f"{self.bind_agent.name}:{turn_idx}:{step}",
+                sub_id=f"{self.propose_agent.name}:{turn_idx}:{step}",
                 feedback=feedback,
             )
         except ModelOutputError as exc:
@@ -695,8 +694,19 @@ class QueryGen(Gen):
         if "rejection" in proposal:
             return self._reject(task, proposal["rejection"]["reason"], proposal["rejection"]["evidence"])
         task.query, task.design_note = proposal["query"], proposal["design_note"]
-        decision = task.construction["decision"] = proposal["decision"]
+        task.construction["decision"] = proposal["decision"]
 
+        task = await self._review_contract(context, task)
+        if task.construction.get("rejection"):
+            return task
+        await self._execute_reference(context, task)
+        return await self._audit_reference(context, task)
+
+    async def _review_contract(self, context: QueryGenContext, task: Task) -> Task:
+        """Finish Propose by reviewing the task criteria before execution."""
+        turn = context.current_turn
+        active = self._active_envs(context)
+        turn_idx, step = len(context.turns), task.evolve_step
         # Review and freeze the authoritative contract before execution evidence can bias it.
         review_context = GradeGenContext(
             config=self.grade_gen.config,
@@ -739,18 +749,32 @@ class QueryGen(Gen):
                 + json.dumps(review["feedback"], ensure_ascii=False),
             )
 
+        return task
+
+    async def _execute_reference(self, context: QueryGenContext, task: Task) -> None:
+        """Execute the author-guided reference using the ordinary interactive solver."""
+        turn = context.current_turn
+        turn_idx, step = len(context.turns), task.evolve_step
         # The accepted contract is frozen here; execution evidence below never edits it.
         prefix = f"{turn_idx}:{step}:reference"
         sub_id = f"{self.solve_agent.name}:{prefix}"
         brief = REFERENCE_USER_PROMPT.format(
             query=task.query,
-            decision=json.dumps(decision, ensure_ascii=False, indent=2),
+            decision=json.dumps(task.construction["decision"], ensure_ascii=False, indent=2),
             design_note=render_design_note(task.design_note),
         )
         task.reference = self._make_attempt(
-            await self._execute(context, self.solve_agent, brief, shown=task.query, sub_id=sub_id),
+            await self._run_rollout(context, self.solve_agent, brief, shown=task.query, sub_id=sub_id),
             turn.init_state,
         )
+
+    async def _audit_reference(self, context: QueryGenContext, task: Task) -> Task:
+        """Replay and judge the reference before attempting an independent witness."""
+        turn = context.current_turn
+        active = self._active_envs(context)
+        step = task.evolve_step
+        prefix = f"{len(context.turns)}:{step}:reference"
+        sub_id = f"{self.solve_agent.name}:{prefix}"
         if task.reference.termination_reason != "assistant_final":
             return self._reject(task, "unverified", f"no final reply ({task.reference.termination_reason})")
         divergence = replay_public_calls(
@@ -761,7 +785,7 @@ class QueryGen(Gen):
             return self._reject(task, "unverified", f"Replay diverged: {divergence}")
         # The validity audit sees the query-only trajectory: it decides whether every fact was discoverable
         try:
-            await self._judge_one(
+            await self._judge_attempt(
                 context,
                 sub_id=f"{self.judge_agent.name}:{prefix}",
                 task=task,
@@ -773,11 +797,11 @@ class QueryGen(Gen):
             return self._reject(task, "unverified", f"Reference audit failed: {exc}")
         if task.reference.judge.validity != "valid":
             return self._reject(task, task.reference.judge.validity, f"Reference audit: {task.reference.judge.evidence}")
-        self.logger.logger.info("🧷 Grounded | candidate %d | %s", step, decision["check"])
+        self.logger.logger.info("🧷 Reference verified | candidate %d | %s", step, task.construction["decision"]["check"])
         return task
 
-    @retry("bind_agent", max_retries=1)
-    async def _bind(
+    @retry("propose_agent", max_retries=1)
+    async def _propose(
         self,
         context: QueryGenContext,
         sketch: DecisionSketch,
@@ -785,8 +809,8 @@ class QueryGen(Gen):
         sub_id: str,
         feedback: str = "",
     ) -> dict:
-        """One bounded binding output, validated against the exact opening before any execution."""
-        agent = self.bind_agent
+        """Propose: bind a design to the frozen state, query and task criteria."""
+        agent = self.propose_agent
         active = set(self._active_envs(context))
         init_state = {env: state for env, state in context.current_turn.init_state.items() if env in active}
         # Session, mailbox, and retry contract share `sub_id`: one candidate, one binding session
@@ -797,7 +821,7 @@ class QueryGen(Gen):
             context=context,
             tags=("proposal",),
             bare_json_tag="proposal",
-            build_prompt=lambda: BIND_USER_PROMPT.format(
+            build_prompt=lambda: PROPOSE_USER_PROMPT.format(
                 context=self._render_context(context),
                 sketch=render_decision_sketch(sketch),
                 feedback=(
@@ -819,7 +843,7 @@ class QueryGen(Gen):
         return task
 
     @staticmethod
-    def _binding_feedback(task: Task, failure: str) -> str:
+    def _proposal_feedback(task: Task, failure: str) -> str:
         """Give a rebind the rejected contract so it cannot silently weaken the task."""
         if not task.query or task.design_note is None:
             return failure
@@ -846,13 +870,14 @@ class QueryGen(Gen):
             **asdict(measure_trajectory(trajectory)),
         )
 
-    async def witness(self, context: QueryGenContext) -> bool:
+    async def _execute_witness(self, context: QueryGenContext) -> bool:
         """Run the independent public-context witness and return whether it may be committed."""
         turn = context.current_turn
         task = turn.current_task
         prefix = f"{len(context.turns)}:{task.evolve_step}:witness"
+        agent = self.solve_agent.clone(model_settings=replace(self.solve_agent.model_settings, temperature=0.0))
         task.witness = self._make_attempt(
-            await self._solve_one(context, sub_id=f"{self.solve_agent.name}:{prefix}", witness=True),
+            await self._run_rollout(context, agent, task.query, sub_id=f"{self.solve_agent.name}:{prefix}"),
             turn.init_state,
         )
         try:
@@ -865,7 +890,7 @@ class QueryGen(Gen):
             )
             if divergence:
                 raise ValueError(f"Witness replay diverged: {divergence}")
-            await self._judge_one(
+            await self._judge_attempt(
                 context, sub_id=f"{self.judge_agent.name}:{prefix}",
                 attempt=task.witness, witness=True, assess_difficulty=True,
             )
@@ -882,23 +907,25 @@ class QueryGen(Gen):
             "Witness %s | candidate %d | %s",
             task.validity_status, task.evolve_step, task.validity_evidence,
         )
-        if task.validity_status == "valid":
-            return True
-        return False
+        return task.validity_status == "valid"
 
     async def construct(self, context: QueryGenContext) -> None:
-        """Build the first publicly solvable candidate within the shared candidate budget."""
+        """Run Design → Propose → Execute → Contrast within the original candidate budget.
+
+        Reference execution is coordinated by _build_reference_task; _execute_witness() completes
+        Execute. Contrast and GradeGen retain their original retries and fallback task.
+        """
         turn = context.start_turn()
         rejected: List[Tuple[DecisionSketch, str]] = []
-        current_sketch: Optional[DecisionSketch] = None
-        bind_feedback = ""
-        binding_repairs = 0
+        current_design: Optional[DecisionSketch] = None
+        proposal_feedback = ""
+        proposal_repairs = 0
         fallback_task: Optional[Task] = None
         while len(turn.tasks) < self.config.max_candidates:
-            if current_sketch is None:
+            if current_design is None:
                 try:
-                    current_sketch = await self.sketch(context, rejected)
-                    binding_repairs = 0
+                    current_design = await self.design(context, rejected)
+                    proposal_repairs = 0
                 except ModelOutputError as exc:
                     pending = context.current_scenario.pending_phases
                     task = Task(
@@ -913,29 +940,24 @@ class QueryGen(Gen):
                     turn.tasks.append(task)
                     continue
 
-            task = await self.ground(context, current_sketch, feedback=bind_feedback)
+            task = await self._build_reference_task(context, current_design, feedback=proposal_feedback)
             rejection = task.construction.get("rejection")
             if rejection:
-                failure = f"{rejection['reason']}: {rejection['evidence']}"
-                if rejection["reason"] in {"defect", "unverified"} and binding_repairs < 1:
-                    bind_feedback = self._binding_feedback(task, failure)
-                    binding_repairs += 1
+                reason, evidence = rejection["reason"], rejection["evidence"]
+            elif not await self._execute_witness(context):
+                reason, evidence = task.validity_status, task.validity_evidence
+            else:
+                reason = None
+            if reason is not None:
+                failure = f"{reason}: {evidence}"
+                if reason in {"defect", "unverified"} and proposal_repairs < 1:
+                    proposal_feedback = self._proposal_feedback(task, failure)
+                    proposal_repairs += 1
                 else:
-                    rejected.append((current_sketch, failure))
-                    current_sketch = None
-                    bind_feedback = ""
-                    binding_repairs = 0
-                continue
-            if not await self.witness(context):
-                failure = f"{task.validity_status}: {task.validity_evidence}"
-                if task.validity_status in {"defect", "unverified"} and binding_repairs < 1:
-                    bind_feedback = self._binding_feedback(task, failure)
-                    binding_repairs += 1
-                else:
-                    rejected.append((current_sketch, failure))
-                    current_sketch = None
-                    bind_feedback = ""
-                    binding_repairs = 0
+                    rejected.append((current_design, failure))
+                    current_design = None
+                    proposal_feedback = ""
+                    proposal_repairs = 0
                 continue
 
             try:
@@ -947,10 +969,10 @@ class QueryGen(Gen):
                     and len(turn.tasks) < self.config.max_candidates
                 ):
                     fallback_task = fallback_task or task
-                    rejected.append((current_sketch, f"contrast_unqualified: {task.grade_error}"))
-                    current_sketch = None
-                    bind_feedback = ""
-                    binding_repairs = 0
+                    rejected.append((current_design, f"contrast_unqualified: {task.grade_error}"))
+                    current_design = None
+                    proposal_feedback = ""
+                    proposal_repairs = 0
                     continue
                 await self._commit_turn(context, len(context.turns))
             except (KeyboardInterrupt, asyncio.CancelledError):
@@ -1045,7 +1067,7 @@ class QueryGen(Gen):
             + f"\n\nCurrent time: {context.current_time or 'unspecified'}"
         ))
         attempt = self._make_attempt(
-            await self._execute(
+            await self._run_rollout(
                 context,
                 executor,
                 prompt,
@@ -1070,7 +1092,7 @@ class QueryGen(Gen):
             )
             if divergence:
                 raise ValueError(f"{case_id} replay diverged: {divergence}")
-            distinct = await self._judge_one(
+            distinct = await self._judge_attempt(
                 context,
                 sub_id=f"{self.judge_agent.name}:{prefix}",
                 task=task,
@@ -1120,20 +1142,7 @@ class QueryGen(Gen):
             raise ValueError(
                 "Contrast qualification cannot cover every obligation within its eight-case cap."
             )
-        reference_case = self._trial(
-            task.reference,
-            "reference",
-            "reference",
-            label_source="contract_audit",
-            target_check_ids=list(task.reference.judge.check_results),
-        )
-        witness_case = self._trial(
-            task.witness,
-            "witness",
-            "witness",
-            label_source="contract_audit",
-            target_check_ids=list(task.witness.judge.check_results),
-        )
+        reference_case, witness_case = self._positive_trials(task)
         check_ids = set(checks)
         for positive in (reference_case, witness_case):
             validate_contrast_labels(positive, check_ids)
@@ -1287,7 +1296,7 @@ class QueryGen(Gen):
             final_state=deepcopy(context.current_turn.init_state),
             termination_reason="assistant_final",
         )
-        await self._judge_one(
+        await self._judge_attempt(
             context,
             sub_id=f"{self.judge_agent.name}:{len(context.turns)}:{task.evolve_step}:case:noop",
             task=task,
@@ -1311,7 +1320,7 @@ class QueryGen(Gen):
         try:
             await self._build_contrast_cases(context, task)
             stage = "grade"
-            await self._grade(context, task)
+            await self._generate_grader(context, task)
         except Exception as e:
             task.grade_error = f"{type(e).__name__}: {e}"
             task.construction["qualification"] = {
@@ -1647,16 +1656,7 @@ class QueryGen(Gen):
         context.current_turn = None
         self.context_manager.close_session(context.id)
 
-    async def _solve_one(
-        self, context: QueryGenContext, *, sub_id: str, witness: bool = False,
-    ) -> Tuple[List[dict], Dict[str, dict], str]:
-        """Solve the current task as a learner or the low-temperature witness: query only, no private context."""
-        agent = self.solve_agent
-        if witness:
-            agent = agent.clone(model_settings=replace(agent.model_settings, temperature=0.0))
-        return await self._execute(context, agent, context.current_turn.current_task.query, sub_id=sub_id)
-
-    async def _execute(
+    async def _run_rollout(
         self, context: QueryGenContext, agent: Agent, prompt: str, *, sub_id: str, shown: Optional[str] = None,
     ) -> Tuple[List[dict], Dict[str, dict], str]:
         """Run one tool agentic loop on disposable clients of the frozen opening.
@@ -1739,7 +1739,7 @@ class QueryGen(Gen):
         return trajectory, final_state, termination_reason
 
     @retry("judge_agent")
-    async def _judge_one(
+    async def _judge_attempt(
         self, context: QueryGenContext, *, sub_id: str,
         task: Optional[Task] = None,
         attempt: Optional[Attempt] = None,
@@ -1959,7 +1959,20 @@ class QueryGen(Gen):
         }
         return trial
 
-    async def _grade(self, context: QueryGenContext, task: Optional[Task] = None) -> None:
+    def _positive_trials(self, task: Task) -> List[dict]:
+        """Convert verified Reference and Witness to fresh grading cases in that order."""
+        return [
+            self._trial(
+                attempt,
+                name,
+                name,
+                label_source="contract_audit",
+                target_check_ids=list(attempt.judge.check_results),
+            )
+            for name, attempt in (("reference", task.reference), ("witness", task.witness))
+        ]
+
+    async def _generate_grader(self, context: QueryGenContext, task: Optional[Task] = None) -> None:
         """Adapt a task (default: the current one) to GradeGen and persist accepted artifacts."""
         task = task or context.current_turn.current_task
         if task.witness is None or task.validity_status != "valid":
@@ -1969,20 +1982,7 @@ class QueryGen(Gen):
         if self._input_identity(context, task) != task.construction.get("input_identity"):
             raise ValueError("Task inputs changed after contrast evidence was constructed.")
         trials = [
-            self._trial(
-                task.reference,
-                "reference",
-                "reference",
-                label_source="contract_audit",
-                target_check_ids=list(task.reference.judge.check_results),
-            ),
-            self._trial(
-                task.witness,
-                "witness",
-                "witness",
-                label_source="contract_audit",
-                target_check_ids=list(task.witness.judge.check_results),
-            ),
+            *self._positive_trials(task),
             *deepcopy(task.construction.get("cases") or []),
         ]
         trials[0]["split"] = trials[1]["split"] = "development"

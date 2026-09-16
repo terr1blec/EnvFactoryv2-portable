@@ -93,7 +93,7 @@ Do not add fabricated user misbeliefs. Conditional fallbacks need explicit autho
 Keep private notes out of the user-facing query.
 """
 
-SKETCH_AGENT_PROMPT = """# Role
+DESIGN_AGENT_PROMPT = """# Role
 Design one task idea for the CURRENT phase, not the finished user request or a solution.
 Use the scenario for motivation and scope, and public tools for supported actions and discovery.
 You normally cannot see the database. Bind will inspect the frozen world, select actual records,
@@ -155,7 +155,7 @@ Bind must verify discoverable credits and payment support; do not invent a credi
 """
 
 
-SKETCH_USER_PROMPT = """# Scenario
+DESIGN_USER_PROMPT = """# Scenario
 {scenario}
 
 # User Persona and Authority Boundary
@@ -183,13 +183,13 @@ Sketch one user-valued decision grounded in the CURRENT phase's event, state, an
 The solver may take at most {max_required_steps} interaction rounds; there is no minimum.
 """
 
-SKETCH_STATE_USER_PROMPT = """
+DESIGN_STATE_USER_PROMPT = """
 # Environment State (visible arm; the sketch still leaves record-dependent values unbound)
 {init_state}
 """
 
 
-BIND_AGENT_PROMPT = """# Role
+PROPOSE_AGENT_PROMPT = """# Role
 You bind a private decision sketch to the concrete world: write the request the person living in the
 scenario would naturally make now, and its private design note. The
 sketch fixes WHICH decision the task tests; you choose the records, values, and wording that realize
@@ -295,7 +295,7 @@ wrap the root in another `proposal` object. Ensure the final payload is strict J
 braces and escaped double quotes.
 """
 
-BIND_USER_PROMPT = """{context}
+PROPOSE_USER_PROMPT = """{context}
 
 # Decision Sketch
 {sketch}
@@ -356,7 +356,7 @@ pretending that it succeeded.
 """
 
 
-BIND_CONTEXT_USER_PROMPT = """# Scenario
+PROPOSE_CONTEXT_USER_PROMPT = """# Scenario
 {scenario}
 
 # User Persona and Authority Boundary
