@@ -1,0 +1,3331 @@
+{
+  "name": "PropertyCasualtyClaimsDesk",
+  "description": "Carrier-side property & casualty claim-adjustment desk for a single insurer, reproducing the Socotra Insurance Suite claim object model (policy projection → claim → subclaim → peril reserve → payable → ledger) and binding every state advance to state fair-claim-settlement clock statutes. Policies, exposures and perils are a read-only projection; the desk owns claims, subclaims, dual loss/expense reserves, payables and their ledgers, notices, documents, activities, SIU referrals, regulatory inquiries and recoveries. All dated obligations are derived on demand against AdjustingProfile.today and the holiday calendar.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "AdjustingProfile",
+      "role": "The single desk identity and the policy-window/holiday configuration every derived deadline is computed from; supplies simulated today and the authority ladder used by close_claim.",
+      "visibility": "direct",
+      "lifecycle": "Read once per session by get_desk_profile; never mutated by any tool.",
+      "fields": [
+        {
+          "name": "desk_id",
+          "type": "string",
+          "description": "Desk identifier."
+        },
+        {
+          "name": "carrier_name",
+          "type": "string",
+          "description": "Insurer name."
+        },
+        {
+          "name": "naic_company_code",
+          "type": "string",
+          "description": "5-digit NAIC company code of the writing carrier."
+        },
+        {
+          "name": "claim_office",
+          "type": "string",
+          "description": "Servicing office."
+        },
+        {
+          "name": "licensed_jurisdictions",
+          "type": "list[string]",
+          "description": "2-letter state codes the carrier writes claim-handling obligations in; create_claim refuses a loss_state outside this list."
+        },
+        {
+          "name": "default_jurisdiction",
+          "type": "string",
+          "description": "Fallback 2-letter code when a claim's loss_state is absent."
+        },
+        {
+          "name": "business_day_holidays",
+          "type": "list[string]",
+          "description": "Holiday dates subtracted from every business/working-day clock."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Simulated current date (default 2026-03-05); the basis of every days_remaining."
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "status_letter_days 30, siu_referral_days 5, reopen_window_days 90, record_retention_years 10, fraud_extension_days 80, correspondence_response_days 15."
+        },
+        {
+          "name": "authority_tiers",
+          "type": "list[dict]",
+          "description": "{tier, limit_usd} settlement-authority ladder consulted by close_claim to check the closer's authority."
+        },
+        {
+          "name": "correspondence_signatory",
+          "type": "string",
+          "description": "Name printed on outbound notices."
+        },
+        {
+          "name": "claim_file_documentation_required",
+          "type": "boolean",
+          "description": "Forces at least one ClaimActivity per contact (§ 2695.3); default true."
+        }
+      ]
+    },
+    {
+      "name": "Adjuster",
+      "role": "The licensed handler a claim is assigned to; carries the settlement authority that gates closure and the licensing that gates assignment.",
+      "visibility": "direct",
+      "lifecycle": "Discovered via list_adjusters; referenced by update_claim (assignment) and close_claim (authority check); open_claim_count is derived from live assignments.",
+      "fields": [
+        {
+          "name": "adjuster_id",
+          "type": "string",
+          "description": "Desk identifier, e.g. ADJ-0007."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Adjuster name."
+        },
+        {
+          "name": "license_states",
+          "type": "list[string]",
+          "description": "States where the adjuster is admitted; assignment refuses a claim whose loss_state is absent."
+        },
+        {
+          "name": "claims_tier",
+          "type": "string",
+          "description": "T1…T5 authority tier."
+        },
+        {
+          "name": "authority_limit_usd",
+          "type": "string",
+          "description": "String-encoded maximum settlement the adjuster may conclude; derived from tier."
+        },
+        {
+          "name": "supervisor_id",
+          "type": "string",
+          "description": "Supervising adjuster for over-authority referrals; nullable."
+        },
+        {
+          "name": "region",
+          "type": "string",
+          "description": "Territory; nullable."
+        },
+        {
+          "name": "open_claim_count",
+          "type": "integer",
+          "description": "Live claims assigned."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | on_leave | inactive — assignment eligibility."
+        }
+      ]
+    },
+    {
+      "name": "Policy",
+      "role": "Read-only policy-administration projection establishing coverage, exposures and perils a claim is opened against.",
+      "visibility": "indirect",
+      "lifecycle": "Discovered via search_policies and read via get_policy; create_claim copies policy_locator, policyholder_locator and product_name from it; add_subclaim validates exposure/peril provenance against it. Never written.",
+      "fields": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "32-hex policy object locator."
+        },
+        {
+          "name": "display_id",
+          "type": "string",
+          "description": "Policy number."
+        },
+        {
+          "name": "policyholder_locator",
+          "type": "string",
+          "description": "Owning policyholder locator."
+        },
+        {
+          "name": "policyholder_name",
+          "type": "string",
+          "description": "Insured name."
+        },
+        {
+          "name": "product_name",
+          "type": "string",
+          "description": "Socotra product, e.g. ho3_homeowners."
+        },
+        {
+          "name": "line_of_business_code",
+          "type": "string",
+          "description": "NAIC annual-statement line of business."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "in_force | lapsed | cancelled | expired | pending; only in_force (or lapsed with a loss inside the term) supports an accepted coverage determination."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Policy term start."
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "Policy term end; must exceed effective_date."
+        },
+        {
+          "name": "cancellation_date",
+          "type": "string",
+          "description": "Effective cancellation date; nullable."
+        },
+        {
+          "name": "coverage_territory_state",
+          "type": "string",
+          "description": "Governing jurisdiction of the policy."
+        },
+        {
+          "name": "annual_premium_usd",
+          "type": "string",
+          "description": "String-encoded written premium."
+        },
+        {
+          "name": "invoice_balance_usd",
+          "type": "string",
+          "description": "String-encoded outstanding premium on the policy's invoices."
+        },
+        {
+          "name": "coverages",
+          "type": "list[dict]",
+          "description": "{coverage_locator, coverage_name, limit_usd, deductible_usd, sublimit_usd, aggregate_limit_usd}."
+        },
+        {
+          "name": "exposures",
+          "type": "list[dict]",
+          "description": "{exposure_locator, exposure_name, field_values, perils[]}; the source add_subclaim validates against."
+        },
+        {
+          "name": "peril_locator",
+          "type": "string",
+          "description": "Peril locator inside exposures[].perils[], referenced by add_subclaim."
+        },
+        {
+          "name": "peril_name",
+          "type": "string",
+          "description": "Peril name, e.g. fire_or_lightning, collision."
+        },
+        {
+          "name": "peril_covered",
+          "type": "boolean",
+          "description": "Whether the peril is afforded for the term; default true."
+        },
+        {
+          "name": "prior_claims_count",
+          "type": "integer",
+          "description": "Loss history used in fraud assessment."
+        },
+        {
+          "name": "prior_losses_usd",
+          "type": "string",
+          "description": "String-encoded unrecovered prior losses."
+        }
+      ]
+    },
+    {
+      "name": "Claim",
+      "role": "The claim file and aggregate root: owns FNOL, acknowledgment, proof-of-claim and coverage clocks, the SIU position, the settlement and the recovery position.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_claim (pending); pending→open by update_claim after the acknowledgment/activity/assignment gates; coverage outcome by record_coverage_determination; settlement payables via create_payable; closed by close_claim gates or reopened by reopen_claim. Read by get_claim/list_claims; swept by check_compliance.",
+      "fields": [
+        {
+          "name": "locator",
+          "type": "string",
+          "description": "32-hex claim locator, system-generated."
+        },
+        {
+          "name": "display_id",
+          "type": "string",
+          "description": "9-digit claim number, system-generated."
+        },
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Claimed policy."
+        },
+        {
+          "name": "policyholder_locator",
+          "type": "string",
+          "description": "Insured, derived from the policy."
+        },
+        {
+          "name": "product_name",
+          "type": "string",
+          "description": "Product the claim was opened under, derived."
+        },
+        {
+          "name": "line_of_business_code",
+          "type": "string",
+          "description": "Governing NAIC LOB."
+        },
+        {
+          "name": "loss_cause_code",
+          "type": "string",
+          "description": "Cause of loss from loss_cause_codes."
+        },
+        {
+          "name": "incident_timestamp",
+          "type": "string",
+          "description": "ISO-8601 date/time of loss; must be ≤ notification_timestamp."
+        },
+        {
+          "name": "notification_timestamp",
+          "type": "string",
+          "description": "ISO-8601 FNOL receipt."
+        },
+        {
+          "name": "loss_state",
+          "type": "string",
+          "description": "2-letter jurisdiction whose claim rules apply."
+        },
+        {
+          "name": "loss_location",
+          "type": "string",
+          "description": "Loss address/description."
+        },
+        {
+          "name": "current_status",
+          "type": "string",
+          "description": "pending | open | closed; transitions only pending→open→closed→open(reopen)."
+        },
+        {
+          "name": "assigned_adjuster_id",
+          "type": "string",
+          "description": "Handler; nullable. Required before open."
+        },
+        {
+          "name": "field_values",
+          "type": "map[string,list[string]]",
+          "description": "User-defined claim attributes in Socotra fieldValues shape."
+        },
+        {
+          "name": "sub_claims",
+          "type": "list[SubClaim]",
+          "description": "Child subclaims with reserves and ledgers."
+        },
+        {
+          "name": "acknowledgment",
+          "type": "dict",
+          "description": "{due_date, basis_days, basis, sent_at, notice_id, method, timely, forms_provided}; due_date derived from notification_timestamp + jurisdiction ack window."
+        },
+        {
+          "name": "proof_of_claim",
+          "type": "dict",
+          "description": "{received_at, decision_due_date, extended_due_date, items_received[]}."
+        },
+        {
+          "name": "coverage_decision",
+          "type": "dict",
+          "description": "{outcome accepted|denied|partially_accepted, decided_at, decision_due_date, extended_due_date, extension_basis, denial_reasons[], citations[], amount_accepted_usd, amount_denied_usd}."
+        },
+        {
+          "name": "status_letters",
+          "type": "list[dict]",
+          "description": "{notice_id, sent_at, next_due_date, kind} on a 30-calendar-day cadence."
+        },
+        {
+          "name": "settlement",
+          "type": "dict",
+          "description": "{agreed_amount_usd, agreed_at, release_required, release_received_at, payment_due_date, tendered_at}."
+        },
+        {
+          "name": "siu",
+          "type": "dict",
+          "description": "{referred, referred_at, indicators[], referral_reference, referral_due_date}; a referral is the hard precondition for a fraud extension."
+        },
+        {
+          "name": "recovery",
+          "type": "dict",
+          "description": "{recovery_ids[], total_recovered_usd, net_incurred_usd}."
+        },
+        {
+          "name": "regulatory_inquiries",
+          "type": "list[dict]",
+          "description": "Inquiry ids on this claim."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "Closure timestamp; basis of the reopen window and retention clock."
+        },
+        {
+          "name": "reopened_at",
+          "type": "string",
+          "description": "Reopen timestamp; basis of a fresh coverage-decision clock when supplemental."
+        },
+        {
+          "name": "closure_reason",
+          "type": "string",
+          "description": "From closure_reason_codes."
+        },
+        {
+          "name": "reopen_reason",
+          "type": "string",
+          "description": "From reopen_reason_codes."
+        },
+        {
+          "name": "created_timestamp",
+          "type": "string",
+          "description": "Creation timestamp, read-only."
+        },
+        {
+          "name": "updated_timestamp",
+          "type": "string",
+          "description": "Last-updated timestamp, read-only."
+        }
+      ]
+    },
+    {
+      "name": "SubClaim",
+      "role": "One covered exposure/peril unit of loss, carrying the independent loss and expense reserves and their ledgers.",
+      "visibility": "indirect",
+      "lifecycle": "Created by add_subclaim (open) with optional initial reserves; edited or closed/reopened by update_subclaim; read within get_claim and reconciled by get_subclaim_summary.",
+      "fields": [
+        {
+          "name": "locator",
+          "type": "string",
+          "description": "Subclaim locator, system-generated."
+        },
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Parent claim."
+        },
+        {
+          "name": "exposure_locator",
+          "type": "string",
+          "description": "Covered exposure, from the claim's policy."
+        },
+        {
+          "name": "peril_locator",
+          "type": "string",
+          "description": "Covered peril, from that exposure."
+        },
+        {
+          "name": "peril_name",
+          "type": "string",
+          "description": "Peril name, derived."
+        },
+        {
+          "name": "covered_at_loss",
+          "type": "boolean",
+          "description": "Derived: policy in force at incident_timestamp and peril covered."
+        },
+        {
+          "name": "current_status",
+          "type": "string",
+          "description": "open | closed; default open."
+        },
+        {
+          "name": "reserve_currency",
+          "type": "string",
+          "description": "Reserve currency, default USD."
+        },
+        {
+          "name": "loss_reserve",
+          "type": "Reserve",
+          "description": "Loss reserve balance object."
+        },
+        {
+          "name": "expense_reserve",
+          "type": "Reserve",
+          "description": "Expense reserve balance object."
+        },
+        {
+          "name": "loss_ledger",
+          "type": "list[LedgerLineItem]",
+          "description": "Append-only loss ledger."
+        },
+        {
+          "name": "expense_ledger",
+          "type": "list[LedgerLineItem]",
+          "description": "Append-only expense ledger."
+        },
+        {
+          "name": "paid_loss_usd",
+          "type": "string",
+          "description": "String-encoded sum of unreversed loss payables."
+        },
+        {
+          "name": "paid_expense_usd",
+          "type": "string",
+          "description": "String-encoded sum of unreversed expense payables."
+        },
+        {
+          "name": "close_reason",
+          "type": "string",
+          "description": "From closure_reason_codes; set on close."
+        },
+        {
+          "name": "created_timestamp",
+          "type": "string",
+          "description": "Creation timestamp, read-only."
+        },
+        {
+          "name": "updated_timestamp",
+          "type": "string",
+          "description": "Last-updated timestamp, read-only."
+        }
+      ]
+    },
+    {
+      "name": "Reserve",
+      "role": "The loss or expense reserving balance for one subclaim; its version history is the reserving audit trail that constrains payments.",
+      "visibility": "indirect",
+      "lifecycle": "Opened by add_subclaim or set_reserve (reserve.opened/updated), closed by close_reserve (reserve.closed), reopened by set_reserve with a reason (reserve.reopened); always ≥ unreversed payables of its type.",
+      "fields": [
+        {
+          "name": "reserve_type",
+          "type": "string",
+          "description": "loss | expense."
+        },
+        {
+          "name": "current_amount",
+          "type": "string",
+          "description": "String-encoded current indicated reserve, ≥0 and ≥ outstanding payables of that type."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency, default USD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "opened | updated | closed | reopened."
+        },
+        {
+          "name": "last_change_type",
+          "type": "string",
+          "description": "reserve.opened | reserve.updated | reserve.closed | reserve.reopened."
+        },
+        {
+          "name": "history",
+          "type": "list[dict]",
+          "description": "{timestamp, amount, change_type, reason} version chain."
+        },
+        {
+          "name": "created_timestamp",
+          "type": "string",
+          "description": "Creation timestamp, read-only."
+        },
+        {
+          "name": "updated_timestamp",
+          "type": "string",
+          "description": "Last-updated timestamp, read-only."
+        }
+      ]
+    },
+    {
+      "name": "Payable",
+      "role": "One payment drawn against a reserve; reversals (a second linked payable) are the only sanctioned correction.",
+      "visibility": "indirect",
+      "lifecycle": "Created by create_payable (created) after an accepted/partially-accepted determination and within available reserve; reversed by reverse_payable (a reversal payable with reversed_locator/reversal_locator).",
+      "fields": [
+        {
+          "name": "locator",
+          "type": "string",
+          "description": "Payable locator, system-generated."
+        },
+        {
+          "name": "sub_claim_locator",
+          "type": "string",
+          "description": "Ledger owner."
+        },
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Parent claim."
+        },
+        {
+          "name": "reserve_type",
+          "type": "string",
+          "description": "loss | expense — which reserve is debited."
+        },
+        {
+          "name": "amount",
+          "type": "string",
+          "description": "String-encoded payment amount >0 and ≤ available reserve balance; negative on a reversal payable."
+        },
+        {
+          "name": "reserve_currency",
+          "type": "string",
+          "description": "Currency, default USD."
+        },
+        {
+          "name": "recipient",
+          "type": "string",
+          "description": "Payee."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "From payment_method_codes."
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Free-text note; nullable."
+        },
+        {
+          "name": "issue_date",
+          "type": "string",
+          "description": "Issue date, default today."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "created | cleared | reversed."
+        },
+        {
+          "name": "reversal_locator",
+          "type": "string",
+          "description": "Reversal payable created from this one; nullable."
+        },
+        {
+          "name": "reversed_locator",
+          "type": "string",
+          "description": "Original payable this one reverses; nullable."
+        },
+        {
+          "name": "created_timestamp",
+          "type": "string",
+          "description": "Creation timestamp, read-only."
+        }
+      ]
+    },
+    {
+      "name": "LedgerLineItem",
+      "role": "The append-only money trail for each reserve; the changeType enum is the fixed audit vocabulary.",
+      "visibility": "internal",
+      "lifecycle": "Written by add_subclaim, set_reserve, close_reserve, create_payable and reverse_payable; read within get_claim, get_subclaim_summary and the reserve entry results.",
+      "fields": [
+        {
+          "name": "change_timestamp",
+          "type": "string",
+          "description": "ISO-8601 timestamp of the entry."
+        },
+        {
+          "name": "amount_change",
+          "type": "string",
+          "description": "String-encoded signed delta (negative on a payable draw)."
+        },
+        {
+          "name": "reserve_balance",
+          "type": "string",
+          "description": "String-encoded reserve balance after the entry."
+        },
+        {
+          "name": "change_type",
+          "type": "string",
+          "description": "reserve.opened | reserve.updated | reserve.closed | reserve.reopened | payable.created | payable.reversed."
+        },
+        {
+          "name": "new_amount",
+          "type": "string",
+          "description": "New reserve amount."
+        },
+        {
+          "name": "old_amount",
+          "type": "string",
+          "description": "Prior reserve amount."
+        },
+        {
+          "name": "payable_locator",
+          "type": "string",
+          "description": "Payable that produced the entry; nullable."
+        }
+      ]
+    },
+    {
+      "name": "ClaimNotice",
+      "role": "The outbound statutory correspondence ledger; each notice type carries the statute that compelled it and the clock it satisfies.",
+      "visibility": "direct",
+      "lifecycle": "Written by send_claim_notice; acknowledgment stamps claim.acknowledgment.sent_at (opening the pending→open gate), status_update rolls the 30-day cadence, denial_letter requires citations and a SIU referral is required first for fraud_referral_notice. Read within get_claim.",
+      "fields": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Notice identifier, e.g. NTC-000412."
+        },
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Subject claim."
+        },
+        {
+          "name": "sub_claim_locator",
+          "type": "string",
+          "description": "Subject subclaim; nullable."
+        },
+        {
+          "name": "notice_type",
+          "type": "string",
+          "description": "From notice_type_codes: acknowledgment, status_update, request_for_information, denial_letter, statute_of_limitations_notice, settlement_offer, tender_of_payment, fraud_referral_notice, subrogation_demand, regulatory_response."
+        },
+        {
+          "name": "recipient",
+          "type": "string",
+          "description": "Party addressed."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "mail | email | portal | phone_documented."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Send timestamp; drives timeliness."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Rendered letter text."
+        },
+        {
+          "name": "statutory_basis",
+          "type": "string",
+          "description": "Citation derived from notice type, e.g. 10 CCR § 2695.5(b)."
+        },
+        {
+          "name": "citations",
+          "type": "list[string]",
+          "description": "Required for denial_letter: the policy provision/condition/exclusion cited and explained."
+        },
+        {
+          "name": "satisfied_clock",
+          "type": "string",
+          "description": "Deadline kind the notice satisfies."
+        },
+        {
+          "name": "timely",
+          "type": "boolean",
+          "description": "Whether it met the clock."
+        },
+        {
+          "name": "days_late",
+          "type": "integer",
+          "description": "Days beyond the clock; nullable."
+        }
+      ]
+    },
+    {
+      "name": "ClaimDocument",
+      "role": "Inbound and outbound documents; only proof_of_claim / sworn_proof_of_loss / executed_release / settlement_agreement start clocks.",
+      "visibility": "direct",
+      "lifecycle": "Written by record_claim_document; a proof of claim stamps proof_of_claim.received_at and starts the coverage-decision clock; an executed release stamps settlement.release_received_at and starts the payment clock where a release is required.",
+      "fields": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Document identifier."
+        },
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Subject claim."
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "From document_type_codes."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "inbound | outbound."
+        },
+        {
+          "name": "party",
+          "type": "string",
+          "description": "Source or recipient."
+        },
+        {
+          "name": "document_date",
+          "type": "string",
+          "description": "Instrument date."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Desk receipt timestamp; basis of clock starts."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free text; nullable."
+        },
+        {
+          "name": "file_reference",
+          "type": "string",
+          "description": "Storage pointer/checksum; nullable."
+        },
+        {
+          "name": "triggers_clock",
+          "type": "string",
+          "description": "Deadline kind this document starts, or null."
+        },
+        {
+          "name": "verified",
+          "type": "boolean",
+          "description": "Whether the instrument was reviewed and credited; default true."
+        }
+      ]
+    },
+    {
+      "name": "ClaimActivity",
+      "role": "The adjuster's documented activity log; satisfies the claim-file documentation duty, supports denial defensibility and is a compliance-sweep input.",
+      "visibility": "indirect",
+      "lifecycle": "Written by record_activity; at least one activity is required for the pending→open transition; swept by check_compliance for undocumented contacts.",
+      "fields": [
+        {
+          "name": "activity_id",
+          "type": "string",
+          "description": "Activity identifier."
+        },
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Subject claim."
+        },
+        {
+          "name": "sub_claim_locator",
+          "type": "string",
+          "description": "Subject subclaim; nullable."
+        },
+        {
+          "name": "activity_type",
+          "type": "string",
+          "description": "From activity_type_codes."
+        },
+        {
+          "name": "note_date",
+          "type": "string",
+          "description": "Date of the activity."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Narrative; required."
+        },
+        {
+          "name": "author_id",
+          "type": "string",
+          "description": "Adjuster id; nullable."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "Nullable outcome."
+        },
+        {
+          "name": "citations",
+          "type": "list[string]",
+          "description": "Optional authority for the action."
+        }
+      ]
+    },
+    {
+      "name": "RegulatoryInquiry",
+      "role": "An inbound complaint or market-conduct inquiry from a regulator, with its own jurisdiction-driven response clock.",
+      "visibility": "direct",
+      "lifecycle": "Seeded externally and discovered via list_regulatory_inquiries; answered by respond_to_regulatory_inquiry; its response deadline is surfaced by list_deadlines and check_compliance.",
+      "fields": [
+        {
+          "name": "inquiry_id",
+          "type": "string",
+          "description": "Inquiry identifier, e.g. INQ-000021."
+        },
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Claim complained of."
+        },
+        {
+          "name": "inquiry_type",
+          "type": "string",
+          "description": "From regulatory_inquiry_types."
+        },
+        {
+          "name": "regulator",
+          "type": "string",
+          "description": "e.g. California Department of Insurance."
+        },
+        {
+          "name": "jurisdiction",
+          "type": "string",
+          "description": "2-letter code."
+        },
+        {
+          "name": "complainant",
+          "type": "string",
+          "description": "Party."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Receipt date; basis of the response clock."
+        },
+        {
+          "name": "response_due_date",
+          "type": "string",
+          "description": "received_at + jurisdiction inquiry_response_days on its business-day basis."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | answered | closed."
+        },
+        {
+          "name": "response_sent_at",
+          "type": "string",
+          "description": "Nullable response date."
+        },
+        {
+          "name": "response_body",
+          "type": "string",
+          "description": "Nullable response text."
+        },
+        {
+          "name": "resolution",
+          "type": "string",
+          "description": "Nullable regulator disposition."
+        }
+      ]
+    },
+    {
+      "name": "Recovery",
+      "role": "A subrogation, salvage or third-party recovery position whose limitation date is the binding tort clock.",
+      "visibility": "direct",
+      "lifecycle": "Opened by create_recovery after an accepted determination; receipts booked by record_recovery_receipt up to the accepted loss; its sol_date is surfaced by list_deadlines.",
+      "fields": [
+        {
+          "name": "recovery_id",
+          "type": "string",
+          "description": "Recovery identifier, e.g. REC-000063."
+        },
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Subject claim."
+        },
+        {
+          "name": "sub_claim_locator",
+          "type": "string",
+          "description": "Subject subclaim; nullable."
+        },
+        {
+          "name": "recovery_type",
+          "type": "string",
+          "description": "subrogation | salvage | third_party_liability | deductible_recovery."
+        },
+        {
+          "name": "responsible_party",
+          "type": "string",
+          "description": "Tortfeasor / responsible party."
+        },
+        {
+          "name": "amount_sought_usd",
+          "type": "string",
+          "description": "String-encoded demand amount."
+        },
+        {
+          "name": "amount_recovered_usd",
+          "type": "string",
+          "description": "String-encoded recovered to date; cumulative ≤ accepted loss."
+        },
+        {
+          "name": "demand_sent_at",
+          "type": "string",
+          "description": "Nullable demand date."
+        },
+        {
+          "name": "sol_date",
+          "type": "string",
+          "description": "Limitation date (incident_timestamp + jurisdiction sol_years) unless supplied."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "identified | demand_sent | negotiation | recovered | closed_unrecovered | waived."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Date of last receipt."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "The never-stored dated obligation inventory derived from the claim, subclaim, payable, inquiry and recovery records against the jurisdiction rules and the desk holiday calendar.",
+      "visibility": "internal",
+      "lifecycle": "Recomputed on demand by list_deadlines and check_compliance; never written by any tool.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Deadline identifier, e.g. DL-0001."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "acknowledgment | coverage_decision | status_letter | payment_tender | regulatory_inquiry_response | siu_referral | subrogation_sol | reopen_window | record_retention."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "claim | sub_claim | payable | inquiry."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Identifier of the subject record."
+        },
+        {
+          "name": "basis_date",
+          "type": "string",
+          "description": "Clock start date."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Computed due date on the jurisdiction's calendar basis."
+        },
+        {
+          "name": "days_remaining",
+          "type": "integer",
+          "description": "due_date − today; negative = overdue."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "upcoming | due_soon | met | missed | at_risk."
+        },
+        {
+          "name": "statutory_basis",
+          "type": "string",
+          "description": "Citation, e.g. 10 CCR § 2695.7(b)."
+        },
+        {
+          "name": "exposure_usd",
+          "type": "string",
+          "description": "String-encoded interest/penalty exposure where a rate applies."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_desk_profile",
+      "goal": "Read the single desk configuration — simulated today, the holiday calendar, the policy windows and the authority tiers — that every deadline computation and close_claim authority check depends on.",
+      "behavior": "No preconditions and no mutation. Returns the profile object; never refuses.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "desk_id": "DESK-CLMS-WEST",
+            "carrier_name": "Cascade Mutual Insurance Company",
+            "naic_company_code": "12345",
+            "claim_office": "Sacramento Claim Office",
+            "licensed_jurisdictions": [
+              "CA",
+              "NV",
+              "OR",
+              "TX",
+              "FL",
+              "NY",
+              "VT",
+              "WA",
+              "GA",
+              "MN"
+            ],
+            "default_jurisdiction": "CA",
+            "business_day_holidays": [
+              "2026-01-01",
+              "2026-05-25",
+              "2026-07-03",
+              "2026-09-07",
+              "2026-11-26",
+              "2026-12-25"
+            ],
+            "today": "2026-03-05",
+            "policy_windows": {
+              "status_letter_days": 30,
+              "siu_referral_days": 5,
+              "reopen_window_days": 90,
+              "record_retention_years": 10,
+              "fraud_extension_days": 80,
+              "correspondence_response_days": 15
+            },
+            "authority_tiers": [
+              {
+                "tier": "T1",
+                "limit_usd": "2500"
+              },
+              {
+                "tier": "T2",
+                "limit_usd": "10000"
+              },
+              {
+                "tier": "T3",
+                "limit_usd": "50000"
+              },
+              {
+                "tier": "T4",
+                "limit_usd": "250000"
+              },
+              {
+                "tier": "T5",
+                "limit_usd": null
+              }
+            ],
+            "correspondence_signatory": "R. Okafor, Claims Manager",
+            "claim_file_documentation_required": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Discover every shipped code table (jurisdiction_claim_rules, notice_type_codes, document_type_codes, denial_reason_codes, activity_type_codes, siu_indicator_codes, payment_method_codes, closure/reopen reason codes, structures) before writing any record.",
+      "behavior": "Read-only. `table` selects one table or all when null; `query` is a case-insensitive substring over code/description; `limit` caps rows. Refuses an unknown table name without returning data.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Table name to fetch; null returns all tables.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Substring filter over code/description.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows per table.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tables": {
+              "jurisdiction_claim_rules": [
+                {
+                  "state": "CA",
+                  "ack_days": 15,
+                  "ack_basis": "calendar",
+                  "decision_days": 40,
+                  "decision_basis": "calendar",
+                  "decision_start": "proof_of_claim",
+                  "payment_days": 30,
+                  "payment_basis": "calendar",
+                  "inquiry_response_days": 15,
+                  "fraud_extension_days": 80,
+                  "late_interest_rate": null,
+                  "sol_years": 2,
+                  "authority": "10 CCR §§ 2695.5(b), 2695.7(b),(c)(1),(h),(k)"
+                },
+                {
+                  "state": "TX",
+                  "ack_days": 15,
+                  "ack_basis": "calendar",
+                  "decision_days": 15,
+                  "decision_basis": "business",
+                  "decision_start": "all_requested_items_received",
+                  "payment_days": 5,
+                  "payment_basis": "business",
+                  "late_interest_rate": "0.18",
+                  "authority": "Tex. Ins. Code §§ 542.055–542.057, 542.060"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_TABLE",
+            "table": "no_such_table"
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_policies",
+      "goal": "FNOL discovery of the policy a claim is opened against, by number, insured name, state or line of business.",
+      "behavior": "Read-only. At least one filter must be supplied; returns matching policy summaries (without exposures/perils). Refuses when no filter is given.",
+      "parameters": [
+        {
+          "name": "policy_number",
+          "type": "string",
+          "description": "Policy display id.",
+          "default": null
+        },
+        {
+          "name": "policyholder_name",
+          "type": "string",
+          "description": "Insured name.",
+          "default": null
+        },
+        {
+          "name": "loss_state",
+          "type": "string",
+          "description": "Coverage territory state filter.",
+          "default": null
+        },
+        {
+          "name": "line_of_business_code",
+          "type": "string",
+          "description": "NAIC LOB filter.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policies": [
+              {
+                "policy_locator": "3f7c1e2a9b4d4e17a8c6d0f5b2e93011",
+                "display_id": "104677234",
+                "policyholder_name": "John Smith",
+                "product_name": "ho3_homeowners",
+                "line_of_business_code": "04",
+                "status": "in_force",
+                "effective_date": "2025-08-01",
+                "expiration_date": "2026-08-01",
+                "coverage_territory_state": "CA",
+                "prior_claims_count": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "SEARCH_FILTER_REQUIRED",
+            "detail": "Supply at least one of policy_number, policyholder_name, loss_state or line_of_business_code."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_policy",
+      "goal": "Read the full policy projection — term, status, coverages, exposures and perils — supplying the exposure_locator/peril_locator pairs add_subclaim validates against and the term used to derive covered_at_loss.",
+      "behavior": "Read-only, requires policy_locator. Returns the full policy with coverages[] and exposures[].perils[]. Refuses an unknown locator.",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Policy locator from search_policies.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policy_locator": "3f7c1e2a9b4d4e17a8c6d0f5b2e93011",
+            "display_id": "104677234",
+            "policyholder_locator": "bd6b75a5befc440aae3da3fe2fb82388",
+            "policyholder_name": "John Smith",
+            "product_name": "ho3_homeowners",
+            "line_of_business_code": "04",
+            "status": "in_force",
+            "effective_date": "2025-08-01",
+            "expiration_date": "2026-08-01",
+            "coverage_territory_state": "CA",
+            "annual_premium_usd": "1842.00",
+            "invoice_balance_usd": "0.00",
+            "coverages": [
+              {
+                "coverage_locator": "c0a1...",
+                "coverage_name": "Dwelling A",
+                "limit_usd": "450000",
+                "deductible_usd": "2500",
+                "sublimit_usd": null
+              }
+            ],
+            "exposures": [
+              {
+                "exposure_locator": "e77a1c0d4b2f4a8d9c1e5f7a0b3d6210",
+                "exposure_name": "dwelling",
+                "field_values": {
+                  "address": "1400 Folsom St, Sacramento, CA",
+                  "construction": "frame",
+                  "year_built": "1978",
+                  "roof_type": "composition"
+                },
+                "perils": [
+                  {
+                    "peril_locator": "p1100c0d4b2f4a8d9c1e5f7a0b3d6211",
+                    "peril_name": "fire_or_lightning",
+                    "covered": true
+                  },
+                  {
+                    "peril_locator": "p1100c0d4b2f4a8d9c1e5f7a0b3d6212",
+                    "peril_name": "accidental_discharge_of_water_or_steam",
+                    "covered": true
+                  }
+                ]
+              }
+            ],
+            "prior_claims_count": 1,
+            "prior_losses_usd": "0.00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "POLICY_NOT_FOUND",
+            "policy_locator": "3f7c1e2a9b4d4e17a8c6d0f5b2e93099"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_adjusters",
+      "goal": "Discover an assignable, authority-bearing handler for a claim before update_claim names one.",
+      "behavior": "Read-only. Filters by jurisdiction (license), claims_tier and status; returns adjusters with derived authority_limit_usd and open_claim_count. Never refuses.",
+      "parameters": [
+        {
+          "name": "jurisdiction",
+          "type": "string",
+          "description": "2-letter state the adjuster must be licensed in.",
+          "default": null
+        },
+        {
+          "name": "claims_tier",
+          "type": "string",
+          "description": "Authority tier filter.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Assignment-eligibility status filter.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "adjusters": [
+              {
+                "adjuster_id": "ADJ-0007",
+                "name": "Dana Reyes",
+                "license_states": [
+                  "CA",
+                  "NV"
+                ],
+                "claims_tier": "T3",
+                "authority_limit_usd": "50000",
+                "supervisor_id": "ADJ-0002",
+                "open_claim_count": 12,
+                "status": "active"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_claims",
+      "goal": "Read the work queue and overdue inventory of claims; the entry point to obtain claim_locator values for get_claim and every claim-scoped mutation.",
+      "behavior": "Read-only paged query. Filters by status, assignee, loss_state, policy and notification date range; overdue_only limits to claims with a missed derived clock. Ledgers are omitted from list responses for brevity. Never refuses.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current_status filter.",
+          "default": null
+        },
+        {
+          "name": "assigned_adjuster_id",
+          "type": "string",
+          "description": "Assignee filter.",
+          "default": null
+        },
+        {
+          "name": "loss_state",
+          "type": "string",
+          "description": "Jurisdiction filter.",
+          "default": null
+        },
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Policy filter.",
+          "default": null
+        },
+        {
+          "name": "notification_from",
+          "type": "string",
+          "description": "Lower bound on notification_timestamp.",
+          "default": null
+        },
+        {
+          "name": "notification_to",
+          "type": "string",
+          "description": "Upper bound on notification_timestamp.",
+          "default": null
+        },
+        {
+          "name": "overdue_only",
+          "type": "boolean",
+          "description": "Return only claims with a missed derived deadline.",
+          "default": false
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 25
+        },
+        {
+          "name": "paging_token",
+          "type": "string",
+          "description": "Opaque continuation token from a prior page.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claims": [
+              {
+                "locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+                "display_id": "104882301",
+                "policy_locator": "3f7c1e2a9b4d4e17a8c6d0f5b2e93011",
+                "current_status": "pending",
+                "loss_state": "CA",
+                "loss_cause_code": "accidental_discharge_of_water_or_steam",
+                "notification_timestamp": "2026-03-03T15:12:00Z",
+                "assigned_adjuster_id": null,
+                "acknowledgment": {
+                  "due_date": "2026-03-18",
+                  "basis_days": 15,
+                  "sent_at": null,
+                  "timely": null
+                }
+              }
+            ],
+            "pagingToken": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_claim",
+      "goal": "Read one complete claim file including subclaims with both reserves and both ledgers, the acknowledgment/proof-of-claim/decision/settlement/SIU blocks and the derived clocks.",
+      "behavior": "Read-only, requires claim_locator. Returns the full ClaimResponse with sub_claims[]. Refuses an unknown locator.",
+      "parameters": [
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Claim locator from create_claim or list_claims.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "display_id": "104882301",
+            "policy_locator": "3f7c1e2a9b4d4e17a8c6d0f5b2e93011",
+            "policyholder_locator": "bd6b75a5befc440aae3da3fe2fb82388",
+            "product_name": "ho3_homeowners",
+            "line_of_business_code": "04",
+            "loss_cause_code": "accidental_discharge_of_water_or_steam",
+            "incident_timestamp": "2026-02-27T03:40:00Z",
+            "notification_timestamp": "2026-03-03T15:12:00Z",
+            "loss_state": "CA",
+            "loss_location": "1400 Folsom St, Sacramento, CA",
+            "current_status": "open",
+            "assigned_adjuster_id": "ADJ-0007",
+            "sub_claims": [
+              {
+                "locator": "5b2e9a41c7d84f309a6b1e2f8c4d7013",
+                "peril_name": "accidental_discharge_of_water_or_steam",
+                "current_status": "open",
+                "loss_reserve": {
+                  "current_amount": "21300.00",
+                  "status": "updated"
+                },
+                "expense_reserve": {
+                  "current_amount": "750.00",
+                  "status": "opened"
+                },
+                "loss_ledger": [
+                  {
+                    "change_timestamp": "2026-03-20T18:04:00Z",
+                    "change_type": "reserve.opened",
+                    "amount_change": "18450.00",
+                    "new_amount": "18450.00",
+                    "old_amount": "0.00",
+                    "reserve_balance": "18450.00",
+                    "payable_locator": null
+                  }
+                ],
+                "expense_ledger": []
+              }
+            ],
+            "acknowledgment": {
+              "due_date": "2026-03-18",
+              "basis_days": 15,
+              "basis": "calendar",
+              "sent_at": "2026-03-05T17:02:00Z",
+              "notice_id": "NTC-000412",
+              "timely": true,
+              "forms_provided": true
+            },
+            "proof_of_claim": {
+              "received_at": "2026-03-09T14:20:00Z",
+              "decision_due_date": "2026-04-18",
+              "extended_due_date": null,
+              "items_received": [
+                "proof_of_claim"
+              ]
+            },
+            "coverage_decision": {
+              "outcome": "partially_accepted",
+              "decided_at": "2026-03-20",
+              "citations": [
+                "HO-3 Section I — constant or repeated seepage or leakage of water over 14 days"
+              ]
+            },
+            "settlement": {
+              "agreed_amount_usd": null,
+              "release_required": false,
+              "payment_due_date": "2026-04-19",
+              "tendered_at": null
+            },
+            "siu": {
+              "referred": false,
+              "referred_at": null,
+              "indicators": [],
+              "referral_reference": null,
+              "referral_due_date": "2026-03-10"
+            },
+            "recovery": {
+              "recovery_ids": [],
+              "total_recovered_usd": "0.00",
+              "net_incurred_usd": "0.00"
+            },
+            "regulatory_inquiries": [],
+            "created_timestamp": "2026-03-03T15:12:04Z",
+            "updated_timestamp": "2026-03-20T18:04:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "CLAIM_NOT_FOUND",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f000"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_claim",
+      "goal": "Open the FNOL claim file against a policy, deriving locator, display_id and the acknowledgment and SIU-referral clocks from the loss jurisdiction.",
+      "behavior": "Requires a policy read first (get_policy/search_policies). Generates locator and 9-digit display_id, copies policy_locator/policyholder_locator/product_name, resolves jurisdiction rules from loss_state and derives acknowledgment.due_date = notification_timestamp + ack window on the jurisdiction's calendar basis plus the siu_referral deadline. Refuses atomically on unknown policy, notification before incident, unknown loss cause, unsupported jurisdiction, unknown LOB, or a duplicate open claim on the same policy and incident date. Initial status is pending.",
+      "parameters": [
+        {
+          "name": "policy_locator",
+          "type": "string",
+          "description": "Claimed policy from search_policies.",
+          "default": null
+        },
+        {
+          "name": "incident_timestamp",
+          "type": "string",
+          "description": "ISO-8601 date/time of loss.",
+          "default": null
+        },
+        {
+          "name": "notification_timestamp",
+          "type": "string",
+          "description": "ISO-8601 FNOL receipt; must not precede incident_timestamp.",
+          "default": null
+        },
+        {
+          "name": "loss_cause_code",
+          "type": "string",
+          "description": "From loss_cause_codes.",
+          "default": null
+        },
+        {
+          "name": "loss_state",
+          "type": "string",
+          "description": "2-letter jurisdiction; must be a licensed jurisdiction.",
+          "default": null
+        },
+        {
+          "name": "loss_location",
+          "type": "string",
+          "description": "Loss address/description.",
+          "default": null
+        },
+        {
+          "name": "line_of_business_code",
+          "type": "string",
+          "description": "NAIC LOB; null defaults to the policy's.",
+          "default": null
+        },
+        {
+          "name": "field_values",
+          "type": "map[string,list[string]]",
+          "description": "User-defined claim attributes.",
+          "default": {}
+        },
+        {
+          "name": "claimant",
+          "type": "dict",
+          "description": "{name, role insured|claimant|third_party|provider|mortgagee, contact}.",
+          "default": null
+        },
+        {
+          "name": "initial_status",
+          "type": "string",
+          "description": "Initial claim status.",
+          "default": "pending"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "display_id": "104882301",
+            "policy_locator": "3f7c1e2a9b4d4e17a8c6d0f5b2e93011",
+            "policyholder_locator": "bd6b75a5befc440aae3da3fe2fb82388",
+            "product_name": "ho3_homeowners",
+            "line_of_business_code": "04",
+            "loss_cause_code": "accidental_discharge_of_water_or_steam",
+            "incident_timestamp": "2026-02-27T03:40:00Z",
+            "notification_timestamp": "2026-03-03T15:12:00Z",
+            "loss_state": "CA",
+            "loss_location": "1400 Folsom St, Sacramento, CA",
+            "current_status": "pending",
+            "assigned_adjuster_id": null,
+            "field_values": {
+              "cause_of_loss_narrative": [
+                "Supply line failure under kitchen sink"
+              ]
+            },
+            "sub_claims": [],
+            "acknowledgment": {
+              "due_date": "2026-03-18",
+              "basis_days": 15,
+              "basis": "calendar",
+              "sent_at": null,
+              "notice_id": null,
+              "timely": null,
+              "forms_provided": false
+            },
+            "proof_of_claim": {
+              "received_at": null,
+              "decision_due_date": null,
+              "extended_due_date": null,
+              "items_received": []
+            },
+            "coverage_decision": {
+              "outcome": null,
+              "decided_at": null,
+              "decision_due_date": null,
+              "citations": []
+            },
+            "status_letters": [],
+            "settlement": {
+              "agreed_amount_usd": null,
+              "agreed_at": null,
+              "release_required": false,
+              "release_received_at": null,
+              "payment_due_date": null,
+              "tendered_at": null
+            },
+            "siu": {
+              "referred": false,
+              "referred_at": null,
+              "indicators": [],
+              "referral_reference": null,
+              "referral_due_date": "2026-03-10"
+            },
+            "recovery": {
+              "recovery_ids": [],
+              "total_recovered_usd": "0.00",
+              "net_incurred_usd": "0.00"
+            },
+            "regulatory_inquiries": [],
+            "created_timestamp": "2026-03-03T15:12:04Z",
+            "updated_timestamp": "2026-03-03T15:12:04Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "DUPLICATE_CLAIM",
+            "policy_locator": "3f7c1e2a9b4d4e17a8c6d0f5b2e93011",
+            "incident_date": "2026-02-27",
+            "existing_claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f119"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_claim",
+      "goal": "Assign an adjuster, open or close the claim and correct FNOL metadata; the only tool that moves pending→open.",
+      "behavior": "Advancing pending→open requires an acknowledgment notice on file, at least one ClaimActivity and an assigned adjuster. Assigning an adjuster refuses one not licensed in the claim's loss_state or without authority covering the current accepted amount. Re-deriving notification_timestamp recomputes the acknowledgment clock and reports the resulting timely flag. Refuses atomically on unknown claim, invalid status transition, unlicensed adjuster, insufficient authority, missing acknowledgment or missing activity. Returns the refreshed ClaimResponse.",
+      "parameters": [
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Claim to update.",
+          "default": null
+        },
+        {
+          "name": "assigned_adjuster_id",
+          "type": "string",
+          "description": "Adjuster to assign; null leaves unchanged.",
+          "default": null
+        },
+        {
+          "name": "field_values",
+          "type": "map[string,list[string]]",
+          "description": "Replacement user-defined attributes; null leaves unchanged.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Target status: open or closed only; null leaves unchanged.",
+          "default": null
+        },
+        {
+          "name": "incident_timestamp",
+          "type": "string",
+          "description": "Corrected incident timestamp.",
+          "default": null
+        },
+        {
+          "name": "notification_timestamp",
+          "type": "string",
+          "description": "Corrected FNOL timestamp; recomputes acknowledgment clock.",
+          "default": null
+        },
+        {
+          "name": "loss_cause_code",
+          "type": "string",
+          "description": "Corrected cause of loss.",
+          "default": null
+        },
+        {
+          "name": "loss_location",
+          "type": "string",
+          "description": "Corrected loss location.",
+          "default": null
+        },
+        {
+          "name": "close_reason",
+          "type": "string",
+          "description": "From closure_reason_codes when status=closed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "current_status": "open",
+            "assigned_adjuster_id": "ADJ-0007",
+            "acknowledgment": {
+              "due_date": "2026-03-18",
+              "sent_at": "2026-03-05T17:02:00Z",
+              "timely": true
+            },
+            "updated_timestamp": "2026-03-06T09:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ADJUSTER_NOT_LICENSED_IN_JURISDICTION",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "assigned_adjuster_id": "ADJ-0011",
+            "loss_state": "CA"
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_claim_notice",
+      "goal": "Emit statutory correspondence — acknowledgment, status updates, RFI, denial letter, tender — and satisfy or roll the clock it answers.",
+      "behavior": "Writes a ClaimNotice, sets satisfied_clock and timely against the matching clock and advances the state: acknowledgment stamps acknowledgment.sent_at; status_update appends to status_letters and rolls next_due_date forward 30 calendar days; request_for_information records the RFI and its 15-day correspondence window; denial_letter requires citations explaining the provision/condition/exclusion relied on; fraud_referral_notice is accepted only after a SIU referral exists. Refuses atomically on unknown claim/notice type, missing denial citation, duplicate acknowledgment, missing SIU referral, or a closed claim. Returns the notice with statutory_basis, timely, days_late and the refreshed clock.",
+      "parameters": [
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Subject claim.",
+          "default": null
+        },
+        {
+          "name": "notice_type",
+          "type": "string",
+          "description": "From notice_type_codes.",
+          "default": null
+        },
+        {
+          "name": "recipient",
+          "type": "string",
+          "description": "Party addressed.",
+          "default": null
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "mail | email | portal | phone_documented.",
+          "default": "mail"
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Send timestamp; defaults to today.",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Rendered letter text.",
+          "default": null
+        },
+        {
+          "name": "sub_claim_locator",
+          "type": "string",
+          "description": "Subject subclaim; nullable.",
+          "default": null
+        },
+        {
+          "name": "citations",
+          "type": "list[string]",
+          "description": "Required for denial_letter.",
+          "default": null
+        },
+        {
+          "name": "amount_usd",
+          "type": "string",
+          "description": "Amount for settlement_offer / tender_of_payment.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "NTC-000412",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "notice_type": "acknowledgment",
+            "recipient": "John Smith",
+            "method": "mail",
+            "sent_at": "2026-03-05T17:02:00Z",
+            "statutory_basis": "10 CCR § 2695.5(b)",
+            "satisfied_clock": "acknowledgment",
+            "timely": true,
+            "days_late": null,
+            "forms_provided": true,
+            "acknowledgment": {
+              "due_date": "2026-03-18",
+              "sent_at": "2026-03-05T17:02:00Z",
+              "timely": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "DENIAL_CITATION_REQUIRED",
+            "notice_type": "denial_letter",
+            "detail": "A denial must reference and explain the statute, policy provision, condition or exclusion relied on (10 CCR § 2695.7(b); Vt. Reg. I-1979-02 § 6A)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_claim_document",
+      "goal": "Record inbound and outbound documents, starting the coverage-decision clock on a proof of claim and the payment clock on an executed release.",
+      "behavior": "On proof_of_claim or sworn_proof_of_loss it stamps proof_of_claim.received_at and computes decision_due_date = receipt + jurisdiction decision window (with extended_due_date where a fraud extension is available); on executed_release it stamps settlement.release_received_at and, where release_required, starts the payment clock; other types write triggers_clock=null. Refuses atomically on unknown claim/type, a proof of claim before notification, or a duplicate proof of claim once a decision exists. Returns the document plus refreshed claim clocks.",
+      "parameters": [
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Subject claim.",
+          "default": null
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "From document_type_codes.",
+          "default": null
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "inbound | outbound.",
+          "default": null
+        },
+        {
+          "name": "party",
+          "type": "string",
+          "description": "Source or recipient.",
+          "default": null
+        },
+        {
+          "name": "document_date",
+          "type": "string",
+          "description": "Instrument date.",
+          "default": null
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Desk receipt timestamp; defaults to document_date.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text description.",
+          "default": null
+        },
+        {
+          "name": "file_reference",
+          "type": "string",
+          "description": "Storage pointer/checksum.",
+          "default": null
+        },
+        {
+          "name": "verified",
+          "type": "boolean",
+          "description": "Whether the instrument was reviewed and credited.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_id": "DOC-772104",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "document_type": "proof_of_claim",
+            "direction": "inbound",
+            "party": "John Smith",
+            "document_date": "2026-03-09",
+            "received_at": "2026-03-09T14:20:00Z",
+            "description": "Completed claim forms with contractor moisture report and photographs",
+            "triggers_clock": "coverage_decision",
+            "proof_of_claim": {
+              "received_at": "2026-03-09T14:20:00Z",
+              "decision_due_date": "2026-04-18",
+              "extended_due_date": null
+            },
+            "next_deadline": {
+              "kind": "coverage_decision",
+              "due_date": "2026-04-18",
+              "days_remaining": 44,
+              "statutory_basis": "10 CCR § 2695.7(b)"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "DUPLICATE_PROOF_OF_CLAIM",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "detail": "A coverage decision is already recorded for this claim."
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_coverage_determination",
+      "goal": "Record acceptance, partial acceptance or denial of coverage, open the payment-tender clock and cascade the denial consequences.",
+      "behavior": "Requires a recorded proof of claim. Records outcome, timeliness against decision_due_date and the written factual/legal basis, and sets settlement.payment_due_date = decided_at + jurisdiction payment window (or defers to release receipt where a release is required). use_fraud_extension is honoured only when the jurisdiction rules carry a fraud extension and a SIU referral exists. A full denial sets coverage_decision.amount_denied_usd to the reserve exposure, closes every open subclaim and blocks further payables and reserve changes; a partial acceptance must state accepted and denied amounts separately. Refuses atomically on unknown claim, missing proof of claim, an existing decision, missing denial reasons or citations, an unavailable fraud extension, a missing SIU referral, or missing partial amounts.",
+      "parameters": [
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Subject claim.",
+          "default": null
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "accepted | denied | partially_accepted.",
+          "default": null
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Decision date; defaults to today.",
+          "default": null
+        },
+        {
+          "name": "denial_reasons",
+          "type": "list[string]",
+          "description": "From denial_reason_codes; required when denied/partially_accepted.",
+          "default": null
+        },
+        {
+          "name": "citations",
+          "type": "list[string]",
+          "description": "Policy provision/exclusion explained; required when denied/partially_accepted.",
+          "default": null
+        },
+        {
+          "name": "amount_accepted_usd",
+          "type": "string",
+          "description": "Accepted amount; required for partial.",
+          "default": null
+        },
+        {
+          "name": "amount_denied_usd",
+          "type": "string",
+          "description": "Denied amount; required for partial.",
+          "default": null
+        },
+        {
+          "name": "sub_claim_locators",
+          "type": "list[string]",
+          "description": "Subclaims the determination applies to.",
+          "default": null
+        },
+        {
+          "name": "use_fraud_extension",
+          "type": "boolean",
+          "description": "Request the 80-day/suspension extension where available and a SIU referral exists.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "outcome": "partially_accepted",
+            "decided_at": "2026-03-20",
+            "decision_due_date": "2026-04-18",
+            "extended_due_date": null,
+            "timely": true,
+            "days_late": null,
+            "denials": [
+              {
+                "reason_code": "wear_tear_or_gradual_deterioration",
+                "citations": [
+                  "HO-3 Section I — Losses We Do Not Cover: constant or repeated seepage or leakage of water over 14 days"
+                ]
+              }
+            ],
+            "amounts": {
+              "accepted_usd": "18450.00",
+              "denied_usd": "3200.00"
+            },
+            "payment": {
+              "due_date": "2026-04-19",
+              "basis": "acceptance + 30 calendar days (10 CCR § 2695.7(h))"
+            },
+            "next": {
+              "kind": "payment_tender",
+              "due_date": "2026-04-19"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "SIU_REFERRAL_REQUIRED_FOR_EXTENSION",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "detail": "The 40-day California decision window may be extended to 80 days only where the insurer has complied with Cal. Ins. Code § 1872.4 (10 CCR § 2695.7(k)); no SIU referral is on file."
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_subclaim",
+      "goal": "Open one covered exposure/peril unit of loss with its initial loss and expense reserves, validating policy provenance and coverage at loss.",
+      "behavior": "Verifies the exposure belongs to the claim's policy and the peril belongs to that exposure and is covered, and derives covered_at_loss from the policy term against incident_timestamp; creates the subclaim with both reserve objects (reserve.opened ledger entries) and current_status=open. Refuses atomically on unknown claim, exposure not on policy, peril not on exposure, peril not covered, duplicate subclaim for the peril, or a closed claim. Returns SubClaimResponse.",
+      "parameters": [
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Parent claim.",
+          "default": null
+        },
+        {
+          "name": "exposure_locator",
+          "type": "string",
+          "description": "Exposure from get_policy.",
+          "default": null
+        },
+        {
+          "name": "peril_locator",
+          "type": "string",
+          "description": "Peril from that exposure's perils[].",
+          "default": null
+        },
+        {
+          "name": "loss_reserve_amount",
+          "type": "string",
+          "description": "Initial loss reserve.",
+          "default": "0"
+        },
+        {
+          "name": "expense_reserve_amount",
+          "type": "string",
+          "description": "Initial expense reserve.",
+          "default": "0"
+        },
+        {
+          "name": "field_values",
+          "type": "map[string,list[string]]",
+          "description": "Subclaim user-defined attributes.",
+          "default": {}
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "locator": "5b2e9a41c7d84f309a6b1e2f8c4d7013",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "exposure_locator": "e77a1c0d4b2f4a8d9c1e5f7a0b3d6210",
+            "peril_locator": "p1100c0d4b2f4a8d9c1e5f7a0b3d6212",
+            "peril_name": "accidental_discharge_of_water_or_steam",
+            "covered_at_loss": true,
+            "current_status": "open",
+            "reserve_currency": "USD",
+            "loss_reserve": {
+              "current_amount": "18450.00",
+              "status": "opened"
+            },
+            "expense_reserve": {
+              "current_amount": "750.00",
+              "status": "opened"
+            },
+            "loss_ledger": [
+              {
+                "change_timestamp": "2026-03-20T18:04:00Z",
+                "change_type": "reserve.opened",
+                "amount_change": "18450.00",
+                "new_amount": "18450.00",
+                "old_amount": "0.00",
+                "reserve_balance": "18450.00",
+                "payable_locator": null
+              }
+            ],
+            "expense_ledger": [
+              {
+                "change_timestamp": "2026-03-20T18:04:00Z",
+                "change_type": "reserve.opened",
+                "amount_change": "750.00",
+                "new_amount": "750.00",
+                "old_amount": "0.00",
+                "reserve_balance": "750.00",
+                "payable_locator": null
+              }
+            ],
+            "paid_loss_usd": "0.00",
+            "paid_expense_usd": "0.00",
+            "created_timestamp": "2026-03-20T18:04:00Z",
+            "updated_timestamp": "2026-03-20T18:04:00Z",
+            "close_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PERIL_NOT_COVERED",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "exposure_locator": "e77a1c0d4b2f4a8d9c1e5f7a0b3d6210",
+            "peril_locator": "p1100c0d4b2f4a8d9c1e5f7a0b3d6219"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_subclaim",
+      "goal": "Edit subclaim attributes and close or reopen the unit under the reserve and payable gates.",
+      "behavior": "Closing requires both reserves zero/closed and no unreversed payable outstanding; reopening a closed subclaim reopens the reserve that carried the loss (reserve.reopened) and stamps a status_letter clock if the claim is still open. Refuses atomically on unknown subclaim, non-zero reserve balance, outstanding payable, or a closed parent claim. Returns SubClaimResponse.",
+      "parameters": [
+        {
+          "name": "sub_claim_locator",
+          "type": "string",
+          "description": "Subclaim to update.",
+          "default": null
+        },
+        {
+          "name": "field_values",
+          "type": "map[string,list[string]]",
+          "description": "Replacement attributes; null leaves unchanged.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Target status: open or closed; null leaves unchanged.",
+          "default": null
+        },
+        {
+          "name": "close_reason",
+          "type": "string",
+          "description": "From closure_reason_codes when closing.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "locator": "5b2e9a41c7d84f309a6b1e2f8c4d7013",
+            "current_status": "closed",
+            "close_reason": "paid_full_and_final",
+            "loss_reserve": {
+              "current_amount": "0.00",
+              "status": "closed"
+            },
+            "expense_reserve": {
+              "current_amount": "0.00",
+              "status": "closed"
+            },
+            "updated_timestamp": "2026-04-10T10:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "OUTSTANDING_PAYABLE",
+            "sub_claim_locator": "5b2e9a41c7d84f309a6b1e2f8c4d7013",
+            "detail": "An unreversed payable is outstanding against one of the reserves."
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_reserve",
+      "goal": "Open, adjust or reopen a loss or expense reserve and write the corresponding ledger entry, keeping the reserve at or above outstanding payables.",
+      "behavior": "Opens a never-set reserve (reserve.opened), adjusts an open one (reserve.updated) or reopens a closed one (reserve.reopened, requires a reason). Refuses to set a reserve below the sum of the subclaim's unreversed payables of that type or to set a negative amount; refuses a change on a denied or closed claim. Writes a LedgerLineItem with changeType, amountChange, oldAmount, newAmount and reserveBalance. Refuses atomically and returns the reserve with its ledger entry on success.",
+      "parameters": [
+        {
+          "name": "sub_claim_locator",
+          "type": "string",
+          "description": "Ledger owner.",
+          "default": null
+        },
+        {
+          "name": "reserve_type",
+          "type": "string",
+          "description": "loss | expense.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "string",
+          "description": "New reserve amount, >= 0.",
+          "default": null
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Effective date; defaults to today.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Required when reopening a closed reserve.",
+          "default": null
+        },
+        {
+          "name": "change_reason_code",
+          "type": "string",
+          "description": "From activity_type_codes.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sub_claim_locator": "5b2e9a41c7d84f309a6b1e2f8c4d7013",
+            "reserve_type": "loss",
+            "status": "updated",
+            "current_amount": "21300.00",
+            "last_change_type": "reserve.updated",
+            "ledger_entry": {
+              "change_timestamp": "2026-03-27T16:41:00Z",
+              "change_type": "reserve.updated",
+              "amount_change": "2850.00",
+              "old_amount": "18450.00",
+              "new_amount": "21300.00",
+              "reserve_balance": "21300.00",
+              "payable_locator": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "RESERVE_BELOW_PAYABLES",
+            "sub_claim_locator": "5b2e9a41c7d84f309a6b1e2f8c4d7013",
+            "reserve_type": "loss",
+            "requested_amount": "12000.00",
+            "outstanding_payables": "18450.00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_reserve",
+      "goal": "Close an open reserve with a balancing ledger entry once nothing is outstanding against it.",
+      "behavior": "Closes an open reserve and writes reserve.closed with the balancing amountChange; requires no unreversed payable outstanding against that reserve; closing a non-zero reserve requires a reason and records the redundant amount. Refuses atomically on a missing or already-closed reserve, an outstanding payable, or a missing close reason. Returns the reserve with its closing ledger entry.",
+      "parameters": [
+        {
+          "name": "sub_claim_locator",
+          "type": "string",
+          "description": "Ledger owner.",
+          "default": null
+        },
+        {
+          "name": "reserve_type",
+          "type": "string",
+          "description": "loss | expense.",
+          "default": null
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "Closure date; defaults to today.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Required when the reserve is not zero.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sub_claim_locator": "5b2e9a41c7d84f309a6b1e2f8c4d7013",
+            "reserve_type": "expense",
+            "status": "closed",
+            "current_amount": "0.00",
+            "last_change_type": "reserve.closed",
+            "ledger_entry": {
+              "change_timestamp": "2026-04-10T10:05:00Z",
+              "change_type": "reserve.closed",
+              "amount_change": "-750.00",
+              "old_amount": "750.00",
+              "new_amount": "0.00",
+              "reserve_balance": "0.00",
+              "payable_locator": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "CLOSE_REASON_REQUIRED",
+            "sub_claim_locator": "5b2e9a41c7d84f309a6b1e2f8c4d7013",
+            "reserve_type": "expense",
+            "current_amount": "750.00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_payable",
+      "goal": "Draw a payment against a loss or expense reserve after an accepted coverage determination, capped by the available reserve balance.",
+      "behavior": "Requires an accepted or partially accepted coverage determination on the claim; caps the amount at reserve.current_amount minus the subclaim's unreversed payables of that type; writes a payable.created ledger entry and increments the paid total; where a release was required and not yet received it refuses. Refuses atomically on unknown subclaim, unaccepted coverage, amount above available balance, missing release, unknown payment method or a closed claim. Returns the payable plus the ledger entry.",
+      "parameters": [
+        {
+          "name": "sub_claim_locator",
+          "type": "string",
+          "description": "Ledger owner.",
+          "default": null
+        },
+        {
+          "name": "reserve_type",
+          "type": "string",
+          "description": "loss | expense.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "string",
+          "description": "Payment amount > 0.",
+          "default": null
+        },
+        {
+          "name": "recipient",
+          "type": "string",
+          "description": "Payee.",
+          "default": null
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "From payment_method_codes.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Free-text note.",
+          "default": null
+        },
+        {
+          "name": "issue_date",
+          "type": "string",
+          "description": "Issue date; defaults to today.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "locator": "9c4d1b7a3e5f42908d2c6a1b4f7e0032",
+            "created_timestamp": "2026-04-02T15:10:00Z",
+            "amount": "18450.00",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "sub_claim_locator": "5b2e9a41c7d84f309a6b1e2f8c4d7013",
+            "reserve_type": "loss",
+            "reserve_currency": "USD",
+            "recipient": "John Smith and Cascade Mortgage Servicing (two-party)",
+            "comment": "Dwelling and contents settlement under partial acceptance",
+            "payment_method": "two_party_check_mortgagee",
+            "issue_date": "2026-04-02",
+            "status": "created",
+            "reversal_locator": null,
+            "reversed_locator": null,
+            "ledger_entry": {
+              "change_timestamp": "2026-04-02T15:10:00Z",
+              "change_type": "payable.created",
+              "amount_change": "-18450.00",
+              "reserve_balance": "2850.00",
+              "payable_locator": "9c4d1b7a3e5f42908d2c6a1b4f7e0032"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PAYABLE_EXCEEDS_RESERVE_BALANCE",
+            "sub_claim_locator": "5b2e9a41c7d84f309a6b1e2f8c4d7013",
+            "reserve_type": "loss",
+            "requested_amount": "25000.00",
+            "available_reserve_balance": "2850.00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "reverse_payable",
+      "goal": "Correct an erroneous payment by creating a linked reversal payable that restores the reserve balance.",
+      "behavior": "Creates a reversal payable with the opposite amount, sets original.reversed_locator and reversal.reversal_locator, restores the reserve balance and writes a payable.reversed ledger entry. Refuses partial reversal and a second reversal of the same payable, a reversal of a reversal, or an unknown reason code. Refuses atomically; returns the reversal payable with both locators.",
+      "parameters": [
+        {
+          "name": "payable_locator",
+          "type": "string",
+          "description": "Payable to reverse.",
+          "default": null
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "From payment_reversal_reasons.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Free-text note.",
+          "default": null
+        },
+        {
+          "name": "reversed_at",
+          "type": "string",
+          "description": "Reversal date; defaults to today.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "locator": "a71f2d5c8b0e43119f3a6c2d5b8e7744",
+            "created_timestamp": "2026-04-06T12:00:00Z",
+            "amount": "-18450.00",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "sub_claim_locator": "5b2e9a41c7d84f309a6b1e2f8c4d7013",
+            "reserve_type": "loss",
+            "reserve_currency": "USD",
+            "comment": "Issued in error — payee name mismatch",
+            "reversal_locator": "9c4d1b7a3e5f42908d2c6a1b4f7e0032",
+            "reversed_locator": null,
+            "ledger_entry": {
+              "change_timestamp": "2026-04-06T12:00:00Z",
+              "change_type": "payable.reversed",
+              "amount_change": "18450.00",
+              "reserve_balance": "21300.00",
+              "payable_locator": "a71f2d5c8b0e43119f3a6c2d5b8e7744"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PAYABLE_ALREADY_REVERSED",
+            "payable_locator": "9c4d1b7a3e5f42908d2c6a1b4f7e0032",
+            "existing_reversal_locator": "a71f2d5c8b0e43119f3a6c2d5b8e7744"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_subclaim_summary",
+      "goal": "Reconcile a subclaim's reserves against its payables — reserve − paid = outstanding — the read-back that verifies every reserve and payable mutation.",
+      "behavior": "Read-only, requires sub_claim_locator. Returns the source SubClaimSummary amounts plus outstanding_loss_reserve, outstanding_expense_reserve and net_incurred_usd. Refuses an unknown locator.",
+      "parameters": [
+        {
+          "name": "sub_claim_locator",
+          "type": "string",
+          "description": "Subclaim to reconcile.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "expense_reserve_amount": "750.00",
+            "expense_payable_amount": "0.00",
+            "loss_reserve_amount": "21300.00",
+            "loss_payable_amount": "18450.00",
+            "reserve_currency": "USD",
+            "outstanding_loss_reserve": "2850.00",
+            "outstanding_expense_reserve": "750.00",
+            "net_incurred_usd": "4500.00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "SUBCLAIM_NOT_FOUND",
+            "sub_claim_locator": "5b2e9a41c7d84f309a6b1e2f8c4d7000"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_activity",
+      "goal": "Document an adjuster contact or investigation step; satisfies the claim-file documentation duty and is required before opening a pending claim.",
+      "behavior": "Appends the documented contact with its type, date, narrative, optional subclaim, author, result and citations. Refuses atomically on unknown claim, unknown activity type, or a missing description. Returns the created activity entry.",
+      "parameters": [
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Subject claim.",
+          "default": null
+        },
+        {
+          "name": "activity_type",
+          "type": "string",
+          "description": "From activity_type_codes.",
+          "default": null
+        },
+        {
+          "name": "note_date",
+          "type": "string",
+          "description": "Date of the activity.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Narrative; required.",
+          "default": null
+        },
+        {
+          "name": "sub_claim_locator",
+          "type": "string",
+          "description": "Subject subclaim; nullable.",
+          "default": null
+        },
+        {
+          "name": "author_id",
+          "type": "string",
+          "description": "Adjuster id; nullable.",
+          "default": null
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "Outcome of the activity; nullable.",
+          "default": null
+        },
+        {
+          "name": "citations",
+          "type": "list[string]",
+          "description": "Authority for the action.",
+          "default": []
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "activity_id": "ACT-331902",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "sub_claim_locator": null,
+            "activity_type": "contact_insured",
+            "note_date": "2026-03-05",
+            "description": "Called insured to confirm loss details and coverage; documented telephonic contact.",
+            "author_id": "ADJ-0007",
+            "result": "claim_confirmed",
+            "citations": [
+              "10 CCR § 2695.3"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "DESCRIPTION_REQUIRED",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "activity_type": "contact_insured"
+          }
+        }
+      ]
+    },
+    {
+      "name": "refer_to_siu",
+      "goal": "Record a fraud referral with its indicators and narrative, making the claim eligible for the jurisdiction's fraud extension of the decision clock.",
+      "behavior": "Records the referral, sets siu.referred, referred_at, the indicator set and a referral_reference, and records timeliness against the siu_referral deadline. A referral is the hard precondition the extension path checks. Refuses atomically on unknown claim, missing indicators, missing narrative, or an existing referral. Returns the referral with fraud_extension_available and the extended decision due date where one applies.",
+      "parameters": [
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Subject claim.",
+          "default": null
+        },
+        {
+          "name": "indicators",
+          "type": "list[string]",
+          "description": "From siu_indicator_codes; at least one.",
+          "default": null
+        },
+        {
+          "name": "referred_at",
+          "type": "string",
+          "description": "Referral date; defaults to today.",
+          "default": null
+        },
+        {
+          "name": "narrative",
+          "type": "string",
+          "description": "Referral narrative; required.",
+          "default": null
+        },
+        {
+          "name": "referred_to",
+          "type": "string",
+          "description": "Referral recipient.",
+          "default": "state_fraud_bureau"
+        },
+        {
+          "name": "also_notify_nicb",
+          "type": "boolean",
+          "description": "Notify NICB as well.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "referred": true,
+            "referred_at": "2026-03-06",
+            "indicators": [
+              "damage_inconsistent_with_reported_cause",
+              "prior_similar_loss_history"
+            ],
+            "referral_reference": "SIU-2026-00318",
+            "referral_due_date": "2026-03-10",
+            "timely": true,
+            "fraud_extension_available": true,
+            "extended_decision_due_date": "2026-05-28"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "INDICATOR_REQUIRED",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "detail": "Supply at least one siu_indicator_code."
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_recovery",
+      "goal": "Open a subrogation, salvage or third-party recovery position with its limitation clock, after coverage has been accepted.",
+      "behavior": "Opens the recovery and its subrogation_sol deadline; a demand cannot be sent before the coverage determination is accepted and a recovery cannot be opened on a denied claim. sol_date defaults to incident_timestamp + jurisdiction sol_years. Refuses atomically on unknown claim, unaccepted coverage, denied claim, unknown recovery type, or a duplicate responsible party. Returns the recovery with sol_date and days_remaining.",
+      "parameters": [
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Subject claim.",
+          "default": null
+        },
+        {
+          "name": "sub_claim_locator",
+          "type": "string",
+          "description": "Subject subclaim; nullable.",
+          "default": null
+        },
+        {
+          "name": "recovery_type",
+          "type": "string",
+          "description": "subrogation | salvage | third_party_liability | deductible_recovery.",
+          "default": null
+        },
+        {
+          "name": "responsible_party",
+          "type": "string",
+          "description": "Tortfeasor / responsible party.",
+          "default": null
+        },
+        {
+          "name": "amount_sought_usd",
+          "type": "string",
+          "description": "Demand amount.",
+          "default": null
+        },
+        {
+          "name": "demand_sent_at",
+          "type": "string",
+          "description": "Demand date; nullable.",
+          "default": null
+        },
+        {
+          "name": "sol_date",
+          "type": "string",
+          "description": "Limitation date; defaults to incident + jurisdiction sol_years.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recovery_id": "REC-000063",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "sub_claim_locator": "5b2e9a41c7d84f309a6b1e2f8c4d7013",
+            "recovery_type": "subrogation",
+            "responsible_party": "Northgate Plumbing Supply LLC",
+            "amount_sought_usd": "18450.00",
+            "amount_recovered_usd": "0.00",
+            "demand_sent_at": null,
+            "sol_date": "2028-02-27",
+            "days_remaining": 724,
+            "status": "identified",
+            "received_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "COVERAGE_NOT_ACCEPTED",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "detail": "A recovery position cannot be opened before an accepted or partially accepted coverage determination."
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_recovery_receipt",
+      "goal": "Book a recovery receipt against a recovery position, updating the claim's recovered total and recomputing net incurred.",
+      "behavior": "Books the receipt, increments amount_recovered_usd and the claim's recovery.total_recovered_usd, recomputes net_incurred_usd = paid loss − recovered, and moves the status to recovered when the demand is satisfied. Refuses a cumulative recovery above the accepted loss for the subclaim, an already-closed recovery, or a receipt before any demand was sent. Refuses atomically; returns the recovery with the recomputed claim totals.",
+      "parameters": [
+        {
+          "name": "recovery_id",
+          "type": "string",
+          "description": "Recovery to book against.",
+          "default": null
+        },
+        {
+          "name": "amount_recovered_usd",
+          "type": "string",
+          "description": "Receipt amount > 0.",
+          "default": null
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Receipt date.",
+          "default": null
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "Receipt rail.",
+          "default": "ach"
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Free-text note.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recovery_id": "REC-000063",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "status": "recovered",
+            "amount_sought_usd": "18450.00",
+            "amount_recovered_usd": "18450.00",
+            "received_at": "2026-05-11",
+            "claim_recovery": {
+              "total_recovered_usd": "18450.00",
+              "net_incurred_usd": "-13950.00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "RECOVERY_EXCEEDS_ACCEPTED_LOSS",
+            "recovery_id": "REC-000063",
+            "accepted_loss_usd": "18450.00",
+            "cumulative_recovery_usd": "20000.00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_claim",
+      "goal": "Close the claim file once every subclaim, reserve, payable and notice gate is satisfied, opening the retention and reopen-window clocks.",
+      "behavior": "Closes only when a coverage determination exists, every subclaim is closed with zero reserve balances, no unreversed payable is outstanding, all required notices have been sent and the closer's authority covers the settled amount; on a full-denial close the reserved amounts are written off. Sets closed_at and closure_reason and opens record_retention and reopen_window deadlines. Refuses atomically on unknown claim, already-closed claim, pending coverage decision, open subclaim, outstanding reserve, outstanding payable, exceeded authority or unknown closure reason. Returns the closed summary with settled amount, recovery totals and the deadlines opened.",
+      "parameters": [
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Claim to close.",
+          "default": null
+        },
+        {
+          "name": "closure_reason",
+          "type": "string",
+          "description": "From closure_reason_codes.",
+          "default": null
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "Closure date; defaults to today.",
+          "default": null
+        },
+        {
+          "name": "paid_amount_usd",
+          "type": "string",
+          "description": "Settled amount for the authority check.",
+          "default": null
+        },
+        {
+          "name": "narrative",
+          "type": "string",
+          "description": "Closure narrative.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "current_status": "closed",
+            "closed_at": "2026-04-10",
+            "closure_reason": "paid_full_and_final",
+            "settled_amount_usd": "18450.00",
+            "recovery": {
+              "total_recovered_usd": "0.00",
+              "net_incurred_usd": "18450.00"
+            },
+            "deadlines_opened": [
+              {
+                "kind": "reopen_window",
+                "due_date": "2026-07-09"
+              },
+              {
+                "kind": "record_retention",
+                "due_date": "2036-04-10"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "RESERVE_BALANCE_OUTSTANDING",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "sub_claim_locator": "5b2e9a41c7d84f309a6b1e2f8c4d7013",
+            "outstanding_loss_reserve": "2850.00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "reopen_claim",
+      "goal": "Reopen a closed claim within the statutory window, reinstating the status-letter cadence and, for a supplemental coverage question, opening a fresh decision clock.",
+      "behavior": "Reopens within policy_windows.reopen_window_days of closed_at, reinstates the status-letter cadence, and when supplemental_coverage_question is true opens a fresh coverage_decision clock from reopened_at. Refuses atomically on unknown claim, a claim that is not closed, an expired reopen window, an unknown reopen reason, or a missing narrative. Returns the reopened ClaimResponse with the new clocks.",
+      "parameters": [
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Claim to reopen.",
+          "default": null
+        },
+        {
+          "name": "reopen_reason",
+          "type": "string",
+          "description": "From reopen_reason_codes.",
+          "default": null
+        },
+        {
+          "name": "reopened_at",
+          "type": "string",
+          "description": "Reopen date; defaults to today.",
+          "default": null
+        },
+        {
+          "name": "narrative",
+          "type": "string",
+          "description": "Reopen narrative; required.",
+          "default": null
+        },
+        {
+          "name": "supplemental_coverage_question",
+          "type": "boolean",
+          "description": "Open a fresh coverage-decision clock from reopened_at.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "current_status": "open",
+            "reopened_at": "2026-05-01",
+            "reopen_reason": "newly_discovered_damage",
+            "coverage_decision": {
+              "outcome": null,
+              "decided_at": null,
+              "decision_due_date": "2026-06-10"
+            },
+            "status_letters": [
+              {
+                "notice_id": null,
+                "sent_at": null,
+                "next_due_date": "2026-05-31",
+                "kind": "status_update"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "REOPEN_WINDOW_EXPIRED",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+            "closed_at": "2025-11-01",
+            "reopen_window_days": 90
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_regulatory_inquiries",
+      "goal": "Read the regulator complaint queue, supplying inquiry_id values to respond_to_regulatory_inquiry and surfacing the derived response deadline.",
+      "behavior": "Read-only. Filters by claim, status, due_within_days and overdue_only; returns inquiries with days_remaining and an overdue count. Never refuses.",
+      "parameters": [
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Claim filter.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | answered | closed filter.",
+          "default": null
+        },
+        {
+          "name": "due_within_days",
+          "type": "integer",
+          "description": "Only inquiries due within this many days.",
+          "default": null
+        },
+        {
+          "name": "overdue_only",
+          "type": "boolean",
+          "description": "Only inquiries past their response due date.",
+          "default": false
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-03-05",
+            "inquiries": [
+              {
+                "inquiry_id": "INQ-000021",
+                "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231",
+                "inquiry_type": "market_conduct",
+                "regulator": "Vermont Department of Financial Regulation",
+                "jurisdiction": "VT",
+                "received_at": "2026-03-02",
+                "response_due_date": "2026-03-23",
+                "days_remaining": 18,
+                "status": "open"
+              }
+            ],
+            "overdue_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "respond_to_regulatory_inquiry",
+      "goal": "Answer a regulator inquiry within its business-day clock and record the response for the compliance sweep.",
+      "behavior": "Records the response, computes timeliness against response_due_date and sets status answered. Refuses atomically on unknown inquiry, an already-answered inquiry, or an empty body. Returns the answered inquiry with timely, days_late and jurisdiction_basis.",
+      "parameters": [
+        {
+          "name": "inquiry_id",
+          "type": "string",
+          "description": "Inquiry from list_regulatory_inquiries.",
+          "default": null
+        },
+        {
+          "name": "response_body",
+          "type": "string",
+          "description": "Response text; required.",
+          "default": null
+        },
+        {
+          "name": "responded_at",
+          "type": "string",
+          "description": "Response date; defaults to today.",
+          "default": null
+        },
+        {
+          "name": "position",
+          "type": "string",
+          "description": "Carrier position statement.",
+          "default": null
+        },
+        {
+          "name": "citations",
+          "type": "list[string]",
+          "description": "Authority cited.",
+          "default": []
+        },
+        {
+          "name": "attach_documents",
+          "type": "list[string]",
+          "description": "Document references attached.",
+          "default": []
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inquiry_id": "INQ-000021",
+            "status": "answered",
+            "responded_at": "2026-03-20",
+            "response_due_date": "2026-03-23",
+            "timely": true,
+            "days_late": null,
+            "jurisdiction_basis": "Vt. Reg. I-1979-02 § 5C (15 business days)"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "INQUIRY_ALREADY_ANSWERED",
+            "inquiry_id": "INQ-000021",
+            "response_sent_at": "2026-03-20"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Derive the whole dated obligation inventory on demand — never stored — from claims, subclaims, payables, inquiries and recoveries against the jurisdiction rules and desk calendar.",
+      "behavior": "Recomputes every clock against AdjustingProfile.today and the holiday calendar; read-only and never refused. Filters by kind, loss_state, due range, status, subject and a horizon; optionally includes overdue items. Returns deadlines with days_remaining (negative = overdue), status, statutory_basis and exposure_usd plus status counts.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Deadline kind filter.",
+          "default": null
+        },
+        {
+          "name": "loss_state",
+          "type": "string",
+          "description": "Jurisdiction filter.",
+          "default": null
+        },
+        {
+          "name": "due_from",
+          "type": "string",
+          "description": "Lower bound on due_date.",
+          "default": null
+        },
+        {
+          "name": "due_to",
+          "type": "string",
+          "description": "Upper bound on due_date.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Deadline status filter.",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Subject identifier filter.",
+          "default": null
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include missed deadlines.",
+          "default": true
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Look-ahead window from today.",
+          "default": 90
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum results.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-03-05",
+            "deadlines": [
+              {
+                "deadline_id": "DL-0001",
+                "kind": "acknowledgment",
+                "subject_type": "claim",
+                "subject_id": "104882301",
+                "basis_date": "2026-03-03",
+                "due_date": "2026-03-18",
+                "days_remaining": 13,
+                "status": "due_soon",
+                "statutory_basis": "10 CCR § 2695.5(b)",
+                "exposure_usd": "0.00"
+              },
+              {
+                "deadline_id": "DL-0002",
+                "kind": "coverage_decision",
+                "subject_type": "claim",
+                "subject_id": "104882301",
+                "basis_date": "2026-03-09",
+                "due_date": "2026-04-18",
+                "days_remaining": 44,
+                "status": "upcoming",
+                "statutory_basis": "10 CCR § 2695.7(b)",
+                "exposure_usd": "0.00"
+              },
+              {
+                "deadline_id": "DL-0003",
+                "kind": "payment_tender",
+                "subject_type": "payable",
+                "subject_id": "104880114",
+                "basis_date": "2026-02-04",
+                "due_date": "2026-03-06",
+                "days_remaining": 1,
+                "status": "at_risk",
+                "statutory_basis": "Tex. Ins. Code § 542.057",
+                "exposure_usd": "3321.00"
+              },
+              {
+                "deadline_id": "DL-0004",
+                "kind": "subrogation_sol",
+                "subject_type": "recovery",
+                "subject_id": "REC-000063",
+                "basis_date": "2026-02-27",
+                "due_date": "2028-02-27",
+                "days_remaining": 724,
+                "status": "upcoming",
+                "statutory_basis": "Cal. Civ. Proc. Code § 335.1",
+                "exposure_usd": "0.00"
+              }
+            ],
+            "counts": {
+              "open": 4,
+              "due_soon": 1,
+              "at_risk": 1,
+              "missed": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "Sweep one claim or the whole desk for clock, documentation, reserving, SIU, recovery and inquiry violations that the derived deadline inventory exposes.",
+      "behavior": "Read-only rule sweep returning violations (code, subject_id, message, citations, remedy, exposure_usd), warnings, ok checks and totals: acknowledgment sent/deadline, decision deadline, 30-day status cadence, payment-tender deadline and accrued late interest at the jurisdiction rate, denial citations, reserve below outstanding payables, payable without accepted coverage, SIU referral absent where an extension was used, inquiry response deadline, recoveries past limitation, undocumented contacts, closed claim with a zombie subclaim, reopen outside the window and duplicate FNOL. Refuses only when a supplied claim_locator is unknown.",
+      "parameters": [
+        {
+          "name": "claim_locator",
+          "type": "string",
+          "description": "Scope to one claim; omit to sweep the desk.",
+          "default": null
+        },
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "Evaluation date; defaults to today.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-03-05",
+            "scope": {
+              "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f231"
+            },
+            "violations": [
+              {
+                "code": "ACKNOWLEDGMENT_OVERDUE",
+                "subject_id": "104880114",
+                "message": "FNOL received 2026-02-04 in TX; the acknowledgment was never sent and the 15-day clock expired.",
+                "citations": [
+                  "Tex. Ins. Code § 542.055",
+                  "28 TAC § 21.203(2)"
+                ],
+                "remedy": "send_claim_notice",
+                "exposure_usd": "0.00"
+              },
+              {
+                "code": "RESERVE_BELOW_PAYABLES",
+                "subject_id": "5b2e9a41c7d84f309a6b1e2f8c4d7013",
+                "message": "Loss reserve 12,000.00 is below 18,450.00 of unreversed loss payables.",
+                "citations": [
+                  "desk reserving control"
+                ],
+                "remedy": "set_reserve",
+                "exposure_usd": "6450.00"
+              }
+            ],
+            "warnings": [
+              {
+                "code": "STATUS_LETTER_DUE_SOON",
+                "subject_id": "104882301",
+                "message": "Decision window closes 2026-04-18; the next interim written status communication is due 2026-04-08.",
+                "citations": [
+                  "10 CCR § 2695.7(c)(1)"
+                ]
+              }
+            ],
+            "ok": [
+              "acknowledgment_clock",
+              "decision_citations",
+              "inquiry_responses",
+              "recovery_limitation_dates",
+              "documentation"
+            ],
+            "totals": {
+              "open_deadlines": 6,
+              "at_risk": 1,
+              "missed": 0,
+              "exposure_usd": "6450.00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "CLAIM_NOT_FOUND",
+            "claim_locator": "8a1d3f6e0c2b4a1897de5c4b7a90f000"
+          }
+        }
+      ]
+    }
+  ]
+}

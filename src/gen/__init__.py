@@ -431,6 +431,14 @@ class GenContextManager:
             self.sessions[key] = SQLiteSession(session_id=key)
         return self.sessions[key]
 
+    def reset_session(self, id: str, sub_id: str) -> None:
+        """Replace one session while retaining its retry mailbox and contract."""
+        key = self._key(id, sub_id)
+        session = self.sessions.pop(key, None)
+        if session is not None:
+            session.close()
+        self.session_steps.pop(key, None)
+
     def get_session_steps(self, id: str, sub_id: str) -> Dict[str, int]:
         """Return a session's steps and turns."""
         return dict(self.session_steps.get(self._key(id, sub_id), {"steps": 0, "turns": 0}))

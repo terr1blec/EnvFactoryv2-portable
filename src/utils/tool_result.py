@@ -26,6 +26,13 @@ def is_tool_error(result: Any) -> bool:
         return True
     if str(payload.get("status", "")).lower() in _ERROR_STATUSES:
         return True
+    # OCPI responses use a numeric status_code envelope: 1000 is success and
+    # 2000+ are protocol/application errors (for example 2001 unknown object
+    # or invalid parameter). Treat those responses as rejected tool calls so
+    # EnvGen's controller-owned L3/L5 evidence checks can see them.
+    status_code = payload.get("status_code")
+    if isinstance(status_code, int) and not isinstance(status_code, bool):
+        return status_code >= 2000
     issues = payload.get("issue")
     return (
         payload.get("resourceType") == "OperationOutcome"

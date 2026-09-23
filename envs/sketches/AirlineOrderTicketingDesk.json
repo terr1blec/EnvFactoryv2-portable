@@ -1,0 +1,3509 @@
+{
+  "name": "AirlineOrderTicketingDesk",
+  "description": "An airline-retailing order and ticketing desk for one travel-agency account, reproducing the Duffel-style offers→orders→documents lifecycle: priced expiring offers, instant or deferred-ticketing (hold) orders carrying a PNR and e-ticket documents, ancillaries, voluntary reissue, cancellation to refund or airline credit, and acceptance of involuntary airline schedule changes under airline fare conditions.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "DeskProfile",
+      "role": "Account-level seed that supplies billing/payment permissions, the named policy windows every deadline derivation reads, and the simulated current date used by every hours_remaining computation.",
+      "visibility": "direct",
+      "lifecycle": "Created with the environment; read by get_desk_profile; never mutated.",
+      "fields": [
+        {
+          "name": "organization_name",
+          "type": "string",
+          "description": "Agency of record."
+        },
+        {
+          "name": "duffel_version",
+          "type": "string",
+          "description": "API version carried on every request; constant \"v2\"."
+        },
+        {
+          "name": "iata_agency_number",
+          "type": "string",
+          "description": "8-digit IATA agency number; when null, arc_bsp_cash payments are not permitted and pricing uses the billing currency."
+        },
+        {
+          "name": "billing_currency",
+          "type": "string",
+          "description": "ISO-4217 currency of the account balance and default pricing."
+        },
+        {
+          "name": "balance_amount",
+          "type": "string",
+          "description": "Decimal string; managed-content balance available for type balance payments."
+        },
+        {
+          "name": "balance_currency",
+          "type": "string",
+          "description": "ISO-4217 currency of balance_amount."
+        },
+        {
+          "name": "test_mode",
+          "type": "boolean",
+          "description": "True selects the Duffel Airways (ZZ) sandbox behaviour."
+        },
+        {
+          "name": "allowed_payment_types",
+          "type": "list[string]",
+          "description": "Subset of payment types accepted for orders: balance, card, arc_bsp_cash, airline_credit."
+        },
+        {
+          "name": "default_cabin_class",
+          "type": "string",
+          "description": "Cabin used when create_offer_request omits cabin_class."
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "Named windows (offer_expiry_minutes 30, order_change_offer_expiry_hours 72, order_cancellation_quote_expiry_hours 24, airline_initiated_change_response_hours 72, max_airline_credit_validity_months 12, hold_payment_default_days 7, price_guarantee_default_hours 48) used for every derived deadline."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "ISO-8601 date; simulated current date and basis of every hours_remaining / status on derived deadlines."
+        }
+      ]
+    },
+    {
+      "name": "Place",
+      "role": "Read-only airport/city reference that validates and explains every origin and destination value used in an offer request.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference rows; returned by search_places; consumed by create_offer_request to validate IATA codes.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "arp_* for an airport or cit_* for a city."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "airport or city."
+        },
+        {
+          "name": "iata_code",
+          "type": "string",
+          "description": "3-letter IATA code (city code for type city)."
+        },
+        {
+          "name": "iata_city_code",
+          "type": "string",
+          "description": "IATA code of the city the airport serves."
+        },
+        {
+          "name": "iata_country_code",
+          "type": "string",
+          "description": "2-letter IATA country code."
+        },
+        {
+          "name": "icao_code",
+          "type": "string",
+          "description": "4-letter ICAO code; null for cities."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Airport or city name."
+        },
+        {
+          "name": "city_name",
+          "type": "string",
+          "description": "Name of the city the place belongs to."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA time zone used to interpret local departing_at/arriving_at values."
+        },
+        {
+          "name": "latitude",
+          "type": "float",
+          "description": "Latitude of the place."
+        },
+        {
+          "name": "longitude",
+          "type": "float",
+          "description": "Longitude of the place."
+        },
+        {
+          "name": "city",
+          "type": "dict",
+          "description": "Nested city object for an airport."
+        },
+        {
+          "name": "airports",
+          "type": "list[dict]",
+          "description": "Nested airport objects for a city."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Controlled vocabularies (airlines, airports, cabin classes, passenger types, order types, actions, document types, refund_to, payment types, baggage types, service types, deadline categories, error codes, identity document types, fare types, EMD types, aircraft equipment) needed to build valid requests and interpret refusals.",
+      "visibility": "direct",
+      "lifecycle": "Read-only lookup rows returned by get_reference_data; never mutated.",
+      "fields": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Name of the lookup table being returned."
+        },
+        {
+          "name": "total_results",
+          "type": "integer",
+          "description": "Number of rows in the table."
+        },
+        {
+          "name": "items",
+          "type": "list[dict]",
+          "description": "Rows of the table (e.g. deadline_categories rows carry category, basis_field, offset, consequence, source)."
+        }
+      ]
+    },
+    {
+      "name": "OfferRequest",
+      "role": "The search record; the only way to obtain offers and the passenger ids (pas_*) reused at booking.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_offer_request; immutable; read by list_offers; its embedded offer summaries lead to get_offer.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "orq_* offer request id."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation datetime."
+        },
+        {
+          "name": "live_mode",
+          "type": "boolean",
+          "description": "Whether the request was made in live mode."
+        },
+        {
+          "name": "slices",
+          "type": "list[dict]",
+          "description": "Echoed search criteria (origin, destination, departure_date, and cabin_class where supplied)."
+        },
+        {
+          "name": "passengers",
+          "type": "list[dict]",
+          "description": "Echoed passengers each with a generated pas_* id; type for adults, age for under-18s."
+        },
+        {
+          "name": "cabin_class",
+          "type": "string",
+          "description": "Cabin class of the search; defaults to the profile default."
+        },
+        {
+          "name": "max_connections",
+          "type": "integer",
+          "description": "Maximum connections filter applied to the search."
+        },
+        {
+          "name": "private_fares",
+          "type": "list[dict]",
+          "description": "Corporate/tour/tracking codes supplied for the search, if any."
+        },
+        {
+          "name": "offers",
+          "type": "list[dict]",
+          "description": "Summary offers produced by the search; incomplete until get_offer is called."
+        }
+      ]
+    },
+    {
+      "name": "Offer",
+      "role": "The priced, expiring, bookable quote; the title of the desk's core clock (expires_at) and the only source of bookable prices and ancillary services.",
+      "visibility": "direct",
+      "lifecycle": "Created inside an offer request → refreshed by get_offer (only call returning available_services) → priced by price_offer (surcharges, intended services/payment methods pinned) → consumed by create_order or lapsed at expires_at (later use refuses with offer_no_longer_available).",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "off_* offer id."
+        },
+        {
+          "name": "offer_request_id",
+          "type": "string",
+          "description": "Owning orq_* search."
+        },
+        {
+          "name": "owner",
+          "type": "dict",
+          "description": "Airline providing the offer: id (arl_*), name, iata_code, logo urls, conditions_of_carriage_url."
+        },
+        {
+          "name": "base_amount",
+          "type": "string",
+          "description": "Decimal string; fare excluding taxes and services."
+        },
+        {
+          "name": "base_currency",
+          "type": "string",
+          "description": "ISO-4217 currency of base_amount."
+        },
+        {
+          "name": "tax_amount",
+          "type": "string",
+          "description": "Tax payable for all passengers; may be null."
+        },
+        {
+          "name": "tax_currency",
+          "type": "string",
+          "description": "Currency of tax_amount; may be null."
+        },
+        {
+          "name": "total_amount",
+          "type": "string",
+          "description": "Total including tax, excluding services; may change between search and refresh."
+        },
+        {
+          "name": "total_currency",
+          "type": "string",
+          "description": "ISO-4217 currency of total_amount."
+        },
+        {
+          "name": "tax_breakdown",
+          "type": "list[dict]",
+          "description": "Preview tax rows {code, amount, currency, description, carrier_imposed}; not to be reconciled against."
+        },
+        {
+          "name": "total_emissions_kg",
+          "type": "string",
+          "description": "CO2 estimate for all passengers; null when unavailable."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "After this datetime the offer can no longer be used to create an order."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Offer creation datetime; basis of the offer_expiry deadline."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last refresh datetime."
+        },
+        {
+          "name": "live_mode",
+          "type": "boolean",
+          "description": "Whether the offer is live."
+        },
+        {
+          "name": "partial",
+          "type": "boolean",
+          "description": "Partial offers cannot be booked directly."
+        },
+        {
+          "name": "slices",
+          "type": "list[dict]",
+          "description": "Slice objects, each carrying its own change-only conditions."
+        },
+        {
+          "name": "conditions",
+          "type": "dict",
+          "description": "Order-wide change_before_departure and refund_before_departure rules with allowed/penalty_amount/penalty_currency, any member possibly null."
+        },
+        {
+          "name": "payment_requirements",
+          "type": "dict",
+          "description": "requires_instant_payment, price_guarantee_expires_at, payment_required_by; requires_instant_payment false means the offer can be held."
+        },
+        {
+          "name": "passengers",
+          "type": "list[dict]",
+          "description": "Passengers with pas_* ids, type, names, age, fare_type and loyalty_programme_accounts."
+        },
+        {
+          "name": "available_services",
+          "type": "list[dict]",
+          "description": "Bookable ancillaries (currently baggage), returned only when get_offer is called with return_available_services=true."
+        },
+        {
+          "name": "available_airline_credit_ids",
+          "type": "list[string]",
+          "description": "acd_* credits usable as payment on an order created from this offer."
+        },
+        {
+          "name": "intended_payment_methods",
+          "type": "list[dict]",
+          "description": "Payment methods pinned by price_offer (echo)."
+        },
+        {
+          "name": "intended_services",
+          "type": "list[dict]",
+          "description": "Services pinned by price_offer (echo)."
+        },
+        {
+          "name": "passenger_identity_documents_required",
+          "type": "boolean",
+          "description": "When true every passenger needs an identity document at booking."
+        },
+        {
+          "name": "supported_passenger_identity_document_types",
+          "type": "list[string]",
+          "description": "Identity document types accepted for this offer."
+        },
+        {
+          "name": "supported_loyalty_programmes",
+          "type": "list[string]",
+          "description": "Airline codes whose loyalty accounts are honoured; others are ignored at booking."
+        },
+        {
+          "name": "private_fares",
+          "type": "list[dict]",
+          "description": "Corporate/tour/tracking codes actually applied."
+        },
+        {
+          "name": "comparison_key",
+          "type": "string",
+          "description": "Airline comparison key; null when not supplied."
+        }
+      ]
+    },
+    {
+      "name": "Slice",
+      "role": "One directional journey of an offer or order, carrying the slice-level change conditions and the segments it is made of.",
+      "visibility": "indirect",
+      "lifecycle": "Produced inside offers and orders; rewritten in place on a confirmed order change or an accepted airline-initiated change; added/removed slices appear on change requests and airline-initiated changes.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "sli_* slice id; may change when the airline replaces a slice."
+        },
+        {
+          "name": "origin",
+          "type": "dict",
+          "description": "Origin airport/city object."
+        },
+        {
+          "name": "origin_type",
+          "type": "string",
+          "description": "airport or city."
+        },
+        {
+          "name": "destination",
+          "type": "dict",
+          "description": "Destination airport/city object."
+        },
+        {
+          "name": "destination_type",
+          "type": "string",
+          "description": "airport or city."
+        },
+        {
+          "name": "duration",
+          "type": "string",
+          "description": "ISO-8601 duration, e.g. PT2H23M."
+        },
+        {
+          "name": "fare_brand_name",
+          "type": "string",
+          "description": "Fare brand marketing name, e.g. Basic."
+        },
+        {
+          "name": "conditions",
+          "type": "dict",
+          "description": "Slice-level change_before_departure only; refund conditions are never returned at slice level."
+        },
+        {
+          "name": "segments",
+          "type": "list[dict]",
+          "description": "One or more segments making the journey."
+        }
+      ]
+    },
+    {
+      "name": "Segment",
+      "role": "A single flight leg with its operating/marketing carriers, times, terminals and per-passenger cabin, baggage and seat detail.",
+      "visibility": "indirect",
+      "lifecycle": "Produced inside offers, orders and airline-initiated changes; replaced when an order change or an accepted schedule change rewrites the itinerary.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "seg_* segment id; may be new after an airline-initiated change."
+        },
+        {
+          "name": "origin",
+          "type": "dict",
+          "description": "Departure airport object."
+        },
+        {
+          "name": "destination",
+          "type": "dict",
+          "description": "Arrival airport object."
+        },
+        {
+          "name": "origin_terminal",
+          "type": "string",
+          "description": "Departure terminal."
+        },
+        {
+          "name": "destination_terminal",
+          "type": "string",
+          "description": "Arrival terminal."
+        },
+        {
+          "name": "departing_at",
+          "type": "string",
+          "description": "Local departure datetime."
+        },
+        {
+          "name": "arriving_at",
+          "type": "string",
+          "description": "Local arrival datetime."
+        },
+        {
+          "name": "departure_datetime",
+          "type": "string",
+          "description": "Alias departure datetime returned in order responses."
+        },
+        {
+          "name": "arrival_datetime",
+          "type": "string",
+          "description": "Alias arrival datetime returned in order responses."
+        },
+        {
+          "name": "duration",
+          "type": "string",
+          "description": "ISO-8601 duration of the leg."
+        },
+        {
+          "name": "distance",
+          "type": "string",
+          "description": "Great-circle distance in kilometres as a decimal string."
+        },
+        {
+          "name": "marketing_carrier",
+          "type": "dict",
+          "description": "Marketing airline object (arl_*)."
+        },
+        {
+          "name": "operating_carrier",
+          "type": "dict",
+          "description": "Operating airline object (arl_*)."
+        },
+        {
+          "name": "marketing_carrier_flight_number",
+          "type": "string",
+          "description": "Marketing flight number."
+        },
+        {
+          "name": "operating_carrier_flight_number",
+          "type": "string",
+          "description": "Operating flight number."
+        },
+        {
+          "name": "aircraft",
+          "type": "dict",
+          "description": "Aircraft equipment object {id: arc_*, name, iata_code}."
+        },
+        {
+          "name": "stops",
+          "type": "list[dict]",
+          "description": "Intermediate stops as sto_* objects."
+        },
+        {
+          "name": "passengers",
+          "type": "list[dict]",
+          "description": "Per-segment passenger rows: passenger_id, cabin_class, cabin_class_marketing_name, fare_basis_code, baggages, seat."
+        }
+      ]
+    },
+    {
+      "name": "Order",
+      "role": "The booking with the airline: the PNR-bearing state that is paid or held, serviced by change/cancellation, disrupted by schedule changes, and terminally cancelled.",
+      "visibility": "direct",
+      "lifecycle": "Created instant (paid and ticketed at creation) or hold (space held, awaiting_payment true) by create_order → paid by create_order_payment (documents issued) or released by the airline past payment_required_by → serviced via create_order_change_request/confirm_order_change, create_order_cancellation/confirm_order_cancellation, accept_airline_initiated_change/update_airline_initiated_change → terminal with cancelled_at non-null and the confirmed cancellation embedded.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "ord_* order id."
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "The airline's 6-character PNR, e.g. CKNG4U."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "instant (paid and ticketed at creation) or hold (deferred ticketing)."
+        },
+        {
+          "name": "owner",
+          "type": "dict",
+          "description": "Airline that owns the booking."
+        },
+        {
+          "name": "total_amount",
+          "type": "string",
+          "description": "Total including booked services; changes after a confirmed reissue."
+        },
+        {
+          "name": "total_currency",
+          "type": "string",
+          "description": "ISO-4217 currency of total_amount."
+        },
+        {
+          "name": "base_amount",
+          "type": "string",
+          "description": "Fare portion of the order."
+        },
+        {
+          "name": "base_currency",
+          "type": "string",
+          "description": "Currency of base_amount."
+        },
+        {
+          "name": "tax_amount",
+          "type": "string",
+          "description": "Tax portion of the order."
+        },
+        {
+          "name": "tax_currency",
+          "type": "string",
+          "description": "Currency of tax_amount."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Order creation datetime; basis of price_guarantee and payment_required_by deadlines."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last change datetime."
+        },
+        {
+          "name": "synced_at",
+          "type": "string",
+          "description": "When the order was last synced with the airline."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "Set on cancellation confirmation; null while the order is live."
+        },
+        {
+          "name": "available_actions",
+          "type": "list[string]",
+          "description": "Subset of cancel / change the airline currently permits; empty once cancelled."
+        },
+        {
+          "name": "conditions",
+          "type": "dict",
+          "description": "Post-booking change_before_departure and refund_before_departure rules for all slices and passengers together."
+        },
+        {
+          "name": "slices",
+          "type": "list[dict]",
+          "description": "Current itinerary slices; rewritten in place after a confirmed change."
+        },
+        {
+          "name": "services",
+          "type": "list[dict]",
+          "description": "Booked ancillaries with quantity (replacing the offer's maximum_quantity); the only place ancillary baggage appears."
+        },
+        {
+          "name": "passengers",
+          "type": "list[dict]",
+          "description": "Passengers with id, type, title, names, born_on, gender and infant_passenger_id linking an infant to its adult."
+        },
+        {
+          "name": "documents",
+          "type": "list[dict]",
+          "description": "Empty until paid; electronic_ticket per passenger (and EMD-A) once ticketed."
+        },
+        {
+          "name": "payment_status",
+          "type": "dict",
+          "description": "awaiting_payment, payment_required_by, price_guarantee_expires_at; awaiting_payment false after payment or airline release."
+        },
+        {
+          "name": "cancellation",
+          "type": "dict",
+          "description": "Confirmed OrderCancellation embedded when the order has been cancelled; null otherwise."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Client-supplied metadata, e.g. {payment_intent_id}."
+        },
+        {
+          "name": "live_mode",
+          "type": "boolean",
+          "description": "Whether the order is live."
+        }
+      ]
+    },
+    {
+      "name": "OrderDocument",
+      "role": "The ticket or miscellaneous document proving the booking and its ancillary payments; a paid order without an electronic_ticket is a compliance violation.",
+      "visibility": "indirect",
+      "lifecycle": "Empty until the order is paid; populated by create_order (instant), create_order_payment (hold), or re-issued by a confirmed change / accepted airline-initiated change.",
+      "fields": [
+        {
+          "name": "unique_identifier",
+          "type": "string",
+          "description": "Ticket or EMD number, e.g. 123-1230984567 (sandbox values 1, 2, 3)."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "electronic_ticket, electronic_miscellaneous_document_associated (EMD-A) or electronic_miscellaneous_document_standalone (EMD-S)."
+        }
+      ]
+    },
+    {
+      "name": "AvailableService",
+      "role": "An ancillary the airline sells (currently baggage only) and, once booked, a service attached to the order; bound to specific segments and passengers.",
+      "visibility": "indirect",
+      "lifecycle": "Returned on an offer only with return_available_services=true and on a booked order via list_order_available_services; booked through create_order's services parameter; never appears in segments[].passengers[].baggages[].",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "ase_* service id."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Service type; currently baggage."
+        },
+        {
+          "name": "total_amount",
+          "type": "string",
+          "description": "Price of the service for the requested quantity."
+        },
+        {
+          "name": "total_currency",
+          "type": "string",
+          "description": "Currency of total_amount."
+        },
+        {
+          "name": "maximum_quantity",
+          "type": "string",
+          "description": "Maximum bookable quantity on an offer."
+        },
+        {
+          "name": "quantity",
+          "type": "string",
+          "description": "Booked quantity on an order; must not exceed the offer's maximum_quantity."
+        },
+        {
+          "name": "segment_ids",
+          "type": "list[string]",
+          "description": "seg_* ids the service is scoped to."
+        },
+        {
+          "name": "passenger_ids",
+          "type": "list[string]",
+          "description": "pas_* ids the service is scoped to."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Airline-supplied detail such as bag weight or piece count."
+        }
+      ]
+    },
+    {
+      "name": "OrderChangeRequest",
+      "role": "The voluntary reissue search: which slices to remove and which new journeys to add, constrained to the original airline with a single cabin class.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_order_change_request; read (with its offers) by get_order_change_request; never mutated.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "ocr_* change request id."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ord_* order being changed."
+        },
+        {
+          "name": "slices",
+          "type": "dict",
+          "description": "remove [{slice_id}] and add [{origin, destination, departure_date, cabin_class}]."
+        },
+        {
+          "name": "order_change_offers",
+          "type": "list[dict]",
+          "description": "Priced reissue offers; empty when the airline returns none."
+        },
+        {
+          "name": "private_fares",
+          "type": "list[dict]",
+          "description": "Corporate/tour/tracking codes supplied for the reissue search."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation datetime."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last update datetime."
+        },
+        {
+          "name": "live_mode",
+          "type": "boolean",
+          "description": "Whether the request is live."
+        }
+      ]
+    },
+    {
+      "name": "OrderChangeOffer",
+      "role": "A priced reissue option breaking down fare difference, airline penalty and the resulting order value.",
+      "visibility": "indirect",
+      "lifecycle": "Created with the change request, expires after the change-offer window; selected by create_order_change, which sets its order_change_id.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "oco_* change offer id."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "After this datetime the offer cannot be selected (ORDER_CHANGE_OFFER_EXPIRED)."
+        },
+        {
+          "name": "change_total_amount",
+          "type": "string",
+          "description": "Fare difference payable; may be negative when the new itinerary is cheaper."
+        },
+        {
+          "name": "change_total_currency",
+          "type": "string",
+          "description": "Currency of change_total_amount."
+        },
+        {
+          "name": "penalty_total_amount",
+          "type": "string",
+          "description": "Airline change penalty."
+        },
+        {
+          "name": "penalty_total_currency",
+          "type": "string",
+          "description": "Currency of penalty_total_amount."
+        },
+        {
+          "name": "new_total_amount",
+          "type": "string",
+          "description": "Resulting order value after the change."
+        },
+        {
+          "name": "new_total_currency",
+          "type": "string",
+          "description": "Currency of new_total_amount."
+        },
+        {
+          "name": "refund_to",
+          "type": "string",
+          "description": "Where any negative difference is returned."
+        },
+        {
+          "name": "slices",
+          "type": "dict",
+          "description": "remove/add slices with the concrete segments involved."
+        },
+        {
+          "name": "conditions",
+          "type": "dict",
+          "description": "Change and refund conditions of the reissued fare."
+        },
+        {
+          "name": "order_change_id",
+          "type": "string",
+          "description": "oce_* id once a pending change has been created from this offer; null before."
+        },
+        {
+          "name": "private_fares",
+          "type": "list[dict]",
+          "description": "Corporate/tour/tracking codes applied to the offer."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation datetime; basis of the change-offer expiry deadline."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last update datetime."
+        },
+        {
+          "name": "live_mode",
+          "type": "boolean",
+          "description": "Whether the offer is live."
+        }
+      ]
+    },
+    {
+      "name": "OrderChange",
+      "role": "The reserved reissue that must be confirmed (and paid) before the airline rewrites the ticket.",
+      "visibility": "direct",
+      "lifecycle": "Created pending with confirmed_at null by create_order_change; priced may move until confirmed; confirmed by confirm_order_change, which sets confirmed_at and rewrites the order's slices; lapses at expires_at or is superseded by a newer pending change.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "oce_* order change id."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ord_* order being changed."
+        },
+        {
+          "name": "selected_order_change_offer_id",
+          "type": "string",
+          "description": "oco_* offer this change was created from."
+        },
+        {
+          "name": "change_total_amount",
+          "type": "string",
+          "description": "Amount payable on confirmation."
+        },
+        {
+          "name": "change_total_currency",
+          "type": "string",
+          "description": "Currency of change_total_amount."
+        },
+        {
+          "name": "penalty_total_amount",
+          "type": "string",
+          "description": "Airline penalty included in the change."
+        },
+        {
+          "name": "penalty_total_currency",
+          "type": "string",
+          "description": "Currency of penalty_total_amount."
+        },
+        {
+          "name": "new_total_amount",
+          "type": "string",
+          "description": "Resulting order value."
+        },
+        {
+          "name": "new_total_currency",
+          "type": "string",
+          "description": "Currency of new_total_amount."
+        },
+        {
+          "name": "refund_to",
+          "type": "string",
+          "description": "Destination of any negative difference."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "A pending change must be confirmed before this datetime."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "string",
+          "description": "Null while pending; set when the change is confirmed."
+        },
+        {
+          "name": "slices",
+          "type": "dict",
+          "description": "remove/add slices carried by the change."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation datetime; basis of the order_change_confirmation deadline."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last update datetime."
+        },
+        {
+          "name": "live_mode",
+          "type": "boolean",
+          "description": "Whether the change is live."
+        }
+      ]
+    },
+    {
+      "name": "OrderCancellation",
+      "role": "The refund quote and its confirmation, carrying the refund amount and destination and, for credit refunds, the credits to be minted.",
+      "visibility": "direct",
+      "lifecycle": "Created unconfirmed by create_order_cancellation → confirmed by confirm_order_cancellation (sets confirmed_at, order cancelled_at, mints AirlineCredits) | stale when a newer quote exists | expired past expires_at, requiring a re-quote.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "ore_* cancellation id."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ord_* order being cancelled."
+        },
+        {
+          "name": "refund_amount",
+          "type": "string",
+          "description": "Refund per fare conditions; 0.00 for a non-refundable fare and always 0.00 for a hold order awaiting payment; may be null when no quote is available."
+        },
+        {
+          "name": "refund_currency",
+          "type": "string",
+          "description": "Currency of refund_amount."
+        },
+        {
+          "name": "refund_to",
+          "type": "string",
+          "description": "arc_bsp_cash, balance, card, voucher, awaiting_payment, airline_credits or original_form_of_payment."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "Quote must be confirmed before this datetime."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "string",
+          "description": "Null while unconfirmed; set on confirmation."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Quote creation datetime; basis of the quote expiry deadline."
+        },
+        {
+          "name": "live_mode",
+          "type": "boolean",
+          "description": "Whether the cancellation is live."
+        },
+        {
+          "name": "airline_credits",
+          "type": "list[dict]",
+          "description": "Credits to be minted when refund_to is airline_credits; credit_code null until confirmation."
+        }
+      ]
+    },
+    {
+      "name": "AirlineCredit",
+      "role": "Credit minted by a credit-refund cancellation (or a disruption), spendable as a payment method on an order whose offer lists it.",
+      "visibility": "direct",
+      "lifecycle": "Created with credit_code null and status pending when a credit-refund quote is issued; on confirmation credit_code is populated and status becomes issued; may then be redeemed, or expires after the credit validity window.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "acd_* credit id."
+        },
+        {
+          "name": "passenger_id",
+          "type": "string",
+          "description": "pas_* passenger the credit is tied to."
+        },
+        {
+          "name": "credit_name",
+          "type": "string",
+          "description": "Airline-specific credit name, e.g. Duffel Travel Credit."
+        },
+        {
+          "name": "credit_amount",
+          "type": "string",
+          "description": "Credit value."
+        },
+        {
+          "name": "credit_currency",
+          "type": "string",
+          "description": "Currency of credit_amount."
+        },
+        {
+          "name": "credit_code",
+          "type": "string",
+          "description": "Null until the cancellation is confirmed, then populated and sent to the passenger."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order whose cancellation minted the credit."
+        },
+        {
+          "name": "order_cancellation_id",
+          "type": "string",
+          "description": "ore_* cancellation that minted the credit."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "Credit expiry date; null while pending."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending, issued, redeemed or expired."
+        }
+      ]
+    },
+    {
+      "name": "AirlineInitiatedChange",
+      "role": "An involuntary schedule change made by the airline, recording the before/after itinerary and the actions the desk may take.",
+      "visibility": "direct",
+      "lifecycle": "Detected by the airline (created_at = detection time) → actionable with available_actions ⊂ accept/cancel/change/update → resolved by accept_airline_initiated_change (action_taken accepted) or reported by update_airline_initiated_change (accepted/cancelled/changed), or superseded when the order is cancelled or rebooked. Hold orders are not notified until paid.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "aic_* change id."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ord_* order affected."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "When the change was detected; basis of the airline_initiated_change_response deadline."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last update datetime."
+        },
+        {
+          "name": "added",
+          "type": "list[dict]",
+          "description": "The new slices/segments, which become the order's truth and may carry new sli_/seg_ ids."
+        },
+        {
+          "name": "removed",
+          "type": "list[dict]",
+          "description": "Slices as they were before the change, kept as evidence."
+        },
+        {
+          "name": "available_actions",
+          "type": "list[string]",
+          "description": "Subset of accept, cancel, change, update available to the desk."
+        },
+        {
+          "name": "action_taken",
+          "type": "string",
+          "description": "accepted, cancelled or changed once resolved; null while unresolved."
+        },
+        {
+          "name": "action_taken_at",
+          "type": "string",
+          "description": "When the action was taken; null while unresolved."
+        },
+        {
+          "name": "travel_agent_ticket",
+          "type": "dict",
+          "description": "Present for airline-initiated changes that take some time to be processed."
+        }
+      ]
+    },
+    {
+      "name": "OrderDeadline",
+      "role": "Derived dated obligation inventory telling the desk what must be paid, confirmed or answered next.",
+      "visibility": "internal",
+      "lifecycle": "Never stored; computed at read time by list_deadlines against desk_profile.today; never stamped met.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "DDL-##### identifier."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order the deadline belongs to."
+        },
+        {
+          "name": "entity_ref",
+          "type": "string",
+          "description": "The object carrying the clock (ord_, oco_, oce_, ore_, aic_, acd_)."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "offer_expiry, price_guarantee, payment_required_by, order_change_offer_expiry, order_change_confirmation, order_cancellation_quote_expiry, airline_initiated_change_response or airline_credit_expiry."
+        },
+        {
+          "name": "obligation",
+          "type": "string",
+          "description": "Human-readable action required."
+        },
+        {
+          "name": "basis_field",
+          "type": "string",
+          "description": "Field the clock is measured from."
+        },
+        {
+          "name": "basis_at",
+          "type": "string",
+          "description": "Datetime the clock started."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Datetime the obligation is due."
+        },
+        {
+          "name": "hours_remaining",
+          "type": "float",
+          "description": "Hours until due_at measured from desk_profile.today; negative means overdue."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "upcoming, due_soon, overdue, met, missed, expired or stale."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "What happens if the deadline is missed."
+        }
+      ]
+    },
+    {
+      "name": "DeskEvent",
+      "role": "Append-only ledger that proves an advance landed in the airline's system.",
+      "visibility": "internal",
+      "lifecycle": "Appended by every state-advancing tool; read back only through the state it produced.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "evt_* event id."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order the event concerns, when applicable."
+        },
+        {
+          "name": "offer_request_id",
+          "type": "string",
+          "description": "Offer request the event concerns, when applicable."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Closed list: offer_request.created, offer.expired, order.created, order.paid, order.ticketed, order_change_request.created, order_change.confirmed, order_cancellation.quoted, order_cancellation.confirmed, airline_initiated_change.detected, airline_initiated_change.accepted, airline_initiated_change.reported, airline_credit.issued."
+        },
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "desk or airline."
+        },
+        {
+          "name": "source_system",
+          "type": "string",
+          "description": "duffel or airline_res_system."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "When the event was recorded."
+        },
+        {
+          "name": "payload_ref",
+          "type": "string",
+          "description": "Reference to the object the event describes."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_desk_profile",
+      "goal": "Precondition for all workflows: supplies billing currency, allowed payment types, policy windows and the simulated today that all deadline math reads.",
+      "behavior": "Read-only; never errors and never mutates state. Returns the account configuration including policy_windows, allowed_payment_types and today.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "organization_name": "Northwind Travel Ltd.",
+            "duffel_version": "v2",
+            "iata_agency_number": null,
+            "billing_currency": "GBP",
+            "balance_amount": "50000.00",
+            "balance_currency": "GBP",
+            "test_mode": true,
+            "default_cabin_class": "economy",
+            "allowed_payment_types": [
+              "balance",
+              "card",
+              "arc_bsp_cash"
+            ],
+            "policy_windows": {
+              "offer_expiry_minutes": 30,
+              "order_change_offer_expiry_hours": 72,
+              "order_cancellation_quote_expiry_hours": 24,
+              "airline_initiated_change_response_hours": 72,
+              "max_airline_credit_validity_months": 12,
+              "hold_payment_default_days": 7,
+              "price_guarantee_default_hours": 48
+            },
+            "today": "2026-06-01"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Discovery of the controlled vocabularies needed to build a valid search, interpret conditions and timelines, or explain a refusal.",
+      "behavior": "Read-only. Returns the rows of the named lookup table, optionally filtered by query, capped at limit. An unknown table returns UNKNOWN_TABLE and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Lookup table name; null returns all tables.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Substring filter applied to the table rows; null returns all rows.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows returned.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "deadline_categories",
+            "total_results": 8,
+            "items": [
+              {
+                "category": "payment_required_by",
+                "basis_field": "order.created_at",
+                "offset": "+7 days",
+                "consequence": "airline releases the space; awaiting_payment set to false; a new order is required",
+                "source": "https://duffel.com/docs/guides/holding-flights-and-paying-later"
+              },
+              {
+                "category": "airline_initiated_change_response",
+                "basis_field": "aic_.created_at",
+                "offset": "+72 hours",
+                "consequence": "compliance violation AIRLINE_INITIATED_CHANGE_UNRESOLVED",
+                "source": "https://duffel.com/docs/api/airline-initiated-changes"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "type": "UNKNOWN_TABLE",
+              "duffel_code": "validation_error",
+              "message": "No reference table named 'foo' exists.",
+              "source": "https://duffel.com/docs/api/overview/welcome",
+              "details": {
+                "table": "foo"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_places",
+      "goal": "Discover valid origin/destination IATA codes and their airport/city duality before create_offer_request.",
+      "behavior": "Read-only substring/exact match over the shipped Place table; airports whose city code matches are grouped under their city. An empty query returns INVALID_FILTER with no state change.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "IATA code, city name or airport name to match.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum places returned.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "places": [
+              {
+                "id": "arp_lhr_gb",
+                "type": "airport",
+                "iata_code": "LHR",
+                "iata_city_code": "LON",
+                "iata_country_code": "GB",
+                "icao_code": "EGLL",
+                "name": "Heathrow",
+                "city_name": "London",
+                "time_zone": "Europe/London",
+                "latitude": 64.068865,
+                "longitude": -141.951519
+              },
+              {
+                "id": "cit_lon_gb",
+                "type": "city",
+                "iata_code": "LON",
+                "iata_country_code": "GB",
+                "name": "London",
+                "airports": [
+                  {
+                    "id": "arp_lhr_gb",
+                    "iata_code": "LHR",
+                    "icao_code": "EGLL",
+                    "name": "Heathrow",
+                    "time_zone": "Europe/London"
+                  },
+                  {
+                    "id": "arp_lgw_gb",
+                    "iata_code": "LGW",
+                    "icao_code": "EGKK",
+                    "name": "Gatwick",
+                    "time_zone": "Europe/London"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "type": "INVALID_FILTER",
+              "duffel_code": "invalid_filter",
+              "message": "query must not be empty.",
+              "source": "https://duffel.com/docs/api/offers",
+              "details": {
+                "query": ""
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_offer_request",
+      "goal": "Opens the booking workflow: searches a range of airlines and yields offer ids plus the pas_* passenger ids reused at booking.",
+      "behavior": "Validates every IATA code against the Place table (city or airport), rejects past departure dates and passenger mixes with no responsible adult for infants, and validates the cabin class. On success returns the offer request echoing slices and passengers with generated pas_* ids and a list of summary offers (summaries only — get_offer is required before booking). No offers returned is a success with offers [] and supplier_timeout true, not an error.",
+      "parameters": [
+        {
+          "name": "slices",
+          "type": "list[dict]",
+          "description": "Search slices {origin, destination, departure_date}, 1–6 entries.",
+          "default": null
+        },
+        {
+          "name": "passengers",
+          "type": "list[dict]",
+          "description": "Passengers {type} for adults/children or {age} for under-18s, 1–9 entries.",
+          "default": null
+        },
+        {
+          "name": "cabin_class",
+          "type": "string",
+          "description": "Cabin class; defaults to the desk profile default when omitted.",
+          "default": null
+        },
+        {
+          "name": "max_connections",
+          "type": "integer",
+          "description": "Maximum connections allowed in returned offers.",
+          "default": 1
+        },
+        {
+          "name": "private_fares",
+          "type": "dict",
+          "description": "Corporate/tour/tracking codes per carrier; null for none.",
+          "default": null
+        },
+        {
+          "name": "return_offers",
+          "type": "boolean",
+          "description": "Whether to embed summary offers in the response.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "orq_00009htyDGjIfajdNBZRlw",
+              "created_at": "2026-06-01T09:12:14.545Z",
+              "live_mode": true,
+              "cabin_class": "business",
+              "slices": [
+                {
+                  "origin": "NYC",
+                  "destination": "ATL",
+                  "departure_date": "2026-06-11"
+                },
+                {
+                  "origin": "ATL",
+                  "destination": "NYC",
+                  "departure_date": "2026-06-18"
+                }
+              ],
+              "passengers": [
+                {
+                  "id": "pas_00009hj8USM7Ncg31cBCL",
+                  "type": "adult"
+                },
+                {
+                  "id": "pas_00009hj8USM7Ncg31cBCM",
+                  "type": "adult"
+                },
+                {
+                  "id": "pas_00009hj8USM7Ncg31cBCN",
+                  "age": 1
+                }
+              ],
+              "offers": [
+                {
+                  "id": "off_00009htYpSCXrwaB9DnUm0",
+                  "expires_at": "2026-06-01T09:42:14.545Z",
+                  "total_amount": "45.00",
+                  "total_currency": "GBP",
+                  "base_amount": "30.20",
+                  "tax_amount": "40.80",
+                  "owner": {
+                    "id": "arl_00001876aqC8c5umZmrRds",
+                    "name": "British Airways",
+                    "iata_code": "BA"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "type": "UNKNOWN_PLACE",
+              "duffel_code": "validation_error",
+              "message": "The IATA code XQZ is not a known airport or city.",
+              "source": "https://duffel.com/docs/api/offers",
+              "details": {
+                "origin": "XQZ"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_offers",
+      "goal": "Discovery and ranking of off_* ids for one search before refreshing and booking.",
+      "behavior": "Read-only. Returns unpaginated-length summaries for the offer request sorted by total_amount or total_duration (prefix - for descending) and filtered by max_connections. Explicitly does not return up-to-date pricing; get_offer is required before booking.",
+      "parameters": [
+        {
+          "name": "offer_request_id",
+          "type": "string",
+          "description": "orq_* id whose offers are listed.",
+          "default": null
+        },
+        {
+          "name": "sort",
+          "type": "string",
+          "description": "total_amount or total_duration, optionally prefixed with - for descending.",
+          "default": null
+        },
+        {
+          "name": "max_connections",
+          "type": "integer",
+          "description": "Maximum connections filter.",
+          "default": 1
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size, max 200.",
+          "default": 50
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Cursor for the next page.",
+          "default": null
+        },
+        {
+          "name": "before",
+          "type": "string",
+          "description": "Cursor for the previous page.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meta": {
+              "limit": 50,
+              "after": null
+            },
+            "data": [
+              {
+                "id": "off_00009htYpSCXrwaB9DnUm0",
+                "expires_at": "2026-06-01T09:42:14.545Z",
+                "total_amount": "45.00",
+                "total_currency": "GBP",
+                "owner": {
+                  "name": "British Airways",
+                  "iata_code": "BA"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "OFFER_REQUEST_NOT_FOUND",
+              "duffel_code": "offer_request_not_found",
+              "message": "No offer request found with id orq_0000000000000000000000.",
+              "source": "https://duffel.com/docs/api/offers",
+              "details": {
+                "offer_request_id": "orq_0000000000000000000000"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_offer",
+      "goal": "Refresh price and conditions and pull ancillary services immediately before booking; the mandatory booking step and the only call that reveals available services.",
+      "behavior": "Read-only. Returns the complete current offer, which may show a changed total_amount or newly available baggage allowances; available_services is populated only when return_available_services is true.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "off_* offer to refresh.",
+          "default": null
+        },
+        {
+          "name": "return_available_services",
+          "type": "boolean",
+          "description": "Whether to include available_services in the offer.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "off_00009htYpSCXrwaB9DnUm0",
+              "created_at": "2026-06-01T09:12:14.545Z",
+              "updated_at": "2026-06-01T09:12:14.545Z",
+              "expires_at": "2026-06-01T09:42:14.545Z",
+              "total_amount": "45.00",
+              "total_currency": "GBP",
+              "base_amount": "30.20",
+              "base_currency": "GBP",
+              "tax_amount": "40.80",
+              "tax_currency": "GBP",
+              "total_emissions_kg": "460",
+              "conditions": {
+                "refund_before_departure": {
+                  "allowed": true,
+                  "penalty_amount": "100.00",
+                  "penalty_currency": "GBP"
+                },
+                "change_before_departure": {
+                  "allowed": true,
+                  "penalty_amount": "100.00",
+                  "penalty_currency": "GBP"
+                }
+              },
+              "payment_requirements": {
+                "requires_instant_payment": false,
+                "price_guarantee_expires_at": "2026-06-03T23:59:59Z",
+                "payment_required_by": "2026-06-20T23:59:59Z"
+              },
+              "passenger_identity_documents_required": false,
+              "supported_passenger_identity_document_types": [
+                "passport"
+              ],
+              "supported_loyalty_programmes": [
+                "AF",
+                "KL",
+                "DL"
+              ],
+              "partial": false,
+              "live_mode": true,
+              "available_airline_credit_ids": [
+                "acd_00009htYpSCXrwaB9DnUm1"
+              ],
+              "slices": [
+                {
+                  "id": "sli_00009htYpSCXrwaB9Dn123",
+                  "fare_brand_name": "Basic",
+                  "conditions": {
+                    "change_before_departure": {
+                      "allowed": true,
+                      "penalty_amount": "100.00",
+                      "penalty_currency": "GBP"
+                    }
+                  },
+                  "segments": [
+                    {
+                      "id": "seg_00009htYpSCXrwaB9Dn456",
+                      "departing_at": "2026-06-11T16:38:02",
+                      "arriving_at": "2026-06-11T19:04:02",
+                      "marketing_carrier_flight_number": "1234",
+                      "origin": {
+                        "id": "arp_lhr_gb",
+                        "iata_code": "LHR"
+                      },
+                      "destination": {
+                        "id": "arp_jfk_us",
+                        "iata_code": "JFK"
+                      },
+                      "aircraft": {
+                        "id": "arc_00009UhD4ongolulWd91Ky",
+                        "name": "Airbus Industries A380",
+                        "iata_code": "380"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "passengers": [
+                {
+                  "id": "pas_00009hj8USM7Ncg31cBCL",
+                  "type": "adult",
+                  "given_name": "Amelia",
+                  "family_name": "Earhart",
+                  "age": 14,
+                  "fare_type": "contract_bulk"
+                }
+              ],
+              "available_services": [
+                {
+                  "id": "ase_00009UhD4ongolulWd9123",
+                  "type": "baggage",
+                  "total_amount": "15.00",
+                  "total_currency": "GBP",
+                  "maximum_quantity": 1,
+                  "segment_ids": [
+                    "seg_00009hj8USM7Ncg31cB456"
+                  ],
+                  "passenger_ids": [
+                    "pas_00009hj8USM7Ncg31cBCLL"
+                  ]
+                }
+              ],
+              "owner": {
+                "id": "arl_00001876aqC8c5umZmrRds",
+                "name": "British Airways",
+                "iata_code": "BA"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "OFFER_NOT_FOUND",
+              "duffel_code": "offer_request_not_found",
+              "message": "No offer found with id off_0000000000000000000000.",
+              "source": "https://duffel.com/docs/api/offers",
+              "details": {
+                "offer_id": "off_0000000000000000000000"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "price_offer",
+      "goal": "Compute the exact charge for the intended payment method and ancillaries before taking the customer's money; the last step before create_order.",
+      "behavior": "Prices the offer with surcharges, stores intended_payment_methods and intended_services on the offer, and returns the priced offer with updated totals and payment requirements. Refuses with OFFER_EXPIRED (offer_no_longer_available) when the offer has lapsed or been booked, with UNSUPPORTED_ACTION, UNKNOWN_SERVICE or SERVICE_NOT_AVAILABLE_FOR_SEGMENT when the request is not serviceable; all refusals leave state unchanged.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "off_* offer to price.",
+          "default": null
+        },
+        {
+          "name": "intended_payment_methods",
+          "type": "list[dict]",
+          "description": "Payment methods to price against, e.g. [{type: card, currency: GBP, amount: 60.00}].",
+          "default": null
+        },
+        {
+          "name": "intended_services",
+          "type": "list[dict]",
+          "description": "Services to price, e.g. [{id: ase_…, quantity: 1}].",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "off_00009htYpSCXrwaB9DnUm0",
+              "total_amount": "60.00",
+              "total_currency": "GBP",
+              "intended_payment_methods": [
+                {
+                  "type": "card",
+                  "currency": "GBP",
+                  "amount": "60.00",
+                  "surcharge_amount": "0.00"
+                }
+              ],
+              "intended_services": [
+                {
+                  "id": "ase_00009UhD4ongolulWd9123",
+                  "quantity": 1
+                }
+              ],
+              "payment_requirements": {
+                "requires_instant_payment": true,
+                "price_guarantee_expires_at": "2026-06-01T10:12:14Z",
+                "payment_required_by": "2026-06-01T10:12:14Z"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 422,
+              "type": "OFFER_EXPIRED",
+              "duffel_code": "offer_no_longer_available",
+              "message": "Offer off_00009htYpSCXrwaB9DnUm0 expired at 2026-06-01T09:42:14.545Z and can no longer be used to create an order.",
+              "source": "https://duffel.com/docs/api/offers",
+              "details": {
+                "offer_id": "off_00009htYpSCXrwaB9DnUm0",
+                "expires_at": "2026-06-01T09:42:14.545Z"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_order",
+      "goal": "The core booking advance: converts an offer into the airline booking, either instant (paid and ticketed) or hold (space held, deferred ticketing).",
+      "behavior": "For type instant, payments is required, the payment amount and currency must match the offer total plus services, and the returned order is paid with documents populated and awaiting_payment false. For type hold, payments is omitted, the order returns with awaiting_payment true, empty documents and payment_required_by set. Passenger ids must come from the refreshed offer; identity documents are required when the offer demands them and every infant needs a unique responsible adult. Refusals: offer_no_longer_available for expired or already-booked offers, HOLD_NOT_SUPPORTED when requires_instant_payment is true, MISSING_IDENTITY_DOCUMENT, INVALID_INFANT_ASSIGNMENT, PAYMENT_AMOUNT_MISMATCH, INSUFFICIENT_BALANCE, UNKNOWN_SERVICE, AIRLINE_ERROR — all leaving state unchanged.",
+      "parameters": [
+        {
+          "name": "selected_offer",
+          "type": "string",
+          "description": "off_* id of the refreshed offer to book.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "instant (pay and ticket now) or hold (deferred ticketing).",
+          "default": "instant"
+        },
+        {
+          "name": "passengers",
+          "type": "list[dict]",
+          "description": "Passengers carrying the offer's pas_* id plus title, given_name, family_name, born_on, gender, email, phone_number and optional infant_passenger_id, identity_documents, loyalty_programme_accounts.",
+          "default": null
+        },
+        {
+          "name": "payments",
+          "type": "list[dict]",
+          "description": "Payment elements {type, currency, amount, three_3_secure_session_id?}; required for instant and omitted for hold.",
+          "default": null
+        },
+        {
+          "name": "services",
+          "type": "list[dict]",
+          "description": "Ancillaries to book {id, quantity}.",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Client metadata stored on the order, e.g. {payment_intent_id}.",
+          "default": null
+        },
+        {
+          "name": "users",
+          "type": "list[string]",
+          "description": "Optional customer user ids to associate.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_instant",
+          "return": {
+            "data": {
+              "id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+              "type": "instant",
+              "booking_reference": "CKNG4U",
+              "owner": {
+                "id": "arl_00009VME7D6ivUu8dn35WK",
+                "name": "Duffel Airways",
+                "iata_code": "ZZ"
+              },
+              "created_at": "2026-06-01T09:40:25.456538Z",
+              "live_mode": false,
+              "base_amount": "6336.44",
+              "base_currency": "GBP",
+              "tax_amount": "1140.56",
+              "tax_currency": "GBP",
+              "total_amount": "7477.00",
+              "total_currency": "GBP",
+              "available_actions": [
+                "change"
+              ],
+              "conditions": {
+                "refund_before_departure": {
+                  "allowed": false,
+                  "penalty_amount": null,
+                  "penalty_currency": null
+                },
+                "change_before_departure": {
+                  "allowed": false,
+                  "penalty_amount": null,
+                  "penalty_currency": null
+                }
+              },
+              "payment_status": {
+                "awaiting_payment": false,
+                "payment_required_by": null,
+                "price_guarantee_expires_at": null
+              },
+              "documents": [
+                {
+                  "unique_identifier": "123-1230984567",
+                  "type": "electronic_ticket"
+                },
+                {
+                  "unique_identifier": "125-9988776655",
+                  "type": "electronic_miscellaneous_document_associated"
+                }
+              ],
+              "services": [
+                {
+                  "id": "ase_00009UhD4ongolulWd9123",
+                  "type": "baggage",
+                  "quantity": 2,
+                  "total_amount": "30.00",
+                  "total_currency": "GBP",
+                  "segment_ids": [
+                    "seg_00009hj8USM7Ncg31cB456"
+                  ],
+                  "passenger_ids": [
+                    "pas_00009hj8USM7Ncg31cBCLL"
+                  ]
+                }
+              ],
+              "passengers": [
+                {
+                  "id": "pas_0000A8L6LYhCn9xjBRTP60",
+                  "type": "adult",
+                  "title": "mr",
+                  "given_name": "Tony",
+                  "family_name": "Stark",
+                  "born_on": "1980-07-24",
+                  "gender": "m",
+                  "infant_passenger_id": "pas_0000A8L6LYhCn9xjBRTP62"
+                }
+              ],
+              "metadata": {
+                "payment_intent_id": "pit_00009htYpSCXrwaB9DnUm2"
+              },
+              "cancelled_at": null
+            }
+          }
+        },
+        {
+          "label": "success_hold",
+          "return": {
+            "data": {
+              "id": "ord_00009hthhsUZ8W4LxQgkjo",
+              "type": "hold",
+              "booking_reference": "RZPNX8",
+              "owner": {
+                "id": "arl_0000AA0000000000000001",
+                "name": "American Airlines",
+                "iata_code": "AA"
+              },
+              "created_at": "2026-06-01T09:45:00.000Z",
+              "total_amount": "220.00",
+              "total_currency": "GBP",
+              "available_actions": [
+                "cancel",
+                "change"
+              ],
+              "documents": [],
+              "payment_status": {
+                "awaiting_payment": true,
+                "price_guarantee_expires_at": "2026-06-03T23:59:59Z",
+                "payment_required_by": "2026-06-20T23:59:59Z"
+              },
+              "deadlines_created": [
+                {
+                  "deadline_id": "DDL-00001",
+                  "category": "payment_required_by",
+                  "due_at": "2026-06-20T23:59:59Z",
+                  "hours_remaining": 464.0,
+                  "status": "upcoming",
+                  "source": "https://duffel.com/docs/guides/holding-flights-and-paying-later"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 422,
+              "type": "OFFER_EXPIRED",
+              "duffel_code": "offer_no_longer_available",
+              "message": "Offer off_00009htYpSCXrwaB9DnUm0 expired at 2026-06-01T09:42:14.545Z and can no longer be used to create an order.",
+              "source": "https://duffel.com/docs/api/offers",
+              "details": {
+                "offer_id": "off_00009htYpSCXrwaB9DnUm0",
+                "expires_at": "2026-06-01T09:42:14.545Z"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_orders",
+      "goal": "The dated inventory entry point: find ord_* ids and PNRs, unpaid holds, and orders requiring action.",
+      "behavior": "Read-only filtered listing by awaiting_payment, requires_action (orders with an open airline-initiated change), booking_reference, offer_id, passenger_name, origin/destination, departure and creation ranges, sorted by payment_required_by or created_at. Each row carries the next deadline summary. Invalid filter combinations refuse with INVALID_FILTER.",
+      "parameters": [
+        {
+          "name": "awaiting_payment",
+          "type": "boolean",
+          "description": "Filter to hold orders still awaiting payment.",
+          "default": null
+        },
+        {
+          "name": "requires_action",
+          "type": "boolean",
+          "description": "Filter to orders with an open airline-initiated change.",
+          "default": null
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Filter by airline PNR.",
+          "default": null
+        },
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Filter by the offer the order was created from.",
+          "default": null
+        },
+        {
+          "name": "passenger_name",
+          "type": "string",
+          "description": "Filter by passenger given or family name.",
+          "default": null
+        },
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "Filter by itinerary origin IATA code.",
+          "default": null
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Filter by itinerary destination IATA code.",
+          "default": null
+        },
+        {
+          "name": "departing_at_from",
+          "type": "string",
+          "description": "Earliest departure datetime.",
+          "default": null
+        },
+        {
+          "name": "departing_at_to",
+          "type": "string",
+          "description": "Latest departure datetime.",
+          "default": null
+        },
+        {
+          "name": "created_at_from",
+          "type": "string",
+          "description": "Earliest order creation datetime.",
+          "default": null
+        },
+        {
+          "name": "created_at_to",
+          "type": "string",
+          "description": "Latest order creation datetime.",
+          "default": null
+        },
+        {
+          "name": "sort",
+          "type": "string",
+          "description": "payment_required_by or created_at, prefix - for descending.",
+          "default": "-created_at"
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size, max 200.",
+          "default": 50
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Cursor for the next page.",
+          "default": null
+        },
+        {
+          "name": "before",
+          "type": "string",
+          "description": "Cursor for the previous page.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meta": {
+              "limit": 50,
+              "after": null
+            },
+            "data": [
+              {
+                "id": "ord_00009hthhsUZ8W4LxQgkjo",
+                "booking_reference": "RZPNX8",
+                "type": "hold",
+                "owner": {
+                  "name": "American Airlines",
+                  "iata_code": "AA"
+                },
+                "total_amount": "220.00",
+                "total_currency": "GBP",
+                "awaiting_payment": true,
+                "available_actions": [
+                  "cancel",
+                  "change"
+                ],
+                "documents_count": 0,
+                "next_due": {
+                  "category": "payment_required_by",
+                  "due_at": "2026-06-20T23:59:59Z",
+                  "hours_remaining": 464.0,
+                  "is_overdue": false
+                }
+              },
+              {
+                "id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+                "booking_reference": "CKNG4U",
+                "type": "instant",
+                "owner": {
+                  "name": "Duffel Airways",
+                  "iata_code": "ZZ"
+                },
+                "total_amount": "7477.00",
+                "total_currency": "GBP",
+                "awaiting_payment": false,
+                "available_actions": [
+                  "change"
+                ],
+                "documents_count": 3,
+                "requires_action": true,
+                "next_due": {
+                  "category": "airline_initiated_change_response",
+                  "due_at": "2026-06-04T08:12:14Z",
+                  "hours_remaining": 71.2,
+                  "is_overdue": false
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "type": "INVALID_FILTER",
+              "duffel_code": "invalid_filter",
+              "message": "departing_at_from must be before departing_at_to.",
+              "source": "https://duffel.com/docs/api/orders",
+              "details": {
+                "departing_at_from": "2026-06-20",
+                "departing_at_to": "2026-06-01"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_order",
+      "goal": "Verification read proving a booking, payment, change, schedule-change acceptance or cancellation landed, and reading the airline PNR and documents.",
+      "behavior": "Read-only. Accepts exactly one of order_id or booking_reference; supplying both or neither refuses with INVALID_IDENTIFIER. Returns the full order with slices, segments, passengers, services, documents, payment_status, available_actions and the embedded confirmed cancellation when cancelled.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ord_* order to fetch.",
+          "default": null
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Airline PNR to fetch, e.g. CKNG4U.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+              "type": "instant",
+              "booking_reference": "CKNG4U",
+              "owner": {
+                "id": "arl_00009VME7D6ivUu8dn35WK",
+                "name": "Duffel Airways",
+                "iata_code": "ZZ"
+              },
+              "total_amount": "7477.00",
+              "total_currency": "GBP",
+              "created_at": "2026-06-01T09:40:25.456538Z",
+              "synced_at": "2026-06-01T09:40:27.000000Z",
+              "cancelled_at": null,
+              "available_actions": [
+                "change"
+              ],
+              "conditions": {
+                "refund_before_departure": {
+                  "allowed": false,
+                  "penalty_amount": null,
+                  "penalty_currency": null
+                },
+                "change_before_departure": {
+                  "allowed": false,
+                  "penalty_amount": null,
+                  "penalty_currency": null
+                }
+              },
+              "slices": [
+                {
+                  "id": "sli_0000A8L6Pqy4nZVh0nPdK5",
+                  "duration": "PT2H23M",
+                  "segments": [
+                    {
+                      "id": "seg_0000A8L6LZGIgg2EwHtQnY",
+                      "departing_at": "2026-06-11T23:00:00",
+                      "origin": {
+                        "iata_code": "LHR"
+                      },
+                      "destination": {
+                        "iata_code": "JFK"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "services": [],
+              "passengers": [
+                {
+                  "id": "pas_0000A8L6LYhCn9xjBRTP60",
+                  "type": "adult",
+                  "title": "mr",
+                  "given_name": "Tony",
+                  "family_name": "Stark",
+                  "born_on": "1980-07-24",
+                  "gender": "m",
+                  "infant_passenger_id": null
+                }
+              ],
+              "documents": [
+                {
+                  "unique_identifier": "123-1230984567",
+                  "type": "electronic_ticket"
+                }
+              ],
+              "payment_status": {
+                "awaiting_payment": false,
+                "payment_required_by": null,
+                "price_guarantee_expires_at": null
+              },
+              "cancellation": null,
+              "metadata": {
+                "payment_intent_id": "pit_00009htYpSCXrwaB9DnUm2"
+              },
+              "live_mode": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "type": "INVALID_IDENTIFIER",
+              "duffel_code": "validation_error",
+              "message": "Supply exactly one of order_id or booking_reference.",
+              "source": "https://duffel.com/docs/api/orders",
+              "details": {
+                "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+                "booking_reference": "CKNG4U"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_order_payment",
+      "goal": "Closes the hold workflow: captures payment for a deferred-ticketing order and triggers document issuance before payment_required_by.",
+      "behavior": "Requires a type hold order with awaiting_payment true and validates amount and currency against the order's current total. On success sets awaiting_payment false, issues documents and appends order.paid and order.ticketed. Refuses with ORDER_NOT_PAYABLE when already paid, PAYMENT_DEADLINE_PASSED when past payment_required_by (the space has been released and awaiting_payment is false), PRICE_CHANGED (price_changed) when the submitted amount no longer matches, SCHEDULE_CHANGED (schedule_changed) when the airline altered the itinerary, PAYMENT_AMOUNT_MISMATCH or AIRLINE_ERROR; all refusals leave the order unchanged.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ord_* hold order to pay.",
+          "default": null
+        },
+        {
+          "name": "payment",
+          "type": "dict",
+          "description": "Payment {type, amount, currency, three_3_secure_session_id?}; amount must equal the order total.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "payment": {
+                "type": "balance",
+                "amount": "220.00",
+                "currency": "GBP",
+                "created_at": "2026-06-02T11:00:00.000Z"
+              },
+              "order": {
+                "id": "ord_00009hthhsUZ8W4LxQgkjo",
+                "type": "hold",
+                "booking_reference": "RZPNX8",
+                "payment_status": {
+                  "price_guarantee_expires_at": "2026-06-03T23:59:59Z",
+                  "payment_required_by": "2026-06-20T23:59:59Z",
+                  "awaiting_payment": false
+                },
+                "documents": [
+                  {
+                    "unique_identifier": "123-1230984567",
+                    "type": "electronic_ticket"
+                  }
+                ]
+              }
+            },
+            "errors": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 422,
+              "type": "PRICE_CHANGED",
+              "duffel_code": "price_changed",
+              "message": "The order price is now 245.00 GBP; retrieve the order for the latest price before paying.",
+              "source": "https://duffel.com/docs/guides/holding-flights-and-paying-later",
+              "details": {
+                "order_id": "ord_00009hthhsUZ8W4LxQgkjo",
+                "submitted_amount": "220.00",
+                "current_amount": "245.00"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_order_available_services",
+      "goal": "Discover post-booking ancillaries the airline offers for a booked order, with the segments and passengers they are scoped to, before a change or reissue.",
+      "behavior": "Read-only. Returns the airline's available services for the order, empty when unsupported. ORDER_NOT_FOUND when the order does not exist.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ord_* order whose services are listed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+            "available_services": [
+              {
+                "id": "ase_00009UhD4ongolulWd9123",
+                "type": "baggage",
+                "total_amount": "15.00",
+                "total_currency": "GBP",
+                "maximum_quantity": "2",
+                "segment_ids": [
+                  "seg_00009hj8USM7Ncg31cB456"
+                ],
+                "passenger_ids": [
+                  "pas_00009hj8USM7Ncg31cBCLL"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "ORDER_NOT_FOUND",
+              "duffel_code": "order_not_found",
+              "message": "No order found with id ord_0000000000000000000000.",
+              "source": "https://duffel.com/docs/api/orders",
+              "details": {
+                "order_id": "ord_0000000000000000000000"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_order_change_request",
+      "goal": "Opens the voluntary reissue workflow: replaces one or more slices of a paid order and returns the airline's change offers.",
+      "behavior": "Requires change ∈ the order's available_actions and that every added slice uses the same cabin class; the search is confined to the order's original airline. Returns the request with its order_change_offers, which is empty when no offers are available. Refusals: ORDER_NOT_CHANGEABLE (unsupported_action) when the airline does not permit changes, SLICE_NOT_IN_ORDER, INCONSISTENT_CABIN_CLASS, AIRLINE_ERROR — all leaving state unchanged.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ord_* order to change.",
+          "default": null
+        },
+        {
+          "name": "slices",
+          "type": "dict",
+          "description": "{remove:[{slice_id}], add:[{origin, destination, departure_date, cabin_class}]}.",
+          "default": null
+        },
+        {
+          "name": "private_fares",
+          "type": "dict",
+          "description": "Corporate/tour/tracking codes for the reissue search; null for none.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "ocr_0000A8LBrykRxt3J1MGlcG",
+              "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+              "created_at": "2026-06-01T10:41:31.954687Z",
+              "updated_at": "2026-06-01T10:41:31.954687Z",
+              "live_mode": false,
+              "slices": {
+                "remove": [
+                  {
+                    "slice_id": "sli_0000A8L6Pqy4nZVh0nPdK6"
+                  }
+                ],
+                "add": [
+                  {
+                    "origin": "ATL",
+                    "destination": "SWF",
+                    "departure_date": "2026-06-24",
+                    "cabin_class": "business"
+                  }
+                ]
+              },
+              "order_change_offers": [
+                {
+                  "id": "oco_0000A8LBrynHnLJxA9b22K",
+                  "created_at": "2026-06-01T10:41:31.970983Z",
+                  "expires_at": "2026-06-04T10:41:31Z",
+                  "order_change_id": null,
+                  "live_mode": false,
+                  "refund_to": "original_form_of_payment",
+                  "penalty_total_amount": "25.00",
+                  "penalty_total_currency": "GBP",
+                  "change_total_amount": "50.00",
+                  "change_total_currency": "GBP",
+                  "new_total_amount": "25.00",
+                  "new_total_currency": "GBP"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "ORDER_NOT_CHANGEABLE",
+              "duffel_code": "unsupported_action",
+              "message": "This order cannot be changed: change is not in available_actions.",
+              "source": "https://duffel.com/docs/api/order-change-requests",
+              "details": {
+                "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+                "available_actions": []
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_order_change_request",
+      "goal": "Discovers oco_* change offers with their penalties, fare differences and refund destinations — the key pricing read in the change flow.",
+      "behavior": "Read-only. Accepts exactly one of order_change_request_id or order_id and returns the request with its order_change_offers including expires_at, change_total_amount, penalty_total_amount, new_total_amount and refund_to. CHANGE_REQUEST_NOT_FOUND or ORDER_NOT_FOUND otherwise.",
+      "parameters": [
+        {
+          "name": "order_change_request_id",
+          "type": "string",
+          "description": "ocr_* change request to fetch.",
+          "default": null
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ord_* whose latest change request should be fetched.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "ocr_0000A3bQP9RLVfNUcdpLpw",
+              "order_id": "ord_0000A3bQ8FJIQoEfuC07n6",
+              "created_at": "2026-06-01T10:12:14.545Z",
+              "updated_at": "2026-06-01T10:12:14.545Z",
+              "slices": {
+                "remove": [
+                  {
+                    "slice_id": "xxx_00009hthhsUZ8W4LxQgkjo"
+                  }
+                ],
+                "add": [
+                  {
+                    "origin": "LHR",
+                    "destination": "JFK",
+                    "departure_date": "2026-06-24",
+                    "cabin_class": "economy"
+                  }
+                ]
+              },
+              "order_change_offers": [
+                {
+                  "id": "oco_0000A3vUda8dKRtUSQPSXw",
+                  "live_mode": false,
+                  "created_at": "2026-06-01T10:12:14.545Z",
+                  "expires_at": "2026-06-04T10:42:14.545Z",
+                  "order_change_id": "oce_0000A4QasEUIjJ6jHKfhHU",
+                  "penalty_total_amount": "10.50",
+                  "penalty_total_currency": "GBP",
+                  "change_total_amount": "90.80",
+                  "change_total_currency": "GBP",
+                  "new_total_amount": "35.50",
+                  "new_total_currency": "GBP",
+                  "refund_to": "original_form_of_payment",
+                  "conditions": {
+                    "refund_before_departure": {
+                      "allowed": true,
+                      "penalty_amount": "100.00",
+                      "penalty_currency": "GBP"
+                    },
+                    "change_before_departure": {
+                      "allowed": true,
+                      "penalty_amount": "100.00",
+                      "penalty_currency": "GBP"
+                    }
+                  },
+                  "private_fares": [
+                    {
+                      "type": "corporate",
+                      "tracking_reference": "ABN:2345678",
+                      "tour_code": "578DFL",
+                      "corporate_code": "FLX53"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "CHANGE_REQUEST_NOT_FOUND",
+              "duffel_code": "change_offer_not_found",
+              "message": "No order change request found with id ocr_0000000000000000000000.",
+              "source": "https://duffel.com/docs/api/order-change-requests",
+              "details": {
+                "order_change_request_id": "ocr_0000000000000000000000"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_order_change",
+      "goal": "Reserves the chosen reissue as a pending order change so the price can be reviewed before confirming.",
+      "behavior": "Creates a pending oce_* order change with confirmed_at null and its own expires_at, and sets order_change_id on the selected offer. Only one pending change may exist per order; the price may still move, so the desk should re-read before confirming. Refuses with ORDER_CHANGE_OFFER_EXPIRED when the oco_* has lapsed, ORDER_CHANGE_ALREADY_PENDING when a pending change already exists, or CHANGE_OFFER_NOT_FOUND; state unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "selected_order_change_offer",
+          "type": "string",
+          "description": "oco_* change offer to reserve.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "oce_0000A8LNLgZVCzBypYW5mC",
+              "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+              "created_at": "2026-06-01T12:50:09.386961Z",
+              "updated_at": "2026-06-01T12:50:09.386961Z",
+              "expires_at": "2026-06-04T12:50:09Z",
+              "confirmed_at": null,
+              "live_mode": false,
+              "change_total_amount": "50.00",
+              "change_total_currency": "GBP",
+              "penalty_total_amount": "25.00",
+              "penalty_total_currency": "GBP",
+              "new_total_amount": "25.00",
+              "new_total_currency": "GBP",
+              "refund_to": "original_form_of_payment"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 422,
+              "type": "ORDER_CHANGE_OFFER_EXPIRED",
+              "duffel_code": "unsupported_action",
+              "message": "Order change offer oco_0000A3vUda8dKRtUSQPSXw expired at 2026-06-04T10:42:14.545Z.",
+              "source": "https://duffel.com/docs/api/order-change-requests",
+              "details": {
+                "order_change_offer_id": "oco_0000A3vUda8dKRtUSQPSXw",
+                "expires_at": "2026-06-04T10:42:14.545Z"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_order_change",
+      "goal": "The core reissue advance: pays the fare difference plus penalty and has the airline rewrite the ticket.",
+      "behavior": "Only the most recent pending change for an order is confirmable; older pending changes refuse with ORDER_CHANGE_STALE, and a change past expires_at refuses with ORDER_CHANGE_EXPIRED. Payment amount must equal the pending change's change_total_amount (else PAYMENT_AMOUNT_MISMATCH), and confirmation is refused with CHANGE_NOT_ALLOWED when conditions disallow changes or a slice has already departed. On success sets confirmed_at, rewrites the order's slices to the change's added slices, extends documents where the airline reissues, and appends order_change.confirmed and order.ticketed.",
+      "parameters": [
+        {
+          "name": "order_change_id",
+          "type": "string",
+          "description": "oce_* pending change to confirm.",
+          "default": null
+        },
+        {
+          "name": "payment",
+          "type": "dict",
+          "description": "Payment {type, currency, amount} where amount equals change_total_amount.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "oce_0000A8LNLgZVCzBypYW5mC",
+              "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+              "confirmed_at": "2026-06-01T13:14:25Z",
+              "expires_at": "2026-06-04T12:50:09Z",
+              "change_total_amount": "50.00",
+              "change_total_currency": "GBP",
+              "penalty_total_amount": "25.00",
+              "penalty_total_currency": "GBP",
+              "payment": {
+                "type": "balance",
+                "amount": "50.00",
+                "currency": "GBP"
+              },
+              "order": {
+                "id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+                "booking_reference": "CKNG4U",
+                "available_actions": [
+                  "change"
+                ],
+                "slices": [
+                  {
+                    "id": "sli_0000A8L6Pqy4nZVh0nPdK5",
+                    "duration": "PT2H23M",
+                    "segments": [
+                      {
+                        "id": "seg_0000A8L6LZGIgg2EwHtQnY",
+                        "departing_at": "2026-06-11T23:00:00"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "sli_0000A8LBrymDrITD6r6BNZ",
+                    "duration": "PT2H23M",
+                    "segments": [
+                      {
+                        "id": "seg_0000A8LBrymDrITD6r6BNY",
+                        "departing_at": "2026-06-24T23:00:00"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "ORDER_CHANGE_STALE",
+              "duffel_code": "order_cancellation_stale",
+              "message": "You can only confirm the most recent pending order change for this order.",
+              "source": "https://duffel.com/docs/api/order-change-requests",
+              "details": {
+                "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+                "latest_order_change_id": "oce_0000A8LNLgZVCzBypYW5mD"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_order_changes",
+      "goal": "Verification and history read of the reissues recorded against one order.",
+      "behavior": "Read-only. Returns oce_* rows with amounts, confirmed_at and expires_at for the order, most recent first, capped at limit. ORDER_NOT_FOUND when the order does not exist.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ord_* whose changes are listed.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum changes returned.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+            "changes": [
+              {
+                "id": "oce_0000A8LNLgZVCzBypYW5mC",
+                "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+                "change_total_amount": "50.00",
+                "change_total_currency": "GBP",
+                "penalty_total_amount": "25.00",
+                "penalty_total_currency": "GBP",
+                "new_total_amount": "25.00",
+                "new_total_currency": "GBP",
+                "refund_to": "original_form_of_payment",
+                "created_at": "2026-06-01T12:50:09.386961Z",
+                "expires_at": "2026-06-04T12:50:09Z",
+                "confirmed_at": "2026-06-01T13:14:25Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "ORDER_NOT_FOUND",
+              "duffel_code": "order_not_found",
+              "message": "No order found with id ord_0000000000000000000000.",
+              "source": "https://duffel.com/docs/api/order-change-requests",
+              "details": {
+                "order_id": "ord_0000000000000000000000"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_order_cancellation",
+      "goal": "Opens the cancellation workflow: obtains a refund quote so the amount and destination can be reviewed before confirming.",
+      "behavior": "Requires cancel ∈ the order's available_actions. Creates an unconfirmed ore_* quote whose refund_amount and refund_currency derive from fare conditions (0.00 when non-refundable and always 0.00 for a hold order still awaiting payment), with refund_to, expires_at and admin-set airline_credits carrying credit_code null. Refusals: ORDER_NOT_CANCELLABLE (unsupported_action), ORDER_ALREADY_CANCELLED, REFUND_QUOTE_UNAVAILABLE when the carrier returns no quote (refund_amount may be null), AIRLINE_ERROR; state unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ord_* order to quote for cancellation.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "ore_00009qzZWzjDipIkqpaUAj",
+              "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+              "created_at": "2026-06-01T15:48:11.642Z",
+              "confirmed_at": null,
+              "live_mode": false,
+              "expires_at": "2026-06-02T15:48:11Z",
+              "refund_amount": "90.80",
+              "refund_currency": "GBP",
+              "refund_to": "airline_credits",
+              "airline_credits": [
+                {
+                  "passenger_id": "pas_00009hj8USM7Ncg31cBCLL",
+                  "credit_name": "Duffel Travel Credit",
+                  "credit_currency": "GBP",
+                  "credit_amount": "90.80",
+                  "credit_code": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "ORDER_NOT_CANCELLABLE",
+              "duffel_code": "order_not_cancellable",
+              "message": "This order cannot be cancelled: cancel is not in available_actions.",
+              "source": "https://duffel.com/docs/api/order-cancellations",
+              "details": {
+                "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+                "available_actions": [
+                  "change"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_order_cancellation",
+      "goal": "The core cancellation advance: cancels with the airline and binds the refund destination.",
+      "behavior": "Only the most recent unconfirmed quote is confirmable (else ORDER_CANCELLATION_STALE), and a quote past expires_at refuses with CANCELLATION_QUOTE_EXPIRED so a fresh quote is required. On success sets confirmed_at, sets the order's cancelled_at, attaches the confirmed cancellation to the order's cancellation property, mints AirlineCredit rows with credit_code populated when refund_to is airline_credits, and appends order_cancellation.confirmed and airline_credit.issued. ORDER_CANCELLATION_NOT_FOUND for unknown ids and AIRLINE_ERROR on carrier failure; refusals leave state unchanged.",
+      "parameters": [
+        {
+          "name": "order_cancellation_id",
+          "type": "string",
+          "description": "ore_* quote to confirm.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "ore_00009qzZWzjDipIkqpaUAj",
+              "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+              "confirmed_at": "2026-06-01T16:51:43.114803Z",
+              "expires_at": "2026-06-02T15:48:11Z",
+              "refund_amount": "90.80",
+              "refund_currency": "GBP",
+              "refund_to": "airline_credits",
+              "airline_credits": [
+                {
+                  "id": "acd_0000AuiZQIN1qg4B78P79U",
+                  "passenger_id": "pas_00009hj8USM7Ncg31cBCLL",
+                  "credit_name": "Duffel Travel Credit",
+                  "credit_currency": "GBP",
+                  "credit_amount": "90.80",
+                  "credit_code": "1234567890123",
+                  "status": "issued",
+                  "expires_at": "2027-06-01"
+                }
+              ],
+              "order": {
+                "id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+                "booking_reference": "CKNG4U",
+                "cancelled_at": "2026-06-01T16:51:43.114803Z",
+                "available_actions": []
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "ORDER_CANCELLATION_STALE",
+              "duffel_code": "order_cancellation_stale",
+              "message": "You can only confirm the most recent order cancellation you have created for this order.",
+              "source": "https://duffel.com/docs/api/order-cancellations",
+              "details": {
+                "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+                "latest_order_cancellation_id": "ore_00009qzZWzjDipIkqpaUAm"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_order_cancellations",
+      "goal": "Discoveries of ore_* quotes and confirmations for an order and detection of stale duplicate quotes.",
+      "behavior": "Read-only. Lists cancellations for one order, or account-wide when order_id is omitted, with refund_to, expires_at and confirmed_at, paginated. ORDER_NOT_FOUND when a supplied order id does not exist.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ord_* to scope to; omit for account-wide.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size, max 200.",
+          "default": 50
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Cursor for the next page.",
+          "default": null
+        },
+        {
+          "name": "before",
+          "type": "string",
+          "description": "Cursor for the previous page.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meta": {
+              "limit": 50,
+              "after": null
+            },
+            "data": [
+              {
+                "id": "ore_00009qzZWzjDipIkqpaUAj",
+                "order_id": "ord_00009hthhsUZ8W4LxQgkjo",
+                "live_mode": false,
+                "refund_to": "arc_bsp_cash",
+                "refund_currency": "GBP",
+                "refund_amount": "90.80",
+                "created_at": "2026-04-11T15:48:11.642Z",
+                "expires_at": "2026-04-12T15:48:11Z",
+                "confirmed_at": "2026-04-11T16:51:43.114803Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "ORDER_NOT_FOUND",
+              "duffel_code": "order_not_found",
+              "message": "No order found with id ord_0000000000000000000000.",
+              "source": "https://duffel.com/docs/api/order-cancellations",
+              "details": {
+                "order_id": "ord_0000000000000000000000"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_airline_initiated_changes",
+      "goal": "Opens the involuntary-change workflow: the inbound disruption ledger for one order or the whole desk.",
+      "behavior": "Read-only. Returns aic_* rows with their added/removed slices, available_actions and action_taken. Temporal rule enforced: held orders are not notified of changes until they are paid, so an unpaid hold order returns an empty data array. ORDER_NOT_FOUND when a supplied order id does not exist.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ord_* to scope to; omit for account-wide.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 50
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "description": "Cursor for the next page.",
+          "default": null
+        },
+        {
+          "name": "before",
+          "type": "string",
+          "description": "Cursor for the previous page.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meta": {
+              "limit": 50,
+              "after": null
+            },
+            "data": [
+              {
+                "id": "aic_00001876aqC8c5umZmrRds",
+                "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+                "created_at": "2026-04-11T15:48:11.642Z",
+                "updated_at": "2026-06-01T10:12:14.545Z",
+                "available_actions": [
+                  "accept",
+                  "cancel",
+                  "change"
+                ],
+                "action_taken": null,
+                "action_taken_at": null,
+                "travel_agent_ticket": null,
+                "removed": [
+                  {
+                    "id": "sli_00009htYpSCXrwaB9Dn123",
+                    "origin_type": "airport",
+                    "origin": {
+                      "id": "arp_lhr_gb",
+                      "iata_code": "LHR"
+                    },
+                    "destination": {
+                      "id": "arp_jfk_us",
+                      "iata_code": "JFK"
+                    },
+                    "duration": "PT02H26M",
+                    "fare_brand_name": "Basic",
+                    "segments": [
+                      {
+                        "id": "seg_00009htYpSCXrwaB9Dn456",
+                        "departing_at": "2026-06-13T16:38:02",
+                        "arriving_at": "2026-06-13T16:38:02",
+                        "origin_terminal": "B",
+                        "destination_terminal": "5",
+                        "marketing_carrier_flight_number": "1234",
+                        "operating_carrier_flight_number": "4321"
+                      }
+                    ]
+                  }
+                ],
+                "added": [
+                  {
+                    "id": "sli_00009htYpSCXrwaB9Dn124",
+                    "origin_type": "airport",
+                    "segments": [
+                      {
+                        "id": "seg_00009htYpSCXrwaB9Dn457",
+                        "departing_at": "2026-06-13T19:10:02",
+                        "arriving_at": "2026-06-13T21:36:02"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "ORDER_NOT_FOUND",
+              "duffel_code": "order_not_found",
+              "message": "No order found with id ord_0000000000000000000000.",
+              "source": "https://duffel.com/docs/api/airline-initiated-changes",
+              "details": {
+                "order_id": "ord_0000000000000000000000"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "accept_airline_initiated_change",
+      "goal": "The core involuntary-change advance: accepts a schedule change so the order is protected and re-ticketed.",
+      "behavior": "Requires accept ∈ available_actions; sets action_taken accepted and action_taken_at, replaces the order's slices with the change's added slices and re-issues documents where the carrier requires it, then appends airline_initiated_change.accepted. Refuses with ACTION_NOT_AVAILABLE (no accept action), CHANGE_ALREADY_RESOLVED (already actioned), ORDER_ALREADY_CANCELLED or AIRLINE_ERROR; state unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "aic_* change to accept.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "aic_00001876aqC8c5umZmrRds",
+              "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+              "available_actions": [
+                "cancel",
+                "change"
+              ],
+              "action_taken": "accepted",
+              "action_taken_at": "2026-06-01T10:12:14.545Z",
+              "updated_at": "2026-06-01T10:12:14.545Z",
+              "added": [
+                {
+                  "id": "sli_00009htYpSCXrwaB9Dn124",
+                  "segments": [
+                    {
+                      "id": "seg_00009htYpSCXrwaB9Dn457",
+                      "departing_at": "2026-06-13T19:10:02"
+                    }
+                  ]
+                }
+              ],
+              "order": {
+                "id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+                "booking_reference": "CKNG4U",
+                "documents": [
+                  {
+                    "unique_identifier": "123-1230984567",
+                    "type": "electronic_ticket"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "ACTION_NOT_AVAILABLE",
+              "duffel_code": "action_not_available",
+              "message": "accept is not in available_actions for aic_00001876aqC8c5umZmrRds.",
+              "source": "https://duffel.com/docs/api/airline-initiated-changes",
+              "details": {
+                "airline_initiated_change_id": "aic_00001876aqC8c5umZmrRds",
+                "available_actions": [
+                  "update"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_airline_initiated_change",
+      "goal": "Recovery/manual path for changes the aggregator cannot accept on the customer's behalf: reports the action actually taken with the carrier so the desk state is marked accordingly.",
+      "behavior": "Allowed only when update ∈ available_actions; sets action_taken and action_taken_at from the supplied value and appends airline_initiated_change.reported without altering the itinerary. Refuses with ACTION_NOT_AVAILABLE when the change does not support update, or INVALID_ACTION_TAKEN when the value is not accepted/cancelled/changed; state unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "aic_* change to report against.",
+          "default": null
+        },
+        {
+          "name": "action_taken",
+          "type": "string",
+          "description": "accepted, cancelled or changed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "id": "aic_00001876aqC8c5umZmrRds",
+              "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+              "available_actions": [
+                "update"
+              ],
+              "action_taken": "changed",
+              "action_taken_at": "2026-06-01T14:02:00Z",
+              "updated_at": "2026-06-01T14:02:00Z",
+              "travel_agent_ticket": {
+                "id": "tkt_00009htYpSCXrwaB9DnUm9"
+              },
+              "added": [
+                {
+                  "id": "sli_00009htYpSCXrwaB9Dn124",
+                  "segments": [
+                    {
+                      "id": "seg_00009htYpSCXrwaB9Dn457",
+                      "departing_at": "2026-06-13T19:10:02"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "ACTION_NOT_AVAILABLE",
+              "duffel_code": "action_not_available",
+              "message": "update is not in available_actions for aic_00001876aqC8c5umZmrRds; this change is accepted programmatically.",
+              "source": "https://duffel.com/docs/api/airline-initiated-changes",
+              "details": {
+                "airline_initiated_change_id": "aic_00001876aqC8c5umZmrRds",
+                "available_actions": [
+                  "accept",
+                  "cancel",
+                  "change"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_airline_credits",
+      "goal": "Discovery of spendable acd_* credits and of the codes owed to passengers, feeding the payment method of a later create_order or confirm_order_change.",
+      "behavior": "Read-only, filtered by order, passenger, status and expiry date. Pending credits have credit_code null. An invalid filter refuses with INVALID_FILTER.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Filter to credits minted by one order's cancellations.",
+          "default": null
+        },
+        {
+          "name": "passenger_id",
+          "type": "string",
+          "description": "Filter to credits tied to one passenger.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending, issued, redeemed or expired.",
+          "default": null
+        },
+        {
+          "name": "expires_before",
+          "type": "string",
+          "description": "ISO-8601 date; only credits expiring on or before it.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum credits returned.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "id": "acd_0000AuiZQIN1qg4B78P79U",
+                "passenger_id": "pas_00009hj8USM7Ncg31cBCLL",
+                "credit_name": "Duffel Travel Credit",
+                "credit_amount": "90.80",
+                "credit_currency": "GBP",
+                "credit_code": "1234567890123",
+                "status": "issued",
+                "expires_at": "2027-06-01",
+                "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+                "order_cancellation_id": "ore_00009qzZWzjDipIkqpaUAj"
+              },
+              {
+                "id": "acd_0000AuiZQIN1qg4B78P79V",
+                "passenger_id": "pas_00009hj8USM7Ncg31cBCLM",
+                "credit_name": "Duffel Travel Credit",
+                "credit_amount": "90.80",
+                "credit_currency": "GBP",
+                "credit_code": null,
+                "status": "pending",
+                "expires_at": null,
+                "order_id": "ord_00009hthhsUZ8W4LxQgkjo",
+                "order_cancellation_id": "ore_00009qzZWzjDipIkqpaUAk"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "type": "INVALID_FILTER",
+              "duffel_code": "invalid_filter",
+              "message": "status must be one of pending, issued, redeemed, expired.",
+              "source": "https://duffel.com/docs/api/airline-credits",
+              "details": {
+                "status": "spent"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "The dated obligation inventory: what must be paid, confirmed or answered next, for one order or the whole desk.",
+      "behavior": "Computed at read time against desk_profile.today and never stamps anything met. Filters by category and by horizon_hours, optionally excluding overdue rows. Refuses with ORDER_NOT_FOUND for an unknown order or UNKNOWN_CATEGORY for an unrecognised category.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ord_* to scope to; omit for the whole desk.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Deadline category filter.",
+          "default": null
+        },
+        {
+          "name": "horizon_hours",
+          "type": "integer",
+          "description": "Only deadlines due within this many hours of today.",
+          "default": 72
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Whether to include already-overdue deadlines.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-06-01",
+            "deadlines": [
+              {
+                "deadline_id": "DDL-00001",
+                "order_id": "ord_00009hthhsUZ8W4LxQgkjo",
+                "category": "payment_required_by",
+                "obligation": "Pay hold order before the airline releases the space",
+                "basis_field": "payment_status.payment_required_by",
+                "basis_at": "2026-06-20T23:59:59Z",
+                "due_at": "2026-06-20T23:59:59Z",
+                "hours_remaining": 464.0,
+                "status": "upcoming",
+                "entity_ref": "ord_00009hthhsUZ8W4LxQgkjo",
+                "source": "https://duffel.com/docs/guides/holding-flights-and-paying-later"
+              },
+              {
+                "deadline_id": "DDL-00002",
+                "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+                "category": "order_cancellation_quote_expiry",
+                "obligation": "Confirm or discard cancellation quote",
+                "basis_field": "ore_.created_at",
+                "basis_at": "2026-06-01T15:48:11.642Z",
+                "due_at": "2026-06-02T15:48:11Z",
+                "hours_remaining": 12.4,
+                "status": "due_soon",
+                "entity_ref": "ore_00009qzZWzjDipIkqpaUAj",
+                "source": "https://duffel.com/docs/guides/cancelling-an-order"
+              },
+              {
+                "deadline_id": "DDL-00003",
+                "order_id": "ord_0000A8L6Pqy4nZVh0nPdK4",
+                "category": "airline_initiated_change_response",
+                "obligation": "Accept or resolve airline schedule change",
+                "basis_field": "aic_.created_at",
+                "basis_at": "2026-06-01T10:12:14.545Z",
+                "due_at": "2026-06-04T10:12:14.545Z",
+                "hours_remaining": 70.2,
+                "status": "upcoming",
+                "entity_ref": "aic_00001876aqC8c5umZmrRds",
+                "source": "https://duffel.com/docs/api/airline-initiated-changes"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "type": "UNKNOWN_CATEGORY",
+              "duffel_code": "validation_error",
+              "message": "Unknown deadline category 'refund_window'.",
+              "source": "https://duffel.com/docs/api/overview/welcome",
+              "details": {
+                "category": "refund_window"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_order_compliance",
+      "goal": "The audit gate: proves an order's desk state agrees with its airline state and that no clock has silently lapsed.",
+      "behavior": "Read-only scan over one order or the whole desk within horizon_hours, emitting violations[] and warnings[] each with code, message, regulation_or_source and entity_ref. Detects paid hold orders past payment_required_by (HOLD_ORDER_UNPAID_PAST_DEADLINE), paid non-hold orders with no electronic_ticket (MISSING_TICKET_DOCUMENT), duplicate unconfirmed cancellation quotes (DUPLICATE_CANCELLATION_QUOTE), expired cancellation quotes (CANCELLATION_QUOTE_EXPIRED), stale or expired pending order changes (ORDER_CHANGE_STALE / ORDER_CHANGE_EXPIRED), unresolved airline-initiated changes past the response window (AIRLINE_INITIATED_CHANGE_UNRESOLVED), service quantity over the offer maximum (SERVICE_QUANTITY_EXCEEDED), credits expiring inside the horizon (AIRLINE_CREDIT_EXPIRING) and departed-segment servicing windows (POST_DEPARTURE_SERVICING_WINDOW_CLOSED). ORDER_NOT_FOUND for an unknown order; never mutates state.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ord_* to audit; omit for the whole desk.",
+          "default": null
+        },
+        {
+          "name": "horizon_hours",
+          "type": "integer",
+          "description": "How far ahead expiring clocks are reported.",
+          "default": 48
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-06-01",
+            "scope": {
+              "order_id": "ord_00009hthhsUZ8W4LxQgkjo"
+            },
+            "violations": [
+              {
+                "code": "HOLD_ORDER_UNPAID_PAST_DEADLINE",
+                "message": "Hold order ord_00009hthhsUZ8W4LxQgkjo passed payment_required_by 2026-06-20T23:59:59Z without payment; the airline has released the space and awaiting_payment is now false.",
+                "regulation_or_source": "https://duffel.com/docs/guides/holding-flights-and-paying-later",
+                "entity_ref": "ord_00009hthhsUZ8W4LxQgkjo"
+              },
+              {
+                "code": "MISSING_TICKET_DOCUMENT",
+                "message": "Paid order ord_0000A8L6Pqy4nZVh0nPdK4 has no document of type electronic_ticket.",
+                "regulation_or_source": "https://duffel.com/docs/guides/holding-flights-and-paying-later",
+                "entity_ref": "ord_0000A8L6Pqy4nZVh0nPdK4"
+              }
+            ],
+            "warnings": [
+              {
+                "code": "DUPLICATE_CANCELLATION_QUOTE",
+                "message": "Two unconfirmed cancellation quotes exist for ord_0000A8L6Pqy4nZVh0nPdK4; only the most recent can be confirmed (order_cancellation_stale).",
+                "regulation_or_source": "https://duffel.com/docs/api/order-cancellations",
+                "entity_ref": "ore_00009qzZWzjDipIkqpaUAm"
+              },
+              {
+                "code": "AIRLINE_CREDIT_EXPIRING",
+                "message": "Airline credit acd_0000AuiZQIN1qg4B78P79U (code 1234567890123, 90.80 GBP) expires 2027-06-01 and has not been redeemed.",
+                "regulation_or_source": "https://duffel.com/docs/api/airline-credits",
+                "entity_ref": "acd_0000AuiZQIN1qg4B78P79U"
+              },
+              {
+                "code": "POST_DEPARTURE_SERVICING_WINDOW_CLOSED",
+                "message": "voluntary change/refund conditions no longer apply: a flight in ord_0000A8L6Pqy4nZVh0nPdK4 has departed (2026-06-11T23:00:00).",
+                "regulation_or_source": "https://duffel.com/docs/guides/displaying-offer-and-order-conditions",
+                "entity_ref": "sli_0000A8L6Pqy4nZVh0nPdK5"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "ORDER_NOT_FOUND",
+              "duffel_code": "order_not_found",
+              "message": "No order found with id ord_0000000000000000000000.",
+              "source": "https://duffel.com/docs/api/orders",
+              "details": {
+                "order_id": "ord_0000000000000000000000"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -22,11 +22,19 @@ def tool(func: Callable) -> Callable:
     return func
 
 
-def retry(agent_name: str, *, max_retries: int | None = None):
+def retry(
+    agent_name: str,
+    *,
+    max_retries: int | None = None,
+    fresh_session_on_retry: bool = False,
+):
     """Retry model-correctable output failures only after a full task was sent.
 
-    Args:
-        agent_name: Name of the agent to retry.
+        Args:
+            agent_name: Name of the agent to retry.
+            fresh_session_on_retry: Close the current agent session before a
+                model-output retry while preserving the retry mailbox and
+                original prompt contract.
 
     Example:
         @retry('search_agent')
@@ -74,6 +82,12 @@ def retry(agent_name: str, *, max_retries: int | None = None):
                             "\nCorrect the issue above while preserving the full task "
                             "contract below.\n\n" + original
                         )
+                        if fresh_session_on_retry:
+                            reset_session = getattr(
+                                self.context_manager, "reset_session", None
+                            )
+                            if reset_session:
+                                reset_session(keyed.id, sub_id)
                         self.context_manager.set_prompt(keyed.id, sub_id, retry_msg)
             finally:
                 context_manager = getattr(self, "context_manager", None)

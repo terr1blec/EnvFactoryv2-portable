@@ -41,6 +41,7 @@ from src.tools.world_author import validate_authoring_compatibility
 from src.utils.mapping import AVAILABLE_DOMAINS
 from src.utils.sketch import load_sketches_from_config
 from src.utils.tool_result import is_tool_error
+from src.utils.parser import to_JSON, strip_code_fences
 
 load_dotenv()
 set_tracing_disabled(True)
@@ -400,7 +401,7 @@ class EnvGen(Gen):
         context.research_report = output_json["research_report"]
         return EnvGenState.Drafting
 
-    @retry("draft_agent")
+    @retry("draft_agent", fresh_session_on_retry=True)
     async def draft(self, context: EnvGenContext) -> EnvGenState:
         """Generate a sketch from the research report."""
         research_report = context.research_report
@@ -414,6 +415,19 @@ class EnvGen(Gen):
                 DRAFT_AGENT_USER_PROMPT.format(research_report=research_report)
             ),
         )
+
+        # Models occasionally wrap the otherwise valid sketch in a JSON string,
+        # Markdown fence, or a short explanatory prefix. Normalize those
+        # presentation-only variants before applying the structural contract.
+        sketch_value = output_json["sketch"]
+        if isinstance(sketch_value, str):
+            normalized = to_JSON(strip_code_fences(sketch_value))
+            # A few providers serialize the object one extra time, producing
+            # a JSON string whose contents are themselves JSON.
+            if isinstance(normalized, str):
+                normalized = to_JSON(strip_code_fences(normalized))
+            if isinstance(normalized, dict):
+                output_json["sketch"] = normalized
 
         # Validate the agent output
         assert isinstance(output_json["sketch"], dict), "The <sketch> block must contain a JSON object."
@@ -702,6 +716,15 @@ class EnvGen(Gen):
                     state = await self.judge(context)
                 elif state == EnvGenState.Terminated:
                     break
+            else:
+                # Reaching the iteration ceiling is a distinct pipeline outcome
+                # from a Judge rejection or an exception. Record it explicitly so
+                # the final run log explains why no environment was registered.
+                self.logger.logger.error(
+                    "❌ EnvGen exhausted max_iterations=%d in state=%s; environment was not admitted",
+                    self.config.max_iterations,
+                    state.value,
+                )
         except Exception:
             self.logger.logger.exception("❌ Pipeline aborted, saving generated artifacts and logs")
         finally:

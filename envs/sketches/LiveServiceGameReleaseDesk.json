@@ -1,0 +1,3551 @@
+{
+  "name": "LiveServiceGameReleaseDesk",
+  "description": "Store-release, certification and rollout desk for one live-service mobile game studio that ships every patch to both Google Play (androidpublisher v3) and the App Store Connect API: game/build/release-train inventory, Play edit transactions and staged rollouts, App Review submissions and phased releases, IARC / Apple / Data-safety declarations, the in-app product catalog, and the derived dated obligation inventory.",
+  "domain": "gaming",
+  "entities": [
+    {
+      "name": "PublisherProfile",
+      "role": "Account-level seed supplying store identities, the merchant currency Play prices must match, the agreements state that gates iOS distribution, the named policy windows every derived deadline reads, and the simulated current date.",
+      "visibility": "direct",
+      "lifecycle": "Read-only; created with the account, read by get_publisher_profile, and never mutated. Its policy_windows and today are the basis of every StoreDeadline row and of the expiry/budget checks.",
+      "fields": [
+        {
+          "name": "publisher_name",
+          "type": "string",
+          "description": "Studio of record."
+        },
+        {
+          "name": "google_developer_account_id",
+          "type": "string",
+          "description": "Play Console developer account owning every package_name."
+        },
+        {
+          "name": "service_account_email",
+          "type": "string",
+          "description": "Service account used for all Play edits.* calls."
+        },
+        {
+          "name": "apple_team_id",
+          "type": "string",
+          "description": "10-character Apple Developer Team ID."
+        },
+        {
+          "name": "apple_issuer_id",
+          "type": "string",
+          "description": "App Store Connect API key issuer (UUID)."
+        },
+        {
+          "name": "apple_key_id",
+          "type": "string",
+          "description": "10-character App Store Connect API key id."
+        },
+        {
+          "name": "apple_provider_id",
+          "type": "string",
+          "description": "App Store Connect provider (vendor) number."
+        },
+        {
+          "name": "default_merchant_currency",
+          "type": "string",
+          "description": "ISO-4217 currency Play Price.currencyCode must equal for default_price; default USD."
+        },
+        {
+          "name": "agreements_in_effect",
+          "type": "boolean",
+          "description": "App Store Connect paid-apps agreement state; when false no iOS advance can publish."
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "{phased_release_days: 7, play_edit_expiry_minutes: 60, review_first_response_hours: 24, review_reply_window_hours: 72, build_expiry_days: 90, staged_rollout_step_max_days: 3, data_safety_review_hours: 48, target_api_level_submission_date: \"2026-08-31\", target_api_level_extension_date: \"2026-11-01\", min_extension_request_days: 30}."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Simulated ISO-8601 current date; basis of every hours_remaining/days_remaining computation."
+        }
+      ]
+    },
+    {
+      "name": "Game",
+      "role": "The title's two store identities and policy posture; the anchor every build, release train and declaration hangs from.",
+      "visibility": "direct",
+      "lifecycle": "Created with the catalogue; read by list_games and get_game; updated indirectly when declarations (ContentRating, AgeRatingDeclaration, DataSafetyDeclaration) are submitted and when a train ships a new current_version_string/current_version_code.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Desk identifier, game_*."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Marketing title."
+        },
+        {
+          "name": "package_name",
+          "type": "string",
+          "description": "Google Play applicationId, reverse-DNS and unique."
+        },
+        {
+          "name": "apple_app_id",
+          "type": "string",
+          "description": "App Store Connect app id, digits, unique."
+        },
+        {
+          "name": "platforms",
+          "type": "list[string]",
+          "description": "Subset of ANDROID, IOS."
+        },
+        {
+          "name": "genre",
+          "type": "string",
+          "description": "One of the game_genres reference rows."
+        },
+        {
+          "name": "monetization_model",
+          "type": "string",
+          "description": "free_to_play, paid or subscription; default free_to_play. Drives whether IAP products are required."
+        },
+        {
+          "name": "has_randomized_items",
+          "type": "boolean",
+          "description": "Whether any mechanic awards randomized paid items; must agree with the content-rating, Apple and disclosure declarations."
+        },
+        {
+          "name": "target_api_level",
+          "type": "integer",
+          "description": "targetSdkVersion of the production build; read by the target-API-level policy gate (>=33)."
+        },
+        {
+          "name": "min_api_level",
+          "type": "integer",
+          "description": "minSdkVersion, <= target_api_level."
+        },
+        {
+          "name": "primary_age_band",
+          "type": "string",
+          "description": "Declared age-rating band (4+, 9+, 13+, 16+, 18+, UNRATED)."
+        },
+        {
+          "name": "current_version_string",
+          "type": "string",
+          "description": "Live version string; compared against ContentRating.valid_for_version_string for staleness."
+        },
+        {
+          "name": "current_version_code",
+          "type": "string",
+          "description": "Live Play versionCode, int64 as string."
+        },
+        {
+          "name": "tracks",
+          "type": "list",
+          "description": "Derived: Play track configuration and active releases (Track objects), returned by get_game."
+        },
+        {
+          "name": "content_rating",
+          "type": "ContentRating",
+          "description": "Current IARC projection; null until a questionnaire is submitted."
+        },
+        {
+          "name": "age_rating_declaration",
+          "type": "AgeRatingDeclaration",
+          "description": "Apple descriptor projection; null until declared."
+        },
+        {
+          "name": "data_safety",
+          "type": "DataSafetyDeclaration",
+          "description": "Play Data safety projection; null until declared."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Play publish state: in_development, live or unpublished; default in_development."
+        }
+      ]
+    },
+    {
+      "name": "Build",
+      "role": "The uploaded artifact that a release train attaches; carries the versionCode/CFBundleVersion identity and the target API level the policy gate reads.",
+      "visibility": "direct",
+      "lifecycle": "register_build creates it in PROCESSING and settles to VALID (or FAILED/INVALID); list_builds discovers it; create_release and update_store_version attach it and set release_id; expires build_expiry_days after uploaded_at.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Desk identifier, bld_*."
+        },
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Owning Game."
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "ANDROID or IOS."
+        },
+        {
+          "name": "version_code",
+          "type": "string",
+          "description": "Play versionCode as int64 string, monotonic per game; null for IOS."
+        },
+        {
+          "name": "apple_build_number",
+          "type": "string",
+          "description": "CFBundleVersion, digits; null for ANDROID."
+        },
+        {
+          "name": "version_string",
+          "type": "string",
+          "description": "Human version, e.g. 4.12.0."
+        },
+        {
+          "name": "target_api_level",
+          "type": "integer",
+          "description": "Android target API level of the artifact; null for IOS."
+        },
+        {
+          "name": "min_api_level",
+          "type": "integer",
+          "description": "Android min API level; null for IOS."
+        },
+        {
+          "name": "bundle_size_bytes",
+          "type": "integer",
+          "description": "Upload size, > 0."
+        },
+        {
+          "name": "build_state",
+          "type": "string",
+          "description": "PROCESSING, FAILED, INVALID or VALID; starts PROCESSING."
+        },
+        {
+          "name": "uploaded_at",
+          "type": "string",
+          "description": "Upload date-time; basis of the 90-day build expiry."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "uploaded_at + build_expiry_days; an expired build cannot be attached or submitted."
+        },
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Train currently using the build; null when unattached."
+        }
+      ]
+    },
+    {
+      "name": "Track",
+      "role": "A Play track's configuration and its active releases, returned inside Game.tracks by get_game.",
+      "visibility": "indirect",
+      "lifecycle": "Read inside get_game; its releases are rewritten by set_play_track_release and only become store state after commit_play_edit.",
+      "fields": [
+        {
+          "name": "track",
+          "type": "string",
+          "description": "Track identifier: production, beta, alpha, internal, or a form-factor form such as wear:production, automotive:production."
+        },
+        {
+          "name": "form_factor",
+          "type": "string",
+          "description": "mobile, wear, automotive, tv or xr; drives the API-level sub-policy."
+        },
+        {
+          "name": "releases",
+          "type": "list",
+          "description": "Active/desired TrackRelease entries in the track."
+        }
+      ]
+    },
+    {
+      "name": "TrackRelease",
+      "role": "The Play rollout state machine — the haltable, resumable staged-rollout percentage of a track.",
+      "visibility": "indirect",
+      "lifecycle": "Queued by set_play_track_release on an open PlayEdit and made live by commit_play_edit; draft -> inProgress -> completed, with inProgress -> halted -> inProgress in between; read back inside Game.tracks and get_release.play.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Release name; Play generates it from versionName when unset."
+        },
+        {
+          "name": "version_codes",
+          "type": "list[string]",
+          "description": "int64 version codes in the release; must include codes retained from previous releases."
+        },
+        {
+          "name": "release_notes",
+          "type": "list[dict]",
+          "description": "{language BCP-47, text} entries; default []."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "statusUnspecified, draft, inProgress, halted or completed; default draft."
+        },
+        {
+          "name": "user_fraction",
+          "type": "float",
+          "description": "0 < f < 1, settable only while status is inProgress or halted; null otherwise."
+        },
+        {
+          "name": "country_targeting",
+          "type": "dict",
+          "description": "{countries[] two-letter CLDR, include_rest_of_world}; settable only for inProgress releases in the production track."
+        },
+        {
+          "name": "in_app_update_priority",
+          "type": "integer",
+          "description": "0-5 in-app update priority; immutable once rolled out; default 0."
+        }
+      ]
+    },
+    {
+      "name": "PlayEdit",
+      "role": "The Play transaction wrapper: every Play mutation is invisible until the edit is committed, and the edit silently expires.",
+      "visibility": "indirect",
+      "lifecycle": "Opened implicitly by set_play_track_release (or create_release) and returned as play_edit_id with expiry_time_seconds; pending_changes accumulate; commit_play_edit sets committed true; an edit older than play_edit_expiry_minutes is expired and is reopened on the next set_play_track_release.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "AppEdit id usable in subsequent API calls."
+        },
+        {
+          "name": "expiry_time_seconds",
+          "type": "string",
+          "description": "Epoch seconds at which the edit expires and is no longer valid for use."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "When the desk opened it; basis of the edit-expiry clock."
+        },
+        {
+          "name": "pending_changes",
+          "type": "list[dict]",
+          "description": "Uncommitted track mutations queued on the edit."
+        },
+        {
+          "name": "committed",
+          "type": "boolean",
+          "description": "Set true by commit_play_edit; false means nothing reached the store."
+        }
+      ]
+    },
+    {
+      "name": "Release",
+      "role": "The release train binding one build to one channel, reconciling the Play track release and the Apple version plus its phased release; the unit that reaches released.",
+      "visibility": "direct",
+      "lifecycle": "create_release opens it in preparing (with one open train per game+channel); set_play_track_release / commit_play_edit and the StoreVersion/PhasedRelease tools advance it to rolling_out, paused or released; list_releases and get_release read it.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Desk identifier, rel_*."
+        },
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Owning Game."
+        },
+        {
+          "name": "version_string",
+          "type": "string",
+          "description": "Version shipped by the train; both stores must serve this same string."
+        },
+        {
+          "name": "version_code",
+          "type": "string",
+          "description": "Play version code shipped by the train."
+        },
+        {
+          "name": "apple_build_number",
+          "type": "string",
+          "description": "Apple build number shipped by the train."
+        },
+        {
+          "name": "build_id",
+          "type": "string",
+          "description": "Attached Build."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "Store channel the train ships to."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "preparing (no store advance yet), rolling_out (a store is serving the version), paused (a rollout or phased release is halted), released (both stores serve the version)."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Train creation date-time."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last store-side change date-time."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "Date-time the train reached released; null while unshipped."
+        },
+        {
+          "name": "play",
+          "type": "dict",
+          "description": "{play_edit_id, track, release_status, user_fraction, version_codes[]} — desk-normalized Play side of the train."
+        },
+        {
+          "name": "app_store",
+          "type": "dict",
+          "description": "{store_version_id, app_version_state, release_type, phased_release{...}} — Apple side of the train."
+        },
+        {
+          "name": "content_rating_id",
+          "type": "string",
+          "description": "ContentRating that gated the train."
+        },
+        {
+          "name": "age_rating_declaration_id",
+          "type": "string",
+          "description": "AgeRatingDeclaration in force for the train."
+        },
+        {
+          "name": "randomized_items_disclosure_id",
+          "type": "string",
+          "description": "RandomizedItemsDisclosure in force for the train."
+        },
+        {
+          "name": "deadlines_created",
+          "type": "list[dict]",
+          "description": "StoreDeadline rows spawned by the train's advances."
+        }
+      ]
+    },
+    {
+      "name": "StoreVersion",
+      "role": "The Apple version resource and its review/release state machine, created per train on iOS.",
+      "visibility": "indirect",
+      "lifecycle": "create_store_version creates it in PREPARE_FOR_SUBMISSION; update_store_version attaches a build and timing while editable; submit_for_review moves it to WAITING_FOR_REVIEW and beyond; release_version (MANUAL) or the store (AFTER_APPROVAL/SCHEDULED) moves it to READY_FOR_DISTRIBUTION; read through get_release.app_store and get_review_status.store_version.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque appStoreVersions id."
+        },
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Owning Release train."
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "IOS by default."
+        },
+        {
+          "name": "version_string",
+          "type": "string",
+          "description": "Must equal the train's version_string; a duplicate string is refused."
+        },
+        {
+          "name": "app_version_state",
+          "type": "string",
+          "description": "AppVersionState: PREPARE_FOR_SUBMISSION, READY_FOR_REVIEW, WAITING_FOR_REVIEW, IN_REVIEW, ACCEPTED, REJECTED, METADATA_REJECTED, DEVELOPER_REJECTED, INVALID_BINARY, WAITING_FOR_EXPORT_COMPLIANCE, PENDING_DEVELOPER_RELEASE, PENDING_APPLE_RELEASE, PENDING_CONTRACT, PROCESSING_FOR_DISTRIBUTION, READY_FOR_DISTRIBUTION, REPLACED_WITH_NEW_VERSION."
+        },
+        {
+          "name": "app_store_state",
+          "type": "string",
+          "description": "Deprecated legacy AppStoreVersionState alias; null unless the store reports one."
+        },
+        {
+          "name": "release_type",
+          "type": "string",
+          "description": "MANUAL, AFTER_APPROVAL (default) or SCHEDULED; MANUAL parks the version at PENDING_DEVELOPER_RELEASE."
+        },
+        {
+          "name": "earliest_release_date",
+          "type": "string",
+          "description": "Scheduled availability moment; only when release_type is SCHEDULED."
+        },
+        {
+          "name": "copyright",
+          "type": "string",
+          "description": "Copyright line, <= 200 characters."
+        },
+        {
+          "name": "created_date",
+          "type": "string",
+          "description": "Creation date-time."
+        },
+        {
+          "name": "downloadable",
+          "type": "boolean",
+          "description": "Read-only; default false."
+        },
+        {
+          "name": "review_type",
+          "type": "string",
+          "description": "APP_STORE or NOTARIZATION; default APP_STORE."
+        },
+        {
+          "name": "build_id",
+          "type": "string",
+          "description": "Attached Build; an expired build cannot be attached."
+        }
+      ]
+    },
+    {
+      "name": "ReviewSubmission",
+      "role": "The App Review submission envelope, the rejection ledger and the App Review message thread — the counterparty record the desk must answer.",
+      "visibility": "indirect",
+      "lifecycle": "Created by submit_for_review; its state moves READY_FOR_REVIEW -> WAITING_FOR_REVIEW -> IN_REVIEW -> UNRESOLVED_ISSUES/COMPLETE; rejection_reasons and messages accumulate while under review and are read by get_review_status, which also exposes the reply deadline.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Submission id."
+        },
+        {
+          "name": "store_version_id",
+          "type": "string",
+          "description": "StoreVersion under review."
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "Platform under review."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "READY_FOR_REVIEW, WAITING_FOR_REVIEW, IN_REVIEW, UNRESOLVED_ISSUES, CANCELING, COMPLETING or COMPLETE."
+        },
+        {
+          "name": "submitted_date",
+          "type": "string",
+          "description": "Submission date-time; basis of the review_first_response clock."
+        },
+        {
+          "name": "items",
+          "type": "list[dict]",
+          "description": "{type APP_STORE_VERSION|IN_APP_PURCHASE|IN_APP_EVENT, id, state}; the app publishes only when every item is accepted."
+        },
+        {
+          "name": "messages",
+          "type": "list[dict]",
+          "description": "{id, from APPLE|DEVELOPER, created_date, body, resolved}; each Apple message starts a review_reply_window_hours clock."
+        },
+        {
+          "name": "rejection_reasons",
+          "type": "list[dict]",
+          "description": "{code, title, detail}; populated when the submission ends REJECTED, METADATA_REJECTED or DEVELOPER_REJECTED."
+        }
+      ]
+    },
+    {
+      "name": "PhasedRelease",
+      "role": "The Apple 7-day staged release with its day ladder and pause budget; exists only for subsequent versions of an app.",
+      "visibility": "indirect",
+      "lifecycle": "set_phased_release creates it INACTIVE for a subsequent version; update_phased_release moves INACTIVE -> ACTIVE, ACTIVE <-> PAUSED, and any non-terminal state -> COMPLETE; current_day_number walks 1-7 with the 1/2/5/10/20/50/100% ladder and total_pause_duration accumulates against the 7-day budget.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Phased-release id, pr_*."
+        },
+        {
+          "name": "store_version_id",
+          "type": "string",
+          "description": "Owning StoreVersion; not available for the first version of an app."
+        },
+        {
+          "name": "phased_release_state",
+          "type": "string",
+          "description": "INACTIVE (not started), ACTIVE (releasing over 7 days to randomly selected users), PAUSED (paused at your request), COMPLETE (released to everyone with automatic updates)."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "When the release started; basis of the phased_release_day clock."
+        },
+        {
+          "name": "current_day_number",
+          "type": "integer",
+          "description": "Day of the 7-day schedule, 1-7; drives the day-percentage deadline row."
+        },
+        {
+          "name": "total_pause_duration",
+          "type": "integer",
+          "description": "Accumulated pause days against the 7-day pause budget."
+        }
+      ]
+    },
+    {
+      "name": "AppRecovery",
+      "role": "Play's rollback action for a bad rollout that has already completed — deliberately distinct from halting a staged rollout.",
+      "visibility": "direct",
+      "lifecycle": "create_app_recovery creates it DRAFT with fixed targeting; deploy_app_recovery moves it DRAFT -> DEPLOYING and the store settles it to DEPLOYED (FAILED remains a store-side outcome); read back through get_release/get_game.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Recovery action id, rec_*."
+        },
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Train being recovered."
+        },
+        {
+          "name": "package_name",
+          "type": "string",
+          "description": "Target Play applicationId."
+        },
+        {
+          "name": "version_code",
+          "type": "string",
+          "description": "The bad, already-live version code being recovered from."
+        },
+        {
+          "name": "recovery_status",
+          "type": "string",
+          "description": "DRAFT (created, not deployed), DEPLOYING (deployed and rolling out), DEPLOYED (settled); FAILED is a store-side outcome."
+        },
+        {
+          "name": "targeting",
+          "type": "dict",
+          "description": "{all_users, version_ranges[], regions[], android_sdks[]}; fixed at create and required non-empty before deploy."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation date-time."
+        },
+        {
+          "name": "deployed_at",
+          "type": "string",
+          "description": "Deploy date-time; null while DRAFT."
+        }
+      ]
+    },
+    {
+      "name": "AgeRatingDeclaration",
+      "role": "Apple's content-descriptor declaration — the iOS certification statement, including the loot_box flag driven by the randomized-items disclosure.",
+      "visibility": "indirect",
+      "lifecycle": "submit_age_rating_declaration creates or replaces it for a game (app-level, not version-level) and rejects declarations that contradict Game.has_randomized_items; read back inside get_game.age_rating_declaration.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Declaration id, ard_*."
+        },
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Owning title."
+        },
+        {
+          "name": "advertising",
+          "type": "boolean",
+          "description": "Whether the app contains advertising."
+        },
+        {
+          "name": "alcohol_tobacco_or_drug_use_or_references",
+          "type": "string",
+          "description": "Descriptor: NONE, INFREQUENT_OR_MILD or FREQUENT_OR_INTENSE."
+        },
+        {
+          "name": "contests",
+          "type": "string",
+          "description": "Descriptor."
+        },
+        {
+          "name": "gambling",
+          "type": "boolean",
+          "description": "Real gambling."
+        },
+        {
+          "name": "gambling_simulated",
+          "type": "string",
+          "description": "Descriptor for simulated gambling."
+        },
+        {
+          "name": "guns_or_other_weapons",
+          "type": "string",
+          "description": "Descriptor."
+        },
+        {
+          "name": "health_or_wellness_topics",
+          "type": "boolean",
+          "description": "Health/wellness topics present."
+        },
+        {
+          "name": "kids_age_band",
+          "type": "string",
+          "description": "KidsAgeBand when the title targets children, else null."
+        },
+        {
+          "name": "loot_box",
+          "type": "boolean",
+          "description": "Whether the app contains loot boxes or other randomized virtual item mechanics; set from the RandomizedItemsDisclosure."
+        },
+        {
+          "name": "medical_or_treatment_information",
+          "type": "string",
+          "description": "Descriptor."
+        },
+        {
+          "name": "messaging_and_chat",
+          "type": "boolean",
+          "description": "Messaging/chat functionality."
+        },
+        {
+          "name": "parental_controls",
+          "type": "boolean",
+          "description": "Offers parental controls."
+        },
+        {
+          "name": "profanity_or_crude_humor",
+          "type": "string",
+          "description": "Descriptor."
+        },
+        {
+          "name": "age_assurance",
+          "type": "boolean",
+          "description": "Uses age assurance to verify age."
+        },
+        {
+          "name": "sexual_content_graphic_and_nudity",
+          "type": "string",
+          "description": "Descriptor."
+        },
+        {
+          "name": "sexual_content_or_nudity",
+          "type": "string",
+          "description": "Descriptor."
+        },
+        {
+          "name": "social_media",
+          "type": "boolean",
+          "description": "Social media features."
+        },
+        {
+          "name": "social_media_age_restricted",
+          "type": "boolean",
+          "description": "Whether those social features are age restricted."
+        },
+        {
+          "name": "horror_or_fear_themes",
+          "type": "string",
+          "description": "Descriptor."
+        },
+        {
+          "name": "mature_or_suggestive_themes",
+          "type": "string",
+          "description": "Descriptor."
+        },
+        {
+          "name": "unrestricted_web_access",
+          "type": "boolean",
+          "description": "Embedded browser or equivalent."
+        },
+        {
+          "name": "user_generated_content",
+          "type": "boolean",
+          "description": "User-generated content."
+        },
+        {
+          "name": "violence_cartoon_or_fantasy",
+          "type": "string",
+          "description": "Descriptor."
+        },
+        {
+          "name": "violence_realistic_prolonged_graphic_or_sadistic",
+          "type": "string",
+          "description": "Descriptor."
+        },
+        {
+          "name": "violence_realistic",
+          "type": "string",
+          "description": "Descriptor."
+        },
+        {
+          "name": "age_rating_override_v2",
+          "type": "string",
+          "description": "Override: NONE, NINE_PLUS, THIRTEEN_PLUS, SIXTEEN_PLUS, EIGHTEEN_PLUS or UNRATED; default NONE."
+        },
+        {
+          "name": "korea_age_rating_override",
+          "type": "string",
+          "description": "NONE, FIFTEEN_PLUS or NINETEEN_PLUS; default NONE."
+        },
+        {
+          "name": "developer_age_rating_info_url",
+          "type": "string",
+          "description": "URI explaining the rating publicly; null when unused."
+        },
+        {
+          "name": "computed_age_rating",
+          "type": "string",
+          "description": "Desk-computed App Store band from the declaration plus overrides."
+        }
+      ]
+    },
+    {
+      "name": "ContentRating",
+      "role": "The IARC questionnaire projection — one questionnaire yields independent ratings from multiple authorities in different territories, and it gates every Play commit and iOS submission.",
+      "visibility": "indirect",
+      "lifecycle": "submit_content_rating_questionnaire creates/replaces it (only one draft at a time, and randomized items must be declared consistently with the game); read back inside get_game.content_rating; becomes stale when valid_for_version_string falls behind the shipping version.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Projection id, cr_*."
+        },
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Owning title."
+        },
+        {
+          "name": "questionnaire_email",
+          "type": "string",
+          "description": "Address used for IARC correspondence and the certificate email."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Questionnaire category (game vs app)."
+        },
+        {
+          "name": "draft",
+          "type": "boolean",
+          "description": "True while an unfinished questionnaire exists; each app may have only one draft at a time."
+        },
+        {
+          "name": "randomized_items_declared",
+          "type": "boolean",
+          "description": "Whether paid randomized items were declared; must agree with Game.has_randomized_items."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Submission date-time."
+        },
+        {
+          "name": "results",
+          "type": "list[dict]",
+          "description": "{authority, rating_label, min_age, territories[], descriptors[], refused_classification, appeal_url} per rating authority."
+        },
+        {
+          "name": "overridden_by_authority",
+          "type": "boolean",
+          "description": "True when a rating authority changed the calculated rating after review."
+        },
+        {
+          "name": "valid_for_version_string",
+          "type": "string",
+          "description": "Version string the responses describe; a content/feature change requires re-completion."
+        }
+      ]
+    },
+    {
+      "name": "RandomizedItemsDisclosure",
+      "role": "The loot-box/odds disclosure obligation, its territorial restrictions, and the source of truth that drives Apple loot_box and Play randomized_items_declared.",
+      "visibility": "indirect",
+      "lifecycle": "declare_randomized_items creates it and propagates loot_box=true and randomized_items_declared=true downstream; referenced by get_release.randomized_items_disclosure_id and checked for each randomized InAppProduct.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Disclosure id, rid_*."
+        },
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Owning title."
+        },
+        {
+          "name": "has_paid_randomized_items",
+          "type": "boolean",
+          "description": "Whether any purchasable item contains randomized content."
+        },
+        {
+          "name": "mechanics",
+          "type": "list[string]",
+          "description": "Subset of loot_box, gacha, mystery_box, card_pack, spin_wheel."
+        },
+        {
+          "name": "odds_disclosure_url",
+          "type": "string",
+          "description": "Public odds page; required when paid randomized items exist."
+        },
+        {
+          "name": "odds_shown_before_purchase",
+          "type": "boolean",
+          "description": "Required true when has_paid_randomized_items, otherwise publication is refused; default false."
+        },
+        {
+          "name": "product_ids",
+          "type": "list[string]",
+          "description": "InAppProduct ids that award randomized items; default []."
+        },
+        {
+          "name": "restricted_territories",
+          "type": "list[string]",
+          "description": "CLDR codes where the mechanics are withheld (e.g. BE, NL); default []."
+        },
+        {
+          "name": "declared_at",
+          "type": "string",
+          "description": "Declaration date-time."
+        }
+      ]
+    },
+    {
+      "name": "DataSafetyDeclaration",
+      "role": "Play's Data safety section projection — collection/sharing/security statements that gate updates and start a review clock.",
+      "visibility": "indirect",
+      "lifecycle": "declare_data_safety creates it in submitted and starts the data_safety_review_hours clock; the store moves it to accepted or rejected, and a rejected declaration must be re-declared before the train can commit; read back inside get_game.data_safety.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Declaration id, dsd_*."
+        },
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Owning title."
+        },
+        {
+          "name": "data_collected",
+          "type": "list[dict]",
+          "description": "{data_type, collected, shared, purposes[], optional} entries."
+        },
+        {
+          "name": "encrypted_in_transit",
+          "type": "boolean",
+          "description": "Security practice statement."
+        },
+        {
+          "name": "deletion_request_mechanism",
+          "type": "string",
+          "description": "How users request deletion."
+        },
+        {
+          "name": "account_deletion_url",
+          "type": "string",
+          "description": "Required where accounts exist; null otherwise."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft, submitted, accepted or rejected."
+        },
+        {
+          "name": "committed_at",
+          "type": "string",
+          "description": "Submission date-time; basis of the data_safety_review_hours clock."
+        }
+      ]
+    },
+    {
+      "name": "InAppProduct",
+      "role": "The monetization catalog across both stores — the Play SKU / Apple product-id pair that live-service revenue and the randomized-items check depend on.",
+      "visibility": "direct",
+      "lifecycle": "create_in_app_product creates it inactive/MISSING_METADATA; set_in_app_product_price sets default and regional prices; set_in_app_product_status activates or unpublishes it (activation is refused until the referenced train is submitted on iOS); list_in_app_products discovers it and declare_randomized_items references it.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Desk id, iap_*."
+        },
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Owning title."
+        },
+        {
+          "name": "sku",
+          "type": "string",
+          "description": "Play sku, unique within the app."
+        },
+        {
+          "name": "apple_product_id",
+          "type": "string",
+          "description": "App Store Connect productId, reverse-DNS and unique."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Internal product name."
+        },
+        {
+          "name": "purchase_type",
+          "type": "string",
+          "description": "Play managedUser/subscription or Apple consumable/non_consumable/non_renewing_subscription/auto_renewable_subscription; default managedUser."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Play status: active (published and purchasable) or inactive; default inactive."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Apple in-app product state: MISSING_METADATA (default), READY_TO_SUBMIT, WAITING_FOR_REVIEW, IN_REVIEW, DEVELOPER_ACTION_NEEDED, PENDING_BINARY_APPROVAL, APPROVED or REJECTED."
+        },
+        {
+          "name": "default_price",
+          "type": "dict",
+          "description": "{currency_code, units, nanos}; cannot be zero and currency_code must equal the merchant currency."
+        },
+        {
+          "name": "prices",
+          "type": "map[string->dict]",
+          "description": "Region CLDR code -> {currency_code, units, nanos}; no entry may be zero; default {}."
+        },
+        {
+          "name": "listings",
+          "type": "map[string->dict]",
+          "description": "BCP-47 -> {title, description, benefits[]} localized store listings; default {}."
+        },
+        {
+          "name": "default_language",
+          "type": "string",
+          "description": "Default BCP-47 locale."
+        },
+        {
+          "name": "subscription_period",
+          "type": "string",
+          "description": "ISO-8601 period, one of P1W, P1M, P3M, P6M, P1Y; null when not a subscription."
+        },
+        {
+          "name": "trial_period",
+          "type": "string",
+          "description": "P7D to P999D; null when unused."
+        },
+        {
+          "name": "grace_period",
+          "type": "string",
+          "description": "P0D, P3D, P7D, P14D or P30D; null when unused."
+        },
+        {
+          "name": "randomized_items",
+          "type": "boolean",
+          "description": "Whether this SKU awards randomized items; such products must appear in the disclosure and be active before release; default false."
+        },
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Train shipping the product change; null when unattached."
+        }
+      ]
+    },
+    {
+      "name": "StoreDeadline",
+      "role": "The dated obligation inventory: one computed clock per obligation, derived from the policy windows and the object carrying the clock.",
+      "visibility": "internal",
+      "lifecycle": "Never stored and never stamped met; recomputed from PublisherProfile.today at every list_deadlines and check_release_compliance call and returned as rows.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "DDL-##### identifier."
+        },
+        {
+          "name": "entity_ref",
+          "type": "string",
+          "description": "The object carrying the clock (rel_, bld_, sv_, pr_, game_, dsd_)."
+        },
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Scope game."
+        },
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Scope train; null for game- or build-scoped clocks."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "One of the deadline_categories reference rows."
+        },
+        {
+          "name": "obligation",
+          "type": "string",
+          "description": "Human-readable action required."
+        },
+        {
+          "name": "basis_field",
+          "type": "string",
+          "description": "Field the clock is measured from."
+        },
+        {
+          "name": "basis_at",
+          "type": "string",
+          "description": "Clock start."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Due moment."
+        },
+        {
+          "name": "hours_remaining",
+          "type": "float",
+          "description": "Hours from today to due_at; negative means overdue."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "upcoming, due_soon, overdue, met, missed, expired or stale."
+        },
+        {
+          "name": "consequence",
+          "type": "string",
+          "description": "What happens if the obligation is missed."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Authoritative source URL."
+        }
+      ]
+    },
+    {
+      "name": "ReleaseEvent",
+      "role": "Append-only ledger proving that an advance actually landed in a store; the audit trail behind the current state of games, trains and declarations.",
+      "visibility": "internal",
+      "lifecycle": "Appended by every mutating tool (register_build, create_release, set_play_track_release, commit_play_edit, store version/review/phased-release tools, recovery tools, declaration tools, IAP tools); never edited or deleted, and it is what the read tools' state, updated_at and deadline rows are consistent with.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "evt_* identifier."
+        },
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Scope game."
+        },
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Scope train; null for game-level declarations and builds."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Closed list: build.registered, release.created, play_edit.opened, play_track_release.set, play_edit.committed, store_version.created, store_version.updated, review.submitted, review.state_changed, review.message_received, version.released, phased_release.created, phased_release.state_changed, app_recovery.created, app_recovery.deployed, content_rating.submitted, age_rating.declared, randomized_items.declared, data_safety.committed, in_app_product.activated."
+        },
+        {
+          "name": "store",
+          "type": "string",
+          "description": "google_play or app_store_connect."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Event date-time."
+        },
+        {
+          "name": "payload_ref",
+          "type": "string",
+          "description": "Id of the object the event recorded."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_publisher_profile",
+      "goal": "Supplies every workflow's preconditions: store identities, agreements_in_effect, the merchant currency Play prices must match, the policy windows every deadline reads, and the simulated today.",
+      "behavior": "Read-only and never errors; performs no mutation. Returns the single PublisherProfile for the signed-in account.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "publisher_name": "Northlight Interactive ApS",
+            "google_developer_account_id": "6234158872049",
+            "service_account_email": "play-publisher@northlight-release.iam.gserviceaccount.com",
+            "apple_team_id": "9A8B7C6D5E",
+            "apple_issuer_id": "5f2c9a10-7d4e-4b31-9f77-1c8a0b6e2d43",
+            "apple_key_id": "2X9YQ4WZ7L",
+            "apple_provider_id": "128743902",
+            "default_merchant_currency": "USD",
+            "agreements_in_effect": true,
+            "policy_windows": {
+              "phased_release_days": 7,
+              "play_edit_expiry_minutes": 60,
+              "review_first_response_hours": 24,
+              "review_reply_window_hours": 72,
+              "build_expiry_days": 90,
+              "staged_rollout_step_max_days": 3,
+              "data_safety_review_hours": 48,
+              "target_api_level_submission_date": "2026-08-31",
+              "target_api_level_extension_date": "2026-11-01",
+              "min_extension_request_days": 30
+            },
+            "today": "2026-06-01"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Provides the closed enums and authoritative rows (deadline_categories, release_statuses, store_version_states, phased_release_states, play_tracks, rating_authorities, age_rating_bands, age_rating_descriptors, android_api_levels, in_app_purchase_types, in_app_product_states, subscription_periods, territories, recovery_states, game_genres, release_note_languages) needed to build valid requests and to explain refusals before any release work.",
+      "behavior": "Read-only. Returns {table, total_results, items[]} filtered by query when given, capped at limit. An unknown table name returns the Google error envelope with reason invalidValue and changes no state.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Reference table name; null returns the table index.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Substring filter applied to row values.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows returned.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "release_statuses",
+            "total_results": 5,
+            "items": [
+              {
+                "status": "draft",
+                "description": "The release's APKs are not being served to users.",
+                "source": "https://developers.google.com/android-publisher/api-ref/rest/v3/edits.tracks"
+              },
+              {
+                "status": "inProgress",
+                "description": "The release's APKs are being served to a fraction of users, determined by 'userFraction'.",
+                "source": "https://developers.google.com/android-publisher/api-ref/rest/v3/edits.tracks"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "No reference table named 'reviews' exists.",
+              "errors": [
+                {
+                  "domain": "androidpublisher",
+                  "reason": "invalidValue",
+                  "message": "Unknown table 'reviews'."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_games",
+      "goal": "Portfolio discovery before any release work: reveals game_* ids, both store identities, the live version and target API level, and the nearest dated obligation so the agent can pick the title to ship.",
+      "behavior": "Read-only. Filters by state, has_randomized_items and a free-text query, caps at limit, and attaches next_due (the nearest StoreDeadline row for the game) to every summary.",
+      "parameters": [
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Filter on Game.state (in_development, live, unpublished).",
+          "default": null
+        },
+        {
+          "name": "has_randomized_items",
+          "type": "boolean",
+          "description": "Filter on the randomized-items flag.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text match on name or package_name.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum games returned.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total_results": 1,
+            "games": [
+              {
+                "id": "game_0113kQ9mSkyforgePraxis",
+                "name": "Skyforge Tactics",
+                "package_name": "com.northlight.skyforge",
+                "apple_app_id": "1612845530",
+                "current_version_string": "4.11.2",
+                "target_api_level": 35,
+                "state": "live",
+                "next_due": {
+                  "deadline_id": "DDL-00301",
+                  "category": "target_api_level_submission",
+                  "due_at": "2026-08-31",
+                  "status": "upcoming"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_game",
+      "goal": "The single read that returns a game's live Play tracks with their releases plus its ContentRating, AgeRatingDeclaration and DataSafetyDeclaration, so every declaration submitted and every track release committed can be verified.",
+      "behavior": "Read-only. Folds Play's edits.tracks.list into tracks[] and returns the current declaration projections (null when never submitted). An unknown id returns the Google error envelope with reason notFound and no state change. Embedded store resources keep the store's wire casing.",
+      "parameters": [
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Game id from list_games.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "game_0113kQ9mSkyforgePraxis",
+            "name": "Skyforge Tactics",
+            "package_name": "com.northlight.skyforge",
+            "apple_app_id": "1612845530",
+            "platforms": [
+              "ANDROID",
+              "IOS"
+            ],
+            "genre": "strategy",
+            "monetization_model": "free_to_play",
+            "has_randomized_items": true,
+            "target_api_level": 35,
+            "min_api_level": 24,
+            "primary_age_band": "13+",
+            "current_version_string": "4.11.2",
+            "current_version_code": "41102",
+            "state": "live",
+            "tracks": [
+              {
+                "track": "production",
+                "form_factor": "mobile",
+                "releases": [
+                  {
+                    "name": "4.11.2",
+                    "versionCodes": [
+                      "41102"
+                    ],
+                    "status": "completed",
+                    "releaseNotes": [
+                      {
+                        "language": "en-US",
+                        "text": "Season 7 balance pass and two new commanders."
+                      }
+                    ],
+                    "inAppUpdatePriority": 2
+                  }
+                ]
+              },
+              {
+                "track": "beta",
+                "form_factor": "mobile",
+                "releases": [
+                  {
+                    "name": "4.12.0-rc2",
+                    "versionCodes": [
+                      "41201",
+                      "41202"
+                    ],
+                    "status": "inProgress",
+                    "userFraction": 0.1,
+                    "countryTargeting": {
+                      "countries": [
+                        "US",
+                        "GB",
+                        "DK"
+                      ],
+                      "includeRestOfWorld": false
+                    },
+                    "inAppUpdatePriority": 5
+                  }
+                ]
+              }
+            ],
+            "content_rating": {
+              "id": "cr_2207fQn1",
+              "questionnaire_email": "ratings@northlight.example",
+              "category": "GAME",
+              "draft": false,
+              "randomized_items_declared": true,
+              "submitted_at": "2026-02-14T10:02:00Z",
+              "valid_for_version_string": "4.12.0",
+              "overridden_by_authority": false,
+              "results": [
+                {
+                  "authority": "ESRB",
+                  "rating_label": "TEEN",
+                  "min_age": 13,
+                  "territories": [
+                    "US",
+                    "CA",
+                    "MX"
+                  ],
+                  "descriptors": [
+                    "Violence",
+                    "Users Interact",
+                    "In-Game Purchases"
+                  ],
+                  "refused_classification": false
+                },
+                {
+                  "authority": "PEGI",
+                  "rating_label": "PEGI 12",
+                  "min_age": 12,
+                  "territories": [
+                    "GB",
+                    "DE",
+                    "FR",
+                    "NL",
+                    "BE",
+                    "ES",
+                    "IT",
+                    "SE",
+                    "DK"
+                  ],
+                  "descriptors": [
+                    "Violence",
+                    "In-Game Purchases"
+                  ],
+                  "refused_classification": false
+                }
+              ]
+            },
+            "age_rating_declaration": {
+              "id": "ard_8812",
+              "age_rating_override_v2": "NONE",
+              "korea_age_rating_override": "NONE",
+              "computed_age_rating": "13+",
+              "loot_box": true,
+              "gambling": false
+            },
+            "data_safety": {
+              "id": "dsd_4471",
+              "status": "accepted",
+              "encrypted_in_transit": true,
+              "deletion_request_mechanism": "in-app path: Settings > Account > Delete account",
+              "account_deletion_url": "https://northlight.example/delete-account",
+              "committed_at": "2026-03-02T09:11:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "status": "NOT_FOUND",
+              "message": "No game found with id game_0000.",
+              "errors": [
+                {
+                  "domain": "androidpublisher",
+                  "reason": "notFound",
+                  "message": "Unknown game."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_builds",
+      "goal": "Discovers bld_* ids for create_release and update_store_version, and surfaces build_state and the 90-day expires_at so an expired or failed artifact is spotted before it is attached.",
+      "behavior": "Read-only. Filters by game_id, platform and build_state, caps at limit, and returns each build with its uploaded_at/expires_at and current release_id.",
+      "parameters": [
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Game whose builds are listed.",
+          "default": null
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "Filter ANDROID or IOS.",
+          "default": null
+        },
+        {
+          "name": "build_state",
+          "type": "string",
+          "description": "Filter PROCESSING, FAILED, INVALID or VALID.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum builds returned.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total_results": 1,
+            "builds": [
+              {
+                "id": "bld_30914",
+                "game_id": "game_0113kQ9mSkyforgePraxis",
+                "platform": "ANDROID",
+                "version_code": "41202",
+                "apple_build_number": null,
+                "version_string": "4.12.0",
+                "target_api_level": 36,
+                "min_api_level": 24,
+                "bundle_size_bytes": 184320512,
+                "build_state": "VALID",
+                "uploaded_at": "2026-05-29T12:10:00Z",
+                "expires_at": "2026-08-27T12:10:00Z",
+                "release_id": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_build",
+      "goal": "Advances the pipeline state so a release train has an artifact to attach; validates the Play version identity and the target API level the policy gate reads.",
+      "behavior": "Creates the Build in PROCESSING and settles it to VALID. Requires exactly one platform version identifier (version_code for ANDROID, apple_build_number for IOS), a version_code strictly greater than every prior code for the game and unique within it, and a target_api_level at or above the current policy floor when Android. Sets expires_at = uploaded_at + build_expiry_days and appends a build.registered ReleaseEvent. Invalid input returns the Google error envelope and creates no build.",
+      "parameters": [
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Owning game from list_games.",
+          "default": null
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "ANDROID or IOS.",
+          "default": null
+        },
+        {
+          "name": "version_string",
+          "type": "string",
+          "description": "Human version, e.g. 4.12.0.",
+          "default": null
+        },
+        {
+          "name": "version_code",
+          "type": "string",
+          "description": "Play versionCode as int64 string; required for ANDROID.",
+          "default": null
+        },
+        {
+          "name": "apple_build_number",
+          "type": "string",
+          "description": "CFBundleVersion; required for IOS.",
+          "default": null
+        },
+        {
+          "name": "target_api_level",
+          "type": "integer",
+          "description": "Android target API level; validated against the policy floor.",
+          "default": null
+        },
+        {
+          "name": "min_api_level",
+          "type": "integer",
+          "description": "Android min API level.",
+          "default": null
+        },
+        {
+          "name": "bundle_size_bytes",
+          "type": "integer",
+          "description": "Upload size in bytes, > 0.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "bld_30914",
+            "game_id": "game_0113kQ9mSkyforgePraxis",
+            "platform": "ANDROID",
+            "version_code": "41202",
+            "apple_build_number": null,
+            "version_string": "4.12.0",
+            "target_api_level": 36,
+            "min_api_level": 24,
+            "bundle_size_bytes": 184320512,
+            "build_state": "VALID",
+            "uploaded_at": "2026-05-29T12:10:00Z",
+            "expires_at": "2026-08-27T12:10:00Z",
+            "release_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "Version code 41102 is not greater than the existing version code 41202.",
+              "errors": [
+                {
+                  "domain": "androidpublisher",
+                  "reason": "versionCodeNotMonotonic",
+                  "message": "versionCodes must be strictly increasing per app."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_releases",
+      "goal": "The dated inventory entry point: finds open trains, halted rollouts, paused phased releases and rejected submissions, each with next_due, and supplies the release_id every Play, Apple and compliance tool needs.",
+      "behavior": "Read-only. Filters by game_id, state, channel and due_within_hours (rows whose nearest deadline falls inside the horizon), caps at limit, and attaches next_due to each row.",
+      "parameters": [
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Restrict to one game.",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Filter preparing, rolling_out, paused or released.",
+          "default": null
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "Filter the store channel.",
+          "default": null
+        },
+        {
+          "name": "due_within_hours",
+          "type": "number",
+          "description": "Only trains whose nearest deadline is within this many hours.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum releases returned.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total_results": 1,
+            "releases": [
+              {
+                "id": "rel_7751",
+                "game_id": "game_0113kQ9mSkyforgePraxis",
+                "version_string": "4.12.0",
+                "channel": "production",
+                "state": "paused",
+                "created_at": "2026-05-29T12:20:44Z",
+                "updated_at": "2026-06-02T08:47:52Z",
+                "next_due": {
+                  "deadline_id": "DDL-00322",
+                  "category": "phased_release_pause_budget",
+                  "due_at": "2026-06-06T00:00:00Z",
+                  "hours_remaining": 110.0,
+                  "status": "due_soon"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_release",
+      "goal": "Opens the release train that will be shipped to both stores, binding a valid build to a channel and opening the Play edit the first Play mutation will queue on.",
+      "behavior": "Enforces one open train per game+channel (a second open train is refused). Requires a Build in VALID state, unexpired (expires_at in the future) and not already attached to another train. Creates the Release in preparing, opens a PlayEdit returned as play_edit_id with play_edit_expiry_time_seconds, and appends release.created and play_edit.opened events. On invalid channel, build state, expiry or duplicate open train, returns the Google error envelope and creates nothing.",
+      "parameters": [
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Owning game.",
+          "default": null
+        },
+        {
+          "name": "build_id",
+          "type": "string",
+          "description": "Build from list_builds / register_build.",
+          "default": null
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "Store channel, e.g. production, beta.",
+          "default": null
+        },
+        {
+          "name": "version_string",
+          "type": "string",
+          "description": "Version the train ships; must match the Apple version string.",
+          "default": null
+        },
+        {
+          "name": "version_code",
+          "type": "string",
+          "description": "Play version code; defaults to the build's code.",
+          "default": null
+        },
+        {
+          "name": "apple_build_number",
+          "type": "string",
+          "description": "Apple build number; defaults to the build's number.",
+          "default": null
+        },
+        {
+          "name": "target_track",
+          "type": "string",
+          "description": "Play track the train targets.",
+          "default": "production"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "rel_7751",
+            "game_id": "game_0113kQ9mSkyforgePraxis",
+            "version_string": "4.12.0",
+            "version_code": "41202",
+            "apple_build_number": "41202",
+            "build_id": "bld_30914",
+            "channel": "production",
+            "state": "preparing",
+            "created_at": "2026-05-29T12:20:44Z",
+            "updated_at": "2026-05-29T12:20:44Z",
+            "released_at": null,
+            "play_edit_id": "0fKd2mQ9sVp1",
+            "play_edit_expiry_time_seconds": "1780560000",
+            "target_track": "production"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "FAILED_PRECONDITION",
+              "message": "A release train is already open for com.northlight.skyforge on track production.",
+              "errors": [
+                {
+                  "domain": "androidpublisher",
+                  "reason": "releaseAlreadyOpen",
+                  "message": "Close or ship rel_7690 before opening another train."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_release",
+      "goal": "Reads the whole train back so both store state machines can be reconciled: Play track release and edit, Apple version state and phased release, and the declarations and deadlines the train created.",
+      "behavior": "Read-only. Returns the desk Release envelope with desk-normalized play{} and app_store{} blocks (embedded store resources keep their own casing) plus the declaration ids and deadlines_created rows. An unknown id returns the Google error envelope.",
+      "parameters": [
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Train id from list_releases or create_release.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "rel_7751",
+            "game_id": "game_0113kQ9mSkyforgePraxis",
+            "version_string": "4.12.0",
+            "version_code": "41202",
+            "apple_build_number": "41202",
+            "build_id": "bld_30914",
+            "channel": "production",
+            "state": "paused",
+            "created_at": "2026-05-29T12:20:44Z",
+            "updated_at": "2026-06-02T08:47:52Z",
+            "released_at": null,
+            "play": {
+              "play_edit_id": null,
+              "track": "production",
+              "release_status": "completed",
+              "user_fraction": null,
+              "version_codes": [
+                "41201",
+                "41202"
+              ]
+            },
+            "app_store": {
+              "store_version_id": "b7a1d0e9-2c44-4f8a-a1f0-63c9e5d20ab7",
+              "app_version_state": "READY_FOR_DISTRIBUTION",
+              "release_type": "AFTER_APPROVAL",
+              "phased_release": {
+                "id": "pr_55210",
+                "phased_release_state": "PAUSED",
+                "start_date": "2026-06-01T00:00:00Z",
+                "current_day_number": 3,
+                "total_pause_duration": 2
+              }
+            },
+            "content_rating_id": "cr_2207fQn1",
+            "age_rating_declaration_id": "ard_8812",
+            "randomized_items_disclosure_id": "rid_3310",
+            "deadlines_created": [
+              {
+                "deadline_id": "DDL-00322",
+                "category": "phased_release_pause_budget",
+                "due_at": "2026-06-06T00:00:00Z",
+                "hours_remaining": 110.0,
+                "status": "due_soon"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "status": "NOT_FOUND",
+              "message": "No release found with id rel_0000.",
+              "errors": [
+                {
+                  "domain": "androidpublisher",
+                  "reason": "notFound",
+                  "message": "Unknown release train."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_play_track_release",
+      "goal": "The core Play advance: drafts the release, starts a staged rollout, halts it, resumes it, or completes it — queued on an edit so commit_play_edit can make it live.",
+      "behavior": "Opens a PlayEdit when none is open (or a previous edit lapsed) and returns play_edit_id and play_edit_expiry_time_seconds; otherwise reuses the open edit. Queues the TrackRelease mutation invisibly until commit_play_edit. Enforces the API rules verbatim: user_fraction only when status is inProgress or halted; country_targeting only for inProgress releases in the production track; staged rollouts only for updates, never a first publication; version_codes must belong to the train's build; the named track must exist. Halting affects only users who have not yet received the version and resuming targets the same user set. Creates a play_staged_rollout_step deadline when an inProgress percentage is set. Illegal requests, expired edits and concurrent edits return the Google error envelope and leave the edit untouched.",
+      "parameters": [
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Train from list_releases / create_release.",
+          "default": null
+        },
+        {
+          "name": "track",
+          "type": "string",
+          "description": "Play track identifier, e.g. production, beta, wear:production.",
+          "default": "production"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Desired TrackRelease status: draft, inProgress, halted or completed.",
+          "default": null
+        },
+        {
+          "name": "version_codes",
+          "type": "list[string]",
+          "description": "Version codes served by the release, including codes retained from previous releases.",
+          "default": null
+        },
+        {
+          "name": "user_fraction",
+          "type": "float",
+          "description": "0 < f < 1 staged-rollout fraction; legal only for inProgress/halted.",
+          "default": null
+        },
+        {
+          "name": "release_notes",
+          "type": "list[dict]",
+          "description": "{language BCP-47, text} entries.",
+          "default": []
+        },
+        {
+          "name": "country_targeting",
+          "type": "dict",
+          "description": "{countries[], include_rest_of_world}; legal only for inProgress releases in the production track.",
+          "default": null
+        },
+        {
+          "name": "in_app_update_priority",
+          "type": "integer",
+          "description": "0-5 priority; immutable once rolled out.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "play_edit_id": "0fKd2mQ9sVp1",
+            "play_edit_expiry_time_seconds": "1780560000",
+            "release_id": "rel_7751",
+            "track": {
+              "track": "production",
+              "releases": [
+                {
+                  "name": "4.12.0",
+                  "versionCodes": [
+                    "41201",
+                    "41202"
+                  ],
+                  "releaseNotes": [
+                    {
+                      "language": "en-US",
+                      "text": "Season 8, new guild raid, and a full balance pass."
+                    }
+                  ],
+                  "status": "inProgress",
+                  "userFraction": 0.05,
+                  "countryTargeting": {
+                    "countries": [
+                      "US",
+                      "GB",
+                      "DK",
+                      "SE"
+                    ],
+                    "includeRestOfWorld": false
+                  },
+                  "inAppUpdatePriority": 5
+                }
+              ]
+            },
+            "committed": false,
+            "deadline_created": {
+              "deadline_id": "DDL-00317",
+              "category": "play_staged_rollout_step",
+              "obligation": "Increase or halt the staged rollout percentage",
+              "basis_field": "track_release.updated_at",
+              "basis_at": "2026-06-01T09:12:00Z",
+              "due_at": "2026-06-04T09:12:00Z",
+              "hours_remaining": 72.0,
+              "status": "upcoming",
+              "consequence": "Staged rollouts don't increase automatically; the update reaches no additional users.",
+              "source": "https://support.google.com/googleplay/android-developer/answer/6346149"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "userFraction can only be set when status is \"inProgress\" or \"halted\".",
+              "errors": [
+                {
+                  "domain": "androidpublisher",
+                  "reason": "invalidUserFraction",
+                  "message": "Release status is 'draft'."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "commit_play_edit",
+      "goal": "Makes the queued Play changes live so the track release actually serves users; nothing the desk drafted on Play counts until this succeeds.",
+      "behavior": "Commits every queued mutation on the train's open edit; Play validates the whole edit atomically (all changes land or none). Refused while the game has no valid ContentRating (CONTENT_RATING_REQUIRED) or while agreements_in_effect is false. On success sets PlayEdit.committed true, clears the pending changes, appends play_edit.committed, and returns the committed edit plus the resulting release_status and user_fraction. An expired edit, a validation failure with per-change reasons, an empty edit or a concurrent edit returns the Google error envelope and leaves the store unchanged.",
+      "parameters": [
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Train whose open edit should be committed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "play_edit_id": "0fKd2mQ9sVp1",
+            "id": "0fKd2mQ9sVp1",
+            "expiryTimeSeconds": "1780560000",
+            "committed": true,
+            "release": {
+              "id": "rel_7751",
+              "play_release_status": "inProgress",
+              "play_user_fraction": 0.05
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "Edit validation failed: the release changes cannot be applied.",
+              "errors": [
+                {
+                  "domain": "androidpublisher",
+                  "reason": "editValidationFailed",
+                  "message": "versionCodes [41202] are not attached to build bld_30914."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_store_version",
+      "goal": "Creates the Apple appStoreVersions resource for a train so the iOS side of the release has an addressable version in PREPARE_FOR_SUBMISSION.",
+      "behavior": "Creates the StoreVersion for the train in PREPARE_FOR_SUBMISSION with the given release_type (SCHEDULED requires earliest_release_date) and appends store_version.created. A version string that already exists for the app, or an invalid release type, returns the Apple error envelope and creates nothing.",
+      "parameters": [
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Owning train.",
+          "default": null
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "Apple platform; default IOS.",
+          "default": "IOS"
+        },
+        {
+          "name": "version_string",
+          "type": "string",
+          "description": "Must match the train's version_string.",
+          "default": null
+        },
+        {
+          "name": "copyright",
+          "type": "string",
+          "description": "Copyright line, at most 200 characters.",
+          "default": null
+        },
+        {
+          "name": "release_type",
+          "type": "string",
+          "description": "MANUAL, AFTER_APPROVAL (default) or SCHEDULED.",
+          "default": "AFTER_APPROVAL"
+        },
+        {
+          "name": "earliest_release_date",
+          "type": "string",
+          "description": "Required when release_type is SCHEDULED.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "type": "appStoreVersions",
+              "id": "b7a1d0e9-2c44-4f8a-a1f0-63c9e5d20ab7",
+              "attributes": {
+                "platform": "IOS",
+                "versionString": "4.12.0",
+                "appVersionState": "PREPARE_FOR_SUBMISSION",
+                "releaseType": "AFTER_APPROVAL",
+                "earliestReleaseDate": null,
+                "copyright": "2026 Northlight Interactive ApS",
+                "createdDate": "2026-05-29T12:31:07Z",
+                "downloadable": false,
+                "reviewType": "APP_STORE"
+              },
+              "release_id": "rel_7751",
+              "build_id": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "id": "d4b2a9c1-8f77-4c3a-b0de-7c1e5a2d9f60",
+                "status": "409",
+                "code": "STATE_ERROR",
+                "title": "The request cannot be fulfilled because of the state of the resource.",
+                "detail": "A version with versionString 4.12.0 already exists for this app."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_store_version",
+      "goal": "Attaches the build and chooses the release timing (MANUAL / AFTER_APPROVAL / SCHEDULED) while Apple still allows metadata edits.",
+      "behavior": "Legal only while app_version_state is PREPARE_FOR_SUBMISSION or READY_FOR_REVIEW; once past that, no edit is accepted. An expired build cannot be attached. SCHEDULED requires a valid earliest_release_date and AFTER_APPROVAL/MANUAL clear it. Appends store_version.updated. Illegal state, an expired build or an invalid date returns the Apple error envelope and leaves the version unchanged.",
+      "parameters": [
+        {
+          "name": "store_version_id",
+          "type": "string",
+          "description": "Version from create_store_version or get_release.app_store.",
+          "default": null
+        },
+        {
+          "name": "build_id",
+          "type": "string",
+          "description": "Build to attach; must be VALID and unexpired.",
+          "default": null
+        },
+        {
+          "name": "version_string",
+          "type": "string",
+          "description": "Replacement version string.",
+          "default": null
+        },
+        {
+          "name": "release_type",
+          "type": "string",
+          "description": "MANUAL, AFTER_APPROVAL or SCHEDULED.",
+          "default": null
+        },
+        {
+          "name": "earliest_release_date",
+          "type": "string",
+          "description": "Scheduled availability moment; only with SCHEDULED.",
+          "default": null
+        },
+        {
+          "name": "copyright",
+          "type": "string",
+          "description": "Replacement copyright line.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "type": "appStoreVersions",
+              "id": "b7a1d0e9-2c44-4f8a-a1f0-63c9e5d20ab7",
+              "attributes": {
+                "platform": "IOS",
+                "versionString": "4.12.0",
+                "appVersionState": "PREPARE_FOR_SUBMISSION",
+                "releaseType": "MANUAL",
+                "earliestReleaseDate": null,
+                "copyright": "2026 Northlight Interactive ApS",
+                "downloadable": false,
+                "reviewType": "APP_STORE"
+              },
+              "relationships": {
+                "build": {
+                  "data": {
+                    "type": "builds",
+                    "id": "bld_30914"
+                  }
+                }
+              }
+            },
+            "build_id": "bld_30914"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "id": "6a1f7e30-2b94-4d18-8c55-0e9a4c7b1d22",
+                "status": "409",
+                "code": "STATE_ERROR",
+                "title": "The request cannot be fulfilled because of the state of the resource.",
+                "detail": "App Store version b7a1d0e9- is in state WAITING_FOR_REVIEW; metadata is no longer editable."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_for_review",
+      "goal": "The core iOS certification advance: submits the version and its items to App Review and creates the submission envelope that later carries rejections and counterparty messages.",
+      "behavior": "Creates the ReviewSubmission and moves the version to WAITING_FOR_REVIEW; every included item must be accepted for the app to publish. Requires complete metadata, a VALID unexpired attached build, and agreements_in_effect true; refused while the game has no valid ContentRating (CONTENT_RATING_REQUIRED). Creates the review_first_response deadline from submitted_date. Illegal state, missing metadata, an invalid binary, agreements out of effect or unresolved prior issues return the Apple error envelope and leave both version and submission unchanged.",
+      "parameters": [
+        {
+          "name": "store_version_id",
+          "type": "string",
+          "description": "Version to submit.",
+          "default": null
+        },
+        {
+          "name": "items",
+          "type": "list[dict]",
+          "description": "{type APP_STORE_VERSION|IN_APP_PURCHASE|IN_APP_EVENT, id} items to review; default [] adds only the version.",
+          "default": []
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Notes for App Review.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "type": "appStoreReviewSubmissions",
+              "id": "8f4c1b52-7a3d-4e09-9c11-5b6e0d2a7f31",
+              "attributes": {
+                "platform": "IOS",
+                "state": "WAITING_FOR_REVIEW",
+                "submittedDate": "2026-06-01T07:02:00Z"
+              },
+              "relationships": {
+                "appStoreVersion": {
+                  "data": {
+                    "type": "appStoreVersions",
+                    "id": "b7a1d0e9-2c44-4f8a-a1f0-63c9e5d20ab7"
+                  }
+                }
+              }
+            },
+            "store_version": {
+              "id": "b7a1d0e9-2c44-4f8a-a1f0-63c9e5d20ab7",
+              "attributes": {
+                "appVersionState": "WAITING_FOR_REVIEW",
+                "versionString": "4.12.0",
+                "releaseType": "AFTER_APPROVAL"
+              }
+            },
+            "items": [
+              {
+                "type": "APP_STORE_VERSION",
+                "id": "b7a1d0e9-2c44-4f8a-a1f0-63c9e5d20ab7",
+                "state": "WAITING_FOR_REVIEW"
+              },
+              {
+                "type": "IN_APP_PURCHASE",
+                "id": "1912845501",
+                "state": "READY_TO_SUBMIT"
+              }
+            ],
+            "deadline": {
+              "category": "review_first_response",
+              "due_at": "2026-06-02T07:02:00Z",
+              "hours_remaining": 24.0,
+              "status": "upcoming"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "id": "3c8b1a94-5d27-4e60-9b0f-1a2c7e4d5f83",
+                "status": "409",
+                "code": "STATE_ERROR",
+                "title": "The request cannot be fulfilled because of the state of the resource.",
+                "detail": "App Store version b7a1d0e9- has no build attached; attach a valid build before submitting."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_review_status",
+      "goal": "Verifies the review outcome and reads the counterparty's rejection messages and reply deadline for a train, so an unanswered App Review thread can be answered or a rejection resolved.",
+      "behavior": "Read-only. Finds the train's submission and returns the Apple envelope plus the flattened store_version, items[], messages[], rejection_reasons[] and the review_message_reply deadline computed from the latest unresolved Apple message. A train with no submission, or an unknown id, returns the Apple error envelope.",
+      "parameters": [
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Train whose submission is read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "type": "appStoreReviewSubmissions",
+              "id": "8f4c1b52-7a3d-4e09-9c11-5b6e0d2a7f31",
+              "attributes": {
+                "platform": "IOS",
+                "state": "UNRESOLVED_ISSUES",
+                "submittedDate": "2026-06-01T07:02:00Z"
+              },
+              "relationships": {
+                "appStoreVersion": {
+                  "data": {
+                    "type": "appStoreVersions",
+                    "id": "b7a1d0e9-2c44-4f8a-a1f0-63c9e5d20ab7"
+                  }
+                }
+              }
+            },
+            "store_version": {
+              "id": "b7a1d0e9-2c44-4f8a-a1f0-63c9e5d20ab7",
+              "attributes": {
+                "platform": "IOS",
+                "appVersionState": "REJECTED",
+                "versionString": "4.12.0",
+                "releaseType": "AFTER_APPROVAL",
+                "earliestReleaseDate": null,
+                "copyright": "2026 Northlight Interactive ApS",
+                "createdDate": "2026-05-29T12:31:07Z",
+                "downloadable": false,
+                "reviewType": "APP_STORE"
+              }
+            },
+            "items": [
+              {
+                "type": "APP_STORE_VERSION",
+                "id": "b7a1d0e9-2c44-4f8a-a1f0-63c9e5d20ab7",
+                "state": "REJECTED"
+              },
+              {
+                "type": "IN_APP_PURCHASE",
+                "id": "1912845501",
+                "state": "ACCEPTED"
+              }
+            ],
+            "messages": [
+              {
+                "id": "msg_1",
+                "from": "APPLE",
+                "created_date": "2026-06-01T18:20:00Z",
+                "body": "Guideline 3.1.1 — the odds for the Season 8 loot chest are not disclosed before purchase.",
+                "resolved": false
+              }
+            ],
+            "rejection_reasons": [
+              {
+                "code": "3.1.1",
+                "title": "In-App Purchase",
+                "detail": "Apps offering randomized virtual items for purchase must disclose the odds of receiving each type of item before purchase."
+              }
+            ],
+            "deadline": {
+              "category": "review_message_reply",
+              "due_at": "2026-06-04T18:20:00Z",
+              "hours_remaining": 81.2,
+              "status": "upcoming"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "id": "9e0d4b21-7c35-4a88-91f2-6b3d8e0f5a17",
+                "status": "404",
+                "code": "RESOURCE_NOT_FOUND",
+                "title": "The specified resource does not exist.",
+                "detail": "Release train rel_0000 has no App Store submission."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_version",
+      "goal": "Performs the manual-release advance: a MANUAL version parked at PENDING_DEVELOPER_RELEASE is pushed to distribution at the developer's chosen moment.",
+      "behavior": "Legal only when app_version_state is PENDING_DEVELOPER_RELEASE; on success the version moves to PROCESSING_FOR_DISTRIBUTION and then READY_FOR_DISTRIBUTION (which additionally requires agreements_in_effect), appends version.released, and the train can reach released once Play also completes. Any other state returns the Apple error envelope and leaves the version untouched.",
+      "parameters": [
+        {
+          "name": "store_version_id",
+          "type": "string",
+          "description": "Version in PENDING_DEVELOPER_RELEASE.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "type": "appStoreVersions",
+              "id": "b7a1d0e9-2c44-4f8a-a1f0-63c9e5d20ab7",
+              "attributes": {
+                "platform": "IOS",
+                "appVersionState": "READY_FOR_DISTRIBUTION",
+                "versionString": "4.12.0",
+                "releaseType": "MANUAL",
+                "downloadable": true
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "id": "a1e5c7f2-6b8d-4a02-9d3e-2f7c1b0a4e88",
+                "status": "409",
+                "code": "STATE_ERROR",
+                "title": "The request cannot be fulfilled because of the state of the resource.",
+                "detail": "App Store version b7a1d0e9-... is in state REJECTED; only a version in PENDING_DEVELOPER_RELEASE can be released manually."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_phased_release",
+      "goal": "Opts a subsequent version into Apple's 7-day staged release so the update reaches randomly selected users on the 1/2/5/10/20/50/100% ladder.",
+      "behavior": "Creates the PhasedRelease in INACTIVE for the version's train, appends phased_release.created and returns the day schedule. Fails for the first version of an app or when a phased release already completed, returning the Apple error envelope and creating nothing.",
+      "parameters": [
+        {
+          "name": "store_version_id",
+          "type": "string",
+          "description": "Version to phase; must not be the app's first version.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "type": "appStoreVersionPhasedReleases",
+              "id": "pr_55210",
+              "attributes": {
+                "phasedReleaseState": "INACTIVE",
+                "startDate": null,
+                "currentDayNumber": 1,
+                "totalPauseDuration": 0
+              },
+              "store_version_id": "b7a1d0e9-2c44-4f8a-a1f0-63c9e5d20ab7"
+            },
+            "percentage_schedule": [
+              {
+                "current_day_number": 1,
+                "user_percentage": 1
+              },
+              {
+                "current_day_number": 2,
+                "user_percentage": 2
+              },
+              {
+                "current_day_number": 3,
+                "user_percentage": 5
+              },
+              {
+                "current_day_number": 4,
+                "user_percentage": 10
+              },
+              {
+                "current_day_number": 5,
+                "user_percentage": 20
+              },
+              {
+                "current_day_number": 6,
+                "user_percentage": 50
+              },
+              {
+                "current_day_number": 7,
+                "user_percentage": 100
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "id": "2f6a9d10-4c83-42b7-8e51-9d0a3b7c6e45",
+                "status": "409",
+                "code": "STATE_ERROR",
+                "title": "The request cannot be fulfilled because of the state of the resource.",
+                "detail": "Phased release is not available for the first version of an app."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_phased_release",
+      "goal": "Pauses, resumes or immediately completes an active phased release, and exposes the resulting pause-budget deadline that tells the desk when it must decide.",
+      "behavior": "Accepts PAUSED, ACTIVE or COMPLETE. Legal transitions are INACTIVE -> ACTIVE, ACTIVE <-> PAUSED and any non-terminal state -> COMPLETE; INACTIVE -> PAUSED and any transition out of COMPLETE are refused. Pausing accumulates total_pause_duration against the 7-day budget and creates a phased_release_pause_budget deadline; pausing and resuming also produce phase-day deadlines. Appends phased_release.state_changed. Illegal transitions return the Apple error envelope and leave the state unchanged.",
+      "parameters": [
+        {
+          "name": "phased_release_id",
+          "type": "string",
+          "description": "Phased release from set_phased_release or get_release.app_store.phased_release.",
+          "default": null
+        },
+        {
+          "name": "phased_release_state",
+          "type": "string",
+          "description": "PAUSED, ACTIVE or COMPLETE.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "type": "appStoreVersionPhasedReleases",
+              "id": "pr_55210",
+              "attributes": {
+                "phasedReleaseState": "PAUSED",
+                "startDate": "2026-06-01T00:00:00Z",
+                "currentDayNumber": 3,
+                "totalPauseDuration": 2
+              }
+            },
+            "deadline_created": {
+              "deadline_id": "DDL-00322",
+              "category": "phased_release_pause_budget",
+              "obligation": "Resume or complete the paused phased release",
+              "basis_field": "phased_release.total_pause_duration",
+              "basis_at": "2026-06-01",
+              "due_at": "2026-06-06",
+              "hours_remaining": 110.0,
+              "status": "due_soon",
+              "consequence": "Update continues to reach only the users already served on day 3.",
+              "source": "https://developer.apple.com/documentation/appstoreconnectapi/phasedreleasestate"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "id": "7b3c0e58-1a29-4d7f-9c40-5e8f2a6b1d33",
+                "status": "409",
+                "code": "STATE_ERROR",
+                "title": "The request cannot be fulfilled because of the state of the resource.",
+                "detail": "Phased release pr_55210 is COMPLETE and cannot be changed."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_app_recovery",
+      "goal": "Opens a Play recovery action so a rollout that already completed can be rolled back for affected version ranges and regions — the rollback path that halting a staged rollout cannot provide.",
+      "behavior": "Requires the version code to be live and no recovery to already exist for the train. Creates the AppRecovery in DRAFT with targeting fixed at create time ({all_users, version_ranges[], regions[], android_sdks[]}), sets created_at and appends app_recovery.created. A duplicate recovery, invalid targeting or a non-live version code returns the Google error envelope and creates nothing.",
+      "parameters": [
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Train being recovered.",
+          "default": null
+        },
+        {
+          "name": "version_code",
+          "type": "string",
+          "description": "The bad, already-live version code to recover from.",
+          "default": null
+        },
+        {
+          "name": "targeting",
+          "type": "dict",
+          "description": "{all_users, version_ranges[], regions[], android_sdks[]} to which the rollback applies.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "rec_9f21c0",
+            "package_name": "com.northlight.skyforge",
+            "version_code": "41201",
+            "release_id": "rel_7751",
+            "recovery_status": "DRAFT",
+            "targeting": {
+              "all_users": false,
+              "version_ranges": [
+                {
+                  "version_code_from": "41201",
+                  "version_code_to": "41202"
+                }
+              ],
+              "regions": [
+                "US",
+                "GB",
+                "DK",
+                "SE"
+              ],
+              "android_sdks": [
+                {
+                  "min": 24,
+                  "max": 36
+                }
+              ]
+            },
+            "created_at": "2026-06-02T08:40:11Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "ALREADY_EXISTS",
+              "message": "An app recovery action already exists for version code 41201.",
+              "errors": [
+                {
+                  "domain": "androidpublisher",
+                  "reason": "recoveryAlreadyExists",
+                  "message": "Cancel or complete rec_9f21c0 first."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "deploy_app_recovery",
+      "goal": "Deploys a draft recovery so the rollback actually reaches the affected installed base instead of merely being staged.",
+      "behavior": "Legal only from recovery_status DRAFT and only with non-empty targeting. Moves the action to DEPLOYING, sets deployed_at, appends app_recovery.deployed and returns the affected version codes; the store then settles it to DEPLOYED. A non-draft action or empty targeting returns the Google error envelope and changes nothing.",
+      "parameters": [
+        {
+          "name": "recovery_id",
+          "type": "string",
+          "description": "Recovery action from create_app_recovery.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "rec_9f21c0",
+            "recovery_status": "DEPLOYING",
+            "deployed_at": "2026-06-02T08:47:52Z",
+            "affected_version_codes": [
+              "41201",
+              "41202"
+            ],
+            "note": "Users who already installed the rollback target are unaffected; the recovery action has no persistent data of its own."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "FAILED_PRECONDITION",
+              "message": "Recovery action rec_9f21c0 is DEPLOYING, not DRAFT.",
+              "errors": [
+                {
+                  "domain": "androidpublisher",
+                  "reason": "recoveryNotDraft",
+                  "message": "Only a DRAFT recovery action can be deployed."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_content_rating_questionnaire",
+      "goal": "Submits the IARC questionnaire that produces one rating per authority per territory — the Play content rating that commit_play_edit and submit_for_review both require.",
+      "behavior": "Creates or replaces the game's ContentRating projection, rejects a submission when a draft questionnaire already exists, when answers are incomplete, or when randomized_items_declared contradicts Game.has_randomized_items. Records submitted_at and valid_for_version_string, returns the per-authority results[] and appends content_rating.submitted. Refusals return the Google error envelope and leave the previous rating in force.",
+      "parameters": [
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Game the questionnaire covers.",
+          "default": null
+        },
+        {
+          "name": "questionnaire_email",
+          "type": "string",
+          "description": "Address for IARC correspondence and the certificate email.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Questionnaire category (game vs app).",
+          "default": null
+        },
+        {
+          "name": "answers",
+          "type": "dict",
+          "description": "Questionnaire answers, including randomized_items_declared and the version string the answers describe.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "cr_2207fQn1",
+            "game_id": "game_0113kQ9mSkyforgePraxis",
+            "questionnaire_email": "ratings@northlight.example",
+            "category": "GAME",
+            "draft": false,
+            "randomized_items_declared": true,
+            "submitted_at": "2026-02-14T10:02:00Z",
+            "valid_for_version_string": "4.12.0",
+            "overridden_by_authority": false,
+            "results": [
+              {
+                "authority": "ESRB",
+                "rating_label": "TEEN",
+                "min_age": 13,
+                "territories": [
+                  "US",
+                  "CA",
+                  "MX"
+                ],
+                "descriptors": [
+                  "Violence",
+                  "Users Interact",
+                  "In-Game Purchases"
+                ],
+                "refused_classification": false
+              },
+              {
+                "authority": "PEGI",
+                "rating_label": "PEGI 12",
+                "min_age": 12,
+                "territories": [
+                  "GB",
+                  "DE",
+                  "FR",
+                  "NL",
+                  "BE",
+                  "ES",
+                  "IT",
+                  "SE",
+                  "DK"
+                ],
+                "descriptors": [
+                  "Violence",
+                  "In-Game Purchases"
+                ],
+                "refused_classification": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "FAILED_PRECONDITION",
+              "message": "The questionnaire declares randomized_items_declared=false but the app has randomized items.",
+              "errors": [
+                {
+                  "domain": "androidpublisher",
+                  "reason": "randomizedItemsMismatch",
+                  "message": "Set game.has_randomized_items or correct the answer."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_age_rating_declaration",
+      "goal": "Submits Apple's content-descriptor declaration, including loot_box, so the iOS side of certification matches the randomized-items position before submission.",
+      "behavior": "Creates or replaces the AgeRatingDeclaration for the game (app-level, not version-level), sets loot_box from the current RandomizedItemsDisclosure so the two cannot disagree, computes the App Store band into computed_age_rating, validates the override enums, and appends age_rating.declared. A descriptor left NONE while the game has randomized items, or an invalid override, returns the Apple error envelope and leaves the previous declaration in force.",
+      "parameters": [
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Game the declaration covers.",
+          "default": null
+        },
+        {
+          "name": "descriptors",
+          "type": "dict",
+          "description": "Descriptor values keyed by AgeRatingDeclaration field name (booleans and NONE/INFREQUENT_OR_MILD/FREQUENT_OR_INTENSE enums).",
+          "default": null
+        },
+        {
+          "name": "age_rating_override_v2",
+          "type": "string",
+          "description": "NONE, NINE_PLUS, THIRTEEN_PLUS, SIXTEEN_PLUS, EIGHTEEN_PLUS or UNRATED.",
+          "default": "NONE"
+        },
+        {
+          "name": "korea_age_rating_override",
+          "type": "string",
+          "description": "NONE, FIFTEEN_PLUS or NINETEEN_PLUS.",
+          "default": "NONE"
+        },
+        {
+          "name": "developer_age_rating_info_url",
+          "type": "string",
+          "description": "Public explanation of the rating.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "ard_8812",
+            "game_id": "game_0113kQ9mSkyforgePraxis",
+            "lootBox": true,
+            "gambling": false,
+            "gamblingSimulated": "INFREQUENT_OR_MILD",
+            "gunsOrOtherWeapons": "FREQUENT_OR_INTENSE",
+            "violenceCartoonOrFantasy": "FREQUENT_OR_INTENSE",
+            "violenceRealistic": "NONE",
+            "violenceRealisticProlongedGraphicOrSadistic": "NONE",
+            "profanityOrCrudeHumor": "INFREQUENT_OR_MILD",
+            "horrorOrFearThemes": "INFREQUENT_OR_MILD",
+            "matureOrSuggestiveThemes": "NONE",
+            "sexualContentOrNudity": "NONE",
+            "sexualContentGraphicAndNudity": "NONE",
+            "alcoholTobaccoOrDrugUseOrReferences": "NONE",
+            "medicalOrTreatmentInformation": "NONE",
+            "contests": "INFREQUENT_OR_MILD",
+            "advertising": false,
+            "messagingAndChat": true,
+            "parentalControls": false,
+            "userGeneratedContent": false,
+            "socialMedia": false,
+            "socialMediaAgeRestricted": false,
+            "unrestrictedWebAccess": false,
+            "ageAssurance": true,
+            "healthOrWellnessTopics": false,
+            "kidsAgeBand": null,
+            "ageRatingOverrideV2": "NONE",
+            "koreaAgeRatingOverride": "NONE",
+            "developerAgeRatingInfoUrl": "https://northlight.example/ratings",
+            "computed_age_rating": "13+"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "id": "5c1d8b07-9e42-4a63-b7f0-2d9a6c3e8b51",
+                "status": "409",
+                "code": "STATE_ERROR",
+                "title": "The request cannot be fulfilled because of the state of the resource.",
+                "detail": "The app declares randomized items, so lootBox cannot be false."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "declare_randomized_items",
+      "goal": "Files the loot-box odds disclosure and its territorial restrictions, and propagates the declaration into Apple's loot_box flag and Play's randomized_items_declared so all four randomized-item statements agree.",
+      "behavior": "Requires odds_disclosure_url with odds_shown_before_purchase true whenever has_paid_randomized_items is true, and requires every product_ids entry to exist and belong to the same game. Sets downstream_effects (Apple loot_box, Play randomized_items_declared, production country targeting excluding restricted_territories) and appends randomized_items.declared. Missing odds disclosure, an unknown product or a contradictory declaration is refused and nothing is written.",
+      "parameters": [
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Game the disclosure covers.",
+          "default": null
+        },
+        {
+          "name": "has_paid_randomized_items",
+          "type": "boolean",
+          "description": "Whether any purchasable item contains randomized content.",
+          "default": null
+        },
+        {
+          "name": "mechanics",
+          "type": "list[string]",
+          "description": "Subset of loot_box, gacha, mystery_box, card_pack, spin_wheel.",
+          "default": null
+        },
+        {
+          "name": "odds_disclosure_url",
+          "type": "string",
+          "description": "Public odds page; required for paid randomized items.",
+          "default": null
+        },
+        {
+          "name": "odds_shown_before_purchase",
+          "type": "boolean",
+          "description": "Must be true for paid randomized items.",
+          "default": false
+        },
+        {
+          "name": "product_ids",
+          "type": "list[string]",
+          "description": "InAppProduct ids that award randomized items.",
+          "default": []
+        },
+        {
+          "name": "restricted_territories",
+          "type": "list[string]",
+          "description": "CLDR codes where the mechanics are withheld, e.g. BE, NL.",
+          "default": []
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "rid_3310",
+            "game_id": "game_0113kQ9mSkyforgePraxis",
+            "has_paid_randomized_items": true,
+            "mechanics": [
+              "loot_box",
+              "card_pack"
+            ],
+            "odds_disclosure_url": "https://northlight.example/skyforge/loot-odds",
+            "odds_shown_before_purchase": true,
+            "product_ids": [
+              "iap_32091",
+              "iap_32094"
+            ],
+            "restricted_territories": [
+              "BE",
+              "NL"
+            ],
+            "declared_at": "2026-06-01T11:05:00Z",
+            "downstream_effects": {
+              "apple_age_rating_declaration.loot_box": true,
+              "play_content_rating.randomized_items_declared": true,
+              "production_country_targeting_excludes": [
+                "BE",
+                "NL"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "id": "c9d0e1f2-3a4b-4c5d-9e8f-7a6b5c4d3e2f",
+                "status": "409",
+                "code": "STATE_ERROR",
+                "title": "The request cannot be fulfilled because of the state of the resource.",
+                "detail": "has_paid_randomized_items is true but odds_shown_before_purchase is false."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "declare_data_safety",
+      "goal": "Submits Play's Data safety projection so an update that changes collected data types can still be committed, and starts the review clock the compliance checker reads.",
+      "behavior": "Creates the DataSafetyDeclaration in submitted with committed_at, creates a data_safety_review_hours deadline, and appends data_safety.committed. The store later moves it to accepted or rejected; a rejected declaration must be re-declared before commit_play_edit is allowed. An unknown game or an incomplete statement (for example accounts exist with no account_deletion_url) returns the Google error envelope and writes nothing.",
+      "parameters": [
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Game the declaration covers.",
+          "default": null
+        },
+        {
+          "name": "data_collected",
+          "type": "list[dict]",
+          "description": "{data_type, collected, shared, purposes[], optional} entries.",
+          "default": null
+        },
+        {
+          "name": "encrypted_in_transit",
+          "type": "boolean",
+          "description": "Security practice statement.",
+          "default": null
+        },
+        {
+          "name": "deletion_request_mechanism",
+          "type": "string",
+          "description": "How users request deletion.",
+          "default": null
+        },
+        {
+          "name": "account_deletion_url",
+          "type": "string",
+          "description": "Required when the game has accounts.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "dsd_4480",
+            "game_id": "game_0113kQ9mSkyforgePraxis",
+            "status": "submitted",
+            "encrypted_in_transit": true,
+            "deletion_request_mechanism": "in-app path: Settings > Account > Delete account",
+            "account_deletion_url": "https://northlight.example/delete-account",
+            "committed_at": "2026-06-01T11:05:00Z",
+            "deadline_created": {
+              "deadline_id": "DDL-00324",
+              "category": "data_safety_review",
+              "obligation": "Wait for or act on Play Data safety review",
+              "basis_field": "data_safety.committed_at",
+              "basis_at": "2026-06-01T11:05:00Z",
+              "due_at": "2026-06-03T11:05:00Z",
+              "hours_remaining": 48.0,
+              "status": "upcoming",
+              "consequence": "The declaration stays under review; the update cannot commit until it is accepted.",
+              "source": "https://support.google.com/googleplay/android-developer/answer/10787469"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "account_deletion_url is required because this app supports account creation.",
+              "errors": [
+                {
+                  "domain": "androidpublisher",
+                  "reason": "invalidValue",
+                  "message": "Missing account deletion URL."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_in_app_product",
+      "goal": "Creates the Play SKU / Apple product-id pair that live-service monetization depends on, giving later price, activation and randomized-items calls their product id.",
+      "behavior": "Creates the product inactive (Play status) and MISSING_METADATA (Apple state) with a default_language and empty prices/listings maps; subscription fields are only accepted for subscription purchase types. Duplicate sku or apple_product_id, an invalid purchase type, or an invalid subscription/trial/grace period returns the Google error envelope and creates nothing.",
+      "parameters": [
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Owning game.",
+          "default": null
+        },
+        {
+          "name": "sku",
+          "type": "string",
+          "description": "Play sku, unique within the app.",
+          "default": null
+        },
+        {
+          "name": "apple_product_id",
+          "type": "string",
+          "description": "App Store Connect productId, reverse-DNS and unique.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Internal product name.",
+          "default": null
+        },
+        {
+          "name": "purchase_type",
+          "type": "string",
+          "description": "managedUser, subscription, consumable, non_consumable, non_renewing_subscription or auto_renewable_subscription.",
+          "default": null
+        },
+        {
+          "name": "subscriptions",
+          "type": "dict",
+          "description": "{subscription_period, trial_period, grace_period} for subscription types; null otherwise.",
+          "default": null
+        },
+        {
+          "name": "randomized_items",
+          "type": "boolean",
+          "description": "Whether this SKU awards randomized items; such products must be disclosed and active before release.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "packageName": "com.northlight.skyforge",
+            "sku": "season8_loot_chest_10",
+            "status": "inactive",
+            "purchaseType": "managedUser",
+            "defaultPrice": null,
+            "prices": {},
+            "listings": {},
+            "defaultLanguage": "en-US",
+            "apple_product_id": "com.northlight.skyforge.season8.lootchest10",
+            "subscriptionPeriod": null,
+            "trialPeriod": null,
+            "gracePeriod": null,
+            "randomized_items": true,
+            "state": "MISSING_METADATA"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "ALREADY_EXISTS",
+              "message": "SKU 'season8_loot_chest_10' already exists for com.northlight.skyforge.",
+              "errors": [
+                {
+                  "domain": "androidpublisher",
+                  "reason": "skuAlreadyExists",
+                  "message": "Duplicate SKU."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_in_app_product_price",
+      "goal": "Prices the product and its regional variants so Play can publish it: the default price must be non-zero and in the merchant currency, and no regional price may be zero.",
+      "behavior": "Writes default_price and merges the prices map. Rejects a zero default or regional price and a default price whose currency_code differs from PublisherProfile.default_merchant_currency, and rejects unknown region codes, returning the Google error envelope with no partial write.",
+      "parameters": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "iap_* id from list_in_app_products or create_in_app_product.",
+          "default": null
+        },
+        {
+          "name": "default_price",
+          "type": "dict",
+          "description": "{currency_code, units, nanos}; must be non-zero and in the merchant currency.",
+          "default": null
+        },
+        {
+          "name": "prices",
+          "type": "map[string->dict]",
+          "description": "Region CLDR code -> {currency_code, units, nanos}; no entry may be zero.",
+          "default": {}
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "packageName": "com.northlight.skyforge",
+            "sku": "season8_loot_chest_10",
+            "status": "inactive",
+            "purchaseType": "managedUser",
+            "defaultPrice": {
+              "currencyCode": "USD",
+              "units": "4",
+              "nanos": 990000000
+            },
+            "prices": {
+              "GB": {
+                "currencyCode": "GBP",
+                "units": "4",
+                "nanos": 490000000
+              },
+              "DE": {
+                "currencyCode": "EUR",
+                "units": "4",
+                "nanos": 990000000
+              },
+              "DK": {
+                "currencyCode": "DKK",
+                "units": "39",
+                "nanos": 0
+              }
+            },
+            "listings": {
+              "en-US": {
+                "title": "Season 8 Loot Chest",
+                "description": "One chest containing a randomized Season 8 commander or cosmetic.",
+                "benefits": []
+              },
+              "da-DK": {
+                "title": "Sæson 8-skattekiste",
+                "description": "Én kiste med en tilfældig sæson 8-kommandør eller kosmetik.",
+                "benefits": []
+              }
+            },
+            "defaultLanguage": "en-US",
+            "apple_product_id": "com.northlight.skyforge.season8.lootchest10",
+            "subscriptionPeriod": null,
+            "trialPeriod": null,
+            "gracePeriod": null,
+            "randomized_items": true,
+            "state": "MISSING_METADATA"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "defaultPrice is invalid: in-app products are never free.",
+              "errors": [
+                {
+                  "domain": "androidpublisher",
+                  "reason": "zeroPriceNotAllowed",
+                  "message": "defaultPrice.units and nanos are both zero."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_in_app_product_status",
+      "goal": "Activates or unpublishes the product for a train: activation is what makes the SKU purchasable, and it is the gate the release train must satisfy for any randomized item it ships.",
+      "behavior": "active publishes the product (with optional release_id linking it to a train) and inactive unpublishes it; appends in_app_product.activated on activation. Refused for a product in MISSING_METADATA, for a product owned by a closed release, and for a product whose release_id is not yet submitted on iOS. Refusals return the Google error envelope and leave the current status unchanged.",
+      "parameters": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "iap_* id from list_in_app_products or create_in_app_product.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or inactive.",
+          "default": null
+        },
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Train the product ships with; required for activation of a version-bound product.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "packageName": "com.northlight.skyforge",
+            "sku": "season8_loot_chest_10",
+            "status": "active",
+            "state": "READY_TO_SUBMIT",
+            "release_id": "rel_7751",
+            "active": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "FAILED_PRECONDITION",
+              "message": "In-app product season8_loot_chest_10 is in MISSING_METADATA and cannot be activated.",
+              "errors": [
+                {
+                  "domain": "androidpublisher",
+                  "reason": "productMissingMetadata",
+                  "message": "Complete the store listing and price before activating."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_in_app_products",
+      "goal": "Discovers iap_* ids and SKUs before pricing, activation or randomized-items declaration, and shows which products are inactive while a train ships.",
+      "behavior": "Read-only. Filters by game_id, status and purchase_type, caps at limit, and returns each product with its sku, apple_product_id, price, randomization flag and release_id.",
+      "parameters": [
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Game whose catalog is listed.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter active or inactive.",
+          "default": null
+        },
+        {
+          "name": "purchase_type",
+          "type": "string",
+          "description": "Filter by purchase type.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum products returned.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total_results": 2,
+            "products": [
+              {
+                "id": "iap_32091",
+                "game_id": "game_0113kQ9mSkyforgePraxis",
+                "sku": "season8_loot_chest_10",
+                "apple_product_id": "com.northlight.skyforge.season8.lootchest10",
+                "purchase_type": "managedUser",
+                "status": "inactive",
+                "state": "MISSING_METADATA",
+                "default_price": {
+                  "currency_code": "USD",
+                  "units": "4",
+                  "nanos": 990000000
+                },
+                "randomized_items": true,
+                "release_id": "rel_7751"
+              },
+              {
+                "id": "iap_32094",
+                "game_id": "game_0113kQ9mSkyforgePraxis",
+                "sku": "season8_bundle",
+                "apple_product_id": "com.northlight.skyforge.season8.bundle",
+                "purchase_type": "subscription",
+                "status": "active",
+                "state": "APPROVED",
+                "subscription_period": "P1M",
+                "randomized_items": false,
+                "release_id": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "The dated obligation inventory: shows which of the sixteen obligation clocks are due soon or overdue so the desk can act before a store takes the consequence.",
+      "behavior": "Read-only and never stamps anything met. Recomputes every StoreDeadline row from PublisherProfile.today and the policy windows, filters by game_id, release_id, category and horizon_hours (include_overdue adds already-overdue rows), and returns hours_remaining plus status per row. An unknown category or game returns the Google error envelope.",
+      "parameters": [
+        {
+          "name": "game_id",
+          "type": "string",
+          "description": "Restrict to one game.",
+          "default": null
+        },
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Restrict to one train.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "One of the deadline_categories reference rows.",
+          "default": null
+        },
+        {
+          "name": "horizon_hours",
+          "type": "number",
+          "description": "Only rows due within this many hours.",
+          "default": 72
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include rows already past due_at.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-06-01",
+            "deadlines": [
+              {
+                "deadline_id": "DDL-00301",
+                "game_id": "game_0113kQ9mSkyforgePraxis",
+                "release_id": "rel_7690",
+                "category": "target_api_level_submission",
+                "obligation": "Ship an update targeting Android 16 (API level 36) before the submission cliff",
+                "basis_field": "game_.target_api_level",
+                "basis_at": "2026-06-01",
+                "due_at": "2026-08-31",
+                "hours_remaining": 2184.0,
+                "status": "upcoming",
+                "entity_ref": "game_0113kQ9mSkyforgePraxis",
+                "consequence": "From August 31, 2026 no app update can be submitted to Google Play.",
+                "source": "https://support.google.com/googleplay/android-developer/answer/11926878"
+              },
+              {
+                "deadline_id": "DDL-00317",
+                "game_id": "game_0113kQ9mSkyforgePraxis",
+                "release_id": "rel_7751",
+                "category": "play_staged_rollout_step",
+                "obligation": "Increase or halt the staged rollout percentage",
+                "basis_field": "track_release.updated_at",
+                "basis_at": "2026-06-01T09:12:00Z",
+                "due_at": "2026-06-04T09:12:00Z",
+                "hours_remaining": 72.0,
+                "status": "upcoming",
+                "entity_ref": "rel_7751",
+                "consequence": "The percentage will not increase automatically.",
+                "source": "https://support.google.com/googleplay/android-developer/answer/6346149"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "Unknown deadline category 'review'.",
+              "errors": [
+                {
+                  "domain": "androidpublisher",
+                  "reason": "invalidValue",
+                  "message": "See get_reference_data(table='deadline_categories')."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_release_compliance",
+      "goal": "Reconciles a train (or the whole portfolio) against both stores' rules and returns the violations and warnings that block or endanger publication before anything is shipped.",
+      "behavior": "Read-only. Evaluates every rule family — target API level and its extension window closing, cross-store version-string agreement, uncommitted Play edits, stalled or halted staged rollouts, phased-release pause budget and day lag, unanswered App Review messages, unresolved rejections, build expiry, stale content rating, undisclosed randomized items, uncommitted Data safety, agreements out of effect, inactive in-app products and a phased release on a first version — and emits violations[] and warnings[] each with code, message, regulation_or_source and entity_ref. An unknown release id returns the Google error envelope and emits nothing.",
+      "parameters": [
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Train to check; null checks the whole portfolio.",
+          "default": null
+        },
+        {
+          "name": "horizon_hours",
+          "type": "number",
+          "description": "Look-ahead for expiring clocks such as builds and reply windows.",
+          "default": 48
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-06-01",
+            "scope": {
+              "release_id": "rel_7751",
+              "game_id": "game_0113kQ9mSkyforgePraxis"
+            },
+            "violations": [
+              {
+                "code": "RANDOMIZED_ITEMS_UNDISCLOSED",
+                "message": "In-app product sku 'season8_loot_chest_10' awards randomized items but is missing from randomized_items_disclosure.product_ids.",
+                "regulation_or_source": "https://www.fenwick.com/insights/publications/google-play-now-requires-disclosure-of-loot-box-odds",
+                "entity_ref": "iap_32091"
+              },
+              {
+                "code": "DATA_SAFETY_UNCOMMITTED",
+                "message": "The Data safety declaration for com.northlight.skyforge is in status 'draft'; this update changes the data types collected and cannot be committed until it is submitted.",
+                "regulation_or_source": "https://support.google.com/googleplay/android-developer/answer/10787469",
+                "entity_ref": "dsd_4480"
+              }
+            ],
+            "warnings": [
+              {
+                "code": "PHASED_RELEASE_PAUSED_BUDGET_EXCEEDED",
+                "message": "Phased release pr_55210 has accumulated total_pause_duration of 2 days; current_day_number is 3 of 7 and the remaining percentage ladder has not run.",
+                "regulation_or_source": "https://developer.apple.com/documentation/appstoreconnectapi/app-store-version-phased-releases",
+                "entity_ref": "pr_55210"
+              },
+              {
+                "code": "CONTENT_RATING_STALE",
+                "message": "The content rating questionnaire was answered for version_string 4.12.0 but shares only that version; any further change to randomized items requires re-completion of the questionnaire (one draft questionnaire per app at a time).",
+                "regulation_or_source": "https://support.google.com/googleplay/android-developer/answer/9859655",
+                "entity_ref": "cr_2207fQn1"
+              },
+              {
+                "code": "TARGET_API_LEVEL_EXTENSION_WINDOW_OPEN",
+                "message": "Skyforge Tactics targets API level 35; the Aug 31 2026 cliff requires 36 for updates. An extension to November 1, 2026 can still be requested.",
+                "regulation_or_source": "https://support.google.com/googleplay/android-developer/answer/11926878",
+                "entity_ref": "game_0113kQ9mSkyforgePraxis"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "status": "NOT_FOUND",
+              "message": "No release found with id rel_0000.",
+              "errors": [
+                {
+                  "domain": "androidpublisher",
+                  "reason": "notFound",
+                  "message": "Unknown release train."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

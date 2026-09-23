@@ -1,0 +1,2862 @@
+{
+  "name": "BuildingPortfolioBenchmarkingDesk",
+  "description": "A benchmarking service provider's compliance desk over one ENERGY STAR Portfolio Manager account (accountId 87656): it answers inbound connection and share requests, loads utility meter consumption into complete 12-month metric years, computes ENERGY STAR property metrics and score-eligibility blockers, records professional verification, tracks ENERGY STAR certifications (score >= 75, valid 12 months), and files the jurisdiction's annual benchmarking submission (NYC Local Law 84, May 1 with Aug 1 / Nov 1 / Feb 1 quarterly fallbacks, $500 per missed deadline capped at $2,000/yr).",
+  "domain": "energy",
+  "entities": [
+    {
+      "name": "ProviderAccount",
+      "role": "The single authenticated Portfolio Manager account that owns the desk; supplies identity, the simulated date every clock is measured against, and the policy windows (LL84 dates, penalties, certification validity, score gates) all derived obligations use.",
+      "visibility": "direct",
+      "lifecycle": "Read once by get_provider_account; its today and policy_windows are consumed by list_deadlines, file_benchmarking_submission, apply_for_energy_star_certification and check_compliance; never mutated.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Numeric Portfolio Manager account id, e.g. 87656."
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "description": "Account login handle, e.g. acme_school."
+        },
+        {
+          "name": "organization",
+          "type": "string",
+          "description": "Display name of the service provider organisation."
+        },
+        {
+          "name": "is_service_provider",
+          "type": "boolean",
+          "description": "True: the desk operates other parties' accounts, which is what property creation on behalf of a customer and the Connection/Share services require."
+        },
+        {
+          "name": "default_measurement_system",
+          "type": "string",
+          "description": "EPA | METRIC; default measurement system for metric requests."
+        },
+        {
+          "name": "primary_contact",
+          "type": "dict",
+          "description": "{first_name, last_name, email, phone} of the desk's primary contact."
+        },
+        {
+          "name": "base_uri",
+          "type": "string",
+          "description": "https://portfoliomanager.energystar.gov/ws."
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "description": "application/xml — the only accepted request media type."
+        },
+        {
+          "name": "rate_limit",
+          "type": "dict",
+          "description": "{calls_per_minute, window_seconds, retry_after_seconds}; exceeding it yields HTTP 429."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Simulated current date, default 2026-04-20; the basis of every days_remaining computation."
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "{ll84_filing_month_day \"05-01\", ll84_quarterly_fallbacks, ll84_penalty_cents, ll84_annual_penalty_cap_cents, certification_valid_months 12, min_score_for_certification 75, min_eligible_gfa_pct 75, min_single_eligible_use_pct 50, min_weekly_operating_hours 30, min_gfa_sq_ft 5000, share_request_response_days 30, data_response_grace_days 5, metric_year_months 12}."
+        }
+      ]
+    },
+    {
+      "name": "Customer",
+      "role": "A counterparty Portfolio Manager account whose connection state is the precondition for every share request and for all access to that party's properties and meters.",
+      "visibility": "direct",
+      "lifecycle": "Created/advanced by respond_to_connection_request; read through list_pending_connection_requests, list_pending_share_requests and list_data_requests; connection_state Connected is required before respond_to_share_request accepts.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Customer's Portfolio Manager id, e.g. 68023 or 11111."
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "description": "Customer handle, e.g. vaschools."
+        },
+        {
+          "name": "organization",
+          "type": "string",
+          "description": "Customer organisation display name."
+        },
+        {
+          "name": "connection_state",
+          "type": "string",
+          "description": "None | Requested | Connected | Rejected | Disconnected; gates every share decision."
+        },
+        {
+          "name": "connection_requested_date",
+          "type": "string",
+          "description": "Date the inbound connection request arrived."
+        },
+        {
+          "name": "connection_response_date",
+          "type": "string",
+          "description": "Date the desk accepted or rejected the connection."
+        },
+        {
+          "name": "response_note",
+          "type": "string",
+          "description": "Free-text note recorded with the connection decision."
+        },
+        {
+          "name": "shares",
+          "type": "dict",
+          "description": "{property_count, meter_count, read_write_count, read_count} currently shared with the desk."
+        },
+        {
+          "name": "data_requests_open",
+          "type": "integer",
+          "description": "Count of inbound data requests from this customer not yet answered."
+        }
+      ]
+    },
+    {
+      "name": "ExchangeRequest",
+      "role": "One inbound connection, property-share or meter-share request awaiting a desk decision; the sole discovery route for the counterparties whose properties and meters can be worked on.",
+      "visibility": "direct",
+      "lifecycle": "Created inbound; discovered by list_pending_connection_requests / list_pending_share_requests; closed by respond_to_connection_request or respond_to_share_request; expires to Expired when unanswered past share_request_response_days, which check_compliance reports as SHARE_REQUEST_UNANSWERED.",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Environment id, e.g. REQ-0007."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Connection | PropertyShare | MeterShare."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Requesting customer account id; input to the matching respond tool."
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "description": "Requesting customer handle."
+        },
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Property the share request concerns, present on PropertyShare."
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Meter the share request concerns, present on MeterShare."
+        },
+        {
+          "name": "access_level",
+          "type": "string",
+          "description": "Read Write | Read — the access the customer offers."
+        },
+        {
+          "name": "property_info",
+          "type": "dict",
+          "description": "{name, address{address1, city, postal_code, state, country}, number_of_buildings, construction_status, primary_function, year_built, gross_floor_area{value, units, temporary, default}, occupancy_percentage, is_federal_property, notes}."
+        },
+        {
+          "name": "custom_field_list",
+          "type": "list[dict]",
+          "description": "[{name, value}] custom fields such as {name: \"Lot Number\", value: \"987\"}."
+        },
+        {
+          "name": "audit",
+          "type": "dict",
+          "description": "{created_by, created_by_account_id, created_date, last_updated_by, last_updated_by_account_id, last_updated_date}."
+        },
+        {
+          "name": "share_audit",
+          "type": "dict",
+          "description": "Same audit shape for the share action itself."
+        },
+        {
+          "name": "requested_date",
+          "type": "string",
+          "description": "Date the request was raised."
+        },
+        {
+          "name": "response_due_date",
+          "type": "string",
+          "description": "requested_date + share_request_response_days (30)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Pending | Accepted | Rejected | Expired."
+        },
+        {
+          "name": "response_note",
+          "type": "string",
+          "description": "Note recorded with the desk's decision."
+        }
+      ]
+    },
+    {
+      "name": "Property",
+      "role": "The building record that carries the share/access level all data work depends on, the property use and metric summary used for scoring, and the ordinance state driving the LL84 filing clock.",
+      "visibility": "direct",
+      "lifecycle": "Made visible to the desk by an accepted share; read by list_properties / get_property; its uses updated by update_property_use; metric_summary refreshed by get_property_metrics; ordinance.filing_status advanced by file_benchmarking_submission; sharing removed by revoke_share.",
+      "fields": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Portfolio Manager property id, e.g. 3635611."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "The property's Data Administrator account id."
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "description": "Data administrator handle."
+        },
+        {
+          "name": "access_level",
+          "type": "string",
+          "description": "Read Write | Read; writes require Read Write, reads require any accepted share."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Property name, e.g. Broadway Elementary."
+        },
+        {
+          "name": "address",
+          "type": "dict",
+          "description": "{address1, city, postal_code, state, country}."
+        },
+        {
+          "name": "number_of_buildings",
+          "type": "integer",
+          "description": "0 means a single building; non-zero disqualifies score unless the type is exempt."
+        },
+        {
+          "name": "construction_status",
+          "type": "string",
+          "description": "e.g. Existing."
+        },
+        {
+          "name": "primary_function",
+          "type": "string",
+          "description": "GFA-dominant property type, e.g. Office; validated against property_types."
+        },
+        {
+          "name": "year_built",
+          "type": "integer",
+          "description": "Year of construction."
+        },
+        {
+          "name": "gross_floor_area",
+          "type": "dict",
+          "description": "{value, units (\"Square Feet\"|\"Square Meters\"), temporary, default}; > 25,000 sq ft makes the property covered by LL84."
+        },
+        {
+          "name": "occupancy_percentage",
+          "type": "integer",
+          "description": "Percent of the building occupied."
+        },
+        {
+          "name": "is_federal_property",
+          "type": "boolean",
+          "description": "Whether the property is federally owned."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text carried in CDATA."
+        },
+        {
+          "name": "audit",
+          "type": "dict",
+          "description": "{created_by, created_by_account_id, created_date, last_updated_by, last_updated_by_account_id, last_updated_date}."
+        },
+        {
+          "name": "custom_field_list",
+          "type": "list[dict]",
+          "description": "[{name, value}] custom fields."
+        },
+        {
+          "name": "shares",
+          "type": "list[dict]",
+          "description": "Accounts this property is shared with, each with access level and share audit."
+        },
+        {
+          "name": "metric_summary",
+          "type": "dict",
+          "description": "{period_ending_date, energy_star_score (nullable), site_eui, source_eui, total_ghg_emissions, score_blockers[]}."
+        },
+        {
+          "name": "ordinance",
+          "type": "dict",
+          "description": "{jurisdiction, covered (GFA > 25,000 sq ft), compliance_year, filing_status (NotFiled|Filed|Late|Violation), last_filed_date, penalty_cents_accrued, audit_due_date, retro_commissioning_due_date}."
+        },
+        {
+          "name": "verification_recorded",
+          "type": "boolean",
+          "description": "Whether a verified professional sign-off is on file; precondition for certification application."
+        }
+      ]
+    },
+    {
+      "name": "PropertyUse",
+      "role": "The per-use operational data whose GFA share, operating hours and type-specific counts decide whether the property is score-eligible at all.",
+      "visibility": "indirect",
+      "lifecycle": "Written by update_property_use; read inside the get_property aggregate; its values are evaluated by get_property_metrics / list_score_blockers and by check_compliance warnings.",
+      "fields": [
+        {
+          "name": "use_type",
+          "type": "string",
+          "description": "A property_types reference code, e.g. Office, Retail Store, Warehouse."
+        },
+        {
+          "name": "gross_floor_area",
+          "type": "dict",
+          "description": "{value, units, temporary, default} of this use."
+        },
+        {
+          "name": "weekly_operating_hours",
+          "type": "number",
+          "description": "Must be >= 30 unless the use type is exempt (hotels, hospitals, religious worship)."
+        },
+        {
+          "name": "number_of_workers",
+          "type": "number",
+          "description": "Workers on the main shift; at least 1 where the type asks for it."
+        },
+        {
+          "name": "number_of_computers",
+          "type": "number",
+          "description": "Required for offices, bank branches, financial offices and courthouses (at least 1)."
+        },
+        {
+          "name": "number_of_beds",
+          "type": "integer",
+          "description": "Hospitals: at least 1 set-up and staffed bed."
+        },
+        {
+          "name": "number_of_units",
+          "type": "integer",
+          "description": "Multifamily housing: at least 20 units."
+        },
+        {
+          "name": "number_of_seats",
+          "type": "integer",
+          "description": "Religious worship: 25 to 4,000 seats."
+        },
+        {
+          "name": "number_of_rooms",
+          "type": "integer",
+          "description": "Residence halls/dormitories and barracks: at least 5 rooms."
+        },
+        {
+          "name": "percent_heated",
+          "type": "number",
+          "description": "Percent of the use that is heated."
+        },
+        {
+          "name": "percent_cooled",
+          "type": "number",
+          "description": "Percent of the use that is cooled."
+        },
+        {
+          "name": "percent_that_can_be_heated",
+          "type": "number",
+          "description": "Percent of the use that can be heated."
+        },
+        {
+          "name": "percent_that_can_be_cooled",
+          "type": "number",
+          "description": "Percent of the use that can be cooled."
+        }
+      ]
+    },
+    {
+      "name": "Meter",
+      "role": "A utility meter or delivered-fuel account at a property; its share state governs whether consumption is writable and its coverage decides whether the metric year is complete.",
+      "visibility": "direct",
+      "lifecycle": "Becomes writable when its share request is accepted with Read Write; read by list_meters and get_property; its coverage is recomputed as consumption is added or corrected; its share is removed by revoke_share (directly or via the property-share cascade).",
+      "fields": [
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Portfolio Manager meter id."
+        },
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Property the meter belongs to."
+        },
+        {
+          "name": "meter_type",
+          "type": "string",
+          "description": "meter_types code, e.g. Electric - Grid Purchase, Natural Gas, District Steam, Water."
+        },
+        {
+          "name": "meter_name",
+          "type": "string",
+          "description": "Display name of the meter."
+        },
+        {
+          "name": "unit_of_measure",
+          "type": "string",
+          "description": "kWh, therms, Gallons, kBtu ... — consumption writes must use this unit."
+        },
+        {
+          "name": "metered",
+          "type": "boolean",
+          "description": "True for utility-metered fuels, false for delivered fuels (which need at least one delivery in the metric year)."
+        },
+        {
+          "name": "in_use",
+          "type": "boolean",
+          "description": "Whether the meter counts toward the metric year."
+        },
+        {
+          "name": "meter_start_date",
+          "type": "string",
+          "description": "Meter start date; may shorten the metric year only when aligned with bill dates."
+        },
+        {
+          "name": "meter_stop_date",
+          "type": "string",
+          "description": "Meter stop date."
+        },
+        {
+          "name": "first_bill_date",
+          "type": "string",
+          "description": "First billing date present in the coverage window."
+        },
+        {
+          "name": "last_bill_date",
+          "type": "string",
+          "description": "Last billing date present in the coverage window."
+        },
+        {
+          "name": "access_level",
+          "type": "string",
+          "description": "Read Write | Read for the desk on this meter."
+        },
+        {
+          "name": "shared_by_account_id",
+          "type": "string",
+          "description": "Customer account that shared the meter."
+        },
+        {
+          "name": "coverage",
+          "type": "dict",
+          "description": "Derived {months_covered, gaps[], overlaps[], estimated_count} inside the metric year."
+        }
+      ]
+    },
+    {
+      "name": "MeterConsumption",
+      "role": "One billing-period consumption record per meter; the core data the whole desk turns into a metric year.",
+      "visibility": "indirect",
+      "lifecycle": "Created by add_meter_consumption, listed by list_meter_consumption, corrected or stripped by update_meter_consumption (omitting cost deletes the cost, omitting demand_tracking removes demand); consumed by coverage computation, get_property_metrics and file_benchmarking_submission.",
+      "fields": [
+        {
+          "name": "consumption_data_id",
+          "type": "integer",
+          "description": "Record id, e.g. 711 or 713."
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Owning meter."
+        },
+        {
+          "name": "usage",
+          "type": "number",
+          "description": "Consumption for the period, in the meter's unit_of_measure."
+        },
+        {
+          "name": "usage_units",
+          "type": "string",
+          "description": "Unit the usage is expressed in (equals the meter's unit_of_measure)."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Billing period start, e.g. 2011-01-01."
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Billing period end, e.g. 2011-01-31."
+        },
+        {
+          "name": "estimated_value",
+          "type": "boolean",
+          "description": "True when the reading was estimated rather than measured."
+        },
+        {
+          "name": "cost",
+          "type": "number",
+          "description": "Optional cost for the period; omitting it on an update deletes the stored cost."
+        },
+        {
+          "name": "demand_tracking",
+          "type": "dict",
+          "description": "{demand, demand_cost}; allowed only on Electric - Grid Purchase meters, removed by omitting it."
+        },
+        {
+          "name": "audit",
+          "type": "dict",
+          "description": "Creation/update audit block."
+        }
+      ]
+    },
+    {
+      "name": "MetricResult",
+      "role": "The computed ENERGY STAR metrics for a property and a period-ending date, including the score that feeds the certification and filing ledgers.",
+      "visibility": "indirect",
+      "lifecycle": "Produced by get_property_metrics for a requested year/month; score_available false yields ScoreBlockers; the score is consumed by apply_for_energy_star_certification and by file_benchmarking_submission (metrics must be computed for YYYY-12-31).",
+      "fields": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Property the metrics belong to."
+        },
+        {
+          "name": "month",
+          "type": "integer",
+          "description": "Period-ending month, 1-12."
+        },
+        {
+          "name": "year",
+          "type": "integer",
+          "description": "Period-ending year."
+        },
+        {
+          "name": "measurement_system",
+          "type": "string",
+          "description": "EPA | METRIC."
+        },
+        {
+          "name": "metrics",
+          "type": "list[dict]",
+          "description": "[{name, data_type (numeric|string), uom (nullable), value (nullable; nil when not calculable)}]; members include score, siteTotal (kBtu), sourceTotal (kBtu), directGHGEmissions, inDirectGHGEmissions, totalGHGEmissions and the extended inventory metrics."
+        },
+        {
+          "name": "score_available",
+          "type": "boolean",
+          "description": "False when score is nil."
+        }
+      ]
+    },
+    {
+      "name": "ScoreBlocker",
+      "role": "The dated explanation of why a property has no score, so the desk can repair data quality before attempting certification or filing.",
+      "visibility": "indirect",
+      "lifecycle": "Produced by list_score_blockers and embedded in Property.metric_summary.score_blockers and in check_compliance output; its codes drive the repair path (add the missing month, raise hours, fix GFA share) that makes a later get_property_metrics call return a score.",
+      "fields": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Property the blocker belongs to."
+        },
+        {
+          "name": "blocker_code",
+          "type": "string",
+          "description": "A score_blockers reference code, e.g. INSUFFICIENT_FULL_MONTHS_OF_DATA, WEEKLY_OPERATING_HOURS_BELOW_MINIMUM."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable explanation naming the offending meter/use and the missing ranges."
+        },
+        {
+          "name": "requirement_type",
+          "type": "string",
+          "description": "PropertyType | EnergyUse | UseDetail | Size | Operations."
+        },
+        {
+          "name": "metric_year",
+          "type": "string",
+          "description": "Metric year the blocker applies to, e.g. 2025."
+        }
+      ]
+    },
+    {
+      "name": "VerificationRecord",
+      "role": "The professional sign-off kept under a property; without a recorded verified=true with a licensed designation no certification can be applied for.",
+      "visibility": "direct",
+      "lifecycle": "Read by get_property_verification, written by record_property_verification, consumed as a precondition by apply_for_energy_star_certification and reported by check_compliance as VERIFICATION_MISSING_FOR_CERTIFICATION when absent.",
+      "fields": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Property the verification belongs to."
+        },
+        {
+          "name": "verified",
+          "type": "boolean",
+          "description": "Whether the professional verification has been performed."
+        },
+        {
+          "name": "verification_date",
+          "type": "string",
+          "description": "Date of verification; must not be after the metric year being certified."
+        },
+        {
+          "name": "verifier_name",
+          "type": "string",
+          "description": "Name of the licensed professional."
+        },
+        {
+          "name": "company_name",
+          "type": "string",
+          "description": "Firm the verifier belongs to."
+        },
+        {
+          "name": "professional_designations",
+          "type": "list[dict]",
+          "description": "[{designation_type_id, designation_type, licenses[]}], validated against professional_designations reference data."
+        },
+        {
+          "name": "associated_energy_audit",
+          "type": "boolean",
+          "description": "Whether an associated energy audit exists."
+        },
+        {
+          "name": "audit_conducted_date",
+          "type": "string",
+          "description": "Date of the associated audit."
+        }
+      ]
+    },
+    {
+      "name": "Certification",
+      "role": "The ENERGY STAR building certification ledger, whose 12-month validity drives a renewal clock that list_deadlines and check_compliance audit.",
+      "visibility": "direct",
+      "lifecycle": "Only edge is apply_for_energy_star_certification: NotEligible -> Eligible (score >= 75) -> Applied -> Awarded | Denied; Awarded sets certified_to = awarded_date + 12 months; the record expires silently at certified_to and is reported by check_compliance as CERTIFICATION_EXPIRED / CERTIFICATION_RENEWAL_DUE_SOON.",
+      "fields": [
+        {
+          "name": "certification_id",
+          "type": "string",
+          "description": "e.g. CERT-2026-004."
+        },
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Certified property."
+        },
+        {
+          "name": "period_ending_date",
+          "type": "string",
+          "description": "The metric year the awarded score belongs to."
+        },
+        {
+          "name": "score",
+          "type": "integer",
+          "description": "Awarded score on the 1-100 scale; must be >= 75."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "NotEligible | Eligible | Applied | Awarded | Denied | Expired."
+        },
+        {
+          "name": "applied_date",
+          "type": "string",
+          "description": "Date of application."
+        },
+        {
+          "name": "awarded_date",
+          "type": "string",
+          "description": "Date the certification was awarded."
+        },
+        {
+          "name": "certified_to",
+          "type": "string",
+          "description": "awarded_date + 12 months; the validity boundary."
+        },
+        {
+          "name": "renewal_due_date",
+          "type": "string",
+          "description": "Equals certified_to; renewal needs a fresh score for the new period-ending date."
+        },
+        {
+          "name": "verified_by",
+          "type": "string",
+          "description": "Verifier name plus designation, e.g. Dana Whitfield, Licensed Professional Engineer (PE)."
+        },
+        {
+          "name": "denial_reasons",
+          "type": "list[string]",
+          "description": "Reasons recorded when the application is denied."
+        }
+      ]
+    },
+    {
+      "name": "DataRequest",
+      "role": "An inbound customer request for a set of properties' data that the desk must answer with a generated, previewed and sent DataResponse.",
+      "visibility": "direct",
+      "lifecycle": "Discovered by list_data_requests; advanced through ResponseCreated / ResponsePreviewed / ResponseSent as create_data_response, generate_data_response and send_data_response run; ageing requests are reported by check_compliance as DATA_RESPONSE_PAST_DUE.",
+      "fields": [
+        {
+          "name": "data_request_id",
+          "type": "string",
+          "description": "Request id."
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Requesting customer account id (required by every response tool)."
+        },
+        {
+          "name": "customer_name",
+          "type": "string",
+          "description": "Requesting customer display name."
+        },
+        {
+          "name": "template_id",
+          "type": "string",
+          "description": "Report template the request is built on."
+        },
+        {
+          "name": "report_name",
+          "type": "string",
+          "description": "Report name shown to the desk."
+        },
+        {
+          "name": "property_ids",
+          "type": "list[string]",
+          "description": "Properties covered by the request."
+        },
+        {
+          "name": "requested_date",
+          "type": "string",
+          "description": "Date the request was raised."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Date by which the response is due (data_response_grace_days)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Pending | ResponseCreated | ResponsePreviewed | ResponseSent | Failed | Expired."
+        },
+        {
+          "name": "response_id",
+          "type": "string",
+          "description": "The response created against this request."
+        }
+      ]
+    },
+    {
+      "name": "DataResponse",
+      "role": "The desk's outbound answer to a DataRequest, created, preview-generated, error-checked and finally sent.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_data_response, advanced to PreviewGenerating/PreviewReady/PreviewFailed by generate_data_response, inspected by get_data_response_errors, and finalised to Sent by send_data_response, which is the only way the request reaches ResponseSent.",
+      "fields": [
+        {
+          "name": "data_response_id",
+          "type": "string",
+          "description": "Response id used by generate/errors/send."
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer the response is addressed to."
+        },
+        {
+          "name": "data_request_id",
+          "type": "string",
+          "description": "The request being answered."
+        },
+        {
+          "name": "property_ids",
+          "type": "list[string]",
+          "description": "Properties selected for the response."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Created | PreviewGenerating | PreviewReady | PreviewFailed | Sent."
+        },
+        {
+          "name": "preview_generated_date",
+          "type": "string",
+          "description": "When the preview finished."
+        },
+        {
+          "name": "sent_date",
+          "type": "string",
+          "description": "When the response was transmitted."
+        },
+        {
+          "name": "error_count",
+          "type": "integer",
+          "description": "Number of validation errors found in the preview."
+        },
+        {
+          "name": "receipt_available",
+          "type": "boolean",
+          "description": "Whether a send receipt exists after transmission."
+        }
+      ]
+    },
+    {
+      "name": "ExchangeNotification",
+      "role": "The event ledger for disconnect and unshare events, so the desk can see that access was withdrawn after revoke_share or a cascade.",
+      "visibility": "direct",
+      "lifecycle": "Raised by revoke_share (PropertyUnshared / MeterUnshared) and by connection state changes; read by list_exchange_notifications, which marks rows read when clear=true.",
+      "fields": [
+        {
+          "name": "notification_id",
+          "type": "string",
+          "description": "Notification id."
+        },
+        {
+          "name": "notification_type",
+          "type": "string",
+          "description": "ConnectionAccepted | ConnectionRejected | Disconnected | PropertyUnshared | MeterUnshared | ShareRequestExpired."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Counterparty account the event concerns."
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "description": "Counterparty handle."
+        },
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Property concerned, when the event is a property unshare."
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Meter concerned, when the event is a meter unshare."
+        },
+        {
+          "name": "created_date",
+          "type": "string",
+          "description": "When the event occurred."
+        },
+        {
+          "name": "read",
+          "type": "boolean",
+          "description": "Set true by list_exchange_notifications with clear=true."
+        }
+      ]
+    },
+    {
+      "name": "BenchmarkingSubmission",
+      "role": "The jurisdiction filing for one property and compliance year, carrying the statutory clock, lateness, penalty exposure and reported metrics.",
+      "visibility": "direct",
+      "lifecycle": "Created by file_benchmarking_submission once the metric year is complete and metrics for YYYY-12-31 exist; read by list_benchmarking_submissions; a filed submission is immutable, and corrections are Amendment filings carrying revision_of; audits appear through check_compliance.",
+      "fields": [
+        {
+          "name": "submission_id",
+          "type": "string",
+          "description": "e.g. LL84-2025-0042."
+        },
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Filed property."
+        },
+        {
+          "name": "property_name",
+          "type": "string",
+          "description": "Filed property name."
+        },
+        {
+          "name": "jurisdiction",
+          "type": "string",
+          "description": "e.g. New York City."
+        },
+        {
+          "name": "statute",
+          "type": "string",
+          "description": "e.g. NYC Admin. Code §28-309.4 (Local Law 84 of 2009)."
+        },
+        {
+          "name": "compliance_year",
+          "type": "integer",
+          "description": "Calendar year benchmarked."
+        },
+        {
+          "name": "filing_type",
+          "type": "string",
+          "description": "Annual | QuarterlyFallback | Amendment."
+        },
+        {
+          "name": "period_ending_date",
+          "type": "string",
+          "description": "YYYY-12-31 of the compliance year."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "2026-05-01 for compliance year 2025, or the next quarterly fallback actually met (2026-08-01 / 2026-11-01 / 2027-02-01)."
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "Date the desk filed."
+        },
+        {
+          "name": "days_late",
+          "type": "integer",
+          "description": "filed_date minus due_date, zero or negative when on time."
+        },
+        {
+          "name": "on_time",
+          "type": "boolean",
+          "description": "Whether the filing met its effective deadline."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Draft | Filed | FiledLateAsQuarterly | Violation | Amended."
+        },
+        {
+          "name": "water_included",
+          "type": "boolean",
+          "description": "Water consumption must be reported where the property is required to report it."
+        },
+        {
+          "name": "reported_metrics",
+          "type": "dict",
+          "description": "{energy_star_score, site_eui, source_eui, total_ghg_emissions, total_water_use}."
+        },
+        {
+          "name": "data_quality_flag",
+          "type": "string",
+          "description": "Complete | EstimatedDataPresent | GapInData."
+        },
+        {
+          "name": "confirmation_number",
+          "type": "string",
+          "description": "Jurisdiction confirmation, e.g. NYC-2026-0842-01."
+        },
+        {
+          "name": "penalty_cents_accrued",
+          "type": "integer",
+          "description": "$500 per missed deadline, capped at $2,000 per year."
+        },
+        {
+          "name": "revision_of",
+          "type": "string",
+          "description": "Set on an Amendment, pointing at the superseded submission."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "Derived dated inventory over every clock in the desk (LL84 filing and fallbacks, certification renewal, verification, share-request response, data-response due, meter gaps); never stored.",
+      "visibility": "internal",
+      "lifecycle": "Computed by list_deadlines from a basis date plus the matching policy window against ProviderAccount.today; each row must be traceable to a real state in another ledger (unfiled submission, pending share request, active certification, meter gap).",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Synthetic id, e.g. DL-0101."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "LL84_FILING | LL84_QUARTERLY_FALLBACK | CERTIFICATION_RENEWAL | VERIFICATION_REQUIRED | SHARE_REQUEST_RESPONSE | DATA_RESPONSE_DUE | METER_DATA_GAP."
+        },
+        {
+          "name": "entity_ref",
+          "type": "string",
+          "description": "Property, meter, request or certification the deadline attaches to."
+        },
+        {
+          "name": "obligation",
+          "type": "string",
+          "description": "Human-readable statement of what must be done."
+        },
+        {
+          "name": "regulation",
+          "type": "string",
+          "description": "Citation, e.g. NYC Admin Code §28-309.4."
+        },
+        {
+          "name": "basis_date",
+          "type": "string",
+          "description": "Date the clock is measured from (e.g. filing opens 2026-01-01)."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Statutory or policy due date."
+        },
+        {
+          "name": "days_remaining",
+          "type": "integer",
+          "description": "due_date minus today; negative means overdue."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SCHEDULED | DUE_SOON | OVERDUE | MET."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTable",
+      "role": "Controlled code lists validated by every mutation tool and by get_reference_data lookups (property types, meter types, units, metric names, designations, blocker codes, deadline categories, statuses).",
+      "visibility": "indirect",
+      "lifecycle": "Read by get_reference_data; consumed as the validation source for update_property_use, add_meter_consumption, update_meter_consumption, record_property_verification and get_property_metrics.",
+      "fields": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Table name, e.g. property_types, meter_types, units_of_measure, metric_names, access_levels, sharing_actions, response_statuses, http_status_codes, measurement_systems, score_blockers, professional_designations, certification_statuses, ordinance_deadlines, data_request_statuses, data_response_statuses, notification_types, deadline_categories."
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "The valid code or value."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable label for the code."
+        },
+        {
+          "name": "attributes",
+          "type": "dict",
+          "description": "Table-specific attributes such as eligible flag, minimum GFA, parent model, unit of measure, metered flag, uom, validity months or penalty rule."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_provider_account",
+      "goal": "Discovery of the account identity, the simulated today date and every policy window from which the LL84, certification, share-response and data-response clocks are computed.",
+      "behavior": "Takes no parameters, never mutates, never errors. Returns the single ProviderAccount including today (2026-04-20) and policy_windows; every days_remaining in list_deadlines, every penalty in file_benchmarking_submission and every validity window in apply_for_energy_star_certification is derived from this response.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "account_id": "87656",
+            "username": "acme_school",
+            "organization": "Acme Benchmarking Services",
+            "is_service_provider": true,
+            "default_measurement_system": "EPA",
+            "primary_contact": {
+              "first_name": "Dana",
+              "last_name": "Whitfield",
+              "email": "dana@example.com",
+              "phone": "212-555-0100"
+            },
+            "base_uri": "https://portfoliomanager.energystar.gov/ws",
+            "content_type": "application/xml",
+            "rate_limit": {
+              "calls_per_minute": 60,
+              "window_seconds": 60,
+              "retry_after_seconds": 60
+            },
+            "today": "2026-04-20",
+            "policy_windows": {
+              "ll84_filing_month_day": "05-01",
+              "ll84_quarterly_fallbacks": [
+                "08-01",
+                "11-01",
+                "02-01"
+              ],
+              "ll84_penalty_cents": 50000,
+              "ll84_annual_penalty_cap_cents": 200000,
+              "certification_valid_months": 12,
+              "min_score_for_certification": 75,
+              "min_eligible_gfa_pct": 75,
+              "min_single_eligible_use_pct": 50,
+              "min_weekly_operating_hours": 30,
+              "min_gfa_sq_ft": 5000,
+              "share_request_response_days": 30,
+              "data_response_grace_days": 5,
+              "metric_year_months": 12
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supplies the valid codes every mutation tool validates against (property types, meter types, units, metric names, professional designations, blocker codes, statuses, ordinance deadlines).",
+      "behavior": "Read-only. table=null returns all tables; query filters case-insensitively on code or description; limit caps rows returned. An unknown table name returns 404 UNKNOWN_TABLE and leaves every list and ledger unchanged.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Reference table name; null returns every table.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Case-insensitive substring matched against code and description.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows returned.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tables": [
+              {
+                "table": "property_types",
+                "rows": [
+                  {
+                    "code": "Office",
+                    "description": "Office",
+                    "attributes": {
+                      "eligible": true,
+                      "min_gfa_sq_ft": 1000,
+                      "parent_model": "Office"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "UNKNOWN_TABLE",
+            "message": "No reference table named 'foo_types'."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_properties",
+      "goal": "Dated inventory and discovery of the property_ids the desk can work on, together with each property's compliance state, so later tools can be addressed to a concrete property.",
+      "behavior": "Read-only. Filters by access_level, primary_function, ordinance_status, compliance_year, missing_score_only and overdue_only; paginates by limit and cursor and reports as_of = today. Unknown enum values return no rows rather than erroring; rows carry property_id, name, primary_function, access_level, gross_floor_area, score, coverage_months, ordinance.filing_status, next_due and open_obligation_count.",
+      "parameters": [
+        {
+          "name": "access_level",
+          "type": "string",
+          "description": "Read Write | Read filter.",
+          "default": null
+        },
+        {
+          "name": "primary_function",
+          "type": "string",
+          "description": "Filter on the GFA-dominant property type.",
+          "default": null
+        },
+        {
+          "name": "ordinance_status",
+          "type": "string",
+          "description": "NotFiled | Filed | Late | Violation filter.",
+          "default": null
+        },
+        {
+          "name": "compliance_year",
+          "type": "integer",
+          "description": "Compliance year the ordinance state is reported for.",
+          "default": 2025
+        },
+        {
+          "name": "missing_score_only",
+          "type": "boolean",
+          "description": "Return only properties whose energy_star_score is null.",
+          "default": false
+        },
+        {
+          "name": "overdue_only",
+          "type": "boolean",
+          "description": "Return only properties with an overdue obligation.",
+          "default": false
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Page size.",
+          "default": 20
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Opaque next-page cursor from a previous call.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "properties": [
+              {
+                "property_id": "3635611",
+                "name": "Broadway Elementary",
+                "primary_function": "Office",
+                "access_level": "Read Write",
+                "gross_floor_area": {
+                  "value": 10000,
+                  "units": "Square Feet"
+                },
+                "compliance_year": 2025,
+                "coverage_months": 11,
+                "score": null,
+                "ordinance": {
+                  "jurisdiction": "New York City",
+                  "filing_status": "NotFiled",
+                  "penalty_cents_accrued": 0
+                },
+                "next_due": "2026-05-01",
+                "open_obligation_count": 2
+              }
+            ],
+            "cursor": null,
+            "total": 1,
+            "as_of": "2026-04-20"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_property",
+      "goal": "Reads one complete property aggregate so every mutation can be verified afterwards and the child ids (uses, meters) needed by later calls can be obtained.",
+      "behavior": "Read-only. include_shares adds the sharing accounts and their access levels. Returns the property with property_uses, meters, metric_summary, verification_recorded, ordinance and shares. A property that is not shared with the desk returns 403 PROPERTY_NOT_SHARED and exposes nothing; an unknown id returns 404 PROPERTY_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Property to read; from list_properties or list_pending_share_requests.",
+          "default": null
+        },
+        {
+          "name": "include_shares",
+          "type": "boolean",
+          "description": "Include the shares list with access levels and share audit.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "property_id": "3635611",
+            "account_id": "87656",
+            "username": "vaschools",
+            "access_level": "Read Write",
+            "name": "Broadway Elementary",
+            "address": {
+              "address1": "91 Broadway Street",
+              "city": "Arlington",
+              "postal_code": "20221",
+              "state": "VA",
+              "country": "US"
+            },
+            "number_of_buildings": 0,
+            "construction_status": "Existing",
+            "primary_function": "Office",
+            "year_built": 2000,
+            "gross_floor_area": {
+              "value": 10000,
+              "units": "Square Feet",
+              "temporary": false,
+              "default": "N/A"
+            },
+            "occupancy_percentage": 90,
+            "is_federal_property": false,
+            "notes": "Permit license > 5 years old.",
+            "custom_field_list": [
+              {
+                "name": "Lot Number",
+                "value": "987"
+              }
+            ],
+            "property_uses": [
+              {
+                "use_type": "Office",
+                "gross_floor_area": {
+                  "value": 10000,
+                  "units": "Square Feet"
+                },
+                "weekly_operating_hours": 24,
+                "number_of_workers": 40,
+                "number_of_computers": 60
+              }
+            ],
+            "meters": [
+              {
+                "meter_id": "9001",
+                "meter_type": "Electric - Grid Purchase",
+                "unit_of_measure": "kWh",
+                "access_level": "Read Write",
+                "coverage": {
+                  "months_covered": 11,
+                  "gaps": [
+                    {
+                      "start_date": "2025-11-01",
+                      "end_date": "2025-11-30"
+                    }
+                  ],
+                  "overlaps": [],
+                  "estimated_count": 2
+                }
+              }
+            ],
+            "metric_summary": {
+              "period_ending_date": "2025-12-31",
+              "energy_star_score": null,
+              "site_eui": null,
+              "source_eui": null,
+              "total_ghg_emissions": null,
+              "score_blockers": [
+                "INSUFFICIENT_FULL_MONTHS_OF_DATA"
+              ]
+            },
+            "verification_recorded": false,
+            "ordinance": {
+              "jurisdiction": "New York City",
+              "covered": false,
+              "compliance_year": 2025,
+              "filing_status": "NotFiled",
+              "last_filed_date": null,
+              "penalty_cents_accrued": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PROPERTY_NOT_SHARED",
+            "message": "Property 3635611 is not shared with account 87656."
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_property_use",
+      "goal": "Writes the use details that gate score eligibility (GFA share, operating hours, workers and use-type-specific counts) so a later get_property_metrics call can return a score instead of blockers.",
+      "behavior": "Requires Read Write on the property. Validates use_type against property_types, requires weekly_operating_hours >= 30 for non-exempt types, requires rooms/seats/units/beds/computers where the use type demands them, and validates field percentages as 0-100. On success the property's use record is replaced and is visible in get_property. Unknown type returns 422 UNKNOWN_USE_TYPE, low hours 422 OPERATING_HOURS_BELOW_MINIMUM, read-only share 403 READ_ONLY_ACCESS; all refusals leave the use record unchanged.",
+      "parameters": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Property whose use is written.",
+          "default": null
+        },
+        {
+          "name": "use_type",
+          "type": "string",
+          "description": "property_types code for the use being described.",
+          "default": null
+        },
+        {
+          "name": "gross_floor_area",
+          "type": "dict",
+          "description": "{value, units, temporary, default} of this use.",
+          "default": null
+        },
+        {
+          "name": "weekly_operating_hours",
+          "type": "number",
+          "description": "Weekly operating hours; >= 30 unless the use type is exempt.",
+          "default": null
+        },
+        {
+          "name": "number_of_workers",
+          "type": "number",
+          "description": "Workers on the main shift.",
+          "default": null
+        },
+        {
+          "name": "number_of_computers",
+          "type": "integer",
+          "description": "Computers, required for offices/banks/financial offices/courthouses.",
+          "default": null
+        },
+        {
+          "name": "number_of_beds",
+          "type": "integer",
+          "description": "Staffed beds, required for hospitals.",
+          "default": null
+        },
+        {
+          "name": "number_of_units",
+          "type": "integer",
+          "description": "Units, required for multifamily (>= 20).",
+          "default": null
+        },
+        {
+          "name": "number_of_seats",
+          "type": "integer",
+          "description": "Seats, required for religious worship (25-4,000).",
+          "default": null
+        },
+        {
+          "name": "percent_heated",
+          "type": "number",
+          "description": "Percent of the use that is heated.",
+          "default": null
+        },
+        {
+          "name": "percent_cooled",
+          "type": "number",
+          "description": "Percent of the use that is cooled.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "property_id": "3635611",
+            "use_type": "Office",
+            "gross_floor_area": {
+              "value": 10000,
+              "units": "Square Feet"
+            },
+            "weekly_operating_hours": 45,
+            "number_of_workers": 40,
+            "number_of_computers": 60,
+            "status": "Updated"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "OPERATING_HOURS_BELOW_MINIMUM",
+            "message": "All properties must have at least 30 weekly operating hours; Office use was recorded at 24."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_property_metrics",
+      "goal": "Verifies the effect of data repair by computing ENERGY STAR metrics for a period-ending date; the returned score feeds the certification and benchmarking ledgers.",
+      "behavior": "Read-only. Requests at most 10 metric identifiers (the PM-Metrics header cap) and returns the verbatim propertyMetrics payload with score_available and, when score is nil, a blockers array with the same codes as list_score_blockers. Metrics that cannot be calculated are returned nil and are never coerced to 0. More than 10 names returns 422 TOO_MANY_METRICS, an unknown measurement system 422 INVALID_MEASUREMENT_SYSTEM, an unknown property 404 PROPERTY_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Property whose metrics are computed.",
+          "default": null
+        },
+        {
+          "name": "year",
+          "type": "integer",
+          "description": "Period-ending year.",
+          "default": null
+        },
+        {
+          "name": "month",
+          "type": "integer",
+          "description": "Period-ending month, 1-12.",
+          "default": null
+        },
+        {
+          "name": "metric_names",
+          "type": "list[string]",
+          "description": "metric_names codes to return, at most 10; null returns the default set.",
+          "default": null
+        },
+        {
+          "name": "measurement_system",
+          "type": "string",
+          "description": "EPA | METRIC; not required when only score/GHG metrics are requested.",
+          "default": "EPA"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "property_metrics": {
+              "property_id": "712",
+              "month": 12,
+              "year": 2000,
+              "measurement_system": "EPA",
+              "metrics": [
+                {
+                  "name": "score",
+                  "data_type": "numeric",
+                  "uom": null,
+                  "value": 75
+                },
+                {
+                  "name": "siteTotal",
+                  "data_type": "numeric",
+                  "uom": "kBtu",
+                  "value": 197895.97966
+                },
+                {
+                  "name": "sourceTotal",
+                  "data_type": "numeric",
+                  "uom": "kBtu",
+                  "value": 629036.25052
+                },
+                {
+                  "name": "directGHGEmissions",
+                  "data_type": "numeric",
+                  "uom": null,
+                  "value": null
+                }
+              ]
+            },
+            "score_available": true,
+            "blockers": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "response": {
+              "status": "Error",
+              "code": "-100",
+              "message": "TOO_MANY_METRICS: at most 10 metric identifiers may be requested per call."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_score_blockers",
+      "goal": "Explains why a property has no score so the desk can repair the exact data defect (missing months, deliveries, use details, size, operations) before attempting certification or filing.",
+      "behavior": "Read-only. year defaults to the current compliance year and sets metric_year on every blocker. When a score exists the blockers array is empty and score_available is true. An unknown property returns 404 PROPERTY_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Property to diagnose.",
+          "default": null
+        },
+        {
+          "name": "year",
+          "type": "integer",
+          "description": "Metric year to evaluate.",
+          "default": 2025
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "property_id": "3635611",
+            "metric_year": "2025",
+            "score_available": false,
+            "blockers": [
+              {
+                "blocker_code": "INSUFFICIENT_FULL_MONTHS_OF_DATA",
+                "requirement_type": "EnergyUse",
+                "description": "Twelve full calendar months of energy bill data for all fuels is required. Electric - Grid Purchase covers 11 months (missing 2025-11-01..2025-11-30)."
+              },
+              {
+                "blocker_code": "NO_DELIVERED_FUEL_DELIVERY",
+                "requirement_type": "EnergyUse",
+                "description": "Fuels that are delivered must have at least one delivery in a 12-month period. Natural Gas has no delivery in 2025."
+              },
+              {
+                "blocker_code": "WEEKLY_OPERATING_HOURS_BELOW_MINIMUM",
+                "requirement_type": "UseDetail",
+                "description": "All properties must have at least 30 weekly operating hours; Office use is recorded at 24."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PROPERTY_NOT_FOUND",
+            "message": "No property with id 9999999 is shared with this account."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_meters",
+      "goal": "Discovers meter_ids and each meter's data coverage so consumption can be added or repaired and so gap/overlap obligations are visible before metrics are computed.",
+      "behavior": "Read-only. property_id null returns every shared meter; optionally filters by meter_type, access_level and minimum coverage months; limit caps rows. Rows carry meter_id, property_id, meter_type, unit_of_measure, in_use, access_level, first_bill_date, last_bill_date and coverage{gaps, overlaps, estimated_count}; coverage is recomputed whenever consumption changes.",
+      "parameters": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Restrict to one property; null returns all shared meters.",
+          "default": null
+        },
+        {
+          "name": "meter_type",
+          "type": "string",
+          "description": "meter_types code filter.",
+          "default": null
+        },
+        {
+          "name": "access_level",
+          "type": "string",
+          "description": "Read Write | Read filter.",
+          "default": null
+        },
+        {
+          "name": "min_coverage_months",
+          "type": "integer",
+          "description": "Return only meters covering at least this many months.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows returned.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meters": [
+              {
+                "meter_id": "9001",
+                "property_id": "3635611",
+                "meter_type": "Electric - Grid Purchase",
+                "unit_of_measure": "kWh",
+                "metered": true,
+                "in_use": true,
+                "access_level": "Read Write",
+                "shared_by_account_id": "68023",
+                "first_bill_date": "2025-01-01",
+                "last_bill_date": "2025-10-31",
+                "coverage": {
+                  "months_covered": 11,
+                  "gaps": [
+                    {
+                      "start_date": "2025-11-01",
+                      "end_date": "2025-11-30"
+                    }
+                  ],
+                  "overlaps": [],
+                  "estimated_count": 2
+                }
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_meter_consumption",
+      "goal": "Inspects the monthly records of a meter so gaps, overlaps, estimated months and stale values can be located before adding, correcting or filing.",
+      "behavior": "Read-only. Filters by start_date/end_date window and estimated_only; limit caps rows. Returns consumption records with consumption_data_id, usage, usage_units, dates, estimated_value, cost and demand_tracking so the id can be passed to update_meter_consumption.",
+      "parameters": [
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Meter whose records are listed.",
+          "default": null
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Only records ending on or after this date.",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Only records starting on or before this date.",
+          "default": null
+        },
+        {
+          "name": "estimated_only",
+          "type": "boolean",
+          "description": "Return only records with estimated_value true.",
+          "default": false
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows returned.",
+          "default": 100
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meter_id": "9001",
+            "consumption_data": [
+              {
+                "consumption_data_id": 711,
+                "usage": 12345,
+                "usage_units": "kWh",
+                "start_date": "2011-01-01",
+                "end_date": "2011-01-31",
+                "estimated_value": false,
+                "cost": 1100.5,
+                "demand_tracking": {
+                  "demand": 99,
+                  "demand_cost": 5859
+                }
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_meter_consumption",
+      "goal": "Loads one billing period for a meter; the core state-advancing call that turns raw utility data into a complete metric year.",
+      "behavior": "Requires the meter shared with Read Write. Validates that the period does not overlap an existing record, that the usage unit is the meter's unit_of_measure, that the period lies inside the compliance year, and that demand_tracking is only sent for Electric - Grid Purchase meters. On success a MeterConsumption row is appended, the meter's coverage is recomputed and the new id is returned in the response envelope with the follow-up GET link. Overlap returns 422 PERIOD_OVERLAPS_EXISTING, demand on other meter types 422 DEMAND_NOT_APPLICABLE_TO_METER_TYPE, end before start 422 INVALID_DATE_RANGE, read-only share 403 READ_ONLY_ACCESS, unknown meter 404 METER_NOT_FOUND; every refusal leaves the record set unchanged.",
+      "parameters": [
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Meter receiving the record; from list_meters.",
+          "default": null
+        },
+        {
+          "name": "usage",
+          "type": "number",
+          "description": "Consumption for the period in the meter's unit_of_measure.",
+          "default": null
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Billing period start date.",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Billing period end date.",
+          "default": null
+        },
+        {
+          "name": "estimated_value",
+          "type": "boolean",
+          "description": "True when the reading is estimated.",
+          "default": false
+        },
+        {
+          "name": "cost",
+          "type": "number",
+          "description": "Optional cost for the period.",
+          "default": null
+        },
+        {
+          "name": "demand_tracking",
+          "type": "dict",
+          "description": "{demand, demand_cost}; allowed only on Electric - Grid Purchase meters.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "response": {
+              "status": "Ok",
+              "id": "711",
+              "links": [
+                {
+                  "http_method": "GET",
+                  "link": "/meter/1/consumptionData",
+                  "link_description": "This is the GET url for this Meter Consumption Data."
+                }
+              ]
+            },
+            "coverage": {
+              "months_covered": 12,
+              "gaps": [],
+              "overlaps": [],
+              "estimated_count": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "response": {
+              "status": "Error",
+              "code": "-200",
+              "message": "The corresponding meter must already be shared with you and you must have write access to the meter.",
+              "links": [
+                {
+                  "http_method": "PUT",
+                  "link": "/consumptionData/711",
+                  "link_description": "This is the PUT url for this Meter Consumption Data."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_meter_consumption",
+      "goal": "Corrects an existing consumption record and is the documented recovery path for overlaps and stale data, because omitting cost deletes the stored cost and omitting demand_tracking removes demand.",
+      "behavior": "Requires Read Write on the owning meter. Rewrites usage, dates, estimated_value and optionally cost and demand_tracking on the given record; sending cost null clears the stored cost and omitting demand_tracking removes it, exactly as documented. The meter's coverage is recomputed so list_meters and later get_property_metrics calls see the repair. Unknown id returns 404 CONSUMPTION_NOT_FOUND and a period colliding with another record returns 422 PERIOD_OVERLAPS_EXISTING; both leave the record unchanged.",
+      "parameters": [
+        {
+          "name": "consumption_data_id",
+          "type": "integer",
+          "description": "Record to correct; from list_meter_consumption.",
+          "default": null
+        },
+        {
+          "name": "usage",
+          "type": "number",
+          "description": "Corrected consumption value.",
+          "default": null
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Corrected period start.",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Corrected period end.",
+          "default": null
+        },
+        {
+          "name": "estimated_value",
+          "type": "boolean",
+          "description": "Corrected estimated flag.",
+          "default": null
+        },
+        {
+          "name": "cost",
+          "type": "number",
+          "description": "Cost to store; omit or send null to delete the stored cost.",
+          "default": null
+        },
+        {
+          "name": "demand_tracking",
+          "type": "dict",
+          "description": "{demand, demand_cost}; omit to remove demand from the record.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "response": {
+              "status": "Ok",
+              "id": "711",
+              "links": [
+                {
+                  "http_method": "GET",
+                  "link": "/meter/1/consumptionData",
+                  "link_description": "This is the GET url for this Meter Consumption Data."
+                }
+              ]
+            },
+            "cost_deleted": true,
+            "demand_removed": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "response": {
+              "status": "Error",
+              "code": "-200",
+              "message": "PERIOD_OVERLAPS_EXISTING: Meter entries cannot include gaps or overlaps during the 12-month period."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pending_connection_requests",
+      "goal": "Discovers the inbound counterparty connection requests whose account_ids feed respond_to_connection_request and whose acceptance is a precondition for all later share work.",
+      "behavior": "Read-only. page defaults to null and returns the first page; page size is 20 and a links block carries the next-page pointer. Rows carry account_id, username, requested_date, response_due_date and status Pending.",
+      "parameters": [
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number; null returns the first page of 20.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pending_list": {
+              "connection": [
+                {
+                  "account_id": "68023",
+                  "username": "vaschools",
+                  "organization": "VA Schools",
+                  "requested_date": "2026-03-25",
+                  "response_due_date": "2026-04-24",
+                  "status": "Pending"
+                }
+              ],
+              "links": [
+                {
+                  "link_description": "next page",
+                  "link": "/connect/account/pending/list?page=2",
+                  "http_method": "GET"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "respond_to_connection_request",
+      "goal": "Establishes or refuses the counterparty relationship that every later property or meter share depends on, and starts the connection state machine.",
+      "behavior": "Requires an existing Pending ExchangeRequest for the account. Accept moves the customer to Connected and records connection_response_date and response_note; Reject moves it to Rejected, which never grants access and leaves the property list unchanged. Either way a complete ExchangeNotification row is raised. Returns the response envelope status Ok. Unknown account returns 404 CONNECTION_REQUEST_NOT_FOUND, an already-connected customer 409 ALREADY_CONNECTED, an action other than Accept/Reject 422 INVALID_ACTION; refusals leave connection_state untouched.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Customer account to answer; from list_pending_connection_requests.",
+          "default": null
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "Accept or Reject.",
+          "default": null
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional note stored on the customer and echoed in the notification.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "Ok",
+            "raw_response": "<response status=\"Ok\"/>"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "CUSTOMER_NOT_CONNECTED",
+            "message": "No pending connection request exists for account 68023."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pending_share_requests",
+      "goal": "Discovers pending property and meter share requests from already-connected customers, yielding the property_id/meter_id and access_level that respond_to_share_request and every data tool need.",
+      "behavior": "Read-only. kind null returns both request kinds; account_id restricts to one customer; page pages the verbatim pendingList (page size 20 with a next-page link). Returned blocks carry propertyId or meter id, customFieldList, accessLevel, accountId, username, propertyInfo and shareAudit.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "PropertyShare | MeterShare; null returns both.",
+          "default": null
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Restrict to one requesting customer.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number; null returns the first page.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pending_list": {
+              "property": [
+                {
+                  "property_id": "3635611",
+                  "custom_field_list": [
+                    {
+                      "name": "Lot Number",
+                      "value": "987"
+                    }
+                  ],
+                  "access_level": "Read Write",
+                  "account_id": "87656",
+                  "username": "vaschools",
+                  "property_info": {
+                    "name": "Broadway Elementary",
+                    "address": {
+                      "address1": "91 Broadway Street",
+                      "city": "Arlington",
+                      "postal_code": "20221",
+                      "state": "VA",
+                      "country": "US"
+                    },
+                    "number_of_buildings": 0,
+                    "construction_status": "Existing",
+                    "primary_function": "Office",
+                    "year_built": 2000,
+                    "gross_floor_area": {
+                      "value": 10000,
+                      "units": "Square Feet",
+                      "temporary": false,
+                      "default": "N/A"
+                    },
+                    "occupancy_percentage": 90,
+                    "is_federal_property": false,
+                    "notes": "Permit license > 5 years old."
+                  },
+                  "audit": {
+                    "created_by": "vaschools",
+                    "created_by_account_id": "87656",
+                    "created_date": "2012-08-02T18:32:24-04:00",
+                    "last_updated_by": "vaschools",
+                    "last_updated_by_account_id": "87656",
+                    "last_updated_date": "2012-08-02T18:33:16-04:00"
+                  },
+                  "share_audit": {
+                    "created_by": "acme_school",
+                    "created_by_account_id": "87656",
+                    "created_date": "2014-12-03T11:29:54.000-05:00",
+                    "last_updated_by": "acme_school",
+                    "last_updated_by_account_id": "87656",
+                    "last_updated_date": "2014-12-03T16:29:54.000-05:00"
+                  }
+                }
+              ],
+              "links": [
+                {
+                  "link_description": "next page",
+                  "link": "/share/property/pending/list?page=2",
+                  "http_method": "GET"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "respond_to_share_request",
+      "goal": "Grants or refuses the desk's access to a property or meter; the gate that decides whether every later read and write succeeds.",
+      "behavior": "Exactly one of property_id or meter_id must be supplied. The requesting customer must be Connected. Accept sets the desk's access level to the requested Read Write or Read on that property or meter and records the response date; Reject closes the request without granting access, leaving list_properties and list_meters unchanged. Returns the response envelope status Ok and raises an ExchangeNotification. Missing target returns 422 SHARE_TARGET_REQUIRED, unknown target 404 SHARE_REQUEST_NOT_FOUND, a requesting customer that is not Connected 409 CUSTOMER_NOT_CONNECTED, a bad action 422 INVALID_ACTION.",
+      "parameters": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Property share target; from list_pending_share_requests.",
+          "default": null
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Meter share target; from list_pending_share_requests.",
+          "default": null
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "Accept or Reject.",
+          "default": null
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional note stored with the decision.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "Ok",
+            "target": "property",
+            "property_id": "3635611",
+            "access_level": "Read Write",
+            "raw_response": "<response status=\"Ok\"/>"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "CUSTOMER_NOT_CONNECTED",
+            "message": "Property share requests belong to customers that you are already connected to; account 68023 has connection_state Requested."
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoke_share",
+      "goal": "Recovery path that removes the desk's access to a property or meter, including the documented cascade that unsharing a property also removes its meter shares.",
+      "behavior": "Exactly one of property_id or meter_id must be supplied. Removes the desk's access level on the target and raises a PropertyUnshared or MeterUnshared ExchangeNotification; revoking a property also removes every meter share belonging to that property, and both effects are visible through list_properties, list_meters and list_exchange_notifications. Returns the unshared counts. Unknown target returns 404 SHARE_NOT_FOUND, missing target 422 SHARE_TARGET_REQUIRED; refusals change nothing.",
+      "parameters": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Property share to revoke.",
+          "default": null
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Meter share to revoke.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Optional reason recorded on the notification.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "Ok",
+            "unshared_properties": 1,
+            "unshared_meters": 2,
+            "notifications_raised": [
+              "PropertyUnshared",
+              "MeterUnshared"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "SHARE_TARGET_REQUIRED",
+            "message": "Exactly one of property_id or meter_id must be supplied."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_exchange_notifications",
+      "goal": "Reads the disconnect and unshare event ledger so the desk can confirm that a revoked or cascaded share actually took effect.",
+      "behavior": "Read-only over the ledger but marks rows read when clear=true, which flips their read flag. since restricts to events on or after a date. Returns notification rows with notification_type, account_id, property_id or meter_id and created_date.",
+      "parameters": [
+        {
+          "name": "clear",
+          "type": "boolean",
+          "description": "When true, marks every returned notification read.",
+          "default": false
+        },
+        {
+          "name": "since",
+          "type": "string",
+          "description": "Only events created on or after this date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notifications": [
+              {
+                "notification_id": "N-0004",
+                "notification_type": "PropertyUnshared",
+                "account_id": "68023",
+                "username": "vaschools",
+                "property_id": "3635611",
+                "meter_id": null,
+                "created_date": "2026-04-18T09:12:00-04:00",
+                "read": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_data_requests",
+      "goal": "Discovers inbound customer data requests and their data_request_id, template_id and covered property_ids so a DataResponse can be created against them.",
+      "behavior": "Read-only and requires customer_id. status filters the request state; due_before restricts to requests due on or before a date. An unknown customer returns 404 CUSTOMER_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer whose data requests are listed.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Pending | ResponseCreated | ResponsePreviewed | ResponseSent | Failed | Expired filter.",
+          "default": null
+        },
+        {
+          "name": "due_before",
+          "type": "string",
+          "description": "Only requests due on or before this date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "customer_id": "68023",
+            "data_requests": [
+              {
+                "data_request_id": "DR-1007",
+                "customer_name": "VA Schools",
+                "template_id": "TPL-3",
+                "report_name": "2025 Energy Summary",
+                "property_ids": [
+                  "3635611"
+                ],
+                "requested_date": "2026-04-01",
+                "due_date": "2026-04-25",
+                "status": "Pending",
+                "response_id": null
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "CUSTOMER_NOT_FOUND",
+            "message": "No customer with account id 99999 is connected to this account."
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_data_response",
+      "goal": "Opens the desk's outbound response to a data request with the chosen properties, creating the object that generate, errors and send operate on.",
+      "behavior": "Requires customer_id, data_request_id and a non-empty property_ids list drawn from the request. Creates a DataResponse in status Created and sets the request's status to ResponseCreated and its response_id. An empty selection returns 422 NO_PROPERTIES_SELECTED, an unknown request 404 DATA_REQUEST_NOT_FOUND, an existing response for the request 409 RESPONSE_ALREADY_EXISTS; refusals create nothing.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer the response is addressed to.",
+          "default": null
+        },
+        {
+          "name": "data_request_id",
+          "type": "string",
+          "description": "Request being answered; from list_data_requests.",
+          "default": null
+        },
+        {
+          "name": "property_ids",
+          "type": "list[string]",
+          "description": "Properties to include; must be non-empty and drawn from the request.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data_response_id": "DRESP-2201",
+            "status": "Created",
+            "property_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NO_PROPERTIES_SELECTED",
+            "message": "At least one property must be selected for the data response."
+          }
+        }
+      ]
+    },
+    {
+      "name": "generate_data_response",
+      "goal": "Runs the asynchronous preview so validation errors surface before the response is sent.",
+      "behavior": "Transitions the response to PreviewGenerating and resolves to PreviewReady with error_count 0, or PreviewFailed with a positive error_count when property data fails validation. Updates preview_generated_date on completion. An unknown response returns 404 DATA_RESPONSE_NOT_FOUND, a preview already running 409 PREVIEW_ALREADY_RUNNING. The response object is the only observable effect.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer owning the response.",
+          "default": null
+        },
+        {
+          "name": "data_response_id",
+          "type": "string",
+          "description": "Response to preview; from create_data_response.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data_response_id": "DRESP-2201",
+            "status": "PreviewReady",
+            "error_count": 0,
+            "preview_generated_date": "2026-04-20"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PREVIEW_ALREADY_RUNNING",
+            "message": "A preview for data response DRESP-2201 is already generating."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_data_response_errors",
+      "goal": "Recovery: shows exactly which property and field failed preview validation so the underlying property data can be repaired and the preview rerun.",
+      "behavior": "Read-only. Returns per-property error rows {property_id, property_name, field, message} for a response whose preview has been generated. Requesting errors before a preview exists returns 409 PREVIEW_NOT_GENERATED and returns no rows.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer owning the response.",
+          "default": null
+        },
+        {
+          "name": "data_response_id",
+          "type": "string",
+          "description": "Response whose preview errors are downloaded.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data_response_id": "DRESP-2201",
+            "errors": [
+              {
+                "property_id": "3635611",
+                "property_name": "Broadway Elementary",
+                "field": "grossFloorArea",
+                "message": "Gross floor area is required for the report template."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PREVIEW_NOT_GENERATED",
+            "message": "No preview exists yet for data response DRESP-2201."
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_data_response",
+      "goal": "Finalises and transmits the data response; the only way a data request reaches the ResponseSent state.",
+      "behavior": "Requires confirm=true as an explicit acknowledgement. Succeeds only when the preview is ready and has zero errors: the response moves to Sent, sent_date is recorded, receipt_available becomes true and the parent data request moves to ResponseSent. A response that is not ready returns 409 PREVIEW_NOT_READY, one with errors 409 PREVIEW_HAS_ERRORS, an unknown response 404 DATA_RESPONSE_NOT_FOUND; refusals leave the response and its request untouched.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer owning the response.",
+          "default": null
+        },
+        {
+          "name": "data_response_id",
+          "type": "string",
+          "description": "Response to transmit.",
+          "default": null
+        },
+        {
+          "name": "confirm",
+          "type": "boolean",
+          "description": "Must be true to transmit.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data_response_id": "DRESP-2201",
+            "status": "Sent",
+            "sent_date": "2026-04-20",
+            "receipt_available": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PREVIEW_HAS_ERRORS",
+            "message": "The data response preview reported 1 validation error and cannot be sent."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_property_verification",
+      "goal": "Checks whether the professional sign-off a certification requires is already recorded, before apply_for_energy_star_certification is attempted.",
+      "behavior": "Read-only. Returns the verification block with verified, verification_date, verifier and company names, professional designations and licences, and the associated audit fields. An unknown property returns 404 PROPERTY_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Property whose verification is read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "property_id": "3635611",
+            "verified": true,
+            "verification_date": "2026-03-30",
+            "verifier_name": "Dana Whitfield",
+            "company_name": "Whitfield Energy LLC",
+            "professional_designations": [
+              {
+                "designation_type_id": "1",
+                "designation_type": "Licensed Professional Engineer (PE)",
+                "licenses": [
+                  "NY-PE-044211"
+                ]
+              }
+            ],
+            "associated_energy_audit": false,
+            "audit_conducted_date": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PROPERTY_NOT_FOUND",
+            "message": "No property with id 9999999 is shared with this account."
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_property_verification",
+      "goal": "Records the licensed professional's verification under a property so a certification application has its mandatory precondition.",
+      "behavior": "Requires Read Write on the property. Writes the verification block, sets Property.verification_recorded from verified, and validates each professional_designations entry against the professional_designations reference data. On success get_property_verification and get_property return the new state. An unknown designation type returns 422 UNKNOWN_DESIGNATION_TYPE, a verification_date after the metric year being certified 422 VERIFICATION_DATE_AFTER_METRIC_YEAR, a read-only share 403 READ_ONLY_ACCESS; refusals leave the previous verification intact.",
+      "parameters": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Property receiving the verification.",
+          "default": null
+        },
+        {
+          "name": "verified",
+          "type": "boolean",
+          "description": "Whether the professional verification was performed.",
+          "default": null
+        },
+        {
+          "name": "verification_date",
+          "type": "string",
+          "description": "Date of verification; must not be after the metric year.",
+          "default": null
+        },
+        {
+          "name": "verifier_name",
+          "type": "string",
+          "description": "Name of the licensed professional.",
+          "default": null
+        },
+        {
+          "name": "company_name",
+          "type": "string",
+          "description": "Firm the verifier belongs to.",
+          "default": null
+        },
+        {
+          "name": "professional_designations",
+          "type": "list[dict]",
+          "description": "[{designation_type_id, licenses[]}] validated against professional_designations.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "property_id": "3635611",
+            "verified": true,
+            "verification_date": "2026-03-30",
+            "verifier_name": "Dana Whitfield",
+            "company_name": "Whitfield Energy LLC",
+            "professional_designations": [
+              {
+                "designation_type_id": "1",
+                "designation_type": "Licensed Professional Engineer (PE)",
+                "licenses": [
+                  "NY-PE-044211"
+                ]
+              }
+            ],
+            "status": "Recorded"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "VERIFICATION_DATE_AFTER_METRIC_YEAR",
+            "message": "Verification date 2026-03-30 is after the end of metric year 2025."
+          }
+        }
+      ]
+    },
+    {
+      "name": "apply_for_energy_star_certification",
+      "goal": "Turns a verified score of 75 or more into a dated certification and starts the 12-month renewal clock; the certification state machine's only edge.",
+      "behavior": "Preconditions: metrics computed for the given period_ending_date, score >= 75, and a VerificationRecord with verified=true carrying a licensed designation. On success the certification is created in status Awarded with awarded_date = applied_date, certified_to and renewal_due_date = awarded_date + certification_valid_months, and verified_by rendered from the verification record; score_override, when supplied, must equal the computed score. Missing verification returns 409 VERIFICATION_MISSING, score below threshold 422 SCORE_BELOW_THRESHOLD, no score available 422 SCORE_NOT_AVAILABLE, an already active certification 409 CERTIFICATION_ALREADY_ACTIVE, unknown property 404 PROPERTY_NOT_FOUND; a denied or refused application leaves no active certification.",
+      "parameters": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Property being certified.",
+          "default": null
+        },
+        {
+          "name": "period_ending_date",
+          "type": "string",
+          "description": "The metric year the score belongs to, e.g. 2025-12-31.",
+          "default": null
+        },
+        {
+          "name": "applied_date",
+          "type": "string",
+          "description": "Date of application; becomes awarded_date and the base of certified_to.",
+          "default": null
+        },
+        {
+          "name": "score_override",
+          "type": "integer",
+          "description": "Optional score assertion; must match the computed score.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certification_id": "CERT-2026-004",
+            "property_id": "3635611",
+            "period_ending_date": "2025-12-31",
+            "score": 78,
+            "status": "Awarded",
+            "applied_date": "2026-04-21",
+            "awarded_date": "2026-04-21",
+            "certified_to": "2027-04-21",
+            "renewal_due_date": "2027-04-21",
+            "verified_by": "Dana Whitfield, Licensed Professional Engineer (PE)"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "certification_id": null,
+            "property_id": "3635611",
+            "period_ending_date": "2025-12-31",
+            "score": 71,
+            "status": "Denied",
+            "denial_reasons": [
+              "SCORE_BELOW_THRESHOLD"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_benchmarking_submission",
+      "goal": "Files the jurisdiction's annual benchmarking submission for one property and compliance year and computes lateness and penalty exposure against the statutory windows.",
+      "behavior": "Requires Read Write on the property, complete coverage (12 full calendar months per in-use fuel with no gaps or overlaps inside the metric year), metrics computed for YYYY-12-31, and water_included true when the property has water meters; attest must be true. Sets period_ending_date to YYYY-12-31 and due_date to YYYY+1-05-01, or to the next quarterly fallback actually met when filed later, charging $500 per elapsed missed deadline capped at $2,000 per year, and records the reported metrics, confirmation number, data quality flag (EstimatedDataPresent when any month was estimated) and the property's ordinance filing status. Incomplete data returns 409 METRIC_YEAR_INCOMPLETE with missing_ranges, missing water 409 WATER_DATA_MISSING, uncomputed metrics 422 METRICS_NOT_COMPUTED, an existing filing 409 SUBMISSION_ALREADY_FILED (recovery is an amendment carrying revision_of), a property of 25,000 sq ft or less 409 NOT_COVERED_BY_ORDINANCE; a refusal files nothing and accrues no penalty.",
+      "parameters": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Property being filed.",
+          "default": null
+        },
+        {
+          "name": "compliance_year",
+          "type": "integer",
+          "description": "Calendar year benchmarked; period ends YYYY-12-31.",
+          "default": null
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "Date of filing; used to compute days_late and penalties.",
+          "default": null
+        },
+        {
+          "name": "water_included",
+          "type": "boolean",
+          "description": "Must be true where the property has water meters.",
+          "default": false
+        },
+        {
+          "name": "attest",
+          "type": "boolean",
+          "description": "Must be true to file.",
+          "default": null
+        },
+        {
+          "name": "amendment_reason",
+          "type": "string",
+          "description": "Set when filing an Amendment correcting an earlier submission.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_id": "LL84-2025-0042",
+            "property_id": "3635611",
+            "jurisdiction": "New York City",
+            "statute": "NYC Admin. Code §28-309.4 (Local Law 84 of 2009)",
+            "compliance_year": 2025,
+            "filing_type": "Annual",
+            "period_ending_date": "2025-12-31",
+            "due_date": "2026-05-01",
+            "filed_date": "2026-04-20",
+            "days_late": 0,
+            "on_time": true,
+            "water_included": true,
+            "data_quality_flag": "Complete",
+            "reported_metrics": {
+              "energy_star_score": 78,
+              "site_eui": 61.4,
+              "source_eui": 118.2,
+              "total_ghg_emissions": 421.7,
+              "total_water_use": 184000
+            },
+            "confirmation_number": "NYC-2026-0842-01",
+            "penalty_cents_accrued": 0,
+            "status": "Filed"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "METRIC_YEAR_INCOMPLETE",
+            "message": "Compliance year 2025 cannot be filed: 11 of 12 full calendar months are present for Electric - Grid Purchase (meter 9001).",
+            "missing_ranges": [
+              {
+                "meter_id": "9001",
+                "start_date": "2025-11-01",
+                "end_date": "2025-11-30"
+              }
+            ],
+            "statute": "NYC Admin. Code §28-309.4"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_benchmarking_submissions",
+      "goal": "The filing ledger: what is filed, late or in violation for the portfolio, so the desk can confirm a filing landed on time or start an amendment.",
+      "behavior": "Read-only. Filters by property_id, compliance_year, status and violation_only. Rows carry days_late, on_time, penalty_cents_accrued, next_deadline and overdue_count so lateness and remaining statutory exposure are visible without recomputation.",
+      "parameters": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Restrict to one property.",
+          "default": null
+        },
+        {
+          "name": "compliance_year",
+          "type": "integer",
+          "description": "Compliance year to report.",
+          "default": 2025
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Draft | Filed | FiledLateAsQuarterly | Violation | Amended filter.",
+          "default": null
+        },
+        {
+          "name": "violation_only",
+          "type": "boolean",
+          "description": "Return only submissions in violation.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submissions": [
+              {
+                "submission_id": "LL84-2025-0042",
+                "property_id": "3635611",
+                "property_name": "Broadway Elementary",
+                "compliance_year": 2025,
+                "filing_type": "Annual",
+                "status": "Filed",
+                "due_date": "2026-05-01",
+                "filed_date": "2026-04-20",
+                "days_late": 0,
+                "on_time": true,
+                "penalty_cents_accrued": 0,
+                "next_deadline": "2027-05-01",
+                "overdue_count": 0,
+                "revision_of": null
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Dated inventory over every clock in the desk so the filing, certification, verification, share-response, data-response and meter-gap obligations can be prioritised.",
+      "behavior": "Read-only, never mutates. Computes days_remaining as due_date minus ProviderAccount.today (default 2026-04-20), assigns status SCHEDULED/DUE_SOON/OVERDUE/MET, and can restrict by category, property_id, horizon_days and include_overdue. Returns rows with basis_date, due_date, days_remaining, status, regulation plus overdue_count and due_soon_count.",
+      "parameters": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "deadline_categories code filter.",
+          "default": null
+        },
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Restrict to one property (or its certifications).",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Only deadlines due within this many days of today.",
+          "default": 30
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include deadlines already past due.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-04-20",
+            "deadlines": [
+              {
+                "deadline_id": "DL-0101",
+                "category": "LL84_FILING",
+                "entity_ref": "3635611",
+                "obligation": "File the 2025 annual benchmarking submission for a covered building",
+                "regulation": "NYC Admin. Code §28-309.4",
+                "basis_date": "2026-01-01",
+                "due_date": "2026-05-01",
+                "days_remaining": 11,
+                "status": "DUE_SOON"
+              },
+              {
+                "deadline_id": "DL-0102",
+                "category": "CERTIFICATION_RENEWAL",
+                "entity_ref": "CERT-2025-011",
+                "obligation": "Renew ENERGY STAR certification (valid 12 months) with a new period-ending score",
+                "regulation": "ENERGY STAR building certification",
+                "basis_date": "2025-06-15",
+                "due_date": "2026-06-15",
+                "days_remaining": 56,
+                "status": "SCHEDULED"
+              }
+            ],
+            "overdue_count": 0,
+            "due_soon_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "The audit an inspector or programme administrator would raise over one property or the whole portfolio, turning every ledger into violations and warnings.",
+      "behavior": "Read-only. Reports as violations LL84_FILING_MISSED, METRIC_YEAR_INCOMPLETE, METER_GAP_OR_OVERLAP_IN_METRIC_YEAR, SCORE_NOT_AVAILABLE_WITH_BLOCKERS, SUBMISSION_FILED_WITH_ESTIMATED_DATA, CERTIFICATION_EXPIRED, VERIFICATION_MISSING_FOR_CERTIFICATION, DATA_RESPONSE_PAST_DUE and SHARE_REQUEST_UNANSWERED, and as warnings SCORE_BELOW_CERTIFICATION_THRESHOLD, SINGLE_USE_GFA_BELOW_50_PCT, OPERATING_HOURS_BELOW_MINIMUM and CERTIFICATION_RENEWAL_DUE_SOON; each finding names a code, message, regulation and entity_ref. property_id null audits the whole portfolio. Returns {as_of, scope, violations[], warnings[]} and never mutates.",
+      "parameters": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Audit one property; null audits the portfolio.",
+          "default": null
+        },
+        {
+          "name": "compliance_year",
+          "type": "integer",
+          "description": "Compliance year audited.",
+          "default": 2025
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-04-20",
+            "scope": {
+              "compliance_year": 2025
+            },
+            "violations": [
+              {
+                "code": "METRIC_YEAR_INCOMPLETE",
+                "entity_ref": "3635611",
+                "message": "Electric - Grid Purchase covers 11 of 12 full months for the 2025 metric year.",
+                "regulation": "NYC Admin. Code §28-309.4"
+              },
+              {
+                "code": "SHARE_REQUEST_UNANSWERED",
+                "entity_ref": "REQ-0009",
+                "message": "Property share request from account 68023 has been pending 34 days.",
+                "regulation": "Portfolio Manager Connection/Share Services: respond to the pending request"
+              }
+            ],
+            "warnings": [
+              {
+                "code": "SCORE_BELOW_CERTIFICATION_THRESHOLD",
+                "entity_ref": "3635620",
+                "message": "Score 71 is below the ENERGY STAR certification threshold of 75.",
+                "regulation": "ENERGY STAR certification eligibility"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

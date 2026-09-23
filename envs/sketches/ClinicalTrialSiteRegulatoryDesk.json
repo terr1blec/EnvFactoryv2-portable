@@ -1,0 +1,2881 @@
+{
+  "name": "ClinicalTrialSiteRegulatoryDesk",
+  "description": "A site-level clinical-trial regulatory ledger and registry-compliance desk: the site's system of record for the study protocol and its ClinicalTrials.gov projection, protocol amendments and their IRB implementation gate, IRB submissions and determinations, informed-consent versions and subject re-consent state, the subject enrollment ledger, the safety-event ledger with expedited-reporting classification, and outbound registry submissions, all driven by statutory clocks (21-day registration, annual verification, annual continuing review, 24-hour / 7-day / 15-day safety reporting, 5-working-day IRB windows).",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "Study",
+      "role": "The site's protocol record and its ClinicalTrials.gov projection; carries the site's registration, verification, IRB-expiration and results clocks.",
+      "visibility": "direct",
+      "lifecycle": "Read by list_studies and get_study; mutated by record_subject_consent (first_enrollment_date, registration_due_date, enrollment_actual), update_subject_status (enrollment_actual), record_irb_determination (irb_approval_expiration_date, site_status) and verify_registry_record (last_verification_date, next_verification_due_date); validated by create_registry_submission and consumed by list_deadlines and check_compliance.",
+      "fields": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Site record id, e.g. STD-2026-014"
+        },
+        {
+          "name": "protocol_number",
+          "type": "string",
+          "description": "Unique protocol identification number (11.28(a)(2)(iv)(A))"
+        },
+        {
+          "name": "nct_id",
+          "type": "string",
+          "description": "Registry id such as NCT06123456, set when registration is released; null until then"
+        },
+        {
+          "name": "brief_title",
+          "type": "string",
+          "description": "Brief title, at most 300 characters"
+        },
+        {
+          "name": "official_title",
+          "type": "string",
+          "description": "Official title"
+        },
+        {
+          "name": "brief_summary",
+          "type": "string",
+          "description": "Brief summary in CommonMark"
+        },
+        {
+          "name": "study_type",
+          "type": "string",
+          "description": "INTERVENTIONAL | OBSERVATIONAL | EXPANDED_ACCESS"
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "EARLY_PHASE1 | PHASE1 | PHASE2 | PHASE3 | PHASE4 | NA"
+        },
+        {
+          "name": "primary_purpose",
+          "type": "string",
+          "description": "TREATMENT | PREVENTION | DIAGNOSTIC | SUPPORTIVE_CARE | SCREENING | HEALTH_SERVICES_RESEARCH | BASIC_SCIENCE | DEVICE_FEASIBILITY | OTHER"
+        },
+        {
+          "name": "conditions",
+          "type": "list[string]",
+          "description": "Conditions studied, at least one"
+        },
+        {
+          "name": "interventions",
+          "type": "list[dict]",
+          "description": "Objects with name, other_names, type and description; type from the intervention-type table (DRUG, DEVICE, BIOLOGICAL, ...)"
+        },
+        {
+          "name": "studies_fda_regulated_drug",
+          "type": "boolean",
+          "description": "Whether the study uses an FDA-regulated drug (11.28(a)(2)(i)(O))"
+        },
+        {
+          "name": "studies_fda_regulated_device",
+          "type": "boolean",
+          "description": "Whether the study uses an FDA-regulated device (11.28(a)(2)(i)(N))"
+        },
+        {
+          "name": "ind_number",
+          "type": "string",
+          "description": "IND number such as IND 123456, CDER; null if none"
+        },
+        {
+          "name": "lead_sponsor_name",
+          "type": "string",
+          "description": "Lead sponsor name (11.28(a)(2)(iii)(A))"
+        },
+        {
+          "name": "responsible_party",
+          "type": "string",
+          "description": "SPONSOR | PRINCIPAL_INVESTIGATOR | SPONSOR_INVESTIGATOR"
+        },
+        {
+          "name": "site_status",
+          "type": "string",
+          "description": "NOT_ACTIVATED | ACTIVE | ENROLLMENT_PAUSED | SUSPENDED | CLOSED; enrollment is permitted only in ACTIVE with an unexpired IRB approval"
+        },
+        {
+          "name": "overall_recruitment_status",
+          "type": "string",
+          "description": "Registry status: NOT_YET_RECRUITING, RECRUITING, ENROLLING_BY_INVITATION, ACTIVE_NOT_RECRUITING, SUSPENDED, TERMINATED, WITHDRAWN, COMPLETED, UNKNOWN"
+        },
+        {
+          "name": "is_applicable_clinical_trial",
+          "type": "boolean",
+          "description": "Computed from 42 CFR 11.22(b): interventional, non-phase-1 drug or device, FDA-regulated product, plus a US facility or an IND/IDE"
+        },
+        {
+          "name": "irb_approval_expiration_date",
+          "type": "string",
+          "description": "Date the study's IRB approval lapses; set from a CONTINUING_REVIEW approval (56.109(f))"
+        },
+        {
+          "name": "first_enrollment_date",
+          "type": "string",
+          "description": "Set once, from the first ENROLLED subject's enrollment or consent date"
+        },
+        {
+          "name": "registration_due_date",
+          "type": "string",
+          "description": "first_enrollment_date plus 21 calendar days (42 CFR 11.24(a))"
+        },
+        {
+          "name": "registration_released_date",
+          "type": "string",
+          "description": "Posting date, within 30 calendar days of submission (11.35(a)); null until released"
+        },
+        {
+          "name": "primary_completion_date",
+          "type": "string",
+          "description": "Primary completion date used to derive results_due_date (11.10(b))"
+        },
+        {
+          "name": "completion_date",
+          "type": "string",
+          "description": "Study completion date (11.10(b))"
+        },
+        {
+          "name": "results_due_date",
+          "type": "string",
+          "description": "primary_completion_date plus 1 year (11.44(a)), adjusted by certification or extension"
+        },
+        {
+          "name": "enrollment_actual",
+          "type": "integer",
+          "description": "Recorded enrolled subject count, at least 0, maintained by the subject tools"
+        },
+        {
+          "name": "last_verification_date",
+          "type": "string",
+          "description": "Registry Record Verification Date (11.28(a)(2)(iv)(E))"
+        },
+        {
+          "name": "next_verification_due_date",
+          "type": "string",
+          "description": "last_verification_date plus 12 months (42 CFR 11.64(e))"
+        }
+      ]
+    },
+    {
+      "name": "ProtocolAmendment",
+      "role": "A protocol change requiring FDA and IRB handling before implementation (21 CFR 312.30(b), (d), (e)).",
+      "visibility": "direct",
+      "lifecycle": "Created by create_protocol_amendment as DRAFT or SUBMITTED; linked by create_irb_submission; approved through record_irb_determination; advanced to IMPLEMENTED by implement_amendment; listed by list_amendments; consumed by check_compliance and list_deadlines.",
+      "fields": [
+        {
+          "name": "amendment_id",
+          "type": "string",
+          "description": "Site record id, e.g. AMD-2026-004"
+        },
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Owning study"
+        },
+        {
+          "name": "amendment_number",
+          "type": "integer",
+          "description": "Sequential per study, auto-assigned (312.30(d)(1)(ii))"
+        },
+        {
+          "name": "amendment_type",
+          "type": "string",
+          "description": "CHANGE_IN_PROTOCOL | NEW_PROTOCOL | NEW_INVESTIGATOR"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Brief description of the change (312.30(d)(1)(ii))"
+        },
+        {
+          "name": "change_categories",
+          "type": "list[string]",
+          "description": "DOSAGE_OR_EXPOSURE_INCREASE, SUBJECT_NUMBER_INCREASE, DESIGN_CHANGE, NEW_MONITORING_TEST, DROPPED_SAFETY_TEST, ELIGIBILITY_CHANGE, CONSENT_REVISION, ADMINISTRATIVE"
+        },
+        {
+          "name": "significantly_affects_safety",
+          "type": "boolean",
+          "description": "312.30(b)(1) safety trigger"
+        },
+        {
+          "name": "increases_risk_to_subjects",
+          "type": "boolean",
+          "description": "When true, drives mandatory re-consent of enrolled subjects"
+        },
+        {
+          "name": "submitted_to_fda_date",
+          "type": "string",
+          "description": "Date the change was submitted to FDA (312.30(b)(2)(i)(a))"
+        },
+        {
+          "name": "new_investigator_name",
+          "type": "string",
+          "description": "Required when amendment_type is NEW_INVESTIGATOR (312.30(c))"
+        },
+        {
+          "name": "new_investigator_added_date",
+          "type": "string",
+          "description": "Date the investigator was added (312.30(c))"
+        },
+        {
+          "name": "fda_notification_due_date",
+          "type": "string",
+          "description": "new_investigator_added_date plus 30 calendar days (312.30(c))"
+        },
+        {
+          "name": "irb_submission_id",
+          "type": "string",
+          "description": "Linked IRB submission carrying the approval"
+        },
+        {
+          "name": "irb_approval_date",
+          "type": "string",
+          "description": "IRB approval date (312.30(b)(2)(i)(b))"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT | SUBMITTED | IRB_PENDING | APPROVED | DEFERRED | DISAPPROVED | IMPLEMENTED | IMPLEMENTED_UNDER_EMERGENCY_EXCEPTION | WITHDRAWN"
+        },
+        {
+          "name": "implementation_date",
+          "type": "string",
+          "description": "Date implemented; not before irb_approval_date unless the emergency exception applies"
+        },
+        {
+          "name": "emergency_exception",
+          "type": "boolean",
+          "description": "True when implemented immediately to eliminate an apparent immediate hazard (312.30(b)(2)(ii))"
+        },
+        {
+          "name": "irb_notification_date",
+          "type": "string",
+          "description": "IRB report date for emergency use; must be within 5 working days of implementation (56.104(c))"
+        }
+      ]
+    },
+    {
+      "name": "IrbSubmission",
+      "role": "One submission to the reviewing IRB and its recorded determination (21 CFR 56.108, 56.109, 56.110, 56.113).",
+      "visibility": "direct",
+      "lifecycle": "Created by create_irb_submission in PENDING, or by forward_safety_report_to_irb for an inbound sponsor IND report; read by get_irb_submission; decided by record_irb_determination, which mirrors expiry and suspension onto the study and unblocks amendments and consent versions.",
+      "fields": [
+        {
+          "name": "submission_id",
+          "type": "string",
+          "description": "Site record id, e.g. IRB-2026-0091"
+        },
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Owning study"
+        },
+        {
+          "name": "amendment_id",
+          "type": "string",
+          "description": "Source amendment, when the submission comes from one"
+        },
+        {
+          "name": "consent_version_id",
+          "type": "string",
+          "description": "Source consent version, when the submission comes from one"
+        },
+        {
+          "name": "safety_event_id",
+          "type": "string",
+          "description": "Source safety event, when the submission comes from one"
+        },
+        {
+          "name": "submission_type",
+          "type": "string",
+          "description": "INITIAL_REVIEW, AMENDMENT, CONTINUING_REVIEW, CONSENT_REVISION, REPORTABLE_NEW_INFORMATION, UNANTICIPATED_PROBLEM, PROTOCOL_DEVIATION, NONCOMPLIANCE, SAFETY_REPORT_FORWARD, STUDY_CLOSURE"
+        },
+        {
+          "name": "review_type",
+          "type": "string",
+          "description": "CONVENED | EXPEDITED | EXEMPT; an EXPEDITED reviewer may not disapprove (56.110(b))"
+        },
+        {
+          "name": "submitted_date",
+          "type": "string",
+          "description": "Date submitted to the IRB"
+        },
+        {
+          "name": "determination",
+          "type": "string",
+          "description": "PENDING | APPROVED | APPROVED_WITH_MODIFICATIONS | DEFERRED | DISAPPROVED | SUSPENDED | TERMINATED"
+        },
+        {
+          "name": "determination_date",
+          "type": "string",
+          "description": "Date of the determination; null while PENDING"
+        },
+        {
+          "name": "required_modifications",
+          "type": "list[string]",
+          "description": "Modifications required by the IRB (56.109(e))"
+        },
+        {
+          "name": "approval_expiration_date",
+          "type": "string",
+          "description": "Lapse date, defaulting to determination_date plus 12 months when approved (56.109(f))"
+        },
+        {
+          "name": "next_continuing_review_due_date",
+          "type": "string",
+          "description": "Computed equal to approval_expiration_date"
+        },
+        {
+          "name": "reported_to_fda_date",
+          "type": "string",
+          "description": "FDA report date, required for UNANTICIPATED_PROBLEM, NONCOMPLIANCE, SUSPENDED and TERMINATED (56.108(b))"
+        },
+        {
+          "name": "reported_to_institutional_officials_date",
+          "type": "string",
+          "description": "Institutional-official report date, required for suspension and termination (56.113)"
+        }
+      ]
+    },
+    {
+      "name": "ConsentVersion",
+      "role": "An IRB-approved informed-consent document version (21 CFR 50.25, 50.27; 56.109(b)-(d)) that becomes usable only after its IRB submission is approved, and drives subject re-consent.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_consent_version in DRAFT; becomes APPROVED/ACTIVE with irb_approval_date and effective_date once its linked IRB submission is approved; listed by list_consent_versions; referenced by record_subject_consent and record_reconsent; drives CONSENT_RECONSENT deadlines.",
+      "fields": [
+        {
+          "name": "consent_version_id",
+          "type": "string",
+          "description": "Site record id, e.g. ICF-3.0"
+        },
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Owning study"
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "description": "Version label, e.g. 3.0"
+        },
+        {
+          "name": "version_date",
+          "type": "string",
+          "description": "Date of the version"
+        },
+        {
+          "name": "irb_approval_date",
+          "type": "string",
+          "description": "IRB approval date; the version is not usable until this is set"
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Start of permitted use; not before irb_approval_date"
+        },
+        {
+          "name": "superseded",
+          "type": "boolean",
+          "description": "Set when a newer version becomes effective"
+        },
+        {
+          "name": "includes_registry_statement",
+          "type": "boolean",
+          "description": "Must be true when the study is an applicable clinical trial (50.25(c))"
+        },
+        {
+          "name": "amendment_id",
+          "type": "string",
+          "description": "Amendment that forced the revision"
+        },
+        {
+          "name": "requires_reconsent",
+          "type": "boolean",
+          "description": "True when the linked amendment increases risk to subjects"
+        },
+        {
+          "name": "reconsent_due_date",
+          "type": "string",
+          "description": "effective_date plus site_profile.policy_windows.reconsent_window_days"
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "DRAFT | SUBMITTED | APPROVED | ACTIVE | SUPERSEDED | WITHDRAWN"
+        }
+      ]
+    },
+    {
+      "name": "Subject",
+      "role": "The site's enrollment and consent ledger; drives the 21-day registration clock and re-consent obligations.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_subject_consent as SCREENING or ENROLLED; transitions only through update_subject_status; re-consent through record_reconsent; listed by list_subjects and read by get_subject; consumed by list_deadlines and check_compliance.",
+      "fields": [
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Site screening number, e.g. STD-2026-014-0007"
+        },
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Owning study"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SCREENING | SCREEN_FAILURE | ENROLLED | ON_TREATMENT | COMPLETED | WITHDRAWN | LOST_TO_FOLLOW_UP"
+        },
+        {
+          "name": "consented_version_id",
+          "type": "string",
+          "description": "Consent version signed at first consent"
+        },
+        {
+          "name": "consented_date",
+          "type": "string",
+          "description": "Date the subject signed the ICF; not after today"
+        },
+        {
+          "name": "current_consent_version_id",
+          "type": "string",
+          "description": "Version currently in force; defaults to consented_version_id"
+        },
+        {
+          "name": "reconsent_date",
+          "type": "string",
+          "description": "Date of the most recent re-consent; null until record_reconsent"
+        },
+        {
+          "name": "reconsent_required",
+          "type": "boolean",
+          "description": "Computed: a requires_reconsent version is ACTIVE and current_consent_version_id is older"
+        },
+        {
+          "name": "reconsent_due_date",
+          "type": "string",
+          "description": "Copied from the active version's due date"
+        },
+        {
+          "name": "enrollment_date",
+          "type": "string",
+          "description": "Set when status becomes ENROLLED; the minimum over subjects is study.first_enrollment_date"
+        },
+        {
+          "name": "arm",
+          "type": "string",
+          "description": "Registry arm label"
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Required when status is WITHDRAWN"
+        },
+        {
+          "name": "status_change_date",
+          "type": "string",
+          "description": "Date of the latest status change"
+        }
+      ]
+    },
+    {
+      "name": "SafetyEvent",
+      "role": "The site's AE/SAE record with its seriousness, expectedness and causality assessment, and the two reporting chains: site to sponsor immediately, and inbound sponsor IND report to the IRB promptly.",
+      "visibility": "direct",
+      "lifecycle": "Created and reclassified by report_safety_event for INITIAL and FOLLOW_UP reports; sponsor notification recorded by notify_sponsor_of_safety_event; inbound sponsor IND report recorded by record_sponsor_safety_report; IRB forwarding by forward_safety_report_to_irb; listed by list_safety_events and read by get_safety_event; consumed by check_compliance and list_deadlines.",
+      "fields": [
+        {
+          "name": "safety_event_id",
+          "type": "string",
+          "description": "Site record id, e.g. SAE-2026-0031"
+        },
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Owning study"
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Subject in whom the event occurred"
+        },
+        {
+          "name": "event_term",
+          "type": "string",
+          "description": "Verbatim reported term"
+        },
+        {
+          "name": "onset_date",
+          "type": "string",
+          "description": "Date of event onset"
+        },
+        {
+          "name": "awareness_date",
+          "type": "string",
+          "description": "Site's first receipt of the information; not before onset_date; starts all clocks"
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "MILD | MODERATE | SEVERE"
+        },
+        {
+          "name": "is_serious",
+          "type": "boolean",
+          "description": "Whether the event meets the 312.32(a) serious definition"
+        },
+        {
+          "name": "seriousness_criteria",
+          "type": "list[string]",
+          "description": "DEATH, LIFE_THREATENING, INPATIENT_HOSPITALIZATION, PROLONGED_HOSPITALIZATION, PERSISTENT_OR_SIGNIFICANT_DISABILITY, CONGENITAL_ANOMALY, IMPORTANT_MEDICAL_EVENT"
+        },
+        {
+          "name": "is_expected",
+          "type": "boolean",
+          "description": "Inverse of the 312.32(a) unexpected test against investigator brochure or protocol risk information"
+        },
+        {
+          "name": "causality",
+          "type": "string",
+          "description": "NOT_RELATED | UNLIKELY_RELATED | POSSIBLY_RELATED | PROBABLY_RELATED | DEFINITELY_RELATED"
+        },
+        {
+          "name": "has_reasonable_possibility",
+          "type": "boolean",
+          "description": "Computed: true for POSSIBLY_RELATED, PROBABLY_RELATED and DEFINITELY_RELATED (312.32(a))"
+        },
+        {
+          "name": "is_fatal_or_life_threatening",
+          "type": "boolean",
+          "description": "Computed: DEATH or LIFE_THREATENING among the criteria"
+        },
+        {
+          "name": "classification",
+          "type": "string",
+          "description": "SERIOUS_UNEXPECTED_SUSPECTED | UNEXPECTED_FATAL_OR_LIFE_THREATENING_SUSPECTED | SERIOUS_EXPECTED | SERIOUS_UNRELATED | NONSERIOUS"
+        },
+        {
+          "name": "sponsor_notification_required",
+          "type": "boolean",
+          "description": "Computed equal to is_serious (312.64(b))"
+        },
+        {
+          "name": "sponsor_notification_date",
+          "type": "string",
+          "description": "Date the site notified the sponsor; null until notify_sponsor_of_safety_event"
+        },
+        {
+          "name": "sponsor_notification_due_date",
+          "type": "string",
+          "description": "awareness_date plus site_profile.policy_windows.sae_notification_window_hours, default 24 hours"
+        },
+        {
+          "name": "sponsor_ind_report_received_date",
+          "type": "string",
+          "description": "Date the site received the sponsor's inbound IND safety report"
+        },
+        {
+          "name": "sponsor_ind_classification",
+          "type": "string",
+          "description": "7_CALENDAR_DAY | 15_CALENDAR_DAY | NOT_REPORTABLE (312.32(c)(1)-(2))"
+        },
+        {
+          "name": "sponsor_fda_submission_date",
+          "type": "string",
+          "description": "Sponsor's FDA submission date as reported"
+        },
+        {
+          "name": "irb_forward_due_date",
+          "type": "string",
+          "description": "sponsor_ind_report_received_date plus policy_windows.irb_report_window_working_days, default 5 working days"
+        },
+        {
+          "name": "irb_submission_id",
+          "type": "string",
+          "description": "IRB submission created by forward_safety_report_to_irb"
+        },
+        {
+          "name": "reports",
+          "type": "list[dict]",
+          "description": "Objects with report_type (INITIAL or FOLLOW_UP), date and summary (312.32(d)(2))"
+        }
+      ]
+    },
+    {
+      "name": "RegistrySubmission",
+      "role": "An outbound ClinicalTrials.gov record submission (registration, update or results) carrying its regulated deadline and its posting window.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_registry_submission; a RESULTS placeholder may be created by request_results_deadline_extension, which also records and resolves its extension_request; consumed by get_registry_record (only RELEASED rows shape the public projection), list_deadlines and check_compliance.",
+      "fields": [
+        {
+          "name": "registry_submission_id",
+          "type": "string",
+          "description": "Site record id, e.g. RS-2026-0021"
+        },
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Owning study"
+        },
+        {
+          "name": "submission_type",
+          "type": "string",
+          "description": "REGISTRATION | UPDATE | RESULTS (11.24 / 11.64 / 11.44)"
+        },
+        {
+          "name": "change_reason",
+          "type": "string",
+          "description": "SIGNIFICANT_STATUS_CHANGE | PROTOCOL_AMENDMENT_APPROVED | ANNUAL_VERIFICATION | ENROLLMENT_UPDATE | CORRECTION | RESULTS_SUBMISSION (11.64(a))"
+        },
+        {
+          "name": "trigger_date",
+          "type": "string",
+          "description": "Date of the change event; required for UPDATE"
+        },
+        {
+          "name": "fields_changed",
+          "type": "list[string]",
+          "description": "Dotted protocolSection paths that changed"
+        },
+        {
+          "name": "deadline_date",
+          "type": "string",
+          "description": "REGISTRATION maps to registration_due_date; UPDATE to trigger_date plus 30 calendar days; RESULTS to results_due_date"
+        },
+        {
+          "name": "submitted_date",
+          "type": "string",
+          "description": "Date the submission was transmitted"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PENDING_REVIEW | PROBLEM | RELEASED | REJECTED"
+        },
+        {
+          "name": "released_date",
+          "type": "string",
+          "description": "Posting date, within 30 calendar days of submission (11.35(a), 11.52)"
+        },
+        {
+          "name": "posting_due_date",
+          "type": "string",
+          "description": "submitted_date plus 30 calendar days"
+        },
+        {
+          "name": "delay_certification",
+          "type": "string",
+          "description": "NONE | NEW_USE | INITIAL_APPROVAL (11.44(b), (c))"
+        },
+        {
+          "name": "certification_submitted_date",
+          "type": "string",
+          "description": "Required when delay_certification is not NONE (11.44(b)(1))"
+        },
+        {
+          "name": "extension_request",
+          "type": "dict",
+          "description": "Object with requested_date, reason, estimate_submission_date, decision (PENDING, GRANTED or DENIED) and new_deadline_date (11.44(e))"
+        },
+        {
+          "name": "on_time",
+          "type": "boolean",
+          "description": "Computed: submitted_date not after deadline_date"
+        }
+      ]
+    },
+    {
+      "name": "SiteProfile",
+      "role": "The institutional configuration, policy windows and simulated clock that parameterize every deadline computation in the environment.",
+      "visibility": "direct",
+      "lifecycle": "Read by get_site_profile; its policy_windows and today are consumed by record_subject_consent, record_irb_determination, report_safety_event, notify_sponsor_of_safety_event, record_sponsor_safety_report, verify_registry_record, list_deadlines and check_compliance. Read-only and never mutated.",
+      "fields": [
+        {
+          "name": "institution_name",
+          "type": "string",
+          "description": "Site institution name"
+        },
+        {
+          "name": "fwa_number",
+          "type": "string",
+          "description": "OHRP Federalwide Assurance number"
+        },
+        {
+          "name": "irb_of_record",
+          "type": "dict",
+          "description": "Object with name, registration_number and review_panels"
+        },
+        {
+          "name": "principal_investigator",
+          "type": "dict",
+          "description": "Object with name, official_title, affiliation and form_1572_on_file"
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "sae_notification_window_hours 24, irb_report_window_working_days 5, reconsent_window_days 30, record_update_window_days 30, results_year_months 12"
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Simulated current date, default 2026-03-02; basis for days_remaining and every deadline status bucket"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_site_profile",
+      "goal": "Discovery and configuration: supplies the IRB of record, principal investigator, policy_windows and the simulated today that every deadline computation and status bucket depends on.",
+      "behavior": "Takes no parameters. Returns the site institution, OHRP FWA number, IRB of record with review panels, principal investigator, policy_windows and today. Never errors and never changes state.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "institution_name": "Example University Medical Center",
+            "fwa_number": "FWA00012345",
+            "irb_of_record": {
+              "name": "Example IRB",
+              "registration_number": "IRB00001234",
+              "review_panels": [
+                "Panel A"
+              ]
+            },
+            "principal_investigator": {
+              "name": "Jane Doe, MD",
+              "official_title": "Professor of Medicine",
+              "affiliation": "Example University",
+              "form_1572_on_file": true
+            },
+            "policy_windows": {
+              "sae_notification_window_hours": 24,
+              "irb_report_window_working_days": 5,
+              "reconsent_window_days": 30,
+              "record_update_window_days": 30,
+              "results_year_months": 12
+            },
+            "today": "2026-03-02"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Discovery of the controlled vocabularies (phase, study_type, subject_status, seriousness_criteria, causality, classification, change reasons) and the deadline_rules table that the deadline tools enforce.",
+      "behavior": "An optional table name selects a single lookup table; omitting it returns every table plus deadline_rules. An unrecognized table returns the UNKNOWN_TABLE refusal and changes nothing.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Name of the lookup table to return; omit for all tables",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "causality",
+            "values": [
+              "NOT_RELATED",
+              "UNLIKELY_RELATED",
+              "POSSIBLY_RELATED",
+              "PROBABLY_RELATED",
+              "DEFINITELY_RELATED"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "UNKNOWN_TABLE",
+              "message": "No lookup table named xyz exists.",
+              "details": {
+                "table": "xyz"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_studies",
+      "goal": "Discovery of the studies the site runs, so a caller can obtain a study_id or nct_id for every downstream tool.",
+      "behavior": "Filters by site_status, overall_recruitment_status, a title substring and whether the study has at least one open deadline; token-paginates with page_size default 20 and maximum 100. An unknown filter value returns INVALID_FILTER and changes nothing.",
+      "parameters": [
+        {
+          "name": "site_status",
+          "type": "string",
+          "description": "Restrict to one site_status value",
+          "default": null
+        },
+        {
+          "name": "overall_recruitment_status",
+          "type": "string",
+          "description": "Restrict to one registry recruitment status",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Case-insensitive substring match on brief or official title",
+          "default": null
+        },
+        {
+          "name": "has_open_deadlines",
+          "type": "boolean",
+          "description": "When true, return only studies with at least one open obligation",
+          "default": false
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Rows per page, 1 to 100",
+          "default": 20
+        },
+        {
+          "name": "page_token",
+          "type": "string",
+          "description": "Opaque token from a previous response's next_page_token",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "studies": [
+              {
+                "study_id": "STD-2026-014",
+                "nct_id": "NCT06123456",
+                "brief_title": "A Phase 3 Study of Drug X in Adults With Condition Y",
+                "phase": "PHASE3",
+                "site_status": "ACTIVE",
+                "overall_recruitment_status": "RECRUITING",
+                "registration_due_date": "2026-02-02"
+              }
+            ],
+            "total_count": 1,
+            "next_page_token": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "type": "INVALID_FILTER",
+              "message": "Unknown site_status ACTIVEE.",
+              "details": {
+                "parameter": "site_status"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_study",
+      "goal": "Reads the full site study record and its nested counts, providing the state from which every other tool's identifiers and clocks hang.",
+      "behavior": "Accepts exactly one of study_id or nct_id. Returns the study record as the ClinicalTrials.gov v2-shaped resource with protocolSection modules, derivedSection, hasResults and siteClocks, plus nested counts (amendments, open IRB submissions, active consent version, subjects by status, open safety events, pending registry submissions). Returns STUDY_NOT_FOUND or INVALID_IDENTIFIER on bad input and changes no state.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Site record id, e.g. STD-2026-014",
+          "default": null
+        },
+        {
+          "name": "nct_id",
+          "type": "string",
+          "description": "Registry id, e.g. NCT06123456",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_id": "STD-2026-014",
+            "protocolSection": {
+              "identificationModule": {
+                "nctId": "NCT06123456",
+                "orgStudyIdInfo": {
+                  "id": "SITE-2026-014"
+                },
+                "briefTitle": "A Phase 3 Study of Drug X in Adults With Condition Y",
+                "officialTitle": "A Randomized, Double-Blind, Placebo-Controlled Phase 3 Study of Drug X"
+              },
+              "statusModule": {
+                "overallStatus": "RECRUITING",
+                "siteStatus": "ACTIVE",
+                "startDateStruct": {
+                  "date": "2026-01-05",
+                  "type": "ACTUAL"
+                },
+                "primaryCompletionDateStruct": {
+                  "date": "2027-06-30",
+                  "type": "ESTIMATED"
+                },
+                "lastUpdatePostDateStruct": {
+                  "date": "2026-02-20",
+                  "type": "ACTUAL"
+                }
+              },
+              "designModule": {
+                "studyType": "INTERVENTIONAL",
+                "phases": [
+                  "PHASE3"
+                ],
+                "primaryPurpose": "TREATMENT",
+                "enrollmentInfo": {
+                  "count": 42,
+                  "type": "ACTUAL"
+                }
+              },
+              "armsInterventionsModule": {
+                "interventions": [
+                  {
+                    "type": "DRUG",
+                    "name": "Drug X",
+                    "otherNames": [
+                      "DX-101"
+                    ],
+                    "description": "Oral tablet, 50 mg"
+                  }
+                ]
+              },
+              "sponsorCollaboratorsModule": {
+                "leadSponsor": {
+                  "name": "Example Pharma, Inc."
+                },
+                "responsibleParty": {
+                  "type": "SPONSOR"
+                }
+              }
+            },
+            "derivedSection": {
+              "miscInfoModule": {
+                "versionHolder": "2026-02-20"
+              }
+            },
+            "hasResults": false,
+            "siteClocks": {
+              "isApplicableClinicalTrial": true,
+              "indNumber": "IND 123456, CDER",
+              "firstEnrollmentDate": "2026-01-12",
+              "registrationDueDate": "2026-02-02",
+              "registrationReleasedDate": "2026-01-29",
+              "irbApprovalExpirationDate": "2026-11-14",
+              "resultsDueDate": "2027-06-30",
+              "lastVerificationDate": "2026-02-20",
+              "nextVerificationDueDate": "2027-02-20"
+            },
+            "counts": {
+              "amendments": 4,
+              "open_irb_submissions": 1,
+              "active_consent_version": "ICF-3.0",
+              "subjects_by_status": {
+                "ENROLLED": 40,
+                "ON_TREATMENT": 2
+              },
+              "open_safety_events": 1,
+              "pending_registry_submissions": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "STUDY_NOT_FOUND",
+              "message": "No study matches the supplied identifier.",
+              "details": {
+                "study_id": "STD-2026-999"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "The dated inventory: one row per open regulatory obligation across every clock, so a caller can see what is overdue and pick the entity to act on.",
+      "behavior": "Optionally scoped to one study; horizon_days sets how far ahead scheduled rows are shown; include_overdue adds already-late rows; category restricts to one obligation class. Rows carry days_remaining and a status bucket computed against site_profile.today. An unknown study returns STUDY_NOT_FOUND and changes nothing.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Restrict to one study; omit for site-wide",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Look-ahead window in calendar days",
+          "default": 30
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include already-overdue obligations",
+          "default": true
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "REGISTRATION | RESULTS | RECORD_VERIFICATION | IRB_CONTINUING_REVIEW | AMENDMENT_IMPLEMENTATION | CONSENT_RECONSENT | SAFETY_REPORTING | REGISTRY_UPDATE",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-03-02",
+            "deadlines": [
+              {
+                "deadline_id": "DL-0001",
+                "study_id": "STD-2026-014",
+                "category": "SAFETY_REPORTING",
+                "obligation": "Forward sponsor IND safety report to IRB (unanticipated problem)",
+                "regulation": "21 CFR 56.108(b)",
+                "basis_date": "2026-02-26",
+                "due_date": "2026-03-05",
+                "days_remaining": 3,
+                "status": "DUE_SOON",
+                "entity_ref": "SAE-2026-0031"
+              },
+              {
+                "deadline_id": "DL-0002",
+                "study_id": "STD-2026-014",
+                "category": "CONSENT_RECONSENT",
+                "obligation": "Re-consent subject to ICF 3.0",
+                "regulation": "21 CFR 50.25(b)(5); 56.108(a)(4)",
+                "basis_date": "2026-02-18",
+                "due_date": "2026-03-20",
+                "days_remaining": 18,
+                "status": "SCHEDULED",
+                "entity_ref": "STD-2026-014-0007"
+              },
+              {
+                "deadline_id": "DL-0003",
+                "study_id": "STD-2026-014",
+                "category": "REGISTRY_UPDATE",
+                "obligation": "Submit protocol-record update after IRB-approved amendment AMD-2026-004",
+                "regulation": "42 CFR 11.64(a)(1)(B)",
+                "basis_date": "2026-02-14",
+                "due_date": "2026-03-16",
+                "days_remaining": 14,
+                "status": "SCHEDULED",
+                "entity_ref": "AMD-2026-004"
+              }
+            ],
+            "overdue_count": 0,
+            "due_soon_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "STUDY_NOT_FOUND",
+              "message": "Cannot list deadlines: no such study.",
+              "details": {
+                "study_id": "STD-2026-999"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_protocol_amendment",
+      "goal": "Opens a protocol change record whose later IRB linkage gates implementation and whose NEW_INVESTIGATOR form starts a 30-day FDA notice clock.",
+      "behavior": "Assigns a sequential amendment_number. For NEW_INVESTIGATOR it requires new_investigator_name and new_investigator_added_date and computes fda_notification_due_date as added date plus 30 calendar days. Sets status SUBMITTED when submitted_to_fda_date is supplied, otherwise DRAFT. Refuses an unknown study, a CLOSED study, or missing investigator fields.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Owning study",
+          "default": null
+        },
+        {
+          "name": "amendment_type",
+          "type": "string",
+          "description": "CHANGE_IN_PROTOCOL | NEW_PROTOCOL | NEW_INVESTIGATOR",
+          "default": "CHANGE_IN_PROTOCOL"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Brief description of the change",
+          "default": null
+        },
+        {
+          "name": "change_categories",
+          "type": "list[string]",
+          "description": "312.30(b)(1) change categories",
+          "default": []
+        },
+        {
+          "name": "significantly_affects_safety",
+          "type": "boolean",
+          "description": "312.30(b)(1) safety trigger",
+          "default": false
+        },
+        {
+          "name": "increases_risk_to_subjects",
+          "type": "boolean",
+          "description": "When true, forces re-consent on a linked consent version",
+          "default": false
+        },
+        {
+          "name": "submitted_to_fda_date",
+          "type": "string",
+          "description": "FDA submission date; omit to leave the amendment in DRAFT",
+          "default": null
+        },
+        {
+          "name": "new_investigator_name",
+          "type": "string",
+          "description": "Required when amendment_type is NEW_INVESTIGATOR",
+          "default": null
+        },
+        {
+          "name": "new_investigator_added_date",
+          "type": "string",
+          "description": "Required when amendment_type is NEW_INVESTIGATOR",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "amendment_id": "AMD-2026-004",
+            "study_id": "STD-2026-014",
+            "amendment_number": 4,
+            "amendment_type": "CHANGE_IN_PROTOCOL",
+            "description": "Add a new monitoring laboratory test",
+            "change_categories": [
+              "NEW_MONITORING_TEST"
+            ],
+            "significantly_affects_safety": true,
+            "increases_risk_to_subjects": false,
+            "submitted_to_fda_date": "2026-02-10",
+            "new_investigator_name": null,
+            "new_investigator_added_date": null,
+            "fda_notification_due_date": null,
+            "irb_submission_id": null,
+            "irb_approval_date": null,
+            "status": "SUBMITTED",
+            "implementation_date": null,
+            "emergency_exception": false,
+            "irb_notification_date": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "STUDY_CLOSED",
+              "message": "Cannot create an amendment for a closed study.",
+              "details": {
+                "study_id": "STD-2026-001",
+                "site_status": "CLOSED"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_amendments",
+      "goal": "Discovery of amendment ids and their implementation gate, so a caller can see which changes are blocked, approved or already implemented before implementing one.",
+      "behavior": "Lists a study's amendments, optionally filtered by status or to those awaiting implementation. Each row carries irb_submission_id, irb_approval_date, implementation_blocked and blocking_reason. An unknown study returns STUDY_NOT_FOUND and changes nothing.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Owning study",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Restrict to one amendment status",
+          "default": null
+        },
+        {
+          "name": "pending_implementation_only",
+          "type": "boolean",
+          "description": "Only amendments not yet implemented or withdrawn",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "amendments": [
+              {
+                "amendment_id": "AMD-2026-004",
+                "amendment_number": 4,
+                "amendment_type": "CHANGE_IN_PROTOCOL",
+                "status": "APPROVED",
+                "irb_submission_id": "IRB-2026-0091",
+                "irb_approval_date": "2026-02-14",
+                "implementation_blocked": false,
+                "blocking_reason": null
+              }
+            ],
+            "total_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "STUDY_NOT_FOUND",
+              "message": "Cannot list amendments: no such study.",
+              "details": {
+                "study_id": "STD-2026-999"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_irb_submission",
+      "goal": "Opens an IRB submission for an initial review, amendment, continuing review, consent revision or reportable event, returning the submission_id later used to record a determination.",
+      "behavior": "Creates the submission in PENDING, linking one of amendment_id, consent_version_id or safety_event_id, or a free-text description. An EXPEDITED review marks expedited_disapproval_forbidden true (56.110(b)); UNANTICIPATED_PROBLEM and NONCOMPLIANCE create the FDA and institutional reporting obligation. Refuses a missing study or source entity, an already-open submission of the same type and source, or an invalid review_type.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Owning study",
+          "default": null
+        },
+        {
+          "name": "submission_type",
+          "type": "string",
+          "description": "One of the irb_submission_type values",
+          "default": null
+        },
+        {
+          "name": "review_type",
+          "type": "string",
+          "description": "CONVENED | EXPEDITED | EXEMPT",
+          "default": "CONVENED"
+        },
+        {
+          "name": "submitted_date",
+          "type": "string",
+          "description": "Date submitted to the IRB",
+          "default": null
+        },
+        {
+          "name": "amendment_id",
+          "type": "string",
+          "description": "Source amendment",
+          "default": null
+        },
+        {
+          "name": "consent_version_id",
+          "type": "string",
+          "description": "Source consent version",
+          "default": null
+        },
+        {
+          "name": "safety_event_id",
+          "type": "string",
+          "description": "Source safety event",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text description when there is no linked source entity",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_id": "IRB-2026-0091",
+            "study_id": "STD-2026-014",
+            "submission_type": "AMENDMENT",
+            "review_type": "CONVENED",
+            "submitted_date": "2026-02-05",
+            "determination": "PENDING",
+            "expedited_disapproval_forbidden": false,
+            "next_steps": [
+              "Record the IRB determination with record_irb_determination.",
+              "Implement the linked amendment AMD-2026-004 after approval."
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "DUPLICATE_OPEN_SUBMISSION",
+              "message": "An open AMENDMENT submission already exists for AMD-2026-004.",
+              "details": {
+                "amendment_id": "AMD-2026-004",
+                "open_submission_id": "IRB-2026-0090"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_irb_submission",
+      "goal": "Reads one IRB submission with its linked entity snapshot and whether expedited review forbids a disapproval, the precondition for record_irb_determination.",
+      "behavior": "Returns the submission record plus the linked amendment, consent-version or safety-event snapshot and expedited_disapproval_forbidden. A missing submission returns SUBMISSION_NOT_FOUND and changes nothing.",
+      "parameters": [
+        {
+          "name": "submission_id",
+          "type": "string",
+          "description": "IRB submission id, e.g. IRB-2026-0091",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_id": "IRB-2026-0091",
+            "study_id": "STD-2026-014",
+            "submission_type": "AMENDMENT",
+            "review_type": "CONVENED",
+            "amendment_id": "AMD-2026-004",
+            "submitted_date": "2026-02-05",
+            "determination": "PENDING",
+            "determination_date": null,
+            "required_modifications": [],
+            "approval_expiration_date": null,
+            "next_continuing_review_due_date": null,
+            "expedited_disapproval_forbidden": false,
+            "linked_entity": {
+              "amendment_id": "AMD-2026-004",
+              "status": "SUBMITTED",
+              "increases_risk_to_subjects": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "SUBMISSION_NOT_FOUND",
+              "message": "No IRB submission with that id.",
+              "details": {
+                "submission_id": "IRB-2026-9999"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_irb_determination",
+      "goal": "Records the IRB determination and propagates its consequences onto the study, the linked amendment or consent version, and the deadline inventory.",
+      "behavior": "On APPROVED or APPROVED_WITH_MODIFICATIONS it sets approval_expiration_date, defaulting to determination_date plus 12 months, and for CONTINUING_REVIEW mirrors that onto study.irb_approval_expiration_date; on SUSPENDED or TERMINATED it sets study.site_status to SUSPENDED and blocks new enrollments (56.113); on an amendment-linked approval it sets the amendment's irb_approval_date and status APPROVED. Returns the updated submission, side_effects and deadlines_created. Refuses a second determination, an EXPEDITED disapproval or deferral (56.110(b)), or a required expiration date that is missing.",
+      "parameters": [
+        {
+          "name": "submission_id",
+          "type": "string",
+          "description": "IRB submission to decide",
+          "default": null
+        },
+        {
+          "name": "determination",
+          "type": "string",
+          "description": "APPROVED | APPROVED_WITH_MODIFICATIONS | DEFERRED | DISAPPROVED | SUSPENDED | TERMINATED",
+          "default": null
+        },
+        {
+          "name": "determination_date",
+          "type": "string",
+          "description": "Date of the determination",
+          "default": null
+        },
+        {
+          "name": "required_modifications",
+          "type": "list[string]",
+          "description": "Modifications required by the IRB",
+          "default": []
+        },
+        {
+          "name": "approval_expiration_date",
+          "type": "string",
+          "description": "Explicit lapse date; defaults to determination_date plus 12 months",
+          "default": null
+        },
+        {
+          "name": "reported_to_fda_date",
+          "type": "string",
+          "description": "FDA report date for unanticipated problems, noncompliance and suspension",
+          "default": null
+        },
+        {
+          "name": "reported_to_institutional_officials_date",
+          "type": "string",
+          "description": "Institutional-official report date",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_id": "IRB-2026-0088",
+            "submission_type": "CONTINUING_REVIEW",
+            "review_type": "CONVENED",
+            "determination": "APPROVED",
+            "determination_date": "2026-11-14",
+            "approval_expiration_date": "2027-11-14",
+            "required_modifications": [],
+            "side_effects": [
+              {
+                "entity": "STD-2026-014",
+                "field": "irb_approval_expiration_date",
+                "from": "2026-11-14",
+                "to": "2027-11-14",
+                "regulation": "21 CFR 56.109(f)"
+              }
+            ],
+            "deadlines_created": [
+              {
+                "category": "IRB_CONTINUING_REVIEW",
+                "due_date": "2027-11-14"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "EXPEDITED_DISAPPROVAL_NOT_ALLOWED",
+              "message": "An expedited reviewer may not disapprove a submission (56.110(b)).",
+              "regulation": "21 CFR 56.110(b)",
+              "details": {
+                "submission_id": "IRB-2026-0092",
+                "review_type": "EXPEDITED",
+                "determination": "DISAPPROVED"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "implement_amendment",
+      "goal": "Enforces the IRB-approval gate for putting a protocol change into effect and opens the registry-update obligation that follows.",
+      "behavior": "Succeeds only when the linked IRB submission is APPROVED or APPROVED_WITH_MODIFICATIONS, setting status IMPLEMENTED and creating a 30-calendar-day registry UPDATE obligation. With emergency_exception true (a change to eliminate an apparent immediate hazard) it allows immediate implementation but requires irb_notification_date within 5 working days of implementation_date (56.104(c)), setting status IMPLEMENTED_UNDER_EMERGENCY_EXCEPTION. Refuses missing IRB approval, a required but absent FDA submission, an overdue emergency notification, or an already-implemented amendment.",
+      "parameters": [
+        {
+          "name": "amendment_id",
+          "type": "string",
+          "description": "Amendment to implement",
+          "default": null
+        },
+        {
+          "name": "implementation_date",
+          "type": "string",
+          "description": "Date the change takes effect",
+          "default": null
+        },
+        {
+          "name": "emergency_exception",
+          "type": "boolean",
+          "description": "Implement immediately to eliminate an apparent immediate hazard",
+          "default": false
+        },
+        {
+          "name": "irb_notification_date",
+          "type": "string",
+          "description": "IRB report date when emergency_exception is true",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "amendment_id": "AMD-2026-004",
+            "status": "IMPLEMENTED",
+            "implementation_date": "2026-02-14",
+            "emergency_exception": false,
+            "irb_submission_id": "IRB-2026-0091",
+            "deadlines_created": [
+              {
+                "category": "REGISTRY_UPDATE",
+                "obligation": "Submit protocol-record update after IRB-approved amendment AMD-2026-004",
+                "due_date": "2026-03-16",
+                "regulation": "42 CFR 11.64(a)(1)(B)"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "IRB_APPROVAL_REQUIRED",
+              "message": "Amendment AMD-2026-004 cannot be implemented: no IRB determination recorded for IRB-2026-0091.",
+              "regulation": "21 CFR 312.30(b)(2)(i)(b)",
+              "details": {
+                "amendment_id": "AMD-2026-004",
+                "irb_submission_id": "IRB-2026-0091",
+                "determination": "PENDING"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_consent_version",
+      "goal": "Opens a consent-version draft, enforcing the registry-statement requirement for applicable clinical trials and the forced re-consent of a risk-increasing amendment.",
+      "behavior": "Creates the version in DRAFT. An applicable clinical trial requires includes_registry_statement true (50.25(c)); a version linked to an amendment with increases_risk_to_subjects true is forced to requires_reconsent true and given reconsent_due_date equal to effective_date plus policy_windows.reconsent_window_days. Refuses an unknown study, a duplicate version, a missing registry statement, or a contradiction with the amendment's re-consent requirement.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Owning study",
+          "default": null
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "description": "Version label, e.g. 3.0",
+          "default": null
+        },
+        {
+          "name": "version_date",
+          "type": "string",
+          "description": "Date of the version",
+          "default": null
+        },
+        {
+          "name": "amendment_id",
+          "type": "string",
+          "description": "Amendment that forced the revision",
+          "default": null
+        },
+        {
+          "name": "includes_registry_statement",
+          "type": "boolean",
+          "description": "Whether the document carries the 50.25(c) registry statement",
+          "default": true
+        },
+        {
+          "name": "requires_reconsent",
+          "type": "boolean",
+          "description": "Whether enrolled subjects must re-consent",
+          "default": false
+        },
+        {
+          "name": "reconsent_due_date",
+          "type": "string",
+          "description": "Explicit re-consent due date; otherwise derived from the policy window",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "consent_version_id": "ICF-3.0",
+            "study_id": "STD-2026-014",
+            "version": "3.0",
+            "version_date": "2026-02-18",
+            "irb_approval_date": null,
+            "effective_date": null,
+            "superseded": false,
+            "includes_registry_statement": true,
+            "amendment_id": "AMD-2026-004",
+            "requires_reconsent": true,
+            "reconsent_due_date": "2026-03-20",
+            "state": "DRAFT"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 422,
+              "type": "REGISTRY_STATEMENT_REQUIRED",
+              "message": "An applicable clinical trial consent document must include the 50.25(c) registry statement.",
+              "regulation": "21 CFR 50.25(c)",
+              "details": {
+                "study_id": "STD-2026-014",
+                "is_applicable_clinical_trial": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_consent_versions",
+      "goal": "Discovery of consent-version ids, their state and how many subjects sit on each, so a caller can pick the version to consent or re-consent onto.",
+      "behavior": "Lists a study's versions, optionally filtered by state or to active ones, each carrying subjects_on_version. An unknown study returns STUDY_NOT_FOUND and changes nothing.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Owning study",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Restrict to one consent-version state",
+          "default": null
+        },
+        {
+          "name": "active_only",
+          "type": "boolean",
+          "description": "Only versions currently effective",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "consent_versions": [
+              {
+                "consent_version_id": "ICF-3.0",
+                "version": "3.0",
+                "state": "ACTIVE",
+                "effective_date": "2026-02-18",
+                "requires_reconsent": true,
+                "reconsent_due_date": "2026-03-20",
+                "subjects_on_version": 40
+              }
+            ],
+            "total_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "STUDY_NOT_FOUND",
+              "message": "Cannot list consent versions: no such study.",
+              "details": {
+                "study_id": "STD-2026-999"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_subjects",
+      "goal": "Discovery of subject ids and their re-consent state, so a caller can pick subjects for status changes and re-consenting.",
+      "behavior": "Filters by status and by whether the subject needs re-consent; token-paginates. Each row carries current_consent_version_id, reconsent_due_date and open_safety_event_count. An unknown study returns STUDY_NOT_FOUND and changes nothing.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Owning study",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Restrict to one subject status",
+          "default": null
+        },
+        {
+          "name": "reconsent_required_only",
+          "type": "boolean",
+          "description": "Only subjects whose current version is outdated",
+          "default": false
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Rows per page, 1 to 100",
+          "default": 20
+        },
+        {
+          "name": "page_token",
+          "type": "string",
+          "description": "Opaque token from a previous response",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subjects": [
+              {
+                "subject_id": "STD-2026-014-0007",
+                "status": "ON_TREATMENT",
+                "consented_version_id": "ICF-2.0",
+                "current_consent_version_id": "ICF-2.0",
+                "reconsent_required": true,
+                "reconsent_due_date": "2026-03-20",
+                "open_safety_event_count": 1
+              }
+            ],
+            "total_count": 1,
+            "next_page_token": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "STUDY_NOT_FOUND",
+              "message": "Cannot list subjects: no such study.",
+              "details": {
+                "study_id": "STD-2026-999"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_subject",
+      "goal": "Reads one subject's consent history and linked safety events, giving full context before a re-consent or a status change.",
+      "behavior": "Returns the subject record plus consent_history entries and the linked safety events. A missing subject returns SUBJECT_NOT_FOUND and changes nothing.",
+      "parameters": [
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Subject id, e.g. STD-2026-014-0007",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subject_id": "STD-2026-014-0007",
+            "study_id": "STD-2026-014",
+            "status": "ON_TREATMENT",
+            "consented_version_id": "ICF-2.0",
+            "consented_date": "2026-01-12",
+            "current_consent_version_id": "ICF-2.0",
+            "reconsent_date": null,
+            "reconsent_required": true,
+            "reconsent_due_date": "2026-03-20",
+            "enrollment_date": "2026-01-12",
+            "arm": "Drug X",
+            "withdrawal_reason": null,
+            "status_change_date": "2026-01-20",
+            "consent_history": [
+              {
+                "consent_version_id": "ICF-2.0",
+                "date": "2026-01-12"
+              }
+            ],
+            "safety_events": [
+              {
+                "safety_event_id": "SAE-2026-0031",
+                "event_term": "Hepatic necrosis",
+                "classification": "SERIOUS_UNEXPECTED_SUSPECTED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "SUBJECT_NOT_FOUND",
+              "message": "No subject with that id.",
+              "details": {
+                "subject_id": "STD-2026-014-9999"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_subject_consent",
+      "goal": "The core state advance that records a subject's consent and, on the first ENROLLED subject, starts the 21-day registration clock.",
+      "behavior": "Validates that the consent version is APPROVED or ACTIVE and that its effective_date is not after consented_date. For status ENROLLED it requires study.site_status ACTIVE, an unexpired IRB approval and available enrollment capacity; it sets the first ENROLLED subject's consented or enrollment date as study.first_enrollment_date and registration_due_date as that date plus 21 calendar days. Allocates subject_id when omitted. Returns the subject plus study_clocks and a deadline_created object when registration is still absent. Refuses a non-effective version, an inactive or lapsed study, an id conflict, or a consent dated before IRB approval.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Owning study",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Pre-assigned screening number; omit to allocate",
+          "default": null
+        },
+        {
+          "name": "consented_version_id",
+          "type": "string",
+          "description": "Consent version signed",
+          "default": null
+        },
+        {
+          "name": "consented_date",
+          "type": "string",
+          "description": "Date the ICF was signed, not after today",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SCREENING | ENROLLED",
+          "default": "SCREENING"
+        },
+        {
+          "name": "enrollment_date",
+          "type": "string",
+          "description": "Enrollment date when status is ENROLLED",
+          "default": null
+        },
+        {
+          "name": "arm",
+          "type": "string",
+          "description": "Registry arm label",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subject": {
+              "subject_id": "STD-2026-014-0007",
+              "study_id": "STD-2026-014",
+              "status": "ENROLLED",
+              "consented_version_id": "ICF-2.0",
+              "consented_date": "2026-01-12",
+              "current_consent_version_id": "ICF-2.0",
+              "enrollment_date": "2026-01-12",
+              "arm": "Drug X",
+              "reconsent_required": false,
+              "reconsent_due_date": null,
+              "withdrawal_reason": null,
+              "status_change_date": "2026-01-12"
+            },
+            "study_clocks": {
+              "first_enrollment_date": "2026-01-12",
+              "registration_due_date": "2026-02-02",
+              "enrollment_actual": 1
+            },
+            "deadline_created": {
+              "category": "REGISTRATION",
+              "due_date": "2026-02-02",
+              "regulation": "42 CFR 11.24(a)"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "IRB_APPROVAL_LAPSED",
+              "message": "Cannot enroll: the IRB approval expired 2026-01-01.",
+              "regulation": "21 CFR 56.109(f)",
+              "details": {
+                "study_id": "STD-2026-014",
+                "irb_approval_expiration_date": "2026-01-01"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_subject_status",
+      "goal": "Moves a subject along the legal lifecycle and keeps the study's enrollment count consistent with the enrollment ledger.",
+      "behavior": "Permits only legal transitions (SCREENING to ENROLLED to ON_TREATMENT to COMPLETED, with terminal SCREEN_FAILURE, WITHDRAWN and LOST_TO_FOLLOW_UP). Blocks ENROLLED and ON_TREATMENT while study.site_status is SUSPENDED or ENROLLMENT_PAUSED. Requires withdrawal_reason for WITHDRAWN and maintains study.enrollment_actual. Returns the updated subject. Refuses an illegal transition, a missing withdrawal reason, or a blocked study.",
+      "parameters": [
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Subject to transition",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Target status",
+          "default": null
+        },
+        {
+          "name": "status_change_date",
+          "type": "string",
+          "description": "Effective date of the change",
+          "default": null
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Required when status is WITHDRAWN",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subject_id": "STD-2026-014-0007",
+            "status": "COMPLETED",
+            "status_change_date": "2026-03-01",
+            "enrollment_actual": 42,
+            "withdrawal_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "INVALID_STATUS_TRANSITION",
+              "message": "Cannot move a WITHDRAWN subject to ON_TREATMENT.",
+              "details": {
+                "subject_id": "STD-2026-014-0007",
+                "from": "WITHDRAWN",
+                "to": "ON_TREATMENT"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_reconsent",
+      "goal": "Records a subject's re-consent on a newer version, clearing the re-consent obligation while flagging a late re-consent as a reportable finding.",
+      "behavior": "Sets current_consent_version_id to the new version, appends consent history and clears reconsent_required. Refuses a version dated before its effective_date or a version not newer than the current one. Accepts a re-consent recorded after reconsent_due_date but returns the RECONSENT_OVERDUE warning. A missing subject returns SUBJECT_NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Subject re-consenting",
+          "default": null
+        },
+        {
+          "name": "consent_version_id",
+          "type": "string",
+          "description": "Newer consent version signed",
+          "default": null
+        },
+        {
+          "name": "reconsent_date",
+          "type": "string",
+          "description": "Date signed",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subject_id": "STD-2026-014-0007",
+            "current_consent_version_id": "ICF-3.0",
+            "reconsent_date": "2026-03-25",
+            "reconsent_required": false,
+            "reconsent_due_date": null,
+            "consent_history": [
+              {
+                "consent_version_id": "ICF-2.0",
+                "date": "2026-01-12"
+              },
+              {
+                "consent_version_id": "ICF-3.0",
+                "date": "2026-03-25"
+              }
+            ],
+            "warnings": [
+              {
+                "code": "RECONSENT_OVERDUE",
+                "message": "Re-consent recorded after the due date 2026-03-20.",
+                "regulation": "21 CFR 56.108(a)(4)"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "VERSION_NOT_NEWER",
+              "message": "ICF-2.0 is not newer than the subject's current version.",
+              "details": {
+                "subject_id": "STD-2026-014-0007",
+                "consent_version_id": "ICF-2.0",
+                "current_consent_version_id": "ICF-2.0"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "report_safety_event",
+      "goal": "Records an AE or SAE, derives its seriousness, expectedness and causality classification, and creates the sponsor-notification and later IRB-forwarding obligations that drive the safety clocks.",
+      "behavior": "Computes has_reasonable_possibility, is_fatal_or_life_threatening and classification (312.32(c)); sets sponsor_notification_required equal to is_serious and sponsor_notification_due_date as awareness_date plus policy_windows.sae_notification_window_hours. A FOLLOW_UP report appends to reports and re-runs classification, opening a 15-calendar-day reclassification obligation (312.32(d)(3)). Returns the event with reporting_obligations. Refuses a missing study or subject, an onset after awareness, or a serious event with no seriousness criteria.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Owning study",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Subject experiencing the event",
+          "default": null
+        },
+        {
+          "name": "event_term",
+          "type": "string",
+          "description": "Verbatim reported term",
+          "default": null
+        },
+        {
+          "name": "onset_date",
+          "type": "string",
+          "description": "Onset date",
+          "default": null
+        },
+        {
+          "name": "awareness_date",
+          "type": "string",
+          "description": "Site's first receipt, not before onset_date",
+          "default": null
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "MILD | MODERATE | SEVERE",
+          "default": "MILD"
+        },
+        {
+          "name": "is_serious",
+          "type": "boolean",
+          "description": "Whether the event is serious",
+          "default": null
+        },
+        {
+          "name": "seriousness_criteria",
+          "type": "list[string]",
+          "description": "312.32(a) seriousness criteria",
+          "default": []
+        },
+        {
+          "name": "is_expected",
+          "type": "boolean",
+          "description": "Whether the event is expected from the risk information",
+          "default": null
+        },
+        {
+          "name": "causality",
+          "type": "string",
+          "description": "Investigator causality assessment",
+          "default": "NOT_RELATED"
+        },
+        {
+          "name": "report_type",
+          "type": "string",
+          "description": "INITIAL | FOLLOW_UP",
+          "default": "INITIAL"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "safety_event_id": "SAE-2026-0031",
+            "study_id": "STD-2026-014",
+            "subject_id": "STD-2026-014-0007",
+            "event_term": "Hepatic necrosis",
+            "onset_date": "2026-02-20",
+            "awareness_date": "2026-02-26",
+            "severity": "SEVERE",
+            "is_serious": true,
+            "seriousness_criteria": [
+              "INPATIENT_HOSPITALIZATION",
+              "IMPORTANT_MEDICAL_EVENT"
+            ],
+            "is_expected": false,
+            "causality": "POSSIBLY_RELATED",
+            "has_reasonable_possibility": true,
+            "is_fatal_or_life_threatening": false,
+            "classification": "SERIOUS_UNEXPECTED_SUSPECTED",
+            "classification_basis": "21 CFR 312.32(c)(1)(i) - serious and unexpected suspected adverse reaction",
+            "reporting_obligations": [
+              {
+                "obligation": "Notify sponsor of serious adverse event",
+                "regulation": "21 CFR 312.64(b)",
+                "window": "immediately",
+                "due_date": "2026-02-27",
+                "status": "PENDING"
+              },
+              {
+                "obligation": "Sponsor IND safety report to FDA (15 calendar days)",
+                "regulation": "21 CFR 312.32(c)(1)",
+                "window": "15 calendar days",
+                "basis": "sponsor determination date",
+                "status": "SPONSOR_OWNED"
+              }
+            ],
+            "reports": [
+              {
+                "report_type": "INITIAL",
+                "date": "2026-02-26",
+                "summary": "Initial notification"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 422,
+              "type": "SERIOUSNESS_CRITERIA_REQUIRED",
+              "message": "A serious event requires at least one seriousness criterion.",
+              "details": {
+                "is_serious": true,
+                "seriousness_criteria": []
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_safety_events",
+      "goal": "Discovery of safety-event ids and their pending sponsor and IRB reporting state, so a caller can pick the events to notify or forward.",
+      "behavior": "Filters by study, subject, classification or overdudeness; token-paginates. Rows carry sponsor_notification_pending, irb_forward_pending and days_overdue. An unknown study returns STUDY_NOT_FOUND and changes nothing.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Owning study",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Restrict to one subject",
+          "default": null
+        },
+        {
+          "name": "classification",
+          "type": "string",
+          "description": "Restrict to one classification value",
+          "default": null
+        },
+        {
+          "name": "reporting_overdue_only",
+          "type": "boolean",
+          "description": "Only events past a reporting due date",
+          "default": false
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Rows per page, 1 to 100",
+          "default": 20
+        },
+        {
+          "name": "page_token",
+          "type": "string",
+          "description": "Opaque token from a previous response",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "safety_events": [
+              {
+                "safety_event_id": "SAE-2026-0031",
+                "subject_id": "STD-2026-014-0007",
+                "event_term": "Hepatic necrosis",
+                "classification": "SERIOUS_UNEXPECTED_SUSPECTED",
+                "sponsor_notification_pending": true,
+                "irb_forward_pending": true,
+                "days_overdue": 3
+              }
+            ],
+            "total_count": 1,
+            "next_page_token": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "STUDY_NOT_FOUND",
+              "message": "Cannot list safety events: no such study.",
+              "details": {
+                "study_id": "STD-2026-999"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_safety_event",
+      "goal": "Reads one safety event with its full classification derivation and report chain, the context needed before notifying the sponsor or forwarding to the IRB.",
+      "behavior": "Returns the event plus the applied classification rule, the regulation citation, the report chain and the linked IRB submission. A missing event returns SAFETY_EVENT_NOT_FOUND and changes nothing.",
+      "parameters": [
+        {
+          "name": "safety_event_id",
+          "type": "string",
+          "description": "Safety-event id, e.g. SAE-2026-0031",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "safety_event_id": "SAE-2026-0031",
+            "study_id": "STD-2026-014",
+            "subject_id": "STD-2026-014-0007",
+            "event_term": "Hepatic necrosis",
+            "is_serious": true,
+            "is_expected": false,
+            "causality": "POSSIBLY_RELATED",
+            "classification": "SERIOUS_UNEXPECTED_SUSPECTED",
+            "rule_applied": "serious and unexpected with a reasonable possibility of causal relationship",
+            "regulation": "21 CFR 312.32(c)(1)",
+            "sponsor_notification_required": true,
+            "sponsor_notification_date": null,
+            "sponsor_notification_due_date": "2026-02-27",
+            "sponsor_ind_report_received_date": null,
+            "sponsor_ind_classification": null,
+            "irb_forward_due_date": null,
+            "irb_submission_id": null,
+            "reports": [
+              {
+                "report_type": "INITIAL",
+                "date": "2026-02-26",
+                "summary": "Initial notification"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "SAFETY_EVENT_NOT_FOUND",
+              "message": "No safety event with that id.",
+              "details": {
+                "safety_event_id": "SAE-2026-9999"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "notify_sponsor_of_safety_event",
+      "goal": "Records the investigator's required immediate report of a serious adverse event to the sponsor (312.64(b)) and measures how late it was.",
+      "behavior": "Requires an event whose sponsor_notification_required is true. Sets sponsor_notification_date and compares it against sponsor_notification_due_date, returning the SPONSOR_NOTIFICATION_LATE warning when exceeded (a successful call with a warning). Refuses a missing event, an event that does not require notification, or a notification date before awareness_date.",
+      "parameters": [
+        {
+          "name": "safety_event_id",
+          "type": "string",
+          "description": "Event being reported",
+          "default": null
+        },
+        {
+          "name": "notification_date",
+          "type": "string",
+          "description": "Date of the site-to-sponsor notification",
+          "default": null
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "PHONE | FAX | EMAIL | PORTAL",
+          "default": null
+        },
+        {
+          "name": "narrative",
+          "type": "string",
+          "description": "Narrative of the notification",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "safety_event_id": "SAE-2026-0031",
+            "sponsor_notification_required": true,
+            "sponsor_notification_date": "2026-02-28",
+            "sponsor_notification_due_date": "2026-02-27",
+            "method": "EMAIL",
+            "narrative": "Site notified the sponsor safety desk.",
+            "warnings": [
+              {
+                "code": "SPONSOR_NOTIFICATION_LATE",
+                "message": "Notification recorded 1 day after the due date.",
+                "regulation": "21 CFR 312.64(b)"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "NOT_ALREADY_REPORTED",
+              "message": "This event does not require sponsor notification.",
+              "details": {
+                "safety_event_id": "SAE-2026-0031",
+                "is_serious": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_sponsor_safety_report",
+      "goal": "Records the inbound sponsor IND safety report and starts the 5-working-day IRB-forwarding clock, validating the sponsor's 7-day or 15-day classification.",
+      "behavior": "Sets sponsor_ind_report_received_date and computes irb_forward_due_date as that date plus policy_windows.irb_report_window_working_days. Refuses 7_CALENDAR_DAY unless the event classification is UNEXPECTED_FATAL_OR_LIFE_THREATENING_SUSPECTED, and refuses a sponsor FDA date that violates the window measured from its own determination date.",
+      "parameters": [
+        {
+          "name": "safety_event_id",
+          "type": "string",
+          "description": "Event for which the IND report was received",
+          "default": null
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "Date the site received the sponsor's IND safety report",
+          "default": null
+        },
+        {
+          "name": "classification",
+          "type": "string",
+          "description": "7_CALENDAR_DAY | 15_CALENDAR_DAY | NOT_REPORTABLE",
+          "default": null
+        },
+        {
+          "name": "sponsor_fda_submission_date",
+          "type": "string",
+          "description": "Sponsor's FDA submission date as reported",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "safety_event_id": "SAE-2026-0031",
+            "sponsor_ind_report_received_date": "2026-02-26",
+            "sponsor_ind_classification": "15_CALENDAR_DAY",
+            "sponsor_fda_submission_date": "2026-03-05",
+            "irb_forward_due_date": "2026-03-05",
+            "deadlines_created": [
+              {
+                "category": "SAFETY_REPORTING",
+                "obligation": "Forward sponsor IND safety report to IRB (unanticipated problem)",
+                "due_date": "2026-03-05",
+                "regulation": "21 CFR 56.108(b)"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 422,
+              "type": "INVALID_CLASSIFICATION_FOR_EVENT",
+              "message": "7_CALENDAR_DAY applies only to unexpected fatal or life-threatening suspected reactions.",
+              "regulation": "21 CFR 312.32(c)(2)",
+              "details": {
+                "safety_event_id": "SAE-2026-0031",
+                "classification": "SERIOUS_UNEXPECTED_SUSPECTED"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "forward_safety_report_to_irb",
+      "goal": "Creates the IRB submission for an inbound IND safety report treated as an unanticipated problem, links it to the event, and warns when it is late.",
+      "behavior": "Requires the sponsor report to have been recorded. Creates the linked IRB submission, stores its id on the event, and warns IRB_FORWARD_LATE when submitted_date is after irb_forward_due_date (a successful call with a warning). Refuses a missing sponsor report or an already-forwarded event.",
+      "parameters": [
+        {
+          "name": "safety_event_id",
+          "type": "string",
+          "description": "Event whose sponsor report is being forwarded",
+          "default": null
+        },
+        {
+          "name": "submitted_date",
+          "type": "string",
+          "description": "Date forwarded to the IRB",
+          "default": null
+        },
+        {
+          "name": "report_type",
+          "type": "string",
+          "description": "UNANTICIPATED_PROBLEM | SAFETY_REPORT_FORWARD | REPORTABLE_NEW_INFORMATION",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "safety_event_id": "SAE-2026-0031",
+            "irb_submission_id": "IRB-2026-0095",
+            "report_type": "UNANTICIPATED_PROBLEM",
+            "submitted_date": "2026-03-06",
+            "irb_forward_due_date": "2026-03-05",
+            "warnings": [
+              {
+                "code": "IRB_FORWARD_LATE",
+                "message": "Forwarded 1 day after the due date.",
+                "regulation": "21 CFR 56.108(b)"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "SPONSOR_REPORT_NOT_RECORDED",
+              "message": "Cannot forward: the sponsor IND safety report has not been recorded.",
+              "details": {
+                "safety_event_id": "SAE-2026-0031",
+                "sponsor_ind_report_received_date": null
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_registry_submission",
+      "goal": "Records an outbound registration, update or results submission, validates the 11.28(a)(2) mandatory elements for a registration, and computes its deadline, posting window and on-time status.",
+      "behavior": "Computes deadline_date (REGISTRATION maps to registration_due_date, UPDATE to trigger_date plus 30 calendar days, RESULTS to results_due_date) and posting_due_date as submitted_date plus 30 calendar days, and sets on_time. Refuses a registration missing mandatory elements, a second registration, an UPDATE without trigger_date, a RESULTS submission before primary_completion_date, or an invalid certification.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Owning study",
+          "default": null
+        },
+        {
+          "name": "submission_type",
+          "type": "string",
+          "description": "REGISTRATION | UPDATE | RESULTS",
+          "default": null
+        },
+        {
+          "name": "change_reason",
+          "type": "string",
+          "description": "11.64(a) change reason",
+          "default": null
+        },
+        {
+          "name": "submitted_date",
+          "type": "string",
+          "description": "Date transmitted",
+          "default": null
+        },
+        {
+          "name": "trigger_date",
+          "type": "string",
+          "description": "Change event date; required for UPDATE",
+          "default": null
+        },
+        {
+          "name": "fields_changed",
+          "type": "list[string]",
+          "description": "Dotted protocolSection paths changed",
+          "default": []
+        },
+        {
+          "name": "delay_certification",
+          "type": "string",
+          "description": "NONE | NEW_USE | INITIAL_APPROVAL",
+          "default": "NONE"
+        },
+        {
+          "name": "certification_submitted_date",
+          "type": "string",
+          "description": "Required when delay_certification is not NONE",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registry_submission_id": "RS-2026-0021",
+            "study_id": "STD-2026-014",
+            "submission_type": "REGISTRATION",
+            "change_reason": "SIGNIFICANT_STATUS_CHANGE",
+            "trigger_date": null,
+            "fields_changed": [],
+            "deadline_date": "2026-02-02",
+            "submitted_date": "2026-01-29",
+            "status": "PENDING_REVIEW",
+            "released_date": null,
+            "posting_due_date": "2026-02-28",
+            "delay_certification": "NONE",
+            "certification_submitted_date": null,
+            "extension_request": null,
+            "on_time": true,
+            "deadline_status": {
+              "due_date": "2026-02-02",
+              "status": "MET"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 422,
+              "type": "MISSING_REQUIRED_ELEMENTS",
+              "message": "Registration is missing required 11.28(a)(2) elements.",
+              "regulation": "42 CFR 11.28(a)(2)",
+              "details": {
+                "missing_fields": [
+                  "lead_sponsor_name",
+                  "primary_completion_date"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_registry_record",
+      "goal": "Verification against the public registry projection: returns the released record in ClinicalTrials.gov v2 shape and flags where the site's protocol differs from the last released value.",
+      "behavior": "Returns the released record (protocolSection module nesting, derivedSection, resultsSection, hasResults, recordVerificationDate) reflecting only RELEASED submissions, plus field_sync_warnings naming site fields not yet reflected, such as an amendment implemented but not submitted. An unknown study returns STUDY_NOT_FOUND and a study with no released record returns RECORD_NOT_RELEASED; neither changes state.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Study whose registry record to inspect",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_id": "STD-2026-014",
+            "protocolSection": {
+              "identificationModule": {
+                "nctId": "NCT06123456",
+                "briefTitle": "A Phase 3 Study of Drug X in Adults With Condition Y",
+                "officialTitle": "A Randomized, Double-Blind, Placebo-Controlled Phase 3 Study of Drug X"
+              },
+              "statusModule": {
+                "overallStatus": "RECRUITING",
+                "lastUpdatePostDateStruct": {
+                  "date": "2026-02-20",
+                  "type": "ACTUAL"
+                }
+              },
+              "designModule": {
+                "studyType": "INTERVENTIONAL",
+                "phases": [
+                  "PHASE3"
+                ],
+                "primaryPurpose": "TREATMENT",
+                "enrollmentInfo": {
+                  "count": 42,
+                  "type": "ACTUAL"
+                }
+              },
+              "armsInterventionsModule": {
+                "interventions": [
+                  {
+                    "type": "DRUG",
+                    "name": "Drug X",
+                    "otherNames": [
+                      "DX-101"
+                    ]
+                  }
+                ]
+              },
+              "sponsorCollaboratorsModule": {
+                "leadSponsor": {
+                  "name": "Example Pharma, Inc."
+                }
+              }
+            },
+            "derivedSection": {
+              "miscInfoModule": {
+                "versionHolder": "2026-02-20"
+              }
+            },
+            "resultsSection": null,
+            "hasResults": false,
+            "recordVerificationDate": "2026-02-20",
+            "field_sync_warnings": [
+              {
+                "field": "protocolSection.armsInterventionsModule.interventions",
+                "message": "Amendment AMD-2026-004 implemented 2026-02-14 has not been submitted to the registry.",
+                "regulation": "42 CFR 11.64(a)(1)(B)"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "RECORD_NOT_RELEASED",
+              "message": "No released registry record exists for this study yet.",
+              "details": {
+                "study_id": "STD-2026-014"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_registry_record",
+      "goal": "Performs the annual record verification, resets the 12-month verification clock, and opens an update obligation when fields changed.",
+      "behavior": "Sets study.last_verification_date and next_verification_due_date as that date plus 12 months. A non-empty changed_fields opens a 30-calendar-day registry UPDATE obligation. Refuses a verification dated before the last one, and one more than 12 months after the previous verification unless a reason is supplied, in which case it succeeds with the VERIFICATION_WINDOW_EXCEEDED warning.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Study being verified",
+          "default": null
+        },
+        {
+          "name": "verification_date",
+          "type": "string",
+          "description": "Date the responsible party reviewed the record",
+          "default": null
+        },
+        {
+          "name": "changed_fields",
+          "type": "list[string]",
+          "description": "Dotted paths changed during verification",
+          "default": []
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Justification when verifying more than 12 months after the previous verification",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_id": "STD-2026-014",
+            "last_verification_date": "2026-03-02",
+            "next_verification_due_date": "2027-03-02",
+            "deadlines_created": [
+              {
+                "category": "REGISTRY_UPDATE",
+                "obligation": "Submit record update after verification",
+                "due_date": "2026-04-01",
+                "regulation": "42 CFR 11.64(a)(1)(B)"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "VERIFICATION_WINDOW_EXCEEDED",
+              "message": "Verification is more than 12 months after the previous one; supply a reason.",
+              "regulation": "42 CFR 11.64(e)",
+              "details": {
+                "study_id": "STD-2026-014",
+                "last_verification_date": "2024-01-01"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_results_deadline_extension",
+      "goal": "Recovery path implementing the 42 CFR 11.44(e) good-cause extension: records a pre-deadline request on the RESULTS obligation and later applies the decision.",
+      "behavior": "Records extension_request on the open RESULTS obligation, creating a placeholder registry_submission when none exists, in PENDING. A later call with decision GRANTED or DENIED sets new_deadline_date; on denial the new deadline is the later of the original deadline or 30 calendar days after the denial notification. Refuses with EXTENSION_REQUEST_LATE when requested_date is not before results_due_date, RESULTS_OBLIGATION_NOT_FOUND when there is no RESULTS obligation, or EXTENSION_ALREADY_PENDING.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Study whose results deadline is extended",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Good-cause reason for the extension",
+          "default": null
+        },
+        {
+          "name": "estimate_submission_date",
+          "type": "string",
+          "description": "Anticipated results submission date",
+          "default": null
+        },
+        {
+          "name": "requested_date",
+          "type": "string",
+          "description": "Date the extension is requested; must precede results_due_date",
+          "default": null
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "GRANTED | DENIED, applied to a pending request",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_id": "STD-2026-014",
+            "extension_request": {
+              "requested_date": "2027-05-01",
+              "reason": "Additional follow-up analysis required",
+              "estimate_submission_date": "2027-09-01",
+              "decision": "GRANTED",
+              "new_deadline_date": "2027-09-01"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "EXTENSION_REQUEST_LATE",
+              "message": "The extension request must precede the results deadline.",
+              "regulation": "42 CFR 11.44(e)(1)(i)",
+              "details": {
+                "requested_date": "2027-07-15",
+                "results_due_date": "2027-06-30"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "The verification gate: audits a study or the whole site against every statutory clock and returns violations and warnings with their regulatory citations.",
+      "behavior": "Evaluates enrollments past IRB expiry, consents on non-approved or not-yet-effective versions, amendments implemented without IRB approval, overdue registration, results, record update and verification, serious safety events not notified to the sponsor, inbound IND reports not forwarded to the IRB, overdue emergency IRB notifications, and un-reconsented subjects. Returns violations, warnings and as_of, each entry carrying code, message, regulation and entity_ref. An unknown study returns STUDY_NOT_FOUND and changes nothing.",
+      "parameters": [
+        {
+          "name": "study_id",
+          "type": "string",
+          "description": "Restrict the audit to one study; omit for site-wide",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-03-02",
+            "scope": {
+              "study_id": "STD-2026-014"
+            },
+            "violations": [
+              {
+                "code": "UNAPPROVED_CONSENT_USED",
+                "message": "Subject STD-2026-014-0011 consented on ICF 3.0 before its effective date.",
+                "regulation": "21 CFR 50.25; 56.109(b)",
+                "entity_ref": "STD-2026-014-0011"
+              },
+              {
+                "code": "SAFETY_REPORT_NOT_FORWARDED_TO_IRB",
+                "message": "Sponsor IND safety report received 2026-02-26 has not been reported to the IRB.",
+                "regulation": "21 CFR 56.108(b)",
+                "entity_ref": "SAE-2026-0031"
+              }
+            ],
+            "warnings": [
+              {
+                "code": "RECONSENT_OVERDUE",
+                "message": "3 enrolled subjects are past the re-consent window for ICF 3.0.",
+                "regulation": "21 CFR 56.108(a)(4)"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "STUDY_NOT_FOUND",
+              "message": "Cannot check compliance: no such study.",
+              "details": {
+                "study_id": "STD-2026-999"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

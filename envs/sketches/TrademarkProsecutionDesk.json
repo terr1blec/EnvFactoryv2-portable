@@ -1,0 +1,3154 @@
+{
+  "name": "TrademarkProsecutionDesk",
+  "description": "A trademark-prosecution and post-registration docketing desk for a single US IP practice, reproducing the USPTO TSDR case-status model, the Trademark Center/TEAS filing workflow with its statutory response clocks, the TTAB opposition docket, and the Assignment Center ownership chain. Docket clocks (office-action response, opposition, NOA/SOU, post-registration, revival, Madrid) drive every state advance; the practice ledger is reconciled against the register projection.",
+  "domain": "ip",
+  "entities": [
+    {
+      "name": "PracticeProfile",
+      "role": "Read-only seed holding the practice docketing configuration and the simulated clock that every deadline computation and status bucket reads.",
+      "visibility": "direct",
+      "lifecycle": "Created with the environment, never mutated; read by get_practice_profile and consumed by every deadline derivation and compliance audit.",
+      "fields": [
+        {
+          "name": "firm_name",
+          "type": "string",
+          "description": "Practice name."
+        },
+        {
+          "name": "firm_customer_number",
+          "type": "string",
+          "description": "USPTO customer number used on filings; ^\\d{5,6}$."
+        },
+        {
+          "name": "attorney_of_record",
+          "type": "dict",
+          "description": "{name, bar_number, email} for the portfolio."
+        },
+        {
+          "name": "docketing_email",
+          "type": "string",
+          "description": "Where courtesy reminders are routed."
+        },
+        {
+          "name": "policy_windows",
+          "type": "dict",
+          "description": "Named statutory windows used by every deadline derivation (office_action_response_days 90, office_action_extension_days 90, office_action_max_response_days 180, sou_window_days 180, sou_max_extensions 5, sou_max_total_months 36, opposition_period_days 30, opposition_max_extension_days 180, opposition_answer_days 40, revival_window_days 60, post_registration_response_days 180, madrid_refusal_window_months 18, madrid_response_months 3)."
+        },
+        {
+          "name": "fee_schedule_usd",
+          "type": "dict",
+          "description": "Per-class fees keyed by fee code (office_action_extension_per_class 125, opposition_per_class 600, and the remaining fee codes)."
+        },
+        {
+          "name": "today",
+          "type": "string",
+          "description": "Simulated current date, default 2026-03-02; basis of every days_remaining and status bucket."
+        }
+      ]
+    },
+    {
+      "name": "TmMatter",
+      "role": "Root aggregate: one client trademark application or registration and the unit every deadline, filing, proceeding, and assignment hangs off.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_application; advanced by record_office_action, file_office_action_response, docket_publication, docket_notice_of_allowance, file_statement_of_use, record_registration, file_maintenance_declaration, file_section_7_amendment, record_opposition, record_assignment, file_petition_to_revive; terminal via abandon_application; read by get_matter, list_matters, list_deadlines, get_registry_record, check_docket_compliance.",
+      "fields": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Firm docket identifier; ^TM-\\d{4}-\\d{4}$."
+        },
+        {
+          "name": "client_name",
+          "type": "string",
+          "description": "Client (owner of record)."
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "USPTO application serial number; ^\\d{8}$, Madrid-based begin 79."
+        },
+        {
+          "name": "registration_number",
+          "type": "string",
+          "description": "USPTO registration number; ^\\d{7}$, null until registered."
+        },
+        {
+          "name": "international_registration_number",
+          "type": "string",
+          "description": "WIPO international registration number; null unless basis is 66(a)."
+        },
+        {
+          "name": "mark_text",
+          "type": "string",
+          "description": "Wording of the mark."
+        },
+        {
+          "name": "mark_drawing_code",
+          "type": "string",
+          "description": "One of mark_drawing_codes: 4000 standard character, 3000 stylized, 2000 design."
+        },
+        {
+          "name": "transaction_type",
+          "type": "string",
+          "description": "application | registration."
+        },
+        {
+          "name": "filing_bases",
+          "type": "list[string]",
+          "description": "Subset of filing_bases; 66(a) may not be combined with any other basis."
+        },
+        {
+          "name": "filing_date",
+          "type": "string",
+          "description": "Application filing date; not after today."
+        },
+        {
+          "name": "international_registration_date",
+          "type": "string",
+          "description": "Madrid 66(a) registration date; null unless 66(a)."
+        },
+        {
+          "name": "status_code",
+          "type": "integer",
+          "description": "TSDR register status code from status_codes (e.g. 630, 641, 700); every mutation recomputes this."
+        },
+        {
+          "name": "status_description",
+          "type": "string",
+          "description": "Verbatim description of status_code."
+        },
+        {
+          "name": "tm5_status_descriptor",
+          "type": "string",
+          "description": "One of tm5_status_descriptors; must always agree with status_code and live_dead."
+        },
+        {
+          "name": "live_dead",
+          "type": "string",
+          "description": "LIVE | DEAD."
+        },
+        {
+          "name": "status_date",
+          "type": "string",
+          "description": "Date of the current status."
+        },
+        {
+          "name": "current_location",
+          "type": "string",
+          "description": "e.g. Trademark Examining Attorney, Post Registration, TTAB."
+        },
+        {
+          "name": "examiner_name",
+          "type": "string",
+          "description": "Assigned examining attorney; nullable."
+        },
+        {
+          "name": "publication_date",
+          "type": "string",
+          "description": "TMOG publication date; null until published."
+        },
+        {
+          "name": "opposition_deadline",
+          "type": "string",
+          "description": "Derived: publication_date + 30 days."
+        },
+        {
+          "name": "opposition_extension_expires_at",
+          "type": "string",
+          "description": "Latest date a potential opposer may still file; <= publication_date + 180 days."
+        },
+        {
+          "name": "notice_of_allowance_date",
+          "type": "string",
+          "description": "NOA issue date; null unless 688/689/690."
+        },
+        {
+          "name": "sou_deadline",
+          "type": "string",
+          "description": "Current Statement-of-Use deadline; derived NOA date + 180 days, rolled by grants."
+        },
+        {
+          "name": "registration_date",
+          "type": "string",
+          "description": "Date registered; null until registered."
+        },
+        {
+          "name": "abandonment_date",
+          "type": "string",
+          "description": "Date of abandonment; nullable."
+        },
+        {
+          "name": "abandonment_reason",
+          "type": "string",
+          "description": "Reason from abandonment_reasons; nullable."
+        },
+        {
+          "name": "cancellation_date",
+          "type": "string",
+          "description": "Date a registration was cancelled; nullable."
+        },
+        {
+          "name": "renewal_due_date",
+          "type": "string",
+          "description": "End of the next 9th–10th-year combined §8/§9 window; null until registered."
+        },
+        {
+          "name": "applicants_owners",
+          "type": "list[dict]",
+          "description": "{party_type, name, entity_type, address, domicile_country}; replaced with the assignees on record_assignment."
+        },
+        {
+          "name": "class_count",
+          "type": "integer",
+          "description": "Count of active mark classes; >= 1."
+        },
+        {
+          "name": "filing_receipt_date",
+          "type": "string",
+          "description": "TSDR-style receipt date."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Set at creation."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Set on mutation."
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Unique client-matter alignment key; nullable."
+        }
+      ]
+    },
+    {
+      "name": "MarkClass",
+      "role": "One Nice-class goods/services statement carrying its own basis and use dates; the unit a basis amendment or §7 deletion acts on.",
+      "visibility": "indirect",
+      "lifecycle": "Created with create_application; basis converted from 1(b) to 1(a) by file_statement_of_use; marked deleted by file_section_7_amendment or a maintenance goods_deleted; read via get_matter and check_docket_compliance.",
+      "fields": [
+        {
+          "name": "mark_class_id",
+          "type": "string",
+          "description": "Identifier; ^MC-\\d{4}$."
+        },
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter FK."
+        },
+        {
+          "name": "class_number",
+          "type": "integer",
+          "description": "International (Nice) class 1–45."
+        },
+        {
+          "name": "class_type",
+          "type": "string",
+          "description": "goods (1–34) | services (35–45)."
+        },
+        {
+          "name": "class_heading",
+          "type": "string",
+          "description": "Verbatim Nice class heading."
+        },
+        {
+          "name": "goods_services_text",
+          "type": "string",
+          "description": "Verbatim identification; <= 5000 chars."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "Basis applicable to this class, one of filing_bases."
+        },
+        {
+          "name": "first_use_anywhere_date",
+          "type": "string",
+          "description": "Required when basis = 1(a)."
+        },
+        {
+          "name": "first_use_in_commerce_date",
+          "type": "string",
+          "description": "Required when basis = 1(a)."
+        },
+        {
+          "name": "specimen_count",
+          "type": "integer",
+          "description": "Specimens on file; >= 0, default 0."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | deleted | suspended; default active."
+        },
+        {
+          "name": "deleted_reason",
+          "type": "string",
+          "description": "Set by §7 deletion; nullable."
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Unique external key; nullable."
+        }
+      ]
+    },
+    {
+      "name": "OfficeAction",
+      "role": "The inbound examiner letter and the counterparty record that opens the office-action response clock.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_office_action; discharged by file_office_action_response or extend_response_period; read via get_matter, list_office_actions, check_docket_compliance.",
+      "fields": [
+        {
+          "name": "office_action_id",
+          "type": "string",
+          "description": "Identifier; ^OA-\\d{4}$."
+        },
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter FK."
+        },
+        {
+          "name": "issue_date",
+          "type": "string",
+          "description": "Office action issue (mail) date; not after today."
+        },
+        {
+          "name": "action_type",
+          "type": "string",
+          "description": "One of office_action_types."
+        },
+        {
+          "name": "refusal_grounds",
+          "type": "list[string]",
+          "description": "Subset of refusal_grounds."
+        },
+        {
+          "name": "requirements",
+          "type": "list[string]",
+          "description": "Subset of office_action_requirements."
+        },
+        {
+          "name": "response_due_date",
+          "type": "string",
+          "description": "Derived issue_date + 90 days."
+        },
+        {
+          "name": "extended_due_date",
+          "type": "string",
+          "description": "Set when the single extension is granted; <= issue_date + 180 days."
+        },
+        {
+          "name": "response_received_date",
+          "type": "string",
+          "description": "Set by file_office_action_response; nullable."
+        },
+        {
+          "name": "response_entered_status_code",
+          "type": "integer",
+          "description": "Register code on entry of the response (661/663)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "awaiting_response | response_received | response_accepted | response_refused | abandoned; default awaiting_response."
+        },
+        {
+          "name": "document_url",
+          "type": "string",
+          "description": "Document link; nullable."
+        },
+        {
+          "name": "mailroom_date",
+          "type": "string",
+          "description": "Equals issue_date."
+        }
+      ]
+    },
+    {
+      "name": "FilingRecord",
+      "role": "The outbound ledger: everything the practice transmits to the USPTO or TTAB.",
+      "visibility": "indirect",
+      "lifecycle": "Created by create_application, file_office_action_response, file_statement_of_use, file_extension_of_time, file_maintenance_declaration, file_section_7_amendment, respond_to_opposition, file_petition_to_revive; read via get_matter, list_events, check_docket_compliance.",
+      "fields": [
+        {
+          "name": "filing_id",
+          "type": "string",
+          "description": "Identifier; ^FR-\\d{4}$."
+        },
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter FK."
+        },
+        {
+          "name": "filing_type",
+          "type": "string",
+          "description": "One of filing_types."
+        },
+        {
+          "name": "submission_method",
+          "type": "string",
+          "description": "One of submission_methods."
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "Transmission date; not after today."
+        },
+        {
+          "name": "classes_paid",
+          "type": "integer",
+          "description": "Class count for class-fee-bearing filings."
+        },
+        {
+          "name": "fee_amount_usd",
+          "type": "number",
+          "description": "Total fee; >= 0, default 0."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "submitted | formalized | incomplete | refused | accepted | abandoned; default submitted."
+        },
+        {
+          "name": "irregularities",
+          "type": "list[string]",
+          "description": "Madrid informal-notification items."
+        },
+        {
+          "name": "document_ids",
+          "type": "list[string]",
+          "description": "Attached document ids."
+        },
+        {
+          "name": "document_type_code",
+          "type": "string",
+          "description": "TSDR DocumentTypeCode (APP, ROA, SOU, D8, D89, D15, S7, ...)."
+        },
+        {
+          "name": "category_type_code",
+          "type": "string",
+          "description": "TSDR CategoryTypeCode."
+        },
+        {
+          "name": "scan_date_time",
+          "type": "string",
+          "description": "Scan timestamp."
+        },
+        {
+          "name": "total_page_quantity",
+          "type": "integer",
+          "description": "Pages in the submission."
+        },
+        {
+          "name": "source_system",
+          "type": "string",
+          "description": "Default TEAS / TTAB."
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Unique external key; nullable."
+        }
+      ]
+    },
+    {
+      "name": "ExtensionRequest",
+      "role": "The Statement-of-Use extension state machine (max five, 36-month cap from NOA).",
+      "visibility": "indirect",
+      "lifecycle": "Created and granted by file_extension_of_time; rolled into the matter sou_deadline; read via get_matter.",
+      "fields": [
+        {
+          "name": "extension_id",
+          "type": "string",
+          "description": "Identifier; ^EXT-\\d{4}$."
+        },
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter FK."
+        },
+        {
+          "name": "extension_number",
+          "type": "integer",
+          "description": "Sequence 1–5."
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "Filing date."
+        },
+        {
+          "name": "granted",
+          "type": "boolean",
+          "description": "Set by grant/refusal; default false."
+        },
+        {
+          "name": "new_due_date",
+          "type": "string",
+          "description": "Extended SOU deadline; <= NOA date + 36 months."
+        },
+        {
+          "name": "fee_amount_usd",
+          "type": "number",
+          "description": "Fee = sou_extension_per_class x classes."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "filed | granted | refused | withdrawn; default filed."
+        },
+        {
+          "name": "refusal_reason",
+          "type": "string",
+          "description": "Reason a request was refused; nullable."
+        }
+      ]
+    },
+    {
+      "name": "OppositionProceeding",
+      "role": "An inbound (or self-filed) TTAB proceeding and its answer clock; suspends the registration track.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_opposition; advanced by respond_to_opposition; read via get_matter and check_docket_compliance; blocks record_registration while live.",
+      "fields": [
+        {
+          "name": "proceeding_id",
+          "type": "string",
+          "description": "TTAB numbering, e.g. TTAB-91287654; ^TTAB-\\d{8}$."
+        },
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Matter whose mark is challenged; FK."
+        },
+        {
+          "name": "proceeding_type",
+          "type": "string",
+          "description": "One of ttab_proceeding_types."
+        },
+        {
+          "name": "opposing_party",
+          "type": "dict",
+          "description": "{name, address, counsel_name}."
+        },
+        {
+          "name": "grounds",
+          "type": "list[string]",
+          "description": "Subset of ttab_grounds."
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "Institution/filing date."
+        },
+        {
+          "name": "answer_due_date",
+          "type": "string",
+          "description": "Derived filed_date + 40 days."
+        },
+        {
+          "name": "answer_filed_date",
+          "type": "string",
+          "description": "Set by respond_to_opposition; nullable."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "instituted | answer_due | discovery | testimony | briefing | decided_for_applicant | decided_against_applicant | dismissed | settled | suspended; default instituted."
+        },
+        {
+          "name": "estta_filings",
+          "type": "list[dict]",
+          "description": "{filed_date, filing_name, sequence_number} ledger appended per ESTTA filing."
+        },
+        {
+          "name": "decision_date",
+          "type": "string",
+          "description": "Decision date; nullable."
+        }
+      ]
+    },
+    {
+      "name": "AssignmentRecord",
+      "role": "Chain-of-title record conveying a matter; updates the owner of record.",
+      "visibility": "indirect",
+      "lifecycle": "Created and recorded by record_assignment in one call; discovered via search_assignments; read via get_matter.",
+      "fields": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Identifier; ^ASG-\\d{4}$."
+        },
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Conveyed property FK."
+        },
+        {
+          "name": "reel_frame",
+          "type": "string",
+          "description": "USPTO reel/frame; ^\\d{5,6}/\\d{4}$."
+        },
+        {
+          "name": "conveyance_type",
+          "type": "string",
+          "description": "One of conveyance_types."
+        },
+        {
+          "name": "execution_date",
+          "type": "string",
+          "description": "Date of execution."
+        },
+        {
+          "name": "recorded_date",
+          "type": "string",
+          "description": "Set on recording."
+        },
+        {
+          "name": "assignors",
+          "type": "list[dict]",
+          "description": "{name, execution_date}, >= 1; must include the current owner of record."
+        },
+        {
+          "name": "assignees",
+          "type": "list[dict]",
+          "description": "{name}, >= 1."
+        },
+        {
+          "name": "property_numbers",
+          "type": "list[string]",
+          "description": "Serial/registration numbers conveyed."
+        },
+        {
+          "name": "domestic_representative",
+          "type": "string",
+          "description": "Nullable."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending | recorded | rejected | corrected; default pending."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "Nullable."
+        }
+      ]
+    },
+    {
+      "name": "DocketDeadline",
+      "role": "The derived dated obligation inventory row, computed from the clocks rather than stored.",
+      "visibility": "internal",
+      "lifecycle": "Never stored; computed at read time by list_deadlines and check_docket_compliance against practice_profile.today, and stamped met/extended by the operation that discharges or extends it.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "^DDL-\\d{5}$."
+        },
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter FK."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Subset of deadline_categories."
+        },
+        {
+          "name": "obligation",
+          "type": "string",
+          "description": "Human-readable obligation."
+        },
+        {
+          "name": "regulation",
+          "type": "string",
+          "description": "Statutory/CFR citation."
+        },
+        {
+          "name": "basis_date",
+          "type": "string",
+          "description": "Date the offset is measured from."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Computed due date."
+        },
+        {
+          "name": "grace_end_date",
+          "type": "string",
+          "description": "Nullable grace-period end."
+        },
+        {
+          "name": "days_remaining",
+          "type": "number",
+          "description": "Negative = overdue."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "upcoming | due_soon | overdue | met | missed | waived | extended."
+        },
+        {
+          "name": "entity_ref",
+          "type": "string",
+          "description": "Id of the obligation-bearing entity."
+        }
+      ]
+    },
+    {
+      "name": "ProsecutionEvent",
+      "role": "Appended prosecution-history ledger, TSDR-projection shaped, used to prove a filing or register event landed.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by mutating tools (firm/uspto/ttab/third_party origin); read via list_events and embedded in get_registry_record's ProsecutionHistoryEntry.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "^EV-\\d{4}$."
+        },
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter FK."
+        },
+        {
+          "name": "event_date",
+          "type": "string",
+          "description": "MailRoomDate."
+        },
+        {
+          "name": "document_type_code",
+          "type": "string",
+          "description": "DocumentTypeCode."
+        },
+        {
+          "name": "document_type_code_description",
+          "type": "string",
+          "description": "DocumentTypeCodeDescriptionText."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "DocumentTypeDescriptionText."
+        },
+        {
+          "name": "category_type_code",
+          "type": "string",
+          "description": "CategoryTypeCode."
+        },
+        {
+          "name": "total_page_quantity",
+          "type": "integer",
+          "description": "Page count."
+        },
+        {
+          "name": "source_system",
+          "type": "string",
+          "description": "SourceSystem."
+        },
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "firm | uspto | ttab | third_party."
+        },
+        {
+          "name": "document_url",
+          "type": "string",
+          "description": "Document link."
+        }
+      ]
+    },
+    {
+      "name": "RegistryMark",
+      "role": "Read-only register projection of a citeable mark, used for clearance searches and to ground a §2(d) refusal.",
+      "visibility": "indirect",
+      "lifecycle": "Read-only; returned by search_registry_marks and get_registry_mark, and consumed by record_office_action citing_marks resolution and get_registry_record reconciliation.",
+      "fields": [
+        {
+          "name": "ApplicationNumber",
+          "type": "string",
+          "description": "Application serial."
+        },
+        {
+          "name": "ApplicationDate",
+          "type": "string",
+          "description": "Application filing date."
+        },
+        {
+          "name": "RegistrationNumber",
+          "type": "string",
+          "description": "Registration number; nullable."
+        },
+        {
+          "name": "RegistrationDate",
+          "type": "string",
+          "description": "Registration date; nullable."
+        },
+        {
+          "name": "MarkVerbalElementText",
+          "type": "string",
+          "description": "Wording of the mark."
+        },
+        {
+          "name": "MarkDrawingCode",
+          "type": "string",
+          "description": "Drawing code."
+        },
+        {
+          "name": "MarkCurrentStatusCode",
+          "type": "integer",
+          "description": "Current register status code."
+        },
+        {
+          "name": "MarkCurrentStatusExternalDescriptionText",
+          "type": "string",
+          "description": "Current status description."
+        },
+        {
+          "name": "MarkCurrentStatusDate",
+          "type": "string",
+          "description": "Current status date."
+        },
+        {
+          "name": "GoodsAndServices",
+          "type": "list[dict]",
+          "description": "[{InternationalClass, GoodsAndServicesText}]."
+        },
+        {
+          "name": "Owners",
+          "type": "list[dict]",
+          "description": "[{PartyName, PartyType}]."
+        },
+        {
+          "name": "liveDead",
+          "type": "string",
+          "description": "LIVE | DEAD register flag."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_practice_profile",
+      "goal": "Precondition for every use case: supplies the policy_windows, fee_schedule_usd, and the simulated today that all deadline derivations, fee computations, and status buckets read.",
+      "behavior": "No parameters; never errors and never mutates. Returns the practice record including attorney_of_record, docketing_email, policy_windows, fee_schedule_usd, and today.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "firm_name": "Example IP Law LLP",
+            "firm_customer_number": "12345",
+            "attorney_of_record": {
+              "name": "A. Attorney",
+              "bar_number": "123456",
+              "email": "a.attorney@example.com"
+            },
+            "docketing_email": "docket@example.com",
+            "policy_windows": {
+              "office_action_response_days": 90,
+              "office_action_extension_days": 90,
+              "office_action_max_response_days": 180,
+              "sou_window_days": 180,
+              "sou_max_extensions": 5,
+              "sou_max_total_months": 36,
+              "opposition_period_days": 30,
+              "opposition_max_extension_days": 180,
+              "opposition_answer_days": 40,
+              "revival_window_days": 60,
+              "post_registration_response_days": 180,
+              "madrid_refusal_window_months": 18,
+              "madrid_response_months": 3
+            },
+            "fee_schedule_usd": {
+              "office_action_extension_per_class": 125,
+              "opposition_per_class": 600,
+              "teas_plus_base_per_class": 250,
+              "teas_standard_base_per_class": 350,
+              "sou_per_class": 100,
+              "sou_extension_per_class": 125,
+              "section_8_per_class": 225,
+              "section_9_per_class": 300,
+              "section_15_per_class": 200,
+              "section_7_per_class": 100,
+              "assignment_recordation": 40,
+              "petition_to_revive": 150
+            },
+            "today": "2026-03-02"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Discovery of the controlled vocabularies and deadline rules used to validate filing bases, classes, office-action types, grounds, conveyance types, and to explain derived deadlines.",
+      "behavior": "Returns rows of the named lookup table, or all tables when table is omitted; query filters rows by substring and limit caps rows (default 50). An unknown table name returns UNKNOWN_TABLE without changing state.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Lookup table name (status_codes, tm5_status_descriptors, filing_bases, nice_classes, refusal_grounds, office_action_types, conveyance_types, ttab_proceeding_types, ttab_grounds, deadline_categories, deadline_rules, filing_types, submission_methods, abandonment_reasons, fee_schedule_usd, document_type_codes); omit for all.",
+          "default": null
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Substring filter applied to the returned rows.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows returned.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "deadline_rules",
+            "total-results": 14,
+            "items": [
+              {
+                "category": "office_action_response",
+                "basis_field": "issue_date",
+                "offset": "+90 days",
+                "grace_offset": "+90 days (one extension)",
+                "regulation": "37 CFR 2.62",
+                "extendable": true,
+                "max_offset": "+180 days"
+              },
+              {
+                "category": "section_8",
+                "basis_field": "registration_date",
+                "offset": "+5 years to +6 years",
+                "grace_offset": "+6 months",
+                "regulation": "15 U.S.C. §1058",
+                "extendable": false,
+                "max_offset": "+6 years 6 months"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "UNKNOWN_TABLE",
+              "message": "No lookup table named 'madrid_forms' exists.",
+              "details": {
+                "table": "madrid_forms"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_matters",
+      "goal": "The dated inventory entry point: discover matter_id and serial_number values and see each matter's next_due, driving selection for every matter-scoped tool.",
+      "behavior": "Filters matters by status_code, live_dead, tm5_status_descriptor, owner_query, and due_before; overdue_only restricts to matters whose next due date is past today. Returns a TSDR multi-status envelope of matter rows each carrying status fields and next_due; page_size 1–100 (default 20) with page_token pagination. An invalid filter combination returns INVALID_FILTER.",
+      "parameters": [
+        {
+          "name": "status_code",
+          "type": "integer",
+          "description": "Filter to a TSDR status code.",
+          "default": null
+        },
+        {
+          "name": "live_dead",
+          "type": "string",
+          "description": "LIVE | DEAD filter.",
+          "default": null
+        },
+        {
+          "name": "tm5_status_descriptor",
+          "type": "string",
+          "description": "Filter to a TM5 Common Status Descriptor.",
+          "default": null
+        },
+        {
+          "name": "owner_query",
+          "type": "string",
+          "description": "Substring match against client_name / owner name.",
+          "default": null
+        },
+        {
+          "name": "due_before",
+          "type": "string",
+          "description": "Only matters whose next deadline falls on or before this date.",
+          "default": null
+        },
+        {
+          "name": "overdue_only",
+          "type": "boolean",
+          "description": "Only matters with an overdue deadline.",
+          "default": false
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Rows per page, 1–100.",
+          "default": 20
+        },
+        {
+          "name": "page_token",
+          "type": "string",
+          "description": "Opaque cursor from the previous page.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transactionList": [
+              {
+                "matter_id": "TM-2025-0187",
+                "serial_number": "97812345",
+                "mark_text": "NORTHWIND",
+                "client_name": "Northwind Logistics, Inc.",
+                "status_code": 641,
+                "status_description": "NON-FINAL ACTION - MAILED",
+                "tm5_status_descriptor": "LIVE/APPLICATION/Under Examination",
+                "live_dead": "LIVE",
+                "status_date": "2026-02-05",
+                "next_due": {
+                  "category": "office_action_response",
+                  "due_date": "2026-05-06",
+                  "days_remaining": 65,
+                  "is_overdue": false
+                }
+              },
+              {
+                "matter_id": "TM-2023-0042",
+                "serial_number": "79345120",
+                "mark_text": "HARBORLINE",
+                "client_name": "Harborline Marine Ltd.",
+                "status_code": 700,
+                "status_description": "REGISTERED",
+                "tm5_status_descriptor": "LIVE/REGISTRATION/Issued and Active",
+                "live_dead": "LIVE",
+                "status_date": "2023-06-20",
+                "next_due": {
+                  "category": "section_8",
+                  "due_date": "2028-06-20",
+                  "grace_end_date": "2028-12-20",
+                  "days_remaining": 840,
+                  "is_overdue": false
+                }
+              }
+            ],
+            "size": 2,
+            "oversized": false,
+            "missedElements": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "type": "INVALID_FILTER",
+              "message": "Filter combination is not recognized.",
+              "details": {
+                "live_dead": "ALIVE"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_matter",
+      "goal": "Full docket record for one matter, returning every nested child (classes, office actions, filings, extensions, proceedings, assignments) and their ids for use by the step tools.",
+      "behavior": "Identified by exactly one of matter_id, serial_number, or registration_number; supplying overlapping identifiers returns INVALID_IDENTIFIER, an unknown matter returns MATTER_NOT_FOUND. Returns the matter fields plus nested mark_classes, office_actions, filings, extension_requests, proceedings, assignments, and counts; read-only.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Firm docket id, e.g. TM-2025-0187.",
+          "default": null
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "USPTO application serial number.",
+          "default": null
+        },
+        {
+          "name": "registration_number",
+          "type": "string",
+          "description": "USPTO registration number.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_id": "TM-2025-0187",
+            "client_name": "Northwind Logistics, Inc.",
+            "serial_number": "97812345",
+            "registration_number": null,
+            "mark_text": "NORTHWIND",
+            "mark_drawing_code": "4000",
+            "transaction_type": "application",
+            "filing_bases": [
+              "1(a)",
+              "1(b)"
+            ],
+            "filing_date": "2025-08-14",
+            "status_code": 641,
+            "status_description": "NON-FINAL ACTION - MAILED",
+            "tm5_status_descriptor": "LIVE/APPLICATION/Under Examination",
+            "live_dead": "LIVE",
+            "status_date": "2026-02-05",
+            "class_count": 2,
+            "mark_classes": [
+              {
+                "mark_class_id": "MC-0011",
+                "class_number": 9,
+                "class_type": "goods",
+                "goods_services_text": "Downloadable software for fleet telemetry analysis",
+                "basis": "1(a)",
+                "status": "active"
+              }
+            ],
+            "office_actions": [
+              {
+                "office_action_id": "OA-0031",
+                "action_type": "non_final",
+                "issue_date": "2026-02-05",
+                "response_due_date": "2026-05-06",
+                "status": "awaiting_response"
+              }
+            ],
+            "filings": [
+              {
+                "filing_id": "FR-0114",
+                "filing_type": "office_action_response",
+                "filed_date": "2026-04-28",
+                "status": "submitted"
+              }
+            ],
+            "extension_requests": [],
+            "proceedings": [],
+            "assignments": [],
+            "counts": {
+              "office_actions": 1,
+              "filings": 1,
+              "extension_requests": 0,
+              "proceedings": 0,
+              "assignments": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "MATTER_NOT_FOUND",
+              "message": "No matter matches serial number 99999999.",
+              "details": {
+                "serial_number": "99999999"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "The dated obligation inventory: enumerates open obligations (category, due_date, grace, days_remaining, status, entity_ref) so the practice knows what to act on next.",
+      "behavior": "Computes rows at read time against practice_profile.today for one matter or the whole portfolio (matter_id omitted) within horizon_days (default 30), optionally including overdue rows. Unknown matter_id returns MATTER_NOT_FOUND; read-only and never stamps a deadline met.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Restrict to one matter; omit for portfolio-wide.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Filter to a deadline category.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Only rows due within this many days.",
+          "default": 30
+        },
+        {
+          "name": "include_overdue",
+          "type": "boolean",
+          "description": "Include rows already past due.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-03-02",
+            "deadlines": [
+              {
+                "deadline_id": "DDL-00041",
+                "matter_id": "TM-2025-0187",
+                "category": "office_action_response",
+                "obligation": "Respond to non-final office action OA-0031",
+                "regulation": "37 CFR 2.62",
+                "basis_date": "2026-02-05",
+                "due_date": "2026-05-06",
+                "grace_end_date": "2026-05-06",
+                "days_remaining": 65,
+                "status": "upcoming",
+                "entity_ref": "OA-0031"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "MATTER_NOT_FOUND",
+              "message": "No matter with id TM-9999-0000.",
+              "details": {
+                "matter_id": "TM-9999-0000"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_office_actions",
+      "goal": "Discovery of office_action_id values and the unresponded examiner letters, so the response/extension tools can be invoked.",
+      "behavior": "Returns office actions for a matter, filtered by status or awaiting_response_only; unknown matter_id returns MATTER_NOT_FOUND; read-only.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by office-action status.",
+          "default": null
+        },
+        {
+          "name": "awaiting_response_only",
+          "type": "boolean",
+          "description": "Only actions still awaiting response.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_id": "TM-2025-0187",
+            "office_actions": [
+              {
+                "office_action_id": "OA-0031",
+                "issue_date": "2026-02-05",
+                "action_type": "non_final",
+                "response_due_date": "2026-05-06",
+                "extended_due_date": null,
+                "status": "awaiting_response"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "MATTER_NOT_FOUND",
+              "message": "No matter with id TM-9999-0000.",
+              "details": {
+                "matter_id": "TM-9999-0000"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_events",
+      "goal": "The prosecution-history ledger for a matter, filtered by origin and document_type_code, used as the verification read that proves a filing or register event landed.",
+      "behavior": "Returns paginated ProsecutionEvent rows for the matter filtered by origin (firm/uspto/ttab/third_party) and document_type_code. Unknown matter_id returns MATTER_NOT_FOUND; read-only.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter.",
+          "default": null
+        },
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "firm | uspto | ttab | third_party.",
+          "default": null
+        },
+        {
+          "name": "document_type_code",
+          "type": "string",
+          "description": "TSDR DocumentTypeCode filter.",
+          "default": null
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Rows per page.",
+          "default": 20
+        },
+        {
+          "name": "page_token",
+          "type": "string",
+          "description": "Opaque cursor.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_id": "TM-2025-0187",
+            "events": [
+              {
+                "event_id": "EV-0009",
+                "event_date": "2025-08-14",
+                "document_type_code": "APP",
+                "document_type_code_description": "Application",
+                "description": "Application filed",
+                "category_type_code": "APP",
+                "total_page_quantity": 12,
+                "source_system": "TEAS",
+                "origin": "firm",
+                "document_url": "https://tsdr.example/doc/EV-0009"
+              },
+              {
+                "event_id": "EV-0010",
+                "event_date": "2026-02-05",
+                "document_type_code": "ESOA",
+                "document_type_code_description": "Examiner's Office Action",
+                "description": "Non-final office action mailed",
+                "category_type_code": "OA",
+                "total_page_quantity": 8,
+                "source_system": "TSDR",
+                "origin": "uspto",
+                "document_url": "https://tsdr.example/doc/EV-0010"
+              }
+            ],
+            "size": 2,
+            "page_token": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "MATTER_NOT_FOUND",
+              "message": "No matter with id TM-9999-0000.",
+              "details": {
+                "matter_id": "TM-9999-0000"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_registry_marks",
+      "goal": "Discovers citeable marks and their serial numbers on the register for clearance searches and to ground a §2(d) refusal that record_office_action will then cite.",
+      "behavior": "Searches register marks by mark wording, owner, class number, and live_dead; returns a ResultList envelope with results and class aggregations; page defaults to 1, page_size to 20. An empty query with an empty owner returns INVALID_FILTER; read-only.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Mark wording to search.",
+          "default": null
+        },
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "Owner name filter.",
+          "default": null
+        },
+        {
+          "name": "class_number",
+          "type": "integer",
+          "description": "Nice class filter.",
+          "default": null
+        },
+        {
+          "name": "live_dead",
+          "type": "string",
+          "description": "LIVE | DEAD filter.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Results per page.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "type": "ResultList",
+            "pageSize": 20,
+            "totalPages": 1,
+            "totalResults": 2,
+            "results": [
+              {
+                "ApplicationNumber": "97812345",
+                "ApplicationDate": "2025-08-14",
+                "RegistrationNumber": null,
+                "MarkVerbalElementText": "NORTHWIND",
+                "MarkDrawingCode": "4000",
+                "MarkCurrentStatusCode": 641,
+                "MarkCurrentStatusExternalDescriptionText": "NON-FINAL ACTION - MAILED",
+                "MarkCurrentStatusDate": "2026-02-05",
+                "liveDead": "LIVE",
+                "GoodsAndServices": [
+                  {
+                    "InternationalClass": 9,
+                    "GoodsAndServicesText": "Downloadable software for fleet telemetry analysis"
+                  }
+                ],
+                "Owners": [
+                  {
+                    "PartyName": "Northwind Logistics, Inc.",
+                    "PartyType": "Applicant"
+                  }
+                ]
+              },
+              {
+                "ApplicationNumber": "90012345",
+                "ApplicationDate": "2020-01-09",
+                "RegistrationNumber": "6012345",
+                "MarkVerbalElementText": "NORTHWND",
+                "MarkDrawingCode": "3000",
+                "MarkCurrentStatusCode": 700,
+                "MarkCurrentStatusExternalDescriptionText": "REGISTERED",
+                "MarkCurrentStatusDate": "2020-09-01",
+                "liveDead": "LIVE",
+                "GoodsAndServices": [
+                  {
+                    "InternationalClass": 9,
+                    "GoodsAndServicesText": "Computer software for logistics tracking"
+                  }
+                ],
+                "Owners": [
+                  {
+                    "PartyName": "Northwnd Systems LLC",
+                    "PartyType": "Owner"
+                  }
+                ]
+              }
+            ],
+            "aggregations": {
+              "internationalClass": {
+                "buckets": [
+                  {
+                    "data": {
+                      "id": "9",
+                      "label": "Electrical and scientific apparatus"
+                    },
+                    "count": 2
+                  },
+                  {
+                    "data": {
+                      "id": "42",
+                      "label": "Computer and scientific"
+                    },
+                    "count": 1
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "type": "INVALID_FILTER",
+              "message": "Provide at least a mark query or an owner.",
+              "details": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_registry_mark",
+      "goal": "Full register record for one citeable mark, resolved by serial or registration number discovered from search_registry_marks.",
+      "behavior": "Identified by exactly one of serial_number or registration_number; returns the TSDR-shaped register record. An unknown identifier returns MARK_NOT_FOUND; read-only.",
+      "parameters": [
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "Application serial number.",
+          "default": null
+        },
+        {
+          "name": "registration_number",
+          "type": "string",
+          "description": "Registration number.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ApplicationNumber": "90012345",
+            "ApplicationDate": "2020-01-09",
+            "RegistrationNumber": "6012345",
+            "RegistrationDate": "2020-09-01",
+            "MarkVerbalElementText": "NORTHWND",
+            "MarkDrawingCode": "3000",
+            "MarkCurrentStatusCode": 700,
+            "MarkCurrentStatusExternalDescriptionText": "REGISTERED",
+            "MarkCurrentStatusDate": "2020-09-01",
+            "GoodsAndServices": [
+              {
+                "InternationalClass": 9,
+                "GoodsAndServicesText": "Computer software for logistics tracking",
+                "Basis": "1(a)"
+              }
+            ],
+            "Owners": [
+              {
+                "PartyName": "Northwnd Systems LLC",
+                "PartyType": "Owner"
+              }
+            ],
+            "liveDead": "LIVE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "MARK_NOT_FOUND",
+              "message": "No register mark with serial number 99999999.",
+              "details": {
+                "serial_number": "99999999"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_assignments",
+      "goal": "Ownership-chain discovery: find assignment records by property number, assignee, conveyance type, or recording date so the current owner of record can be established before a new conveyance.",
+      "behavior": "Returns assignment records matching the property_number, assignee_name, conveyance_type, and recorded_from/recorded_to filters, using the reelFrame/conveyanceText vocabulary; read-only. An unknown property number returns an empty result list rather than an error.",
+      "parameters": [
+        {
+          "name": "property_number",
+          "type": "string",
+          "description": "Serial or registration number conveyed.",
+          "default": null
+        },
+        {
+          "name": "assignee_name",
+          "type": "string",
+          "description": "Assignee name filter.",
+          "default": null
+        },
+        {
+          "name": "conveyance_type",
+          "type": "string",
+          "description": "Assignment conveyance type filter.",
+          "default": null
+        },
+        {
+          "name": "recorded_from",
+          "type": "string",
+          "description": "Earliest recorded_date.",
+          "default": null
+        },
+        {
+          "name": "recorded_to",
+          "type": "string",
+          "description": "Latest recorded_date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalResults": 1,
+            "results": [
+              {
+                "assignment_id": "ASG-0007",
+                "matter_id": "TM-2023-0042",
+                "reel_frame": "12345/0678",
+                "conveyance_type": "ASSIGNMENT OF ASSIGNORS INTEREST",
+                "execution_date": "2026-01-10",
+                "recorded_date": "2026-03-02",
+                "assignors": [
+                  {
+                    "name": "Harborline Marine Ltd.",
+                    "execution_date": "2026-01-10"
+                  }
+                ],
+                "assignees": [
+                  {
+                    "name": "Harborline Holdings, Inc."
+                  }
+                ],
+                "property_numbers": [
+                  "79345120",
+                  "3456701"
+                ],
+                "status": "recorded"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "totalResults": 0,
+            "results": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_application",
+      "goal": "Use case A opener: dockets a new trademark application matter with its Nice classes, allocating the serial number and opening the examination track.",
+      "behavior": "Validates every class against nice_classes and every basis against filing_bases, rejects 66(a) combined with any other basis, and requires first-use dates on every 1(a) class. Allocates a serial_number beginning 79 when the basis is 66(a). Sets status_code 630 and tm5_status_descriptor LIVE/APPLICATION/Awaiting Examination, creates an application FilingRecord and a firm-origin event. Refuses with UNKNOWN_NICE_CLASS, INVALID_BASIS_COMBINATION, MISSING_FIRST_USE_DATE, or SERIAL_ALREADY_DOCKETED; a refusal leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "client_name",
+          "type": "string",
+          "description": "Client/owner of record.",
+          "default": null
+        },
+        {
+          "name": "mark_text",
+          "type": "string",
+          "description": "Wording of the mark.",
+          "default": null
+        },
+        {
+          "name": "mark_drawing_code",
+          "type": "string",
+          "description": "4000 | 3000 | 2000.",
+          "default": "4000"
+        },
+        {
+          "name": "filing_bases",
+          "type": "list[string]",
+          "description": "Subset of filing_bases; 66(a) must stand alone.",
+          "default": null
+        },
+        {
+          "name": "filing_date",
+          "type": "string",
+          "description": "Application filing date.",
+          "default": null
+        },
+        {
+          "name": "international_registration_number",
+          "type": "string",
+          "description": "Required iff basis is 66(a).",
+          "default": null
+        },
+        {
+          "name": "international_registration_date",
+          "type": "string",
+          "description": "Required iff basis is 66(a).",
+          "default": null
+        },
+        {
+          "name": "mark_classes",
+          "type": "list[dict]",
+          "description": "[{class_number, goods_services_text, basis, first_use_anywhere_date, first_use_in_commerce_date}].",
+          "default": null
+        },
+        {
+          "name": "submission_method",
+          "type": "string",
+          "description": "One of submission_methods.",
+          "default": "teas_plus"
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Client-matter alignment key.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_id": "TM-2026-0201",
+            "serial_number": "97812346",
+            "mark_text": "NORTHWIND",
+            "mark_drawing_code": "4000",
+            "filing_bases": [
+              "1(a)",
+              "1(b)"
+            ],
+            "filing_date": "2026-03-02",
+            "status_code": 630,
+            "status_description": "NEW APPLICATION - RECORD INITIALIZED NOT ASSIGNED TO EXAMINER",
+            "tm5_status_descriptor": "LIVE/APPLICATION/Awaiting Examination",
+            "live_dead": "LIVE",
+            "class_count": 2,
+            "filing_id": "FR-0140",
+            "deadlines_created": [],
+            "event": {
+              "event_id": "EV-0021",
+              "document_type_code": "APP",
+              "origin": "firm"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 422,
+              "type": "INVALID_BASIS_COMBINATION",
+              "message": "Basis 66(a) may not be combined with any other filing basis.",
+              "regulation": "15 U.S.C. §1141f",
+              "details": {
+                "filing_bases": [
+                  "66(a)",
+                  "1(a)"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_office_action",
+      "goal": "Use case A: dockets an inbound examiner letter, sets the matter status, and opens the 90-day office-action response clock.",
+      "behavior": "Creates the OfficeAction with response_due_date = issue_date + 90 days, sets the matter status_code from action_type (641 non-final, 645 final, 653 suspension letter, 651 suspension inquiry, 658 priority action, 666 unresponsive-amendment notice) with the matching TM5 descriptor, appends a uspto-origin event, creates the office_action_response deadline, and resolves every citing_marks entry against the register. Refuses with MATTER_NOT_FOUND, MATTER_DEAD, UNKNOWN_REFUSAL_GROUND, CITED_MARK_NOT_FOUND, or OFFICE_ACTION_ALREADY_PENDING; refusals change nothing.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter.",
+          "default": null
+        },
+        {
+          "name": "issue_date",
+          "type": "string",
+          "description": "Office action issue/mail date.",
+          "default": null
+        },
+        {
+          "name": "action_type",
+          "type": "string",
+          "description": "One of office_action_types.",
+          "default": null
+        },
+        {
+          "name": "refusal_grounds",
+          "type": "list[string]",
+          "description": "Subset of refusal_grounds.",
+          "default": null
+        },
+        {
+          "name": "requirements",
+          "type": "list[string]",
+          "description": "Subset of office_action_requirements.",
+          "default": null
+        },
+        {
+          "name": "citing_marks",
+          "type": "list[dict]",
+          "description": "[{serial_number, class_number}]; each must resolve via the register.",
+          "default": null
+        },
+        {
+          "name": "document_url",
+          "type": "string",
+          "description": "Document link.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "office_action_id": "OA-0031",
+            "matter_id": "TM-2025-0187",
+            "issue_date": "2026-02-05",
+            "mailroom_date": "2026-02-05",
+            "action_type": "non_final",
+            "refusal_grounds": [
+              "2(d) likelihood of confusion",
+              "2(e)(1) merely descriptive"
+            ],
+            "requirements": [
+              "description_of_mark",
+              "specimen_refusal"
+            ],
+            "response_due_date": "2026-05-06",
+            "extended_due_date": null,
+            "response_received_date": null,
+            "status": "awaiting_response",
+            "citing_marks": [
+              {
+                "serial_number": "90012345",
+                "class_number": 9,
+                "mark_text": "NORTHWND"
+              }
+            ],
+            "matter_status": {
+              "status_code": 641,
+              "status_description": "NON-FINAL ACTION - MAILED",
+              "tm5_status_descriptor": "LIVE/APPLICATION/Under Examination",
+              "live_dead": "LIVE"
+            },
+            "deadlines_created": [
+              {
+                "deadline_id": "DDL-00041",
+                "category": "office_action_response",
+                "due_date": "2026-05-06",
+                "regulation": "37 CFR 2.62"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "OFFICE_ACTION_ALREADY_PENDING",
+              "message": "Matter TM-2025-0187 already has an office action awaiting response (OA-0030).",
+              "regulation": "37 CFR 2.62",
+              "details": {
+                "matter_id": "TM-2025-0187",
+                "open_office_action_id": "OA-0030",
+                "response_due_date": "2026-05-06"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_office_action_response",
+      "goal": "Use case A core advance: transmits the response to an open examiner letter, enters it on the register track, and discharges the response deadline.",
+      "behavior": "Requires the office action status = awaiting_response and filed_date within the effective due date (extended_due_date if set, else response_due_date). Creates an office_action_response FilingRecord, sets response_received_date, sets the action to response_received, stamps the linked deadline met, sets the matter code to 661 (after non-final) or 663 (after final) with recomputed TM5 descriptor, and closes extend_response_period eligibility. Refuses with RESPONSE_PERIOD_EXPIRED (reporting the effective due date and the revival path), ALREADY_RESPONDED, or MISSING_FIRST_USE_DATE when a 1(b)→1(a) amendment lacks use dates.",
+      "parameters": [
+        {
+          "name": "office_action_id",
+          "type": "string",
+          "description": "Action to respond to.",
+          "default": null
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "Transmission date.",
+          "default": null
+        },
+        {
+          "name": "submission_method",
+          "type": "string",
+          "description": "One of submission_methods.",
+          "default": "teas_standard"
+        },
+        {
+          "name": "classes_paid",
+          "type": "integer",
+          "description": "Classes covered by the response.",
+          "default": null
+        },
+        {
+          "name": "amendments",
+          "type": "dict",
+          "description": "{goods_services_text, disclaimer, mark_drawing_code, basis_change}.",
+          "default": null
+        },
+        {
+          "name": "evidence_refs",
+          "type": "list[string]",
+          "description": "Evidence document references.",
+          "default": null
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Attorney note.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filing_id": "FR-0114",
+            "matter_id": "TM-2025-0187",
+            "filing_type": "office_action_response",
+            "submission_method": "teas_standard",
+            "filed_date": "2026-04-28",
+            "classes_paid": 2,
+            "fee_amount_usd": 700,
+            "status": "submitted",
+            "office_action_id": "OA-0031",
+            "response_received_date": "2026-04-28",
+            "response_entered_status_code": 661,
+            "matter_status": {
+              "status_code": 661,
+              "status_description": "RESPONSE AFTER NON-FINAL ACTION - ENTERED",
+              "tm5_status_descriptor": "LIVE/APPLICATION/Under Examination"
+            },
+            "deadline": {
+              "deadline_id": "DDL-00041",
+              "category": "office_action_response",
+              "status": "met",
+              "due_date": "2026-05-06"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "RESPONSE_PERIOD_EXPIRED",
+              "message": "The effective response due date 2026-08-05 for OA-0031 has passed; the matter may be revived by petition.",
+              "regulation": "37 CFR 2.62",
+              "details": {
+                "office_action_id": "OA-0031",
+                "effective_due_date": "2026-08-05",
+                "revival_window_days": 60
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "extend_response_period",
+      "goal": "Recovery path for the office-action clock: grants the single 3-month extension permitted by 37 CFR 2.62, moving the effective due date without discharging the obligation.",
+      "behavior": "Grants exactly one extension, charging office_action_extension_per_class x classes_paid; sets extended_due_date and updates the linked deadline to extended. Refuses with EXTENSION_ALREADY_GRANTED, EXTENSION_BEYOND_MAXIMUM when the total would exceed 180 days from issue, or RESPONSE_PERIOD_EXPIRED when the base period already lapsed; refusals change nothing.",
+      "parameters": [
+        {
+          "name": "office_action_id",
+          "type": "string",
+          "description": "Action to extend.",
+          "default": null
+        },
+        {
+          "name": "requested_date",
+          "type": "string",
+          "description": "Date the extension is requested.",
+          "default": null
+        },
+        {
+          "name": "classes_paid",
+          "type": "integer",
+          "description": "Classes covered by the extension.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "office_action_id": "OA-0031",
+            "extended_due_date": "2026-08-05",
+            "base_response_due_date": "2026-05-06",
+            "classes_paid": 2,
+            "fee_amount_usd": 250,
+            "status": "awaiting_response",
+            "deadline": {
+              "deadline_id": "DDL-00041",
+              "category": "office_action_response",
+              "status": "extended",
+              "due_date": "2026-08-05"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "EXTENSION_ALREADY_GRANTED",
+              "message": "Office action OA-0031 has already been extended to 2026-08-05; one extension is permitted.",
+              "regulation": "37 CFR 2.62(a)",
+              "details": {
+                "office_action_id": "OA-0031",
+                "extended_due_date": "2026-08-05",
+                "max_response_days": 180
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "docket_publication",
+      "goal": "Use case A: records TMOG publication and opens the 30-day opposition window that gates registration.",
+      "behavior": "Requires the matter code to be 680/681/682 (approved for publication); sets publication_date, computes opposition_deadline = publication_date + 30 days, optionally sets opposition_extension_expires_at (<= publication + 180 days), sets the matter code to 686 with the matching TM5 descriptor, and creates the opposition_period deadline. Refuses with NOT_APPROVED_FOR_PUBLICATION or INVALID_EXTENSION_DATE.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter.",
+          "default": null
+        },
+        {
+          "name": "publication_date",
+          "type": "string",
+          "description": "TMOG publication date.",
+          "default": null
+        },
+        {
+          "name": "opposition_extension_expires_at",
+          "type": "string",
+          "description": "Latest opposer filing date; <= publication + 180 days.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_id": "TM-2025-0187",
+            "publication_date": "2026-04-14",
+            "opposition_deadline": "2026-05-14",
+            "opposition_extension_expires_at": "2026-10-11",
+            "matter_status": {
+              "status_code": 686,
+              "status_description": "PUBLISHED FOR OPPOSITION",
+              "tm5_status_descriptor": "LIVE/APPLICATION/Published for Opposition"
+            },
+            "deadlines_created": [
+              {
+                "deadline_id": "DDL-00052",
+                "category": "opposition_period",
+                "due_date": "2026-05-14",
+                "regulation": "15 U.S.C. §1063(a)"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "NOT_APPROVED_FOR_PUBLICATION",
+              "message": "Matter TM-2025-0187 is in status 641 and is not approved for publication.",
+              "regulation": "TMEP 1108",
+              "details": {
+                "matter_id": "TM-2025-0187",
+                "status_code": 641
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_opposition",
+      "goal": "Use case C opener: dockets an inbound TTAB proceeding, suspends the registration track, and opens the 40-day answer clock.",
+      "behavior": "For an opposition, requires filed_date <= opposition_extension_expires_at; creates the OppositionProceeding with answer_due_date = filed_date + 40 days; sets the matter code 774 (opposition) or 790 (cancellation) with the matching descriptor; suspends the registration clock; creates the opposition_answer deadline. Refuses with OPPOSITION_PERIOD_CLOSED, UNKNOWN_GROUND, or PROCEEDING_TYPE_NOT_ALLOWED when a cancellation targets an unregistered matter.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Matter whose mark is challenged.",
+          "default": null
+        },
+        {
+          "name": "proceeding_type",
+          "type": "string",
+          "description": "One of ttab_proceeding_types.",
+          "default": "opposition"
+        },
+        {
+          "name": "proceeding_number",
+          "type": "string",
+          "description": "TTAB proceeding number.",
+          "default": null
+        },
+        {
+          "name": "opposing_party",
+          "type": "dict",
+          "description": "{name, address, counsel_name}.",
+          "default": null
+        },
+        {
+          "name": "grounds",
+          "type": "list[string]",
+          "description": "Subset of ttab_grounds.",
+          "default": null
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "Institution/filing date.",
+          "default": null
+        },
+        {
+          "name": "estta_filing_name",
+          "type": "string",
+          "description": "ESTTA filing name for the sequence ledger.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proceeding_id": "TTAB-91287654",
+            "matter_id": "TM-2025-0187",
+            "proceeding_type": "opposition",
+            "opposing_party": {
+              "name": "Northwnd Systems LLC",
+              "address": "1 Example St",
+              "counsel_name": "Counsel Name"
+            },
+            "grounds": [
+              "likelihood_of_confusion"
+            ],
+            "filed_date": "2026-05-01",
+            "answer_due_date": "2026-06-10",
+            "status": "instituted",
+            "estta_filings": [
+              {
+                "filed_date": "2026-05-01",
+                "filing_name": "Notice of Opposition",
+                "sequence_number": 1
+              }
+            ],
+            "matter_status": {
+              "status_code": 774,
+              "status_description": "OPPOSITION PENDING",
+              "tm5_status_descriptor": "LIVE/APPLICATION/Opposition Pending"
+            },
+            "deadlines_created": [
+              {
+                "deadline_id": "DDL-00060",
+                "category": "opposition_answer",
+                "due_date": "2026-06-10",
+                "regulation": "37 CFR 2.106(b)"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "OPPOSITION_PERIOD_CLOSED",
+              "message": "The opposition window for TM-2025-0187 closed 2026-05-14 and cannot accept a filing dated 2026-06-01.",
+              "regulation": "15 U.S.C. §1063(a)",
+              "details": {
+                "matter_id": "TM-2025-0187",
+                "opposition_extension_expires_at": "2026-05-14",
+                "filed_date": "2026-06-01"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "respond_to_opposition",
+      "goal": "Use case C: files the applicant's answer, advances the proceeding to discovery, and discharges the answer deadline.",
+      "behavior": "Sets answer_filed_date, status = discovery, appends an ESTTA ledger entry, stamps the opposition_answer deadline met, and records an opposition_answer FilingRecord with submission_method ttab_estta. Refuses with ANSWER_ALREADY_FILED or ANSWER_PERIOD_EXPIRED unless consent_to_extend is supplied with the adverse party's stipulation.",
+      "parameters": [
+        {
+          "name": "proceeding_id",
+          "type": "string",
+          "description": "TTAB proceeding.",
+          "default": null
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "Answer filing date.",
+          "default": null
+        },
+        {
+          "name": "defenses",
+          "type": "list[string]",
+          "description": "Defenses pleaded.",
+          "default": null
+        },
+        {
+          "name": "consent_to_extend",
+          "type": "boolean",
+          "description": "Stipulated extension permitting a late answer.",
+          "default": false
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Attorney note.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proceeding_id": "TTAB-91287654",
+            "answer_filed_date": "2026-06-08",
+            "status": "discovery",
+            "estta_filings": [
+              {
+                "filed_date": "2026-05-01",
+                "filing_name": "Notice of Opposition",
+                "sequence_number": 1
+              },
+              {
+                "filed_date": "2026-06-08",
+                "filing_name": "Answer",
+                "sequence_number": 2
+              }
+            ],
+            "filing": {
+              "filing_id": "FR-0118",
+              "filing_type": "opposition_answer",
+              "submission_method": "ttab_estta"
+            },
+            "deadline": {
+              "deadline_id": "DDL-00060",
+              "category": "opposition_answer",
+              "status": "met",
+              "due_date": "2026-06-10"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 422,
+              "type": "ANSWER_PERIOD_EXPIRED",
+              "message": "The answer period for TTAB-91287654 closed 2026-06-10; a stipulated extension is required.",
+              "regulation": "37 CFR 2.106(b)",
+              "details": {
+                "proceeding_id": "TTAB-91287654",
+                "answer_due_date": "2026-06-10",
+                "filed_date": "2026-06-15"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "docket_notice_of_allowance",
+      "goal": "Use case B opener: records the NOA for an intent-to-use matter and opens the six-month Statement-of-Use window.",
+      "behavior": "Requires a 1(b)-basis matter in code 686 with no pending opposition; sets notice_of_allowance_date, matter code 688, tm5_status_descriptor LIVE/APPLICATION/Published for Opposition, and sou_deadline = issue_date + 180 days; creates the sou deadline. Refuses with NO_ITU_BASIS or OPPOSITION_PENDING.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter.",
+          "default": null
+        },
+        {
+          "name": "issue_date",
+          "type": "string",
+          "description": "NOA issue date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_id": "TM-2025-0187",
+            "notice_of_allowance_date": "2026-05-20",
+            "sou_deadline": "2026-11-16",
+            "matter_status": {
+              "status_code": 688,
+              "status_description": "NOTICE OF ALLOWANCE - ISSUED",
+              "tm5_status_descriptor": "LIVE/APPLICATION/Published for Opposition"
+            },
+            "deadlines_created": [
+              {
+                "deadline_id": "DDL-00070",
+                "category": "sou",
+                "due_date": "2026-11-16",
+                "regulation": "15 U.S.C. §1051(d)"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "NO_ITU_BASIS",
+              "message": "Matter TM-2025-0187 has no 1(b) intent-to-use basis and cannot receive a notice of allowance.",
+              "regulation": "15 U.S.C. §1051(d)",
+              "details": {
+                "matter_id": "TM-2025-0187",
+                "filing_bases": [
+                  "1(a)"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_extension_of_time",
+      "goal": "Use case B extension path: requests one six-month Statement-of-Use extension, rolling the SOU deadline forward within the 36-month cap.",
+      "behavior": "Sets extension_number = prior + 1, refuses beyond 5, grants by default and rolls sou_deadline forward 180 days, refuses a resulting deadline beyond NOA date + 36 months, and charges sou_extension_per_class x classes_paid. Refuses with SOU_EXTENSION_LIMIT_REACHED, EXTENSION_BEYOND_THIRTY_SIX_MONTHS, or SOU_WINDOW_CLOSED.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter.",
+          "default": null
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "Filing date of the extension request.",
+          "default": null
+        },
+        {
+          "name": "classes_paid",
+          "type": "integer",
+          "description": "Classes covered.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "extension_id": "EXT-0003",
+            "matter_id": "TM-2025-0187",
+            "extension_number": 3,
+            "filed_date": "2026-11-10",
+            "granted": true,
+            "new_due_date": "2027-05-16",
+            "fee_amount_usd": 250,
+            "status": "granted",
+            "matter_status": {
+              "status_code": 730,
+              "status_description": "REQUEST FOR THIRD EXTENSION - GRANTED",
+              "tm5_status_descriptor": "LIVE/APPLICATION/Published for Opposition"
+            },
+            "deadline": {
+              "category": "sou",
+              "due_date": "2027-05-16",
+              "status": "extended"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "SOU_EXTENSION_LIMIT_REACHED",
+              "message": "Matter TM-2025-0187 has already used its five permitted Statement-of-Use extensions.",
+              "regulation": "TMEP 1108.01",
+              "details": {
+                "matter_id": "TM-2025-0187",
+                "extensions_used": 5,
+                "sou_max_extensions": 5
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_statement_of_use",
+      "goal": "Use case B core advance: files the Statement of Use, converts every 1(b) class to 1(a) with first-use dates, and opens the registration obligation.",
+      "behavior": "Requires the SOU deadline not passed (or an active grace/extension); converts each 1(b) class to 1(a) recording first-use dates, creates a statement_of_use FilingRecord, sets the matter code to 744 (or 818) with the matching descriptor, and creates the registration deadline. Refuses with SOU_DEADLINE_PASSED, MISSING_USE_EVIDENCE, or USE_DATE_AFTER_FILED_DATE.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter.",
+          "default": null
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "SOU filing date.",
+          "default": null
+        },
+        {
+          "name": "classes_paid",
+          "type": "integer",
+          "description": "Classes covered.",
+          "default": null
+        },
+        {
+          "name": "use_evidence",
+          "type": "dict",
+          "description": "Keyed by class number -> {first_use_anywhere_date, first_use_in_commerce_date, specimen_refs}.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filing_id": "FR-0121",
+            "matter_id": "TM-2025-0187",
+            "filing_type": "statement_of_use",
+            "submission_method": "teas_standard",
+            "filed_date": "2026-07-30",
+            "classes_paid": 2,
+            "fee_amount_usd": 200,
+            "status": "submitted",
+            "extension_number_used": 1,
+            "use_evidence": {
+              "42": {
+                "first_use_anywhere_date": "2026-06-02",
+                "first_use_in_commerce_date": "2026-06-15",
+                "specimen_count": 1
+              }
+            },
+            "matter_status": {
+              "status_code": 744,
+              "status_description": "STATEMENT OF USE - FILED",
+              "tm5_status_descriptor": "LIVE/APPLICATION/Under Examination"
+            },
+            "deadlines_created": [
+              {
+                "category": "registration",
+                "due_date": "2026-10-28",
+                "regulation": "15 U.S.C. §1051(d)"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "SOU_DEADLINE_PASSED",
+              "message": "The Statement-of-Use deadline 2026-11-16 for TM-2025-0187 has passed.",
+              "regulation": "15 U.S.C. §1051(d)",
+              "details": {
+                "matter_id": "TM-2025-0187",
+                "sou_deadline": "2026-11-16",
+                "filed_date": "2026-12-01"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_registration",
+      "goal": "Use case B/D bridge: records the registration number and date and creates the post-registration maintenance obligations.",
+      "behavior": "Sets registration_number, registration_date, renewal_due_date = registration_date + 10 years, transaction_type = registration, and matter code 700; creates the derived section_8 (5th–6th year, grace +6 months) and section_8_and_9 (9th–10th year) obligations. Refuses with ALREADY_REGISTERED, LIVE_OPPOSITION_PENDING, or REGISTRATION_NUMBER_IN_USE.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter.",
+          "default": null
+        },
+        {
+          "name": "registration_number",
+          "type": "string",
+          "description": "USPTO registration number.",
+          "default": null
+        },
+        {
+          "name": "registration_date",
+          "type": "string",
+          "description": "Registration date.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_id": "TM-2025-0187",
+            "registration_number": "7123456",
+            "registration_date": "2026-09-01",
+            "renewal_due_date": "2036-09-01",
+            "matter_status": {
+              "status_code": 700,
+              "status_description": "REGISTERED",
+              "tm5_status_descriptor": "LIVE/REGISTRATION/Issued and Active",
+              "live_dead": "LIVE"
+            },
+            "deadlines_created": [
+              {
+                "category": "section_8",
+                "basis_date": "2026-09-01",
+                "due_date": "2031-09-01",
+                "grace_end_date": "2032-03-01",
+                "regulation": "15 U.S.C. §1058"
+              },
+              {
+                "category": "section_8_and_9",
+                "basis_date": "2026-09-01",
+                "due_date": "2035-09-01",
+                "grace_end_date": "2036-03-01",
+                "regulation": "15 U.S.C. §§1058,1059"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 422,
+              "type": "LIVE_OPPOSITION_PENDING",
+              "message": "Matter TM-2025-0187 has a live TTAB proceeding TTAB-91287654 and cannot register.",
+              "regulation": "15 U.S.C. §1063(a)",
+              "details": {
+                "matter_id": "TM-2025-0187",
+                "proceeding_id": "TTAB-91287654"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_maintenance_declaration",
+      "goal": "Use case D core advance: files a §8, §8&9, §9, §15, or §71 declaration, validates the maintenance window, and discharges the corresponding obligation.",
+      "behavior": "Validates filed_date against the window or its 6-month grace period (charging the extra fee); requires a specimen per class unless excusable_nonuse; on 8_and_9 requires the §9 renewal; sets the matter code 701 (§8 accepted), 702 (§8 & 15), 703 (§15 acknowledged), 706 (§71), or 800 (registered and renewed); stamps the obligation met and appends a FilingRecord. Refuses with WINDOW_NOT_OPEN, GRACE_PERIOD_EXPIRED, MISSING_SPECIMEN, or INCORRECT_SECTION_FOR_DATE.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter.",
+          "default": null
+        },
+        {
+          "name": "filing_section",
+          "type": "string",
+          "description": "8 | 8_and_9 | 9 | 15 | 71.",
+          "default": null
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "Filing date.",
+          "default": null
+        },
+        {
+          "name": "classes_paid",
+          "type": "integer",
+          "description": "Classes covered.",
+          "default": null
+        },
+        {
+          "name": "goods_deleted",
+          "type": "dict",
+          "description": "class number -> list of deleted goods/services.",
+          "default": null
+        },
+        {
+          "name": "specimen_refs",
+          "type": "list[string]",
+          "description": "Specimen references, one per class.",
+          "default": null
+        },
+        {
+          "name": "excusable_nonuse",
+          "type": "boolean",
+          "description": "Claim of excusable nonuse waiving the specimen requirement.",
+          "default": false
+        },
+        {
+          "name": "incontestability_claim",
+          "type": "boolean",
+          "description": "Whether a §15 incontestability claim is combined.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filing_id": "FR-0133",
+            "matter_id": "TM-2023-0042",
+            "filing_type": "section_8_and_9",
+            "filing_section": "8_and_9",
+            "window": {
+              "start": "2032-06-20",
+              "end": "2033-06-20",
+              "grace_end": "2033-12-20"
+            },
+            "filed_date": "2033-07-02",
+            "in_grace_period": true,
+            "classes_paid": 2,
+            "fee_amount_usd": 1050,
+            "goods_deleted": {
+              "9": [
+                "Prerecorded optical discs featuring navigation charts"
+              ]
+            },
+            "status": "submitted",
+            "matter_status": {
+              "status_code": 800,
+              "status_description": "REGISTERED AND RENEWED",
+              "tm5_status_descriptor": "LIVE/REGISTRATION/Issued and Active",
+              "renewal_due_date": "2043-06-20"
+            },
+            "deadline": {
+              "category": "section_8_and_9",
+              "status": "met",
+              "grace_end_date": "2033-12-20"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "GRACE_PERIOD_EXPIRED",
+              "message": "The section 8 grace period for TM-2023-0042 closed 2033-12-20; the registration is subject to cancellation.",
+              "regulation": "15 U.S.C. §1058",
+              "details": {
+                "matter_id": "TM-2023-0042",
+                "grace_end_date": "2033-12-20",
+                "filed_date": "2034-01-05"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_section_7_amendment",
+      "goal": "Use case D correction path: files a §7 amendment deleting goods/services or correcting non-material register data.",
+      "behavior": "Marks the deleted goods/services status = deleted, appends the §7 request, and sets the matter code 803 where publication is amended. Refuses with INCORRECTABLE_CHANGE when a material change to the mark is requested (not a §7 matter) or MATTER_DEAD.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter.",
+          "default": null
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "Filing date.",
+          "default": null
+        },
+        {
+          "name": "deletions",
+          "type": "dict",
+          "description": "class number -> list of deleted goods/services.",
+          "default": null
+        },
+        {
+          "name": "correction",
+          "type": "dict",
+          "description": "{mark_drawing_code, disclaimer, ...} non-material corrections.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filing_id": "FR-0109",
+            "matter_id": "TM-2023-0042",
+            "filing_type": "section_7",
+            "filed_date": "2026-03-02",
+            "deletions": {
+              "9": [
+                "Prerecorded optical discs featuring navigation charts"
+              ]
+            },
+            "correction": {
+              "disclaimer": "NAVIGATION"
+            },
+            "status": "submitted",
+            "matter_status": {
+              "status_code": 803,
+              "status_description": "PUBLICATION AMENDED",
+              "tm5_status_descriptor": "LIVE/REGISTRATION/Issued and Active"
+            },
+            "deleted_classes": [
+              9
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 422,
+              "type": "INCORRECTABLE_CHANGE",
+              "message": "Changing the mark from NORTHWIND to NORTHWIND LOGISTICS is a material change and is not a section 7 matter.",
+              "regulation": "TMEP 1609",
+              "details": {
+                "matter_id": "TM-2023-0042",
+                "requested_mark_text": "NORTHWIND LOGISTICS"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "abandon_application",
+      "goal": "Terminal action: abandons an application, deadens the matter, cancels open deadlines, and opens the 60-day petition-to-revive window.",
+      "behavior": "Sets the matter code 601/605 (express) or 602 (failure to respond), live_dead = DEAD, current_location = Abandoned, cancels all open deadlines, and creates the petition_to_revive deadline at abandonment_date + 60 days. Refuses with MATTER_ALREADY_DEAD or CANNOT_ABANDON_REGISTRATION when the matter is registered.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter.",
+          "default": null
+        },
+        {
+          "name": "abandonment_date",
+          "type": "string",
+          "description": "Date of abandonment.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "One of abandonment_reasons.",
+          "default": null
+        },
+        {
+          "name": "express",
+          "type": "boolean",
+          "description": "Express abandonment.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_id": "TM-2024-0311",
+            "abandonment_date": "2025-12-10",
+            "abandonment_reason": "failure_to_respond",
+            "matter_status": {
+              "status_code": 602,
+              "status_description": "ABANDONED-FAILURE TO RESPOND OR LATE RESPONSE",
+              "tm5_status_descriptor": "DEAD/APPLICATION/Withdrawn/Abandoned",
+              "live_dead": "DEAD",
+              "current_location": "Abandoned"
+            },
+            "deadlines_cancelled": [
+              "DDL-00041"
+            ],
+            "deadlines_created": [
+              {
+                "category": "petition_to_revive",
+                "basis_date": "2025-12-10",
+                "due_date": "2026-02-08",
+                "regulation": "37 CFR 2.66"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "CANNOT_ABANDON_REGISTRATION",
+              "message": "Matter TM-2023-0042 is registered; a registration must be surrendered or cancelled, not abandoned.",
+              "regulation": "TMEP 1610",
+              "details": {
+                "matter_id": "TM-2023-0042",
+                "status_code": 700
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_petition_to_revive",
+      "goal": "Recovery path for an abandoned matter: files the petition within the 60-day window, revives the matter, and reinstates the interrupted deadline.",
+      "behavior": "Requires filed_date within 60 days of the abandonment date; sets the matter code 616 (REVIVED – AWAITING FURTHER ACTION) with the matching descriptor and reinstates the interrupted deadline. Refuses with REVIVAL_WINDOW_EXPIRED or MATTER_NOT_ABANDONED.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter.",
+          "default": null
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "Petition filing date.",
+          "default": null
+        },
+        {
+          "name": "grounds",
+          "type": "string",
+          "description": "Grounds for revival.",
+          "default": null
+        },
+        {
+          "name": "fee_amount_usd",
+          "type": "number",
+          "description": "Petition fee paid.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_id": "TM-2024-0311",
+            "filed_date": "2026-01-15",
+            "grounds": "unintentional delay",
+            "fee_amount_usd": 150,
+            "matter_status": {
+              "status_code": 616,
+              "status_description": "REVIVED - AWAITING FURTHER ACTION",
+              "tm5_status_descriptor": "LIVE/APPLICATION/Under Examination",
+              "live_dead": "LIVE"
+            },
+            "reinstated_deadline": {
+              "deadline_id": "DDL-00041",
+              "category": "office_action_response",
+              "due_date": "2026-05-06",
+              "status": "upcoming"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "REVIVAL_WINDOW_EXPIRED",
+              "message": "The petition to revive was filed 2026-02-20, more than two months after abandonment on 2025-12-10; it will be denied as untimely.",
+              "regulation": "USPTO §1(a) timeline step 4b; 37 CFR 2.66",
+              "details": {
+                "matter_id": "TM-2024-0311",
+                "abandonment_date": "2025-12-10",
+                "revival_due_date": "2026-02-08",
+                "filed_date": "2026-02-20"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_assignment",
+      "goal": "Use case D ownership advance: records a conveyance, allocates a reel/frame, and updates the owner of record to the assignees.",
+      "behavior": "Creates the AssignmentRecord as pending and, on the same call, allocates a reel_frame and sets status = recorded with recorded_date = today; updates the matter's applicants_owners to the assignees and appends a third_party-origin event. Refuses with EXECUTION_AFTER_RECORDING, ASSIGNOR_NOT_CURRENT_OWNER when the chain of title is broken, or SECURITY_INTEREST_REQUIRES_RELEASE when a further conveyance is attempted on an encumbered matter.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Conveyed matter.",
+          "default": null
+        },
+        {
+          "name": "conveyance_type",
+          "type": "string",
+          "description": "One of conveyance_types.",
+          "default": null
+        },
+        {
+          "name": "execution_date",
+          "type": "string",
+          "description": "Execution date of the conveyance.",
+          "default": null
+        },
+        {
+          "name": "assignors",
+          "type": "list[dict]",
+          "description": "[{name, execution_date}]; must include the current owner of record.",
+          "default": null
+        },
+        {
+          "name": "assignees",
+          "type": "list[dict]",
+          "description": "[{name}].",
+          "default": null
+        },
+        {
+          "name": "property_numbers",
+          "type": "list[string]",
+          "description": "Serial/registration numbers conveyed.",
+          "default": null
+        },
+        {
+          "name": "domestic_representative",
+          "type": "string",
+          "description": "Domestic representative name.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_id": "ASG-0007",
+            "matter_id": "TM-2023-0042",
+            "reel_frame": "12345/0678",
+            "conveyance_type": "ASSIGNMENT OF ASSIGNORS INTEREST",
+            "execution_date": "2026-01-10",
+            "recorded_date": "2026-03-02",
+            "assignors": [
+              {
+                "name": "Harborline Marine Ltd.",
+                "execution_date": "2026-01-10"
+              }
+            ],
+            "assignees": [
+              {
+                "name": "Harborline Holdings, Inc."
+              }
+            ],
+            "property_numbers": [
+              "79345120",
+              "3456701"
+            ],
+            "domestic_representative": "Example IP Law LLP",
+            "status": "recorded",
+            "matter_owner": {
+              "party_type": "Owner",
+              "party_name": "Harborline Holdings, Inc.",
+              "entity_type": "Corporation",
+              "domicile_country": "US"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 422,
+              "type": "ASSIGNOR_NOT_CURRENT_OWNER",
+              "message": "Assignor Harborline Marine Ltd. is not the current owner of record for TM-2023-0042.",
+              "regulation": "15 U.S.C. §1060",
+              "details": {
+                "matter_id": "TM-2023-0042",
+                "current_owner": "Harborline Holdings, Inc.",
+                "assignor": "Harborline Marine Ltd."
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_registry_record",
+      "goal": "The register projection and reconciliation: emits the released TSDR register record for a matter plus field_sync_warnings naming docketed changes the register does not yet reflect.",
+      "behavior": "Returns the released register record in TSDR shape (TradeMarkAppln with ApplicationNumber, ApplicationDate, RegistrationNumber, MarkVerbalElementText, MarkCurrentStatusExternalDescriptionText, MarkCurrentStatusDate, MarkDrawingCode, GoodsAndServices, Owners, ProsecutionHistoryEntry) plus field_sync_warnings and record_verification_date. Unknown matter -> MATTER_NOT_FOUND; a matter with no released register transaction -> RECORD_NOT_RELEASED; read-only.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Owning matter.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_id": "TM-2025-0187",
+            "record_verification_date": "2026-02-01",
+            "TradeMarkAppln": {
+              "ApplicationNumber": "97812345",
+              "ApplicationDate": "2025-08-14",
+              "ApplicationType": "TEAS Plus",
+              "RegistrationNumber": null,
+              "RegistrationDate": null,
+              "MarkVerbalElementText": "NORTHWIND",
+              "MarkDrawingCode": "4000",
+              "MarkCurrentStatusCode": 641,
+              "MarkCurrentStatusExternalDescriptionText": "NON-FINAL ACTION - MAILED",
+              "MarkCurrentStatusDate": "2026-02-05",
+              "GoodsAndServices": [
+                {
+                  "InternationalClass": 9,
+                  "GoodsAndServicesText": "Downloadable software for fleet telemetry analysis",
+                  "Basis": "1(a)"
+                },
+                {
+                  "InternationalClass": 42,
+                  "GoodsAndServicesText": "Software as a service featuring fleet telemetry analytics",
+                  "Basis": "1(b)"
+                }
+              ],
+              "Owners": [
+                {
+                  "PartyType": "Applicant",
+                  "PartyName": "Northwind Logistics, Inc.",
+                  "EntityType": "Corporation",
+                  "DomicileCountry": "US"
+                }
+              ],
+              "ProsecutionHistoryEntry": [
+                {
+                  "MailRoomDate": "2025-08-14",
+                  "DocumentTypeCode": "APP",
+                  "DocumentTypeDescriptionText": "Application filed"
+                },
+                {
+                  "MailRoomDate": "2026-02-05",
+                  "DocumentTypeCode": "ESOA",
+                  "DocumentTypeDescriptionText": "Non-final office action mailed"
+                }
+              ]
+            },
+            "field_sync_warnings": [
+              {
+                "field": "TradeMarkAppln.GoodsAndServices",
+                "message": "Class 9 basis amendment to 1(a) docketed 2026-02-20 has not been transmitted to the register.",
+                "regulation": "37 CFR 2.35(b)"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "type": "RECORD_NOT_RELEASED",
+              "message": "Matter TM-2026-0201 has no register transaction yet.",
+              "details": {
+                "matter_id": "TM-2026-0201"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_docket_compliance",
+      "goal": "The audit gate: scans one matter or the portfolio for procedural violations and near-due warnings, proving docketed changes are consistent with the register and the statutory clocks.",
+      "behavior": "Audits unresponded office actions past the effective due date, a final office action with no response or appeal, an SOU deadline passed with no SOU or extension, a §8/§9 obligation past grace, a specimen-less §8, a 66(a) response past the Madrid window, an unpaid §7 deletion fee, claims of use on deleted goods, and a last docketed matter change not reflected in the register; emits warnings for obligations due within horizon_days. Returns violations and warnings each {code, message, regulation, entity_ref} plus as_of; read-only and never stamps a deadline.",
+      "parameters": [
+        {
+          "name": "matter_id",
+          "type": "string",
+          "description": "Restrict to one matter; omit for portfolio-wide.",
+          "default": null
+        },
+        {
+          "name": "horizon_days",
+          "type": "integer",
+          "description": "Window for due-soon warnings.",
+          "default": 30
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-03-02",
+            "scope": {
+              "matter_id": "TM-2025-0187"
+            },
+            "violations": [
+              {
+                "code": "FINAL_OFFICE_ACTION_UNRESPONDED",
+                "message": "Final office action OA-0030 issued 2025-11-14 has no response or notice of appeal; the response period closed 2026-02-11.",
+                "regulation": "37 CFR 2.62; 37 CFR 2.141",
+                "entity_ref": "OA-0030"
+              },
+              {
+                "code": "S7_DELETION_FEE_UNPAID",
+                "message": "Goods deleted by section 7 request FR-0109 have an unpaid per-class deletion fee.",
+                "regulation": "TMEP 1609; USPTO fee schedule 7012",
+                "entity_ref": "FR-0109"
+              }
+            ],
+            "warnings": [
+              {
+                "code": "RECORD_NOT_SYNCED",
+                "message": "Class 9 basis amendment docketed 2026-02-20 is not reflected in the register.",
+                "regulation": "37 CFR 2.35(b)",
+                "entity_ref": "TM-2025-0187"
+              },
+              {
+                "code": "SECTION_8_DUE_SOON",
+                "message": "Section 8 window for TM-2021-0009 closes 2026-04-01.",
+                "regulation": "15 U.S.C. §1058",
+                "entity_ref": "TM-2021-0009"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "type": "MATTER_NOT_FOUND",
+              "message": "No matter with id TM-9999-0000.",
+              "details": {
+                "matter_id": "TM-9999-0000"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

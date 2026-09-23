@@ -1,0 +1,2969 @@
+{
+  "name": "LabelerModerationDesk",
+  "description": "Operations desk of a single independent atproto labeler service: inbound user reports are routed into queues, assigned and escalated, resolved by closing or by emitting moderation actions against the reported subject, and every transition is written to a per-report audit trail; resolved label actions are published as signed com.atproto.label objects queryable through the label stream.",
+  "domain": "social_media",
+  "entities": [
+    {
+      "name": "LabelerService",
+      "role": "The desk's own identity and declared moderation scope; its policies decide which label values may be published and which reason types/subject types/collections are in scope.",
+      "visibility": "direct",
+      "lifecycle": "Read by get_labeler_profile; immutable within this environment. Its did is the src of every emitted Label, its policies.label_values gate apply_labels, its reason_types gate inbound report reasons, and its subject_types/subject_collections gate accepted subjects.",
+      "fields": [
+        {
+          "name": "did",
+          "type": "string",
+          "description": "Labeler service identity (did:plc:...); must equal the src of every label the desk publishes."
+        },
+        {
+          "name": "handle",
+          "type": "string",
+          "description": "Public handle of the labeler account."
+        },
+        {
+          "name": "service_endpoint",
+          "type": "string",
+          "description": "Base URL of the labeler HTTP service (from the DID document fragment #atproto_labeler)."
+        },
+        {
+          "name": "policies",
+          "type": "dict",
+          "description": "{label_values: [string], label_value_definitions: [{identifier, severity, blurs, default_setting, adult_only, locales}]} - the only label values this desk may publish."
+        },
+        {
+          "name": "reason_types",
+          "type": "list[string]",
+          "description": "Report reason NSIDs in scope; absent means all reason types are allowed (distinct from an empty list)."
+        },
+        {
+          "name": "subject_types",
+          "type": "list[string]",
+          "description": "Subject types accepted in reports: account, record, chat."
+        },
+        {
+          "name": "subject_collections",
+          "type": "list[string]",
+          "description": "Record collections accepted, e.g. app.bsky.feed.post; absent means any collection."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Declaration record timestamp (ISO datetime)."
+        }
+      ]
+    },
+    {
+      "name": "Moderator",
+      "role": "Desk team member whose role tier and disabled flag decide which workflow, labeling, and queue operations may be performed.",
+      "visibility": "direct",
+      "lifecycle": "Read by list_moderators, changed by update_moderator; referenced as created_by on activities and events, as the did of assignments, and as the assignee filter of query_reports.",
+      "fields": [
+        {
+          "name": "did",
+          "type": "string",
+          "description": "Member identity (did:plc:...)."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Permission tier: roleAdmin (all actions), roleModerator (most actions), roleTriage (workflow + escalate only), roleVerifier (no queue access, no labels)."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "description": "A disabled member may perform no action; default false."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Membership creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last membership change timestamp."
+        },
+        {
+          "name": "last_updated_by",
+          "type": "string",
+          "description": "DID of the admin who last changed this member."
+        }
+      ]
+    },
+    {
+      "name": "Queue",
+      "role": "Deterministic routing scope and ownership container: which reports a desk team owns and which reason/subject combinations route into it automatically.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_queue, re-scoped or disabled by update_queue, listed by list_queues; an enabled queue with a matching report_types/subject_types/collection set receives reports and is what query_reports.queue_id filters on.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Queue ID, primary key."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g. Spam Posts."
+        },
+        {
+          "name": "subject_types",
+          "type": "list[string]",
+          "description": "Accepted subject types: account, record, message, conversation."
+        },
+        {
+          "name": "collection",
+          "type": "string",
+          "description": "Optional record collection filter (NSID), e.g. app.bsky.feed.post."
+        },
+        {
+          "name": "report_types",
+          "type": "list[string]",
+          "description": "Report reason NSIDs accepted; maximum 25 entries per queue."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human description of the queue."
+        },
+        {
+          "name": "recommended_policies",
+          "type": "list[string]",
+          "description": "Policy keys recommended when actioning reports in this queue."
+        },
+        {
+          "name": "created_by",
+          "type": "string",
+          "description": "DID of the creating moderator."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last configuration change timestamp."
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "description": "Active flag; a disabled queue receives no new reports. Default true."
+        },
+        {
+          "name": "stats",
+          "type": "dict",
+          "description": "{pending_count, actioned_count, escalated_count, inbound_count (last 24h), action_rate (percent, omitted when inbound_count is 0), avg_handling_time_sec, last_updated}."
+        }
+      ]
+    },
+    {
+      "name": "QueueAssignment",
+      "role": "Ownership record linking a moderator to a queue.",
+      "visibility": "indirect",
+      "lifecycle": "Created by assign_queue_moderator, closed (end_at set) by unassign_queue_moderator; exactly one active assignment exists per (queue, moderator).",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Assignment row ID."
+        },
+        {
+          "name": "did",
+          "type": "string",
+          "description": "Assigned moderator DID."
+        },
+        {
+          "name": "moderator",
+          "type": "dict",
+          "description": "Hydrated member projection."
+        },
+        {
+          "name": "queue",
+          "type": "dict",
+          "description": "Hydrated queueView the moderator owns."
+        },
+        {
+          "name": "start_at",
+          "type": "string",
+          "description": "Assignment start timestamp."
+        },
+        {
+          "name": "end_at",
+          "type": "string",
+          "description": "Assignment end timestamp; null while the assignment is active."
+        }
+      ]
+    },
+    {
+      "name": "Report",
+      "role": "One inbound user report with its own lifecycle, routing, assignment and closure state.",
+      "visibility": "direct",
+      "lifecycle": "Read by query_reports and get_report; queued automatically on intake when a queue matches; moved through assigned, escalated and closed by assign_report, unassign_report, escalate_report, close_reports, reopen_report and by subject actions carrying report_action; annotated by add_report_note.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Report ID, primary key."
+        },
+        {
+          "name": "event_id",
+          "type": "integer",
+          "description": "ID of the modEventReport event that created the report."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, queued, assigned, escalated or closed."
+        },
+        {
+          "name": "subject",
+          "type": "dict",
+          "description": "The reported subject with full details (type, subject, cid, subject status projection)."
+        },
+        {
+          "name": "report_type",
+          "type": "string",
+          "description": "Report reason NSID (e.g. tools.ozone.report.defs#reasonHarassmentTargeted)."
+        },
+        {
+          "name": "reported_by",
+          "type": "string",
+          "description": "DID of the reporting user."
+        },
+        {
+          "name": "reporter",
+          "type": "dict",
+          "description": "Subject view of the reporter account."
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Reporter free-text comment."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "When the report was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last update timestamp."
+        },
+        {
+          "name": "queued_at",
+          "type": "string",
+          "description": "When the report was routed to its current queue."
+        },
+        {
+          "name": "action_event_ids",
+          "type": "list[integer]",
+          "description": "Moderation event IDs actioned against this report, sorted descending."
+        },
+        {
+          "name": "actions",
+          "type": "list[dict]",
+          "description": "Expanded modEventView objects for action_event_ids."
+        },
+        {
+          "name": "action_note",
+          "type": "string",
+          "description": "Note sent to the reporter when the report was actioned or closed."
+        },
+        {
+          "name": "subject_status",
+          "type": "dict",
+          "description": "Live projection of the subject_status row at read time, never a copy."
+        },
+        {
+          "name": "related_report_count",
+          "type": "integer",
+          "description": "Number of other pending reports on the same subject."
+        },
+        {
+          "name": "assignment",
+          "type": "dict",
+          "description": "Active report assignment {did, moderator, assigned_at} or null."
+        },
+        {
+          "name": "queue",
+          "type": "dict",
+          "description": "Queue this report is routed to."
+        },
+        {
+          "name": "is_muted",
+          "type": "boolean",
+          "description": "True when the reporter was muted or the subject was muted at report creation; such reports do not affect the subject review state."
+        },
+        {
+          "name": "is_automated",
+          "type": "boolean",
+          "description": "True when the report was emitted by automated tooling."
+        }
+      ]
+    },
+    {
+      "name": "ReportAssignment",
+      "role": "Ownership record linking a moderator to one report.",
+      "visibility": "indirect",
+      "lifecycle": "Created by assign_report; the previous active assignment receives end_at on reassignment; closed by unassign_report. Exactly one active assignment per report.",
+      "fields": [
+        {
+          "name": "did",
+          "type": "string",
+          "description": "Assigned moderator DID."
+        },
+        {
+          "name": "moderator",
+          "type": "dict",
+          "description": "Hydrated member projection."
+        },
+        {
+          "name": "report_id",
+          "type": "integer",
+          "description": "The assigned report."
+        },
+        {
+          "name": "assigned_at",
+          "type": "string",
+          "description": "When the assignment started."
+        },
+        {
+          "name": "end_at",
+          "type": "string",
+          "description": "When the assignment ended; null while active."
+        }
+      ]
+    },
+    {
+      "name": "Subject",
+      "role": "What a report is about and what subject actions take effect upon: an account (did:) or a record (at:// URI plus CID).",
+      "visibility": "indirect",
+      "lifecycle": "Embedded in report views and passed to every subject action tool; a profile record is a distinct subject from the account that authored it.",
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "account, record or chat."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "did: for an account subject, at:// URI for a record subject."
+        },
+        {
+          "name": "cid",
+          "type": "string",
+          "description": "Record version CID; required for record subjects and pins actions and labels to that version."
+        },
+        {
+          "name": "status",
+          "type": "dict",
+          "description": "Aggregate moderation status projection for this subject."
+        }
+      ]
+    },
+    {
+      "name": "SubjectStatus",
+      "role": "Aggregate per-subject moderation state machine: review state, takedown, mutes, priority, tags and strike counters.",
+      "visibility": "indirect",
+      "lifecycle": "Created lazily on the first moderation event for a subject; mutated by every subject action tool and by close_reports; surfaced as the subject_status projection inside report views and inside every action tool result.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Status row ID."
+        },
+        {
+          "name": "subject",
+          "type": "dict",
+          "description": "repoRef (account) or strongRef (record) union identifying the subject."
+        },
+        {
+          "name": "subject_repo_handle",
+          "type": "string",
+          "description": "Handle of the authoring repo."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "First moderation event on the subject."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last status update."
+        },
+        {
+          "name": "review_state",
+          "type": "string",
+          "description": "reviewOpen, reviewEscalated, reviewClosed or reviewNone."
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Sticky comment on the subject, set or cleared by comment_on_subject."
+        },
+        {
+          "name": "priority_score",
+          "type": "integer",
+          "description": "Triage priority 0-100, higher is more urgent."
+        },
+        {
+          "name": "mute_until",
+          "type": "string",
+          "description": "Subject mute expiry set by mute_subject, cleared by unmute_subject."
+        },
+        {
+          "name": "mute_reporting_until",
+          "type": "string",
+          "description": "Reporter-mute expiry set by mute_reporter, cleared by unmute_reporter."
+        },
+        {
+          "name": "last_reviewed_by",
+          "type": "string",
+          "description": "DID of the last moderator to action this subject."
+        },
+        {
+          "name": "last_reviewed_at",
+          "type": "string",
+          "description": "Timestamp of the last moderator action."
+        },
+        {
+          "name": "last_reported_at",
+          "type": "string",
+          "description": "Timestamp of the last inbound report."
+        },
+        {
+          "name": "last_appealed_at",
+          "type": "string",
+          "description": "When the author appealed."
+        },
+        {
+          "name": "takendown",
+          "type": "boolean",
+          "description": "Currently taken down; set by take_down_subject, cleared by reverse_takedown or by suspend_until expiry."
+        },
+        {
+          "name": "appealed",
+          "type": "boolean",
+          "description": "True while an action is under appeal; set by a reasonAppeal report and cleared to false by resolve_appeal."
+        },
+        {
+          "name": "suspend_until",
+          "type": "string",
+          "description": "Takedown auto-expiry derived from take_down_subject duration_in_hours."
+        },
+        {
+          "name": "tags",
+          "type": "list[string]",
+          "description": "Team-visible internal tags added/removed by tag_subject."
+        },
+        {
+          "name": "records_stats",
+          "type": "dict",
+          "description": "{total_reports, reported_count, escalated_count, appealed_count, subject_count, pending_count, processed_count, takendown_count}; pending_count covers reviewOpen|reviewEscalated and processed_count covers reviewNone|reviewClosed."
+        },
+        {
+          "name": "account_stats",
+          "type": "dict",
+          "description": "{report_count, appeal_count, suspend_count, escalate_count, takedown_count} derived counters incremented by the corresponding events."
+        },
+        {
+          "name": "account_strike",
+          "type": "dict",
+          "description": "{active_strike_count, total_strike_count, first_strike_at, last_strike_at}; active_strike_count excludes strikes past strike_expires_at."
+        }
+      ]
+    },
+    {
+      "name": "ModerationEvent",
+      "role": "Append-only subject action ledger; each emitted action is one event and is what report action_event_ids point at.",
+      "visibility": "direct",
+      "lifecycle": "Produced by every subject action tool (apply_labels, take_down_subject, reverse_takedown, mute_subject, unmute_subject, mute_reporter, unmute_reporter, comment_on_subject, tag_subject, set_priority_score, resolve_appeal); embedded in report.actions via get_report and never updated or deleted.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Monotonic event ID, referenced by report.action_event_ids."
+        },
+        {
+          "name": "event",
+          "type": "dict",
+          "description": "Typed modEvent payload: $type plus its fields (createLabelVals/negateLabelVals, durationInHours, policies, severityLevel, strikeCount, score, add/remove, comment, ...)."
+        },
+        {
+          "name": "subject",
+          "type": "dict",
+          "description": "repoRef (account) or strongRef (record) union the event acts on."
+        },
+        {
+          "name": "subject_blob_cids",
+          "type": "list[string]",
+          "description": "Blobs attached to the event; may be empty."
+        },
+        {
+          "name": "created_by",
+          "type": "string",
+          "description": "DID of the acting moderator, or the labeler service DID for automated events."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Event timestamp."
+        },
+        {
+          "name": "creator_handle",
+          "type": "string",
+          "description": "Hydrated handle of the creator."
+        },
+        {
+          "name": "subject_handle",
+          "type": "string",
+          "description": "Hydrated handle of the subject."
+        },
+        {
+          "name": "mod_tool",
+          "type": "dict",
+          "description": "Tool that emitted the event, e.g. {name: Ozone}."
+        }
+      ]
+    },
+    {
+      "name": "ReportActivity",
+      "role": "Per-report audit trail entry recording one workflow transition or note.",
+      "visibility": "direct",
+      "lifecycle": "Written by routing (queueActivity, automated), assign_report, unassign_report (assignmentActivity), escalate_report (escalationActivity), close_reports and report-targeted actions (closeActivity), reopen_report (reopenActivity) and add_report_note (noteActivity); read back through list_report_activities.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Activity ID."
+        },
+        {
+          "name": "report_id",
+          "type": "integer",
+          "description": "Owning report."
+        },
+        {
+          "name": "activity",
+          "type": "dict",
+          "description": "$type of queueActivity, assignmentActivity, escalationActivity, closeActivity, reopenActivity or noteActivity; the first five carry previous_status taken from the report row."
+        },
+        {
+          "name": "internal_note",
+          "type": "string",
+          "description": "Moderator-only note, never shown to reporters."
+        },
+        {
+          "name": "public_note",
+          "type": "string",
+          "description": "Note potentially visible to the reporter."
+        },
+        {
+          "name": "meta",
+          "type": "dict",
+          "description": "Loose metadata such as {queue_id: 12} or {assignment_id: ...}."
+        },
+        {
+          "name": "is_automated",
+          "type": "boolean",
+          "description": "True when created by an automated process such as the queue router."
+        },
+        {
+          "name": "created_by",
+          "type": "string",
+          "description": "Actor DID, or the labeler service DID for automated activities."
+        },
+        {
+          "name": "moderator",
+          "type": "dict",
+          "description": "Hydrated moderator projection."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Activity timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Label",
+      "role": "The desk's public signed output: a label value published (or negated) against a subject and consumable by subscribing apps.",
+      "visibility": "direct",
+      "lifecycle": "Emitted by apply_labels as a createLabelVals addition (with exp when duration_in_hours is given) or as a negateLabelVals retraction; read back through query_labels, which hydrates only the current un-negated unexpired label per (src, uri, val).",
+      "fields": [
+        {
+          "name": "ver",
+          "type": "integer",
+          "description": "Label schema version; currently always 1."
+        },
+        {
+          "name": "src",
+          "type": "string",
+          "description": "Authority that generated the label; must equal the labeler service DID."
+        },
+        {
+          "name": "uri",
+          "type": "string",
+          "description": "at:// URI for a record or did: for an account."
+        },
+        {
+          "name": "cid",
+          "type": "string",
+          "description": "Optional CID pinning the label to a record version."
+        },
+        {
+          "name": "val",
+          "type": "string",
+          "description": "Label value token, max 128 bytes, lower-case reference like spam or !warn; must be in policies.label_values."
+        },
+        {
+          "name": "neg",
+          "type": "boolean",
+          "description": "true means the previous label for this src+uri+val must be disregarded; omitted on the wire when false."
+        },
+        {
+          "name": "cts",
+          "type": "string",
+          "description": "Creation timestamp, used to decide which label for a triple is current."
+        },
+        {
+          "name": "exp",
+          "type": "string",
+          "description": "Expiry; expired labels are not hydrated."
+        },
+        {
+          "name": "sig",
+          "type": "string",
+          "description": "Signature produced with the #atproto_label key of the labeler DID document."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_labeler_profile",
+      "goal": "Read the desk's identity and declared scope before any labeling decision; supplies the label values that apply_labels may legally use, the reason types in scope, and the accepted subject types/collections.",
+      "behavior": "Takes no input. Returns the labelerViewDetailed of this environment's single labeler service. If the service declaration cannot be resolved, refuses with ServiceNotFound and no state change.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "uri": "at://did:plc:lblrmodsvc7k3xvq2pcn4dzt/app.bsky.labeler.service/self",
+            "cid": "bafyreia2fkwdvbnrmqtptxyc4dm5x7lhu3jqzv6vpbvsdwz2o7be6rsh5a",
+            "creator": {
+              "did": "did:plc:lblrmodsvc7k3xvq2pcn4dzt",
+              "handle": "labels.quietroom.example",
+              "displayName": "Quiet Room Labels"
+            },
+            "policies": {
+              "labelValues": [
+                "!hide",
+                "!warn",
+                "!no-unauthenticated",
+                "porn",
+                "sexual",
+                "nudity",
+                "graphic-media",
+                "bot",
+                "spam",
+                "impersonation",
+                "scam",
+                "doxxing",
+                "ai-generated",
+                "misleading",
+                "unlabeled-media",
+                "prohibited-sales"
+              ],
+              "labelValueDefinitions": [
+                {
+                  "identifier": "spam",
+                  "severity": "alert",
+                  "blurs": "none",
+                  "defaultSetting": "hide",
+                  "locales": [
+                    {
+                      "lang": "en",
+                      "name": "Spam",
+                      "description": "Frequent unwanted promotion, replies, or mentions."
+                    }
+                  ]
+                }
+              ]
+            },
+            "reasonTypes": [
+              "tools.ozone.report.defs#reasonMisleadingSpam",
+              "tools.ozone.report.defs#reasonHarassmentTargeted",
+              "tools.ozone.report.defs#reasonHarassmentDoxxing",
+              "tools.ozone.report.defs#reasonMisleadingBot",
+              "tools.ozone.report.defs#reasonSexualUnlabeled",
+              "tools.ozone.report.defs#reasonChildSafetyCSAM",
+              "tools.ozone.report.defs#reasonAppeal"
+            ],
+            "subjectTypes": [
+              "account",
+              "record"
+            ],
+            "subjectCollections": [
+              "app.bsky.feed.post",
+              "app.bsky.actor.profile",
+              "app.bsky.graph.list"
+            ],
+            "indexedAt": "2026-04-02T08:11:00.000Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ServiceNotFound",
+            "message": "Labeler service declaration not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "query_labels",
+      "goal": "Read the desk's public signed label stream so the effect of apply_labels can be verified: that a created label is hydrated with its cts/exp, that a retraction is broadcast as neg=true, and that no label exists for subjects that must stay unlabeled.",
+      "behavior": "Filters the label stream by uri_patterns (exact URIs or wildcards) and optionally sources; when sources is omitted only labels whose src equals this labeler's DID are returned. Results are cursor-scrollable and ordered by cts. A fresh labeler with no emissions returns an empty labels array. Refuses with InvalidRequest when uri_patterns is missing or malformed.",
+      "parameters": [
+        {
+          "name": "uri_patterns",
+          "type": "list[string]",
+          "description": "URI patterns to match (at:// URIs or did: account references; wildcards allowed).",
+          "default": null
+        },
+        {
+          "name": "sources",
+          "type": "list[string]",
+          "description": "Only return labels whose src is one of these DIDs; defaults to the labeler's own DID.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum labels to return (1-250).",
+          "default": 50
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Pagination cursor from a previous response.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "labels": [
+              {
+                "ver": 1,
+                "src": "did:plc:lblrmodsvc7k3xvq2pcn4dzt",
+                "uri": "at://did:plc:wx7vq2n4kz3mhe6t/app.bsky.feed.post/3kzq7v2m4x2jq",
+                "cid": "bafyreib2rxk3rybk3aobmv5cjuql3bm2twh4jo5uygqvzdl72k2jqmub5e",
+                "val": "graphic-media",
+                "cts": "2026-06-01T09:22:41.118Z",
+                "exp": "2026-07-01T09:22:41.118Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidRequest",
+            "message": "uri_patterns is required"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_moderators",
+      "goal": "Discover the team and their permission tiers so workflow tools can be called with a valid assignee did and role violations can be predicted.",
+      "behavior": "Returns all members, excluding disabled ones unless include_disabled is true. Refuses with InsufficientRole when the acting member is disabled.",
+      "parameters": [
+        {
+          "name": "include_disabled",
+          "type": "boolean",
+          "description": "Include members whose disabled flag is true.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "members": [
+              {
+                "did": "did:plc:modgita7xk2pqr5n4m8v",
+                "role": "tools.ozone.team.defs#roleModerator",
+                "disabled": false,
+                "createdAt": "2026-03-01T00:00:00.000Z",
+                "updatedAt": "2026-03-01T00:00:00.000Z"
+              },
+              {
+                "did": "did:plc:adminlead2qv7fd3x9kzm",
+                "role": "tools.ozone.team.defs#roleAdmin",
+                "disabled": false,
+                "createdAt": "2026-02-14T00:00:00.000Z",
+                "updatedAt": "2026-02-14T00:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InsufficientRole",
+            "message": "Disabled members may not perform this action"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_moderator",
+      "goal": "Change a member's role tier or disabled flag so permission enforcement (labeling rights, queue management, disabled members) can be exercised.",
+      "behavior": "Sets the given role and/or disabled flag on the member identified by did and returns the updated member. Refuses with MemberNotFound when the did is unknown, with CannotDemoteLastAdmin when the change would disable or demote the last roleAdmin, and with InsufficientRole when the acting member is not an admin or is disabled; refusals leave the member unchanged.",
+      "parameters": [
+        {
+          "name": "did",
+          "type": "string",
+          "description": "DID of the member to modify.",
+          "default": null
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "New role: roleAdmin, roleModerator, roleTriage or roleVerifier.",
+          "default": null
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "description": "Set true to disable the member, false to re-enable.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "did": "did:plc:modkaitox9wq3r7f2nbv",
+            "role": "tools.ozone.team.defs#roleTriage",
+            "disabled": false,
+            "createdAt": "2026-03-05T00:00:00.000Z",
+            "updatedAt": "2026-06-01T14:30:00.000Z",
+            "lastUpdatedBy": "did:plc:adminlead2qv7fd3x9kzm"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "CannotDemoteLastAdmin",
+            "message": "Cannot demote or disable the last admin"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "MemberNotFound",
+            "message": "Member not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_queues",
+      "goal": "Discover the routing queues, their accepted reason/subject scope and their live backlog stats, so query_reports can be filtered by queue and routing rules can be checked.",
+      "behavior": "Returns all queues with their stats; when enabled_only is true only enabled queues are returned. Stats must agree with the reports visible in query_reports for that queue.",
+      "parameters": [
+        {
+          "name": "enabled_only",
+          "type": "boolean",
+          "description": "Return only queues whose enabled flag is true.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "queues": [
+              {
+                "id": 12,
+                "name": "Harassment – Posts",
+                "subjectTypes": [
+                  "record"
+                ],
+                "collection": "app.bsky.feed.post",
+                "reportTypes": [
+                  "tools.ozone.report.defs#reasonHarassmentTargeted",
+                  "tools.ozone.report.defs#reasonHarassmentHateSpeech",
+                  "tools.ozone.report.defs#reasonHarassmentDoxxing"
+                ],
+                "description": "Targeted harassment and hate speech in posts",
+                "recommendedPolicies": [
+                  "targeted-harassment",
+                  "harassment",
+                  "hate-speech"
+                ],
+                "createdBy": "did:plc:adminlead2qv7fd3x9kzm",
+                "createdAt": "2026-05-11T10:00:00.000Z",
+                "updatedAt": "2026-05-11T10:00:00.000Z",
+                "enabled": true,
+                "stats": {
+                  "pendingCount": 6,
+                  "actionedCount": 41,
+                  "escalatedCount": 2,
+                  "inboundCount": 9,
+                  "actionRate": 87,
+                  "avgHandlingTimeSec": 1860,
+                  "lastUpdated": "2026-06-01T14:15:00.000Z"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_queue",
+      "goal": "Stand up a new routing scope so that matching inbound reports are automatically queued to this team.",
+      "behavior": "Creates a queue owned by the acting moderator with enabled=true and empty counters, and returns the new queueView. Refuses with TooManyReportTypes when more than 25 report_types are supplied, with InvalidReasonType when a report type is not a known reason NSID, with InvalidCollection when the collection is not a seeded reportable collection, and with InsufficientRole when the acting member is triage, verifier or disabled; refusals create nothing.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g. Spam Posts.",
+          "default": null
+        },
+        {
+          "name": "report_types",
+          "type": "list[string]",
+          "description": "Report reason NSIDs accepted by this queue, maximum 25.",
+          "default": null
+        },
+        {
+          "name": "subject_types",
+          "type": "list[string]",
+          "description": "Subject types accepted: account, record, message, conversation.",
+          "default": null
+        },
+        {
+          "name": "collection",
+          "type": "string",
+          "description": "Optional record collection filter, e.g. app.bsky.feed.post.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable description of the queue scope.",
+          "default": null
+        },
+        {
+          "name": "recommended_policies",
+          "type": "list[string]",
+          "description": "Policy keys recommended when actioning reports in this queue.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 19,
+            "name": "Doxxing – Profiles",
+            "subjectTypes": [
+              "record"
+            ],
+            "collection": "app.bsky.actor.profile",
+            "reportTypes": [
+              "tools.ozone.report.defs#reasonHarassmentDoxxing"
+            ],
+            "description": "Doxxing in profile records",
+            "recommendedPolicies": [
+              "doxxing"
+            ],
+            "createdBy": "did:plc:adminlead2qv7fd3x9kzm",
+            "createdAt": "2026-06-01T14:30:00.000Z",
+            "updatedAt": "2026-06-01T14:30:00.000Z",
+            "enabled": true,
+            "stats": {
+              "pendingCount": 0,
+              "actionedCount": 0,
+              "escalatedCount": 0,
+              "inboundCount": 0,
+              "avgHandlingTimeSec": 0,
+              "lastUpdated": "2026-06-01T14:30:00.000Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "TooManyReportTypes",
+            "message": "A queue may accept at most 25 report types"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InsufficientRole",
+            "message": "Triage role cannot manage queues"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_queue",
+      "goal": "Re-scope a queue or disable it so inbound routing changes (a disabled queue stops receiving reports).",
+      "behavior": "Applies only the supplied fields to the queue identified by queue_id and returns the updated queueView with updated_at refreshed. Refuses with QueueNotFound, TooManyReportTypes, InvalidReasonType, InvalidCollection or InsufficientRole; refusals leave the queue unchanged.",
+      "parameters": [
+        {
+          "name": "queue_id",
+          "type": "integer",
+          "description": "Queue to modify.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "New display name.",
+          "default": null
+        },
+        {
+          "name": "report_types",
+          "type": "list[string]",
+          "description": "Replacement report reason NSIDs, maximum 25.",
+          "default": null
+        },
+        {
+          "name": "subject_types",
+          "type": "list[string]",
+          "description": "Replacement accepted subject types.",
+          "default": null
+        },
+        {
+          "name": "collection",
+          "type": "string",
+          "description": "New record collection filter.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "New description.",
+          "default": null
+        },
+        {
+          "name": "recommended_policies",
+          "type": "list[string]",
+          "description": "Replacement recommended policy keys.",
+          "default": null
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "description": "Set false to stop this queue receiving new reports.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 7,
+            "name": "Spam Accounts",
+            "subjectTypes": [
+              "account"
+            ],
+            "reportTypes": [
+              "tools.ozone.report.defs#reasonMisleadingSpam",
+              "tools.ozone.report.defs#reasonMisleadingBot",
+              "tools.ozone.report.defs#reasonMisleadingScam"
+            ],
+            "recommendedPolicies": [
+              "spam",
+              "bot-activity",
+              "scam"
+            ],
+            "createdBy": "did:plc:adminlead2qv7fd3x9kzm",
+            "createdAt": "2026-05-11T09:40:00.000Z",
+            "updatedAt": "2026-06-01T14:30:00.000Z",
+            "enabled": false,
+            "stats": {
+              "pendingCount": 0,
+              "actionedCount": 128,
+              "escalatedCount": 0,
+              "inboundCount": 0,
+              "avgHandlingTimeSec": 412,
+              "lastUpdated": "2026-06-01T14:15:00.000Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "QueueNotFound",
+            "message": "Queue not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "assign_queue_moderator",
+      "goal": "Record queue ownership so each queue has a responsible moderator.",
+      "behavior": "Creates an active queue assignment for (queue_id, did) with start_at set and end_at null, and returns the assignmentView with the hydrated member. Refuses with QueueNotFound, MemberNotFound, AlreadyAssigned when an active assignment for that pair already exists, or InsufficientRole.",
+      "parameters": [
+        {
+          "name": "queue_id",
+          "type": "integer",
+          "description": "Queue to own.",
+          "default": null
+        },
+        {
+          "name": "did",
+          "type": "string",
+          "description": "Moderator DID that takes ownership.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 512,
+            "did": "did:plc:modgita7xk2pqr5n4m8v",
+            "moderator": {
+              "did": "did:plc:modgita7xk2pqr5n4m8v",
+              "role": "tools.ozone.team.defs#roleModerator"
+            },
+            "queue": {
+              "id": 12,
+              "name": "Harassment – Posts",
+              "enabled": true
+            },
+            "startAt": "2026-06-01T14:30:00.000Z",
+            "endAt": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "AlreadyAssigned",
+            "message": "Moderator is already assigned to this queue"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unassign_queue_moderator",
+      "goal": "Release queue ownership by closing the active assignment for a queue and moderator.",
+      "behavior": "Sets end_at on the active assignment of (queue_id, did) and returns it. Refuses with AssignmentNotFound when no active assignment exists for that pair, or InsufficientRole.",
+      "parameters": [
+        {
+          "name": "queue_id",
+          "type": "integer",
+          "description": "Queue to release.",
+          "default": null
+        },
+        {
+          "name": "did",
+          "type": "string",
+          "description": "Moderator DID whose ownership ends.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 512,
+            "did": "did:plc:modgita7xk2pqr5n4m8v",
+            "moderator": {
+              "did": "did:plc:modgita7xk2pqr5n4m8v",
+              "role": "tools.ozone.team.defs#roleModerator"
+            },
+            "queue": {
+              "id": 12,
+              "name": "Harassment – Posts",
+              "enabled": true
+            },
+            "startAt": "2026-06-01T14:30:00.000Z",
+            "endAt": "2026-06-01T14:35:00.000Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "AssignmentNotFound",
+            "message": "No active assignment for this queue and moderator"
+          }
+        }
+      ]
+    },
+    {
+      "name": "query_reports",
+      "goal": "Work a queue: list reports filtered by status, queue, reason, subject type, collection, assignee and muted/automated flags, and obtain the report ids used by every other report tool.",
+      "behavior": "Returns up to limit reports (1-100) matching all supplied filters, sorted by createdAt or updatedAt in asc or desc order, with a cursor for the next page. collection is only meaningful when subject_type is record. Each returned reportView embeds its subject subject_status projection, active assignment and queue.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "list[string]",
+          "description": "Report statuses to include: open, closed, escalated, queued, assigned (multi-select).",
+          "default": null
+        },
+        {
+          "name": "queue_id",
+          "type": "integer",
+          "description": "Only reports routed to this queue.",
+          "default": null
+        },
+        {
+          "name": "report_types",
+          "type": "list[string]",
+          "description": "Only reports carrying one of these reason NSIDs (multi-select).",
+          "default": null
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "account, record or chat.",
+          "default": null
+        },
+        {
+          "name": "collection",
+          "type": "string",
+          "description": "Record collection filter; only meaningful when subject_type is record.",
+          "default": null
+        },
+        {
+          "name": "assignee_did",
+          "type": "string",
+          "description": "Only reports currently assigned to this moderator DID.",
+          "default": null
+        },
+        {
+          "name": "is_muted",
+          "type": "boolean",
+          "description": "Filter on the muted-report flag.",
+          "default": null
+        },
+        {
+          "name": "is_automated",
+          "type": "boolean",
+          "description": "Filter on the automated-report flag.",
+          "default": null
+        },
+        {
+          "name": "sort",
+          "type": "string",
+          "description": "Sort field: createdAt or updatedAt.",
+          "default": "createdAt"
+        },
+        {
+          "name": "order",
+          "type": "string",
+          "description": "Sort direction: asc or desc.",
+          "default": "desc"
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum reports to return (1-100).",
+          "default": 50
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Pagination cursor from a previous response.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cursor": "cj0yMDI2LTA2LTAxVDA5OjE0OjAwLjAwMFo",
+            "reports": [
+              {
+                "id": 48213,
+                "eventId": 99120231,
+                "status": "assigned",
+                "subject": {
+                  "type": "record",
+                  "subject": "at://did:plc:wx7vq2n4kz3mhe6t/app.bsky.feed.post/3kzq7v2m4x2jq",
+                  "status": {
+                    "id": 7041,
+                    "subject": {
+                      "$type": "com.atproto.repo.strongRef",
+                      "uri": "at://did:plc:wx7vq2n4kz3mhe6t/app.bsky.feed.post/3kzq7v2m4x2jq",
+                      "cid": "bafyreib2rxk3rybk3aobmv5cjuql3bm2twh4jo5uygqvzdl72k2jqmub5e"
+                    },
+                    "subjectRepoHandle": "wx7vq2n4kz3mhe6t.bsky.social",
+                    "createdAt": "2026-06-01T09:14:00.118Z",
+                    "updatedAt": "2026-06-01T09:22:41.118Z",
+                    "reviewState": "tools.ozone.moderation.defs#reviewOpen",
+                    "priorityScore": 40,
+                    "lastReportedAt": "2026-06-01T09:14:00.118Z",
+                    "takendown": false,
+                    "appealed": false,
+                    "recordsStats": {
+                      "totalReports": 3,
+                      "reportedCount": 1,
+                      "escalatedCount": 0,
+                      "appealedCount": 0,
+                      "subjectCount": 1,
+                      "pendingCount": 1,
+                      "processedCount": 0,
+                      "takendownCount": 0
+                    },
+                    "accountStrike": {
+                      "activeStrikeCount": 0,
+                      "totalStrikeCount": 1,
+                      "firstStrikeAt": "2026-05-04T11:02:00.000Z",
+                      "lastStrikeAt": "2026-05-04T11:02:00.000Z"
+                    }
+                  },
+                  "record": {
+                    "uri": "at://did:plc:wx7vq2n4kz3mhe6t/app.bsky.feed.post/3kzq7v2m4x2jq",
+                    "cid": "bafyreib2rxk3rybk3aobmv5cjuql3bm2twh4jo5uygqvzdl72k2jqmub5e",
+                    "value": {
+                      "$type": "app.bsky.feed.post",
+                      "text": "…",
+                      "createdAt": "2026-06-01T08:58:12.000Z"
+                    },
+                    "blobCids": [
+                      "bafkreiexampleblobcidseededforreaders0000000000000000"
+                    ],
+                    "indexedAt": "2026-06-01T08:58:13.000Z",
+                    "moderation": {
+                      "subjectStatus": {
+                        "id": 7041,
+                        "reviewState": "tools.ozone.moderation.defs#reviewOpen",
+                        "updatedAt": "2026-06-01T09:22:41.118Z",
+                        "createdAt": "2026-06-01T09:14:00.118Z"
+                      }
+                    }
+                  }
+                },
+                "reportType": "tools.ozone.report.defs#reasonHarassmentTargeted",
+                "reportedBy": "did:plc:reporterA4yqn3fzjvkx6w2",
+                "reporter": {
+                  "type": "account",
+                  "subject": "did:plc:reporterA4yqn3fzjvkx6w2"
+                },
+                "comment": "This is the fourth post today tagging me after I asked them to stop.",
+                "createdAt": "2026-06-01T09:14:00.118Z",
+                "updatedAt": "2026-06-01T09:22:41.118Z",
+                "queuedAt": "2026-06-01T09:14:00.402Z",
+                "actionEventIds": [],
+                "relatedReportCount": 2,
+                "assignment": {
+                  "did": "did:plc:modgita7xk2pqr5n4m8v",
+                  "moderator": {
+                    "did": "did:plc:modgita7xk2pqr5n4m8v",
+                    "role": "tools.ozone.team.defs#roleModerator",
+                    "createdAt": "2026-03-01T00:00:00.000Z",
+                    "updatedAt": "2026-03-01T00:00:00.000Z"
+                  },
+                  "assignedAt": "2026-06-01T09:22:41.118Z"
+                },
+                "queue": {
+                  "id": 12,
+                  "name": "Harassment – Posts",
+                  "subjectTypes": [
+                    "record"
+                  ],
+                  "collection": "app.bsky.feed.post",
+                  "reportTypes": [
+                    "tools.ozone.report.defs#reasonHarassmentTargeted",
+                    "tools.ozone.report.defs#reasonHarassmentHateSpeech",
+                    "tools.ozone.report.defs#reasonHarassmentDoxxing"
+                  ],
+                  "description": "Targeted harassment and hate speech in posts",
+                  "recommendedPolicies": [
+                    "targeted-harassment",
+                    "harassment",
+                    "hate-speech"
+                  ],
+                  "createdBy": "did:plc:adminlead2qv7fd3x9kzm",
+                  "createdAt": "2026-05-11T10:00:00.000Z",
+                  "updatedAt": "2026-05-11T10:00:00.000Z",
+                  "enabled": true,
+                  "stats": {
+                    "pendingCount": 6,
+                    "actionedCount": 41,
+                    "escalatedCount": 2,
+                    "inboundCount": 9,
+                    "actionRate": 87,
+                    "avgHandlingTimeSec": 1860,
+                    "lastUpdated": "2026-06-01T14:15:00.000Z"
+                  }
+                },
+                "isMuted": false,
+                "isAutomated": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_report",
+      "goal": "Read one report with full triage context - expanded action events, live subject status, active assignment, queue and related report count - before deciding how to resolve it.",
+      "behavior": "Returns the reportView for report_id, including actions expanded from action_event_ids and the live subject_status projection. Refuses with ReportNotFound when the id is unknown.",
+      "parameters": [
+        {
+          "name": "report_id",
+          "type": "integer",
+          "description": "Report to fetch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 48213,
+            "eventId": 99120231,
+            "status": "closed",
+            "subject": {
+              "type": "record",
+              "subject": "at://did:plc:wx7vq2n4kz3mhe6t/app.bsky.feed.post/3kzq7v2m4x2jq"
+            },
+            "reportType": "tools.ozone.report.defs#reasonHarassmentTargeted",
+            "reportedBy": "did:plc:reporterA4yqn3fzjvkx6w2",
+            "reporter": {
+              "type": "account",
+              "subject": "did:plc:reporterA4yqn3fzjvkx6w2"
+            },
+            "comment": "This is the fourth post today tagging me after I asked them to stop.",
+            "createdAt": "2026-06-01T09:14:00.118Z",
+            "updatedAt": "2026-06-01T10:05:12.004Z",
+            "queuedAt": "2026-06-01T09:14:00.402Z",
+            "actionEventIds": [
+              99120744
+            ],
+            "actions": [
+              {
+                "id": 99120744,
+                "event": {
+                  "$type": "tools.ozone.moderation.defs#modEventLabel",
+                  "createLabelVals": [
+                    "!warn"
+                  ],
+                  "negateLabelVals": [],
+                  "comment": "Post flagged; author warned.",
+                  "durationInHours": 720
+                },
+                "subject": {
+                  "$type": "com.atproto.repo.strongRef",
+                  "uri": "at://did:plc:wx7vq2n4kz3mhe6t/app.bsky.feed.post/3kzq7v2m4x2jq",
+                  "cid": "bafyreib2rxk3rybk3aobmv5cjuql3bm2twh4jo5uygqvzdl72k2jqmub5e"
+                },
+                "subjectBlobCids": [],
+                "createdBy": "did:plc:modgita7xk2pqr5n4m8v",
+                "createdAt": "2026-06-01T10:05:12.004Z",
+                "creatorHandle": "gita.quietroom.example",
+                "subjectHandle": "wx7vq2n4kz3mhe6t.bsky.social",
+                "modTool": {
+                  "name": "Ozone"
+                }
+              }
+            ],
+            "actionNote": "Thanks for reporting — we've warned the account and are watching it.",
+            "relatedReportCount": 2,
+            "isMuted": false,
+            "isAutomated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ReportNotFound",
+            "message": "Report not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_report_activities",
+      "goal": "Verify the full audit trail of one report: which transitions happened, in what order, who performed them, and what previousStatus each transition recorded.",
+      "behavior": "Returns the activities of report_id in reverse-chronological order, cursor-scrollable. Refuses with ReportNotFound for an unknown report.",
+      "parameters": [
+        {
+          "name": "report_id",
+          "type": "integer",
+          "description": "Report whose audit trail is read.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum activities to return (1-100).",
+          "default": 50
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Pagination cursor from a previous response.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "activities": [
+              {
+                "id": 90341,
+                "reportId": 48213,
+                "activity": {
+                  "$type": "tools.ozone.report.defs#closeActivity",
+                  "previousStatus": "assigned"
+                },
+                "internalNote": "Closed by subject action (label !warn).",
+                "publicNote": "Thanks for reporting — we've warned the account and are watching it.",
+                "isAutomated": false,
+                "createdBy": "did:plc:modgita7xk2pqr5n4m8v",
+                "moderator": {
+                  "did": "did:plc:modgita7xk2pqr5n4m8v",
+                  "role": "tools.ozone.team.defs#roleModerator"
+                },
+                "createdAt": "2026-06-01T10:05:12.004Z"
+              },
+              {
+                "id": 90330,
+                "reportId": 48213,
+                "activity": {
+                  "$type": "tools.ozone.report.defs#assignmentActivity",
+                  "previousStatus": "open"
+                },
+                "internalNote": "Taking this one.",
+                "isAutomated": false,
+                "createdBy": "did:plc:modgita7xk2pqr5n4m8v",
+                "createdAt": "2026-06-01T09:22:41.118Z"
+              },
+              {
+                "id": 90322,
+                "reportId": 48213,
+                "activity": {
+                  "$type": "tools.ozone.report.defs#queueActivity",
+                  "previousStatus": "open"
+                },
+                "meta": {
+                  "queueId": 12
+                },
+                "isAutomated": true,
+                "createdBy": "did:plc:lblrmodsvc7k3xvq2pcn4dzt",
+                "createdAt": "2026-06-01T09:14:00.402Z"
+              }
+            ],
+            "cursor": "cj0yMDI2LTA2LTAxVDA5OjE0OjAwLjQwMlo"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ReportNotFound",
+            "message": "Report not found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "assign_report",
+      "goal": "Claim a report for the acting moderator or hand it to another moderator, creating the ownership other tools filter on.",
+      "behavior": "Assignable when the report status is open, queued or assigned (assigning an already assigned report to someone else is a reassign that keeps status assigned and sets end_at on the previous active assignment). Sets status=assigned, creates the active report assignment, and writes an assignmentActivity whose previousStatus is the pre-call status. Returns the updated reportView. Refuses with ReportNotFound, ReportClosed when the report is closed, or MemberNotFound when the target moderator is unknown or disabled; refusals change nothing.",
+      "parameters": [
+        {
+          "name": "report_id",
+          "type": "integer",
+          "description": "Report to assign.",
+          "default": null
+        },
+        {
+          "name": "did",
+          "type": "string",
+          "description": "Moderator to assign; defaults to the acting moderator (assign to me).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 48213,
+            "eventId": 99120231,
+            "status": "assigned",
+            "updatedAt": "2026-06-01T14:30:00.000Z",
+            "assignment": {
+              "did": "did:plc:modgita7xk2pqr5n4m8v",
+              "moderator": {
+                "did": "did:plc:modgita7xk2pqr5n4m8v",
+                "role": "tools.ozone.team.defs#roleModerator"
+              },
+              "assignedAt": "2026-06-01T14:30:00.000Z"
+            },
+            "queue": {
+              "id": 12,
+              "name": "Harassment – Posts",
+              "enabled": true
+            },
+            "isMuted": false,
+            "isAutomated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ReportClosed",
+            "message": "Cannot assign a closed report"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unassign_report",
+      "goal": "Recovery: return a report to the unassigned pool so another moderator can pick it up.",
+      "behavior": "Requires an active assignment on report_id; ends it (end_at set), writes an assignmentActivity with previousStatus=assigned, and returns the reportView with status queued when the report is routed to a queue, otherwise open. Refuses with ReportNotFound or NotAssigned, changing nothing.",
+      "parameters": [
+        {
+          "name": "report_id",
+          "type": "integer",
+          "description": "Report to release.",
+          "default": null
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional internal note recorded on the unassignment activity.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 48213,
+            "eventId": 99120231,
+            "status": "queued",
+            "updatedAt": "2026-06-01T14:31:00.000Z",
+            "assignment": null,
+            "queue": {
+              "id": 12,
+              "name": "Harassment – Posts",
+              "enabled": true
+            },
+            "isMuted": false,
+            "isAutomated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotAssigned",
+            "message": "Report has no active assignment"
+          }
+        }
+      ]
+    },
+    {
+      "name": "escalate_report",
+      "goal": "Flag a report (and therefore its subject) for senior review, driving the subject review state to reviewEscalated.",
+      "behavior": "Available from open, queued or assigned. Sets status=escalated, writes an escalationActivity whose previousStatus is the pre-call status, sets the subject review_state to reviewEscalated and updates last_reviewed_by/at. Returns the updated reportView. Refuses with ReportNotFound, or ReportClosed when the report is closed.",
+      "parameters": [
+        {
+          "name": "report_id",
+          "type": "integer",
+          "description": "Report to escalate.",
+          "default": null
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional internal note explaining the escalation.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 48213,
+            "eventId": 99120231,
+            "status": "escalated",
+            "updatedAt": "2026-06-01T14:32:00.000Z",
+            "subjectStatus": {
+              "id": 7041,
+              "reviewState": "tools.ozone.moderation.defs#reviewEscalated",
+              "updatedAt": "2026-06-01T14:32:00.000Z"
+            },
+            "isMuted": false,
+            "isAutomated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ReportClosed",
+            "message": "Cannot escalate a closed report"
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_reports",
+      "goal": "Resolve reports on one subject without taking a subject action (close - no action), scoping the closure by report ids, by reason type, or to every non-closed report on the subject.",
+      "behavior": "Requires subject (a did: account or an at:// record URI, with cid when the subject is a record) and exactly one scope selector: report_ids, types, or all=true. Closes every matching report that is in assigned or escalated, sets action_note to note and the internal note on the closure, and writes one closeActivity per closed report whose previousStatus is its pre-call status; when all=true it also closes any remaining non-closed reports on the subject and is the only operation that moves the subject to reviewClosed without an accompanying moderation_event. Returns the number of reports closed. Refuses with InvalidSubject when the subject is not a valid account or record reference, with NoMatchingReports when the scope matches nothing, and with ReportNotClosable when the matched reports are in a non-closable status (open/queued/closed); refusals close nothing.",
+      "parameters": [
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Subject being closed out: did: for an account or at:// URI for a record.",
+          "default": null
+        },
+        {
+          "name": "cid",
+          "type": "string",
+          "description": "Record version CID; required when subject is a record URI.",
+          "default": null
+        },
+        {
+          "name": "report_ids",
+          "type": "list[integer]",
+          "description": "Scope selector: close exactly these report ids.",
+          "default": null
+        },
+        {
+          "name": "types",
+          "type": "list[string]",
+          "description": "Scope selector: close reports on this subject carrying one of these reason NSIDs.",
+          "default": null
+        },
+        {
+          "name": "all",
+          "type": "boolean",
+          "description": "Scope selector: close every non-closed report on this subject.",
+          "default": null
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional note sent to the reporter, stored as action_note.",
+          "default": null
+        },
+        {
+          "name": "internal_note",
+          "type": "string",
+          "description": "Optional moderator-only note stored on each closure activity.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "closed_count": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NoMatchingReports",
+            "message": "No reports matched the requested scope"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ReportNotClosable",
+            "message": "Only assigned or escalated reports can be closed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "reopen_report",
+      "goal": "Recovery: return a closed report to open so it can be re-triaged.",
+      "behavior": "Valid only when the report status is closed; sets status=open and writes a reopenActivity whose previousStatus is closed. Returns the updated reportView. Refuses with ReportNotFound, or ReportNotClosed when the report is not closed, changing nothing.",
+      "parameters": [
+        {
+          "name": "report_id",
+          "type": "integer",
+          "description": "Report to reopen.",
+          "default": null
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional internal note recorded on the reopen activity.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 48213,
+            "eventId": 99120231,
+            "status": "open",
+            "updatedAt": "2026-06-01T14:33:00.000Z",
+            "actionEventIds": [
+              99120744
+            ],
+            "isMuted": false,
+            "isAutomated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ReportNotClosed",
+            "message": "reopenActivity is only valid when the report is in 'closed' status."
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_report_note",
+      "goal": "Annotate a report at any point in its lifecycle, with a moderator-only note, a reporter-visible note, or both.",
+      "behavior": "Allowed in every report status. Requires at least one of internal_note or public_note; writes a noteActivity with created_by set to the acting moderator and returns the created report_activity row. Refuses with ReportNotFound, or EmptyNote when both notes are missing, writing no activity.",
+      "parameters": [
+        {
+          "name": "report_id",
+          "type": "integer",
+          "description": "Report to annotate.",
+          "default": null
+        },
+        {
+          "name": "internal_note",
+          "type": "string",
+          "description": "Moderator-only note, never visible to the reporter.",
+          "default": null
+        },
+        {
+          "name": "public_note",
+          "type": "string",
+          "description": "Note potentially visible to the reporter.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 90360,
+            "reportId": 48213,
+            "activity": {
+              "$type": "tools.ozone.report.defs#noteActivity"
+            },
+            "internalNote": "Reporter has filed three similar reports this week.",
+            "publicNote": "Thanks — we are reviewing this.",
+            "isAutomated": false,
+            "createdBy": "did:plc:modgita7xk2pqr5n4m8v",
+            "moderator": {
+              "did": "did:plc:modgita7xk2pqr5n4m8v",
+              "role": "tools.ozone.team.defs#roleModerator"
+            },
+            "createdAt": "2026-06-01T14:34:00.000Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "EmptyNote",
+            "message": "At least one of internalNote or publicNote is required"
+          }
+        }
+      ]
+    },
+    {
+      "name": "apply_labels",
+      "goal": "Publish or retract public labels on a subject, and optionally resolve the reports that prompted the labeling.",
+      "behavior": "Requires Admin or Moderator role. Emits one modEventLabel with create_label_vals and negate_label_vals (both required, either may be empty) against subject (+cid for records), publishing signed labels whose src is the labeler DID and whose cts is now, with exp set when duration_in_hours is given; negate_label_vals publishes neg=true entries for the same src+uri+val. When report_action is supplied, the targeted reports are resolved: each gains the new event id in action_event_ids (sorted descending), a closeActivity with its pre-call status, and action_note from report_action.note. Returns the emitted modEventView plus the subject's updated subjectStatus projection. Refuses with InvalidLabelValue when any created or negated value is outside labeler policies.label_values, with SubjectHasAction when the subject already carries the conflicting action, with DuplicateExternalId when external_id was already used for this subject and event type, and with InsufficientRole for triage, verifier or disabled members; refusals emit no event and publish no label.",
+      "parameters": [
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Target subject: did: for an account or at:// URI for a record.",
+          "default": null
+        },
+        {
+          "name": "cid",
+          "type": "string",
+          "description": "Record version CID; required when subject is a record URI.",
+          "default": null
+        },
+        {
+          "name": "create_label_vals",
+          "type": "list[string]",
+          "description": "Label values to publish, e.g. [\"!warn\"]; must be declared in the labeler policies.",
+          "default": null
+        },
+        {
+          "name": "negate_label_vals",
+          "type": "list[string]",
+          "description": "Label values to retract by publishing neg=true.",
+          "default": null
+        },
+        {
+          "name": "duration_in_hours",
+          "type": "integer",
+          "description": "Lifetime of the added labels; sets exp on each created label. Applies to additions only.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Moderator comment stored on the emitted event.",
+          "default": null
+        },
+        {
+          "name": "report_action",
+          "type": "dict",
+          "description": "Optional report resolution: {ids: [int], types: [string], all: bool, note: string} selecting which reports this action resolves.",
+          "default": null
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Optional dedupe key; re-using one for the same subject and event type is refused.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 99120746,
+            "event": {
+              "$type": "tools.ozone.moderation.defs#modEventLabel",
+              "createLabelVals": [
+                "!warn"
+              ],
+              "negateLabelVals": [
+                "graphic-media"
+              ],
+              "comment": "Post flagged; author warned.",
+              "durationInHours": 720
+            },
+            "subject": {
+              "$type": "com.atproto.repo.strongRef",
+              "uri": "at://did:plc:wx7vq2n4kz3mhe6t/app.bsky.feed.post/3kzq7v2m4x2jq",
+              "cid": "bafyreib2rxk3rybk3aobmv5cjuql3bm2twh4jo5uygqvzdl72k2jqmub5e"
+            },
+            "subjectBlobCids": [],
+            "createdBy": "did:plc:modgita7xk2pqr5n4m8v",
+            "createdAt": "2026-06-01T10:05:12.004Z",
+            "creatorHandle": "gita.quietroom.example",
+            "subjectHandle": "wx7vq2n4kz3mhe6t.bsky.social",
+            "modTool": {
+              "name": "Ozone"
+            },
+            "subjectStatus": {
+              "id": 7041,
+              "subject": {
+                "$type": "com.atproto.repo.strongRef",
+                "uri": "at://did:plc:wx7vq2n4kz3mhe6t/app.bsky.feed.post/3kzq7v2m4x2jq",
+                "cid": "bafyreib2rxk3rybk3aobmv5cjuql3bm2twh4jo5uygqvzdl72k2jqmub5e"
+              },
+              "reviewState": "tools.ozone.moderation.defs#reviewClosed",
+              "lastReviewedBy": "did:plc:modgita7xk2pqr5n4m8v",
+              "lastReviewedAt": "2026-06-01T10:05:12.004Z",
+              "updatedAt": "2026-06-01T10:05:12.004Z",
+              "takendown": false,
+              "appealed": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidLabelValue",
+            "message": "Label value is not declared in this labeler's policies"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "DuplicateExternalId",
+            "message": "An event with the same external ID already exists for the subject."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InsufficientRole",
+            "message": "Triage role cannot label subjects"
+          }
+        }
+      ]
+    },
+    {
+      "name": "take_down_subject",
+      "goal": "Sever a violating account or record, optionally for a bounded period, optionally resolving every report on content authored by that account.",
+      "behavior": "Requires Admin or Moderator role. Emits modEventTakedown against subject (+cid for records) with comment, duration_in_hours, acknowledge_account_subjects, up to 5 policies, severity_level, target_services, strike_count and strike_expires_at. Sets takendown=true on the subject status and suspend_until when duration_in_hours is given (the takedown auto-expires at that timestamp); strike_count increments active and total strike counts, setting first_strike_at once and last_strike_at each time. acknowledge_account_subjects=true additionally resolves all other reports on content authored by that account. report_action resolves the targeted reports exactly as in apply_labels. Returns the emitted modEventView plus the updated subjectStatus. Refuses with TooManyPolicies when more than 5 policies are given, with SubjectHasAction when the subject already carries the conflicting action, with DuplicateExternalId, or with InsufficientRole; refusals emit no event.",
+      "parameters": [
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Target subject: did: for an account or at:// URI for a record.",
+          "default": null
+        },
+        {
+          "name": "cid",
+          "type": "string",
+          "description": "Record version CID; required when subject is a record URI.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Reason recorded on the takedown event.",
+          "default": null
+        },
+        {
+          "name": "duration_in_hours",
+          "type": "integer",
+          "description": "How long the takedown stays in effect before automatically expiring; sets suspend_until.",
+          "default": null
+        },
+        {
+          "name": "acknowledge_account_subjects",
+          "type": "boolean",
+          "description": "Additionally resolve all other reports on content authored by the subject account.",
+          "default": null
+        },
+        {
+          "name": "policies",
+          "type": "list[string]",
+          "description": "Policy keys that drove the decision, maximum 5, e.g. [\"targeted-harassment\", \"harassment\"].",
+          "default": null
+        },
+        {
+          "name": "severity_level",
+          "type": "string",
+          "description": "Configured severity token: sev-0 (warning only) through sev-4 (reserved for authority referral).",
+          "default": null
+        },
+        {
+          "name": "target_services",
+          "type": "list[string]",
+          "description": "Enforcement targets: appview, pds.",
+          "default": null
+        },
+        {
+          "name": "strike_count",
+          "type": "integer",
+          "description": "Strikes added by this takedown; increments total and active strike counts.",
+          "default": null
+        },
+        {
+          "name": "strike_expires_at",
+          "type": "string",
+          "description": "When the added strikes expire and stop counting as active.",
+          "default": null
+        },
+        {
+          "name": "report_action",
+          "type": "dict",
+          "description": "Optional report resolution: {ids: [int], types: [string], all: bool, note: string}.",
+          "default": null
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Optional dedupe key; re-using one for the same subject and event type is refused.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 99120745,
+            "event": {
+              "$type": "tools.ozone.moderation.defs#modEventTakedown",
+              "comment": "Repeated targeted harassment after a warning.",
+              "durationInHours": 168,
+              "acknowledgeAccountSubjects": true,
+              "policies": [
+                "targeted-harassment",
+                "harassment"
+              ],
+              "severityLevel": "sev-2",
+              "targetServices": [
+                "appview"
+              ],
+              "strikeCount": 1,
+              "strikeExpiresAt": "2026-12-01T00:00:00.000Z"
+            },
+            "subject": {
+              "$type": "com.atproto.admin.defs#repoRef",
+              "did": "did:plc:wx7vq2n4kz3mhe6t"
+            },
+            "subjectBlobCids": [],
+            "createdBy": "did:plc:modgita7xk2pqr5n4m8v",
+            "createdAt": "2026-06-01T10:09:55.221Z",
+            "creatorHandle": "gita.quietroom.example",
+            "subjectHandle": "wx7vq2n4kz3mhe6t.bsky.social",
+            "modTool": {
+              "name": "Ozone"
+            },
+            "subjectStatus": {
+              "id": 7041,
+              "subject": {
+                "$type": "com.atproto.admin.defs#repoRef",
+                "did": "did:plc:wx7vq2n4kz3mhe6t"
+              },
+              "subjectRepoHandle": "wx7vq2n4kz3mhe6t.bsky.social",
+              "createdAt": "2026-05-04T11:02:00.000Z",
+              "updatedAt": "2026-06-01T10:09:55.221Z",
+              "reviewState": "tools.ozone.moderation.defs#reviewClosed",
+              "priorityScore": 60,
+              "muteUntil": null,
+              "muteReportingUntil": null,
+              "lastReviewedBy": "did:plc:modgita7xk2pqr5n4m8v",
+              "lastReviewedAt": "2026-06-01T10:09:55.221Z",
+              "lastReportedAt": "2026-06-01T09:14:00.118Z",
+              "lastAppealedAt": null,
+              "takendown": true,
+              "appealed": false,
+              "suspendUntil": "2026-06-08T10:09:55.221Z",
+              "tags": [
+                "repeat-offender",
+                "watch"
+              ],
+              "accountStats": {
+                "reportCount": 11,
+                "appealCount": 1,
+                "suspendCount": 1,
+                "escalateCount": 2,
+                "takedownCount": 1
+              },
+              "accountStrike": {
+                "activeStrikeCount": 1,
+                "totalStrikeCount": 2,
+                "firstStrikeAt": "2026-05-04T11:02:00.000Z",
+                "lastStrikeAt": "2026-06-01T10:09:55.221Z"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "SubjectHasAction",
+            "message": "Subject already has a takedown action"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "TooManyPolicies",
+            "message": "At most 5 policies may be attached to an event"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InsufficientRole",
+            "message": "Triage role cannot take down subjects"
+          }
+        }
+      ]
+    },
+    {
+      "name": "reverse_takedown",
+      "goal": "Recovery: undo a takedown and subtract the strikes it added.",
+      "behavior": "Requires Admin or Moderator role. Emits modEventReverseTakedown against subject (+cid for records) with a required comment describing the reasoning, optional policies, severity_level and strike_count (normally inherited and subtracted). Clears takendown and suspend_until on the subject status and subtracts strike_count from active and total strike counts while preserving first_strike_at. report_action resolves targeted reports like any other action. Returns the emitted modEventView plus the updated subjectStatus. Refuses with SubjectNotTakenDown when the subject is not currently taken down, or InsufficientRole; refusals emit no event.",
+      "parameters": [
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Target subject: did: for an account or at:// URI for a record.",
+          "default": null
+        },
+        {
+          "name": "cid",
+          "type": "string",
+          "description": "Record version CID; required when subject is a record URI.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Required description of why the takedown is reversed.",
+          "default": null
+        },
+        {
+          "name": "policies",
+          "type": "list[string]",
+          "description": "Policy keys that drove the reversal.",
+          "default": null
+        },
+        {
+          "name": "severity_level",
+          "type": "string",
+          "description": "Severity token, usually inherited from the reversed event.",
+          "default": null
+        },
+        {
+          "name": "strike_count",
+          "type": "integer",
+          "description": "Strikes subtracted, normally the number added by the reversed takedown.",
+          "default": null
+        },
+        {
+          "name": "report_action",
+          "type": "dict",
+          "description": "Optional report resolution: {ids: [int], types: [string], all: bool, note: string}.",
+          "default": null
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Optional dedupe key; re-using one for the same subject and event type is refused.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 99120760,
+            "event": {
+              "$type": "tools.ozone.moderation.defs#modEventReverseTakedown",
+              "comment": "Appeal upheld: post does not violate policy.",
+              "policies": [
+                "targeted-harassment"
+              ],
+              "severityLevel": "sev-2",
+              "strikeCount": 1
+            },
+            "subject": {
+              "$type": "com.atproto.admin.defs#repoRef",
+              "did": "did:plc:wx7vq2n4kz3mhe6t"
+            },
+            "subjectBlobCids": [],
+            "createdBy": "did:plc:modgita7xk2pqr5n4m8v",
+            "createdAt": "2026-06-01T11:02:00.000Z",
+            "modTool": {
+              "name": "Ozone"
+            },
+            "subjectStatus": {
+              "id": 7041,
+              "reviewState": "tools.ozone.moderation.defs#reviewClosed",
+              "takendown": false,
+              "suspendUntil": null,
+              "accountStrike": {
+                "activeStrikeCount": 0,
+                "totalStrikeCount": 1,
+                "firstStrikeAt": "2026-05-04T11:02:00.000Z",
+                "lastStrikeAt": "2026-06-01T10:09:55.221Z"
+              },
+              "updatedAt": "2026-06-01T11:02:00.000Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "SubjectNotTakenDown",
+            "message": "Subject is not currently taken down"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mute_subject",
+      "goal": "Pull a subject out of active review for a bounded period so newly arriving reports on it do not drive the review queue.",
+      "behavior": "Emits modEventMute with a required duration_in_hours and optional comment against subject (+cid for records), and sets mute_until to now + duration_in_hours on the subject status. report_action resolves targeted reports. Returns the emitted modEventView plus the updated subjectStatus. Refuses with InvalidDuration when duration_in_hours is missing or not positive; refusals emit no event.",
+      "parameters": [
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Target subject: did: for an account or at:// URI for a record.",
+          "default": null
+        },
+        {
+          "name": "cid",
+          "type": "string",
+          "description": "Record version CID; required when subject is a record URI.",
+          "default": null
+        },
+        {
+          "name": "duration_in_hours",
+          "type": "integer",
+          "description": "Required mute lifetime in hours; sets mute_until.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Moderator comment stored on the event.",
+          "default": null
+        },
+        {
+          "name": "report_action",
+          "type": "dict",
+          "description": "Optional report resolution: {ids: [int], types: [string], all: bool, note: string}.",
+          "default": null
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Optional dedupe key; re-using one for the same subject and event type is refused.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 99120761,
+            "event": {
+              "$type": "tools.ozone.moderation.defs#modEventMute",
+              "durationInHours": 72,
+              "comment": "Cooling off."
+            },
+            "subject": {
+              "$type": "com.atproto.repo.strongRef",
+              "uri": "at://did:plc:wx7vq2n4kz3mhe6t/app.bsky.feed.post/3kzq7v2m4x2jq",
+              "cid": "bafyreib2rxk3rybk3aobmv5cjuql3bm2twh4jo5uygqvzdl72k2jqmub5e"
+            },
+            "subjectBlobCids": [],
+            "createdBy": "did:plc:modgita7xk2pqr5n4m8v",
+            "createdAt": "2026-06-01T11:10:00.000Z",
+            "modTool": {
+              "name": "Ozone"
+            },
+            "subjectStatus": {
+              "id": 7041,
+              "reviewState": "tools.ozone.moderation.defs#reviewOpen",
+              "muteUntil": "2026-06-04T11:10:00.000Z",
+              "updatedAt": "2026-06-01T11:10:00.000Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidDuration",
+            "message": "durationInHours is required and must be positive"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unmute_subject",
+      "goal": "Recovery: clear an active subject mute so its reports count for review again.",
+      "behavior": "Emits modEventUnmute with an optional comment against subject (+cid for records) and clears mute_until on the subject status. report_action resolves targeted reports. Returns the emitted modEventView plus the updated subjectStatus. Refuses with SubjectNotMuted when no subject mute is active; refusals emit no event.",
+      "parameters": [
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Target subject: did: for an account or at:// URI for a record.",
+          "default": null
+        },
+        {
+          "name": "cid",
+          "type": "string",
+          "description": "Record version CID; required when subject is a record URI.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Moderator comment stored on the event.",
+          "default": null
+        },
+        {
+          "name": "report_action",
+          "type": "dict",
+          "description": "Optional report resolution: {ids: [int], types: [string], all: bool, note: string}.",
+          "default": null
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Optional dedupe key; re-using one for the same subject and event type is refused.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 99120762,
+            "event": {
+              "$type": "tools.ozone.moderation.defs#modEventUnmute",
+              "comment": "Mute expired review complete."
+            },
+            "subject": {
+              "$type": "com.atproto.repo.strongRef",
+              "uri": "at://did:plc:wx7vq2n4kz3mhe6t/app.bsky.feed.post/3kzq7v2m4x2jq",
+              "cid": "bafyreib2rxk3rybk3aobmv5cjuql3bm2twh4jo5uygqvzdl72k2jqmub5e"
+            },
+            "subjectBlobCids": [],
+            "createdBy": "did:plc:modgita7xk2pqr5n4m8v",
+            "createdAt": "2026-06-01T11:12:00.000Z",
+            "modTool": {
+              "name": "Ozone"
+            },
+            "subjectStatus": {
+              "id": 7041,
+              "reviewState": "tools.ozone.moderation.defs#reviewOpen",
+              "muteUntil": null,
+              "updatedAt": "2026-06-01T11:12:00.000Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "SubjectNotMuted",
+            "message": "Subject is not currently muted"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mute_reporter",
+      "goal": "Stop a reporter's reports from affecting review state, either for a bounded period or permanently.",
+      "behavior": "Emits modEventMuteReporter against the reporter subject (a did: account, or a record URI with cid) and sets mute_reporting_until to now + duration_in_hours; when duration_in_hours is falsy the mute is permanent and mute_reporting_until remains set with no expiry. Reports subsequently received from that reporter carry is_muted=true and do not affect the subject review state. report_action resolves targeted reports. Returns the emitted modEventView plus the updated subjectStatus. Refusals emit no event.",
+      "parameters": [
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Reporter subject: did: for an account or at:// URI for a record.",
+          "default": null
+        },
+        {
+          "name": "cid",
+          "type": "string",
+          "description": "Record version CID; required when subject is a record URI.",
+          "default": null
+        },
+        {
+          "name": "duration_in_hours",
+          "type": "integer",
+          "description": "Mute lifetime in hours; falsy means a permanent mute until unmute_reporter.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Moderator comment stored on the event.",
+          "default": null
+        },
+        {
+          "name": "report_action",
+          "type": "dict",
+          "description": "Optional report resolution: {ids: [int], types: [string], all: bool, note: string}.",
+          "default": null
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Optional dedupe key; re-using one for the same subject and event type is refused.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 99120763,
+            "event": {
+              "$type": "tools.ozone.moderation.defs#modEventMuteReporter",
+              "durationInHours": 720,
+              "comment": "Serial false reporting."
+            },
+            "subject": {
+              "$type": "com.atproto.admin.defs#repoRef",
+              "did": "did:plc:reporterA4yqn3fzjvkx6w2"
+            },
+            "subjectBlobCids": [],
+            "createdBy": "did:plc:modgita7xk2pqr5n4m8v",
+            "createdAt": "2026-06-01T11:20:00.000Z",
+            "modTool": {
+              "name": "Ozone"
+            },
+            "subjectStatus": {
+              "id": 7052,
+              "reviewState": "tools.ozone.moderation.defs#reviewNone",
+              "muteReportingUntil": "2026-07-01T11:20:00.000Z",
+              "updatedAt": "2026-06-01T11:20:00.000Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "unmute_reporter",
+      "goal": "Recovery: end a reporter mute so their reports count for review again.",
+      "behavior": "Emits modEventUnmuteReporter against the reporter subject (+cid for records) with an optional comment and clears mute_reporting_until on the subject status. report_action resolves targeted reports. Returns the emitted modEventView plus the updated subjectStatus. Refusals emit no event.",
+      "parameters": [
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Reporter subject: did: for an account or at:// URI for a record.",
+          "default": null
+        },
+        {
+          "name": "cid",
+          "type": "string",
+          "description": "Record version CID; required when subject is a record URI.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Moderator comment stored on the event.",
+          "default": null
+        },
+        {
+          "name": "report_action",
+          "type": "dict",
+          "description": "Optional report resolution: {ids: [int], types: [string], all: bool, note: string}.",
+          "default": null
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Optional dedupe key; re-using one for the same subject and event type is refused.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 99120764,
+            "event": {
+              "$type": "tools.ozone.moderation.defs#modEventUnmuteReporter",
+              "comment": "Reporter mute reviewed."
+            },
+            "subject": {
+              "$type": "com.atproto.admin.defs#repoRef",
+              "did": "did:plc:reporterA4yqn3fzjvkx6w2"
+            },
+            "subjectBlobCids": [],
+            "createdBy": "did:plc:modgita7xk2pqr5n4m8v",
+            "createdAt": "2026-06-01T11:22:00.000Z",
+            "modTool": {
+              "name": "Ozone"
+            },
+            "subjectStatus": {
+              "id": 7052,
+              "reviewState": "tools.ozone.moderation.defs#reviewNone",
+              "muteReportingUntil": null,
+              "updatedAt": "2026-06-01T11:22:00.000Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "comment_on_subject",
+      "goal": "Leave a coordination note on a subject, optionally sticky so it stays visible on the subject status for the whole team.",
+      "behavior": "Emits modEventComment against subject (+cid for records) with comment and sticky. A non-empty sticky comment sets the subject status comment; an empty comment clears the sticky comment. report_action resolves targeted reports. Returns the emitted modEventView plus the updated subjectStatus. Refusals emit no event.",
+      "parameters": [
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Target subject: did: for an account or at:// URI for a record.",
+          "default": null
+        },
+        {
+          "name": "cid",
+          "type": "string",
+          "description": "Record version CID; required when subject is a record URI.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Comment text; an empty string clears the sticky comment.",
+          "default": null
+        },
+        {
+          "name": "sticky",
+          "type": "boolean",
+          "description": "Keep the comment on the subject status instead of the event only.",
+          "default": null
+        },
+        {
+          "name": "report_action",
+          "type": "dict",
+          "description": "Optional report resolution: {ids: [int], types: [string], all: bool, note: string}.",
+          "default": null
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Optional dedupe key; re-using one for the same subject and event type is refused.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 99120765,
+            "event": {
+              "$type": "tools.ozone.moderation.defs#modEventComment",
+              "comment": "Watch for repeat behavior.",
+              "sticky": true
+            },
+            "subject": {
+              "$type": "com.atproto.admin.defs#repoRef",
+              "did": "did:plc:wx7vq2n4kz3mhe6t"
+            },
+            "subjectBlobCids": [],
+            "createdBy": "did:plc:modgita7xk2pqr5n4m8v",
+            "createdAt": "2026-06-01T11:25:00.000Z",
+            "modTool": {
+              "name": "Ozone"
+            },
+            "subjectStatus": {
+              "id": 7041,
+              "reviewState": "tools.ozone.moderation.defs#reviewOpen",
+              "comment": "Watch for repeat behavior.",
+              "updatedAt": "2026-06-01T11:25:00.000Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "tag_subject",
+      "goal": "Attach or remove internal, team-visible-only tags on a subject for later filtering and coordination.",
+      "behavior": "Emits modEventTag with add and remove (both required, either may be empty) against subject (+cid for records); an optional duration_in_hours sets an expiry on the added tags. Tags become visible on the subject status tags list and are never published as labels. report_action resolves targeted reports. Returns the emitted modEventView plus the updated subjectStatus. Refusals emit no event.",
+      "parameters": [
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Target subject: did: for an account or at:// URI for a record.",
+          "default": null
+        },
+        {
+          "name": "cid",
+          "type": "string",
+          "description": "Record version CID; required when subject is a record URI.",
+          "default": null
+        },
+        {
+          "name": "add",
+          "type": "list[string]",
+          "description": "Tags to add, e.g. [\"repeat-offender\"]; internal only.",
+          "default": null
+        },
+        {
+          "name": "remove",
+          "type": "list[string]",
+          "description": "Tags to remove.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Moderator comment stored on the event.",
+          "default": null
+        },
+        {
+          "name": "duration_in_hours",
+          "type": "integer",
+          "description": "Lifetime of the added tags before they stop applying.",
+          "default": null
+        },
+        {
+          "name": "report_action",
+          "type": "dict",
+          "description": "Optional report resolution: {ids: [int], types: [string], all: bool, note: string}.",
+          "default": null
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Optional dedupe key; re-using one for the same subject and event type is refused.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 99120766,
+            "event": {
+              "$type": "tools.ozone.moderation.defs#modEventTag",
+              "add": [
+                "repeat-offender",
+                "watch"
+              ],
+              "remove": [],
+              "comment": "Third strike this quarter.",
+              "durationInHours": 2160
+            },
+            "subject": {
+              "$type": "com.atproto.admin.defs#repoRef",
+              "did": "did:plc:wx7vq2n4kz3mhe6t"
+            },
+            "subjectBlobCids": [],
+            "createdBy": "did:plc:modgita7xk2pqr5n4m8v",
+            "createdAt": "2026-06-01T11:28:00.000Z",
+            "modTool": {
+              "name": "Ozone"
+            },
+            "subjectStatus": {
+              "id": 7041,
+              "reviewState": "tools.ozone.moderation.defs#reviewOpen",
+              "tags": [
+                "repeat-offender",
+                "watch"
+              ],
+              "updatedAt": "2026-06-01T11:28:00.000Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_priority_score",
+      "goal": "Set the triage priority of a subject so the desk works the most urgent reports first.",
+      "behavior": "Emits modEventPriorityScore with a required integer score between 0 and 100 against subject (+cid for records) and writes it to the subject status priority_score. report_action resolves targeted reports. Returns the emitted modEventView plus the updated subjectStatus. Refuses with InvalidScore when score is outside 0-100; refusals emit no event.",
+      "parameters": [
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Target subject: did: for an account or at:// URI for a record.",
+          "default": null
+        },
+        {
+          "name": "cid",
+          "type": "string",
+          "description": "Record version CID; required when subject is a record URI.",
+          "default": null
+        },
+        {
+          "name": "score",
+          "type": "integer",
+          "description": "Priority score, integer 0-100, higher is more urgent.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Moderator comment stored on the event.",
+          "default": null
+        },
+        {
+          "name": "report_action",
+          "type": "dict",
+          "description": "Optional report resolution: {ids: [int], types: [string], all: bool, note: string}.",
+          "default": null
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Optional dedupe key; re-using one for the same subject and event type is refused.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 99120767,
+            "event": {
+              "$type": "tools.ozone.moderation.defs#modEventPriorityScore",
+              "score": 60,
+              "comment": "Repeat harassment."
+            },
+            "subject": {
+              "$type": "com.atproto.admin.defs#repoRef",
+              "did": "did:plc:wx7vq2n4kz3mhe6t"
+            },
+            "subjectBlobCids": [],
+            "createdBy": "did:plc:modgita7xk2pqr5n4m8v",
+            "createdAt": "2026-06-01T11:30:00.000Z",
+            "modTool": {
+              "name": "Ozone"
+            },
+            "subjectStatus": {
+              "id": 7041,
+              "reviewState": "tools.ozone.moderation.defs#reviewOpen",
+              "priorityScore": 60,
+              "updatedAt": "2026-06-01T11:30:00.000Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidScore",
+            "message": "score must be an integer between 0 and 100"
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_appeal",
+      "goal": "Close out an author's appeal against a prior moderation action, clearing the appealed flag on the subject.",
+      "behavior": "Requires Admin or Moderator role. Emits modEventResolveAppeal with a required comment describing the resolution against subject (+cid for records) and sets appealed=false on the subject status while clearing last_appealed_at. report_action resolves the appeal reports it targets. Returns the emitted modEventView plus the updated subjectStatus. Refuses with NoOpenAppeal when the subject has no open appeal, or InsufficientRole; refusals emit no event.",
+      "parameters": [
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Target subject: did: for an account or at:// URI for a record.",
+          "default": null
+        },
+        {
+          "name": "cid",
+          "type": "string",
+          "description": "Record version CID; required when subject is a record URI.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Required description of how the appeal was resolved.",
+          "default": null
+        },
+        {
+          "name": "report_action",
+          "type": "dict",
+          "description": "Optional report resolution: {ids: [int], types: [string], all: bool, note: string}.",
+          "default": null
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "description": "Optional dedupe key; re-using one for the same subject and event type is refused.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 99120768,
+            "event": {
+              "$type": "tools.ozone.moderation.defs#modEventResolveAppeal",
+              "comment": "Takedown upheld; strike remains."
+            },
+            "subject": {
+              "$type": "com.atproto.admin.defs#repoRef",
+              "did": "did:plc:wx7vq2n4kz3mhe6t"
+            },
+            "subjectBlobCids": [],
+            "createdBy": "did:plc:modgita7xk2pqr5n4m8v",
+            "createdAt": "2026-06-01T11:40:00.000Z",
+            "modTool": {
+              "name": "Ozone"
+            },
+            "subjectStatus": {
+              "id": 7041,
+              "reviewState": "tools.ozone.moderation.defs#reviewClosed",
+              "appealed": false,
+              "lastAppealedAt": null,
+              "updatedAt": "2026-06-01T11:40:00.000Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NoOpenAppeal",
+            "message": "Subject has no open appeal"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InsufficientRole",
+            "message": "Triage role cannot resolve appeals"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_moderation_stats",
+      "goal": "Verify throughput and backlog for a queue, a moderator or a reason type, live for today or as retained daily snapshots over a date range.",
+      "behavior": "With no date arguments returns liveStats for the current day (filtered by queue_id, moderator_did and report_types when supplied, and otherwise desk-wide); the current-day figures must agree with the reports visible in query_reports. With date, or start_date/end_date, returns snapshots from retained per-day records, each with its date and computedAt. Historic days are stored, while current-day stats refresh every 15 minutes.",
+      "parameters": [
+        {
+          "name": "queue_id",
+          "type": "integer",
+          "description": "Restrict stats to one queue.",
+          "default": null
+        },
+        {
+          "name": "moderator_did",
+          "type": "string",
+          "description": "Restrict stats to one moderator.",
+          "default": null
+        },
+        {
+          "name": "report_types",
+          "type": "list[string]",
+          "description": "Restrict stats to these report reason NSIDs.",
+          "default": null
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Single day (YYYY-MM-DD) whose retained snapshot is returned.",
+          "default": null
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Start of a snapshot range (YYYY-MM-DD).",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "End of a snapshot range (YYYY-MM-DD).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "liveStats": {
+              "pendingCount": 17,
+              "actionedCount": 63,
+              "escalatedCount": 4,
+              "inboundCount": 72,
+              "actionRate": 87,
+              "avgHandlingTimeSec": 2044,
+              "lastUpdated": "2026-06-01T14:15:00.000Z"
+            },
+            "snapshots": [
+              {
+                "date": "2026-05-31",
+                "computedAt": "2026-06-01T00:05:00.000Z",
+                "pendingCount": 26,
+                "actionedCount": 51,
+                "escalatedCount": 3,
+                "inboundCount": 66,
+                "actionRate": 77,
+                "avgHandlingTimeSec": 3310
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

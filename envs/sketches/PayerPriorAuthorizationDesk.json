@@ -1,0 +1,3428 @@
+{
+  "name": "PayerPriorAuthorizationDesk",
+  "description": "A regional health plan's prior-authorization and utilization-management operations desk reproducing the HL7 Da Vinci PAS Claim/$submit and Claim/$inquire contract: bundle validation, coverage and network verification, medical-policy criteria application, nurse and medical-director review, peer-to-peer, certification issuance, statutory decision notices, two-level internal appeals, external review, the PAS subscription/notification path for pended results, and a derived dated-obligation inventory.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "PlanProfile",
+      "role": "The desk's own identity and configuration; determines which decision clock set, plan products, endpoints and reviewers govern every request.",
+      "visibility": "direct",
+      "lifecycle": "Read by get_plan_profile before intake and by check_compliance/external-review referral to resolve plan_type clocks, extension policy and external_review_process; never mutated by any tool.",
+      "fields": [
+        {
+          "name": "payer_id",
+          "type": "string",
+          "description": "Payer identifier clients use for endpoint discovery."
+        },
+        {
+          "name": "payer_name",
+          "type": "string",
+          "description": "The organization listed on the member's insurance card."
+        },
+        {
+          "name": "naic_company_code",
+          "type": "string",
+          "description": "State insurance-department company code."
+        },
+        {
+          "name": "pas_base_url",
+          "type": "string",
+          "description": "Base URL whose Claim/$submit and Claim/$inquire endpoints are served."
+        },
+        {
+          "name": "isa06_sender_identifier",
+          "type": "string",
+          "description": "X12 interchange sender id used for subscription filtering."
+        },
+        {
+          "name": "plan_products",
+          "type": "list[dict]",
+          "description": "{plan_id, product_name, plan_type, state, external_review_process, requires_pa_service_codes}; plan_type alone selects the decision clock set."
+        },
+        {
+          "name": "medical_policy_set_version",
+          "type": "string",
+          "description": "Version of the criteria set shipped as medical_policy records."
+        },
+        {
+          "name": "medical_director_roster",
+          "type": "list[dict]",
+          "description": "{reviewer_id, credentials, specialty, npi}; denials and expedited reviews need a physician reviewer."
+        },
+        {
+          "name": "extension_policy",
+          "type": "dict",
+          "description": "{max_extensions:1, notice_required_before_expiry:true} - one extension only, noticed before the initial period expires."
+        },
+        {
+          "name": "notification_channels",
+          "type": "list[string]",
+          "description": "Delivery channels available for decision notices; defaults to rest-hook, portal, fax, mail."
+        },
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "Date all clocks are computed against."
+        }
+      ]
+    },
+    {
+      "name": "Member",
+      "role": "The patient/subscriber whose coverage, network status, benefit accumulators and special handling gate every request.",
+      "visibility": "direct",
+      "lifecycle": "Discovered by search_members, read in full by get_member, and consumed by submit_prior_authorization (coverage and plan_type) and query_authorizations (member-plus-NPI match); never mutated.",
+      "fields": [
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Unique member identifier carried on the Claim.patient."
+        },
+        {
+          "name": "name",
+          "type": "dict",
+          "description": "{family, given}."
+        },
+        {
+          "name": "birth_date",
+          "type": "string",
+          "description": "YYYY-MM-DD."
+        },
+        {
+          "name": "gender",
+          "type": "string",
+          "description": "male, female, other or unknown."
+        },
+        {
+          "name": "coverage",
+          "type": "dict",
+          "description": "{coverage_id, payer_id, plan_id, plan_type, subscriber_id, relationship, network_status, effective_date, termination_date}; plan_type fixes the decision clock."
+        },
+        {
+          "name": "benefit_state",
+          "type": "dict",
+          "description": "{deductible_met, oop_max_met, benefit_categories_remaining} copied from the plan's accumulators."
+        },
+        {
+          "name": "pcp_npi",
+          "type": "string",
+          "description": "Assigned primary-care NPI, or null."
+        },
+        {
+          "name": "other_coverage",
+          "type": "list[dict]",
+          "description": "COB records, applied before the plan's own liability."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Two-letter state selecting the external-review process."
+        },
+        {
+          "name": "military_status",
+          "type": "string",
+          "description": "militaryStatus extension value from X12 code list 584, or null."
+        },
+        {
+          "name": "special_handling",
+          "type": "list[string]",
+          "description": "e.g. sensitive_care - suppresses case detail from unrelated providers."
+        }
+      ]
+    },
+    {
+      "name": "Provider",
+      "role": "The requesting, ordering or rendering practitioner/organization, its network status and its sending-system identity used to authorize a PAS subscription.",
+      "visibility": "direct",
+      "lifecycle": "Found by search_providers (which returns any active subscription summary), then referenced by submit_prior_authorization, assign_clinical_reviewer eligibility and create_subscription ownership checks; never mutated.",
+      "fields": [
+        {
+          "name": "npi",
+          "type": "string",
+          "description": "Ten-digit National Provider Identifier."
+        },
+        {
+          "name": "entity_type",
+          "type": "string",
+          "description": "individual or organization; organization type code from X12 code list 98."
+        },
+        {
+          "name": "name",
+          "type": "dict",
+          "description": "{family, given} or organization name."
+        },
+        {
+          "name": "taxonomy",
+          "type": "string",
+          "description": "Specialty/taxonomy."
+        },
+        {
+          "name": "network_status",
+          "type": "string",
+          "description": "in_network, participating_with_conditions or out_of_network."
+        },
+        {
+          "name": "state_license",
+          "type": "string",
+          "description": "License number and state."
+        },
+        {
+          "name": "delegated_um",
+          "type": "boolean",
+          "description": "Whether the entity runs delegated utilization management for the plan; default false."
+        },
+        {
+          "name": "subscription_org_identifier",
+          "type": "string",
+          "description": "The entity's ISA06-equivalent sending-system identifier used as the subscription org-identifier filter, or null."
+        }
+      ]
+    },
+    {
+      "name": "MedicalPolicy",
+      "role": "The clinical criteria the desk applies and must cite in an adverse notice and reapply on appeal.",
+      "visibility": "indirect",
+      "lifecycle": "Discovered by search_medical_policy, applied per line by run_criteria_check and echoed in clinical_review.criteria_applied and decision_notice.content; the version in force at receipt governs and is never rewritten.",
+      "fields": [
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "Policy identifier cited verbatim on notices."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "e.g. Advanced Imaging - Lumbar Spine."
+        },
+        {
+          "name": "service_codes",
+          "type": "list[string]",
+          "description": "Covered service codes for the policy."
+        },
+        {
+          "name": "applies_to_plan_types",
+          "type": "list[string]",
+          "description": "Plan types the criterion governs."
+        },
+        {
+          "name": "criteria_type",
+          "type": "string",
+          "description": "medical_necessity, site_of_care, experimental_investigational, quantity_limit, step_therapy or pa_required_only."
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "description": "Criterion version effective on the decision date."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Start of the validity window; the version in force at receipt governs."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "End of the validity window, or null."
+        },
+        {
+          "name": "criteria_elements",
+          "type": "list[dict]",
+          "description": "{element_id, text, required_evidence, mandatory} - mandatory elements gate auto-certification."
+        },
+        {
+          "name": "auto_certifiable",
+          "type": "boolean",
+          "description": "When every mandatory element is met the request may be certified without clinician review."
+        },
+        {
+          "name": "expedited_capable",
+          "type": "boolean",
+          "description": "Whether the criterion can be applied within an expedited clock."
+        },
+        {
+          "name": "citations",
+          "type": "list[string]",
+          "description": "Plan provision(s) supporting the criterion."
+        }
+      ]
+    },
+    {
+      "name": "AuthorizationRequest",
+      "role": "The prior-authorization case (FHIR Claim, use=preauthorization) holding the clock, status and lineage of the submitted request.",
+      "visibility": "direct",
+      "lifecycle": "Created by submit_prior_authorization, queued by list_authorization_requests, read by get_authorization_request, moved by update_authorization_request, pended/resumed by request_additional_information and record_supplemental_information, decided by record_clinical_review, noticed by issue_decision_notice and surfaced by query_authorizations; cancelled, withdrawn and superseded are terminal.",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Generated desk case identifier."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "FHIR Claim id echoed by ClaimResponse.request."
+        },
+        {
+          "name": "transaction_identifier",
+          "type": "dict",
+          "description": "{system, value} from the submitted Bundle.identifier."
+        },
+        {
+          "name": "payer_trace_number",
+          "type": "string",
+          "description": "Generated trace number returned in ClaimResponse.identifier."
+        },
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Case subject."
+        },
+        {
+          "name": "coverage_id",
+          "type": "string",
+          "description": "Coverage the case is adjudicated under."
+        },
+        {
+          "name": "requestor",
+          "type": "dict",
+          "description": "{npi, organization_npi, practitioner_role}."
+        },
+        {
+          "name": "ordering_provider_npi",
+          "type": "string",
+          "description": "Ordering practitioner NPI."
+        },
+        {
+          "name": "rendering_provider_npi",
+          "type": "string",
+          "description": "Performing practitioner NPI, or null."
+        },
+        {
+          "name": "review_type",
+          "type": "string",
+          "description": "pre_service, admission, concurrent, retrospective, referral or pharmacy; default pre_service."
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "professional or institutional; default professional."
+        },
+        {
+          "name": "urgency",
+          "type": "string",
+          "description": "standard or expedited; urgency is a clinical judgment taken at receipt."
+        },
+        {
+          "name": "place_of_service",
+          "type": "string",
+          "description": "CMS place-of-service code."
+        },
+        {
+          "name": "requested_service_period",
+          "type": "dict",
+          "description": "{start, end} carried as the itemRequestedServiceDate extension."
+        },
+        {
+          "name": "admission_date",
+          "type": "string",
+          "description": "Inpatient admission date, or null."
+        },
+        {
+          "name": "discharge_date",
+          "type": "string",
+          "description": "Inpatient discharge date, or null."
+        },
+        {
+          "name": "diagnosis_codes",
+          "type": "list[string]",
+          "description": "ICD-10-CM codes referenced by line diagnosis_sequence."
+        },
+        {
+          "name": "service_lines",
+          "type": "list[dict]",
+          "description": "The Claim.item set; service_line records keyed by sequence."
+        },
+        {
+          "name": "supporting_info",
+          "type": "list[dict]",
+          "description": "{sequence, category, reference} attachments referenced from Claim.supportingInfo."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Clock anchor: the period begins when the claim is filed regardless of completeness."
+        },
+        {
+          "name": "submission_channel",
+          "type": "string",
+          "description": "pas_submit, portal, fax, mail or phone; default pas_submit."
+        },
+        {
+          "name": "extension_used",
+          "type": "boolean",
+          "description": "Whether the one permitted extension was taken."
+        },
+        {
+          "name": "extension_notice_sent_at",
+          "type": "string",
+          "description": "When the extension notice was sent; must precede expiry of the initial period."
+        },
+        {
+          "name": "info_request",
+          "type": "dict",
+          "description": "{requested_at, needed_items, respond_by, tolled_from, tolled_to} pend/additional-information block."
+        },
+        {
+          "name": "decision_due_at",
+          "type": "string",
+          "description": "Derived from plan_type plus urgency and review_type."
+        },
+        {
+          "name": "clock_basis",
+          "type": "string",
+          "description": "Governing citation for the applied clock."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "received, validated, pended, under_review, certified, certified_partial, not_certified, cancelled, withdrawn or superseded."
+        },
+        {
+          "name": "assigned_reviewer_id",
+          "type": "string",
+          "description": "Nurse or medical director currently assigned, or null."
+        },
+        {
+          "name": "review_level",
+          "type": "string",
+          "description": "auto_adjudication, nurse_level_1 or medical_director_level_2."
+        },
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "Set when any line is certified, else null."
+        },
+        {
+          "name": "notice_ids",
+          "type": "list[string]",
+          "description": "Notices issued on the case."
+        },
+        {
+          "name": "pended_requires_subscription",
+          "type": "boolean",
+          "description": "True while any line is A4 and the requestor has no active subscription."
+        }
+      ]
+    },
+    {
+      "name": "ServiceLine",
+      "role": "One requested Claim.item and its per-line adjudication result; sequence is the tracing identifier shared between request and response.",
+      "visibility": "indirect",
+      "lifecycle": "Created with the request, judged by record_clinical_review (and flipped by record_peer_to_peer), echoed on the response bundle returned by submit_prior_authorization, record_clinical_review, get_authorization_request and query_authorizations.",
+      "fields": [
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "Unique item tracing identifier within the request."
+        },
+        {
+          "name": "product_or_service",
+          "type": "string",
+          "description": "HCPCS/CPT code; the value set includes a not-applicable code for non-service inquiries."
+        },
+        {
+          "name": "modifiers",
+          "type": "list[string]",
+          "description": "Procedure modifiers; default empty."
+        },
+        {
+          "name": "quantity",
+          "type": "number",
+          "description": "Requested units."
+        },
+        {
+          "name": "unit_price",
+          "type": "dict",
+          "description": "{value, currency} projected into itemAuthorizedDetail.unitPrice, or null."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Date or period for the line."
+        },
+        {
+          "name": "place_of_service",
+          "type": "string",
+          "description": "Per-line CMS place-of-service code."
+        },
+        {
+          "name": "revenue_code",
+          "type": "string",
+          "description": "Institutional revenue code, or null."
+        },
+        {
+          "name": "diagnosis_sequence",
+          "type": "list[integer]",
+          "description": "Pointers into the request's diagnosis_codes."
+        },
+        {
+          "name": "authorization_state",
+          "type": "string",
+          "description": "certified, certified_modified, not_certified or pended, derived from the review action."
+        },
+        {
+          "name": "review_action_code",
+          "type": "string",
+          "description": "X12 code list 306 value (A1, A2, A3, A4, A6, ...)."
+        },
+        {
+          "name": "review_action_number",
+          "type": "string",
+          "description": "Certification number (e.g. AUTH0001) or pend reference (e.g. PEND0001)."
+        },
+        {
+          "name": "adjudication_category",
+          "type": "string",
+          "description": "FHIR adjudication category, e.g. submitted."
+        },
+        {
+          "name": "authorized_detail",
+          "type": "dict",
+          "description": "itemAuthorizedDetail when the authorization differs from the request."
+        },
+        {
+          "name": "authorization_issue_date",
+          "type": "string",
+          "description": "itemPreAuthIssueDate."
+        },
+        {
+          "name": "authorization_period",
+          "type": "dict",
+          "description": "itemPreAuthPeriod {start, end}."
+        },
+        {
+          "name": "difference_reason",
+          "type": "string",
+          "description": "Why the authorized quantity, provider or place differs, or null."
+        }
+      ]
+    },
+    {
+      "name": "ClinicalReview",
+      "role": "A nurse or medical-director utilization determination record with the criteria applied, per-line actions and the clock outcome.",
+      "visibility": "indirect",
+      "lifecycle": "Produced by record_clinical_review after assign_clinical_reviewer; read back through get_authorization_request; its reviewer identity constrains file_appeal and record_appeal_decision independence.",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Generated review record id."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Case under review."
+        },
+        {
+          "name": "review_level",
+          "type": "string",
+          "description": "auto_adjudication, nurse_level_1 or medical_director_level_2."
+        },
+        {
+          "name": "reviewer_id",
+          "type": "string",
+          "description": "Reviewer identifier."
+        },
+        {
+          "name": "reviewer_credentials",
+          "type": "string",
+          "description": "RN, MD, DO or PharmD; a physician is required for a medical-judgment denial."
+        },
+        {
+          "name": "criteria_applied",
+          "type": "list[dict]",
+          "description": "{policy_id, version, elements_met, elements_failed}."
+        },
+        {
+          "name": "determinations",
+          "type": "list[dict]",
+          "description": "{sequence, review_action_code, denial_reason_code, rationale}."
+        },
+        {
+          "name": "peer_to_peer_offered",
+          "type": "boolean",
+          "description": "Offered before a non-certification on medical-necessity grounds."
+        },
+        {
+          "name": "peer_to_peer",
+          "type": "dict",
+          "description": "{scheduled_for, clinician_id, outcome} with outcome upheld, reversed or modified, or null."
+        },
+        {
+          "name": "information_reviewed",
+          "type": "list[string]",
+          "description": "Records, labs, imaging and QuestionnaireResponse references actually considered."
+        },
+        {
+          "name": "medical_director_attestation",
+          "type": "string",
+          "description": "Required when a physician issues a denial, else null."
+        },
+        {
+          "name": "reviewed_at",
+          "type": "string",
+          "description": "When the review completed."
+        },
+        {
+          "name": "elapsed_hours",
+          "type": "number",
+          "description": "From received_at, or from the info-request response."
+        },
+        {
+          "name": "within_timeframe",
+          "type": "boolean",
+          "description": "Whether elapsed_hours is within the applicable clock."
+        }
+      ]
+    },
+    {
+      "name": "Authorization",
+      "role": "The certification issued for certified lines; its number is returned in the adjudication extension and cited downstream.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_clinical_review or record_peer_to_peer (or by record_external_review_determination on an overturn), read by query_authorizations, voided or superseded by void_authorization; voiding never deletes the notice or appeal record.",
+      "fields": [
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "Generated desk record id."
+        },
+        {
+          "name": "authorization_number",
+          "type": "string",
+          "description": "preAuthRef / adjudication number, e.g. AUTH0001."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Originating case."
+        },
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Certified member."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan product under which certification applies."
+        },
+        {
+          "name": "issue_date",
+          "type": "string",
+          "description": "itemPreAuthIssueDate."
+        },
+        {
+          "name": "validity_period",
+          "type": "dict",
+          "description": "itemPreAuthPeriod {start, end}."
+        },
+        {
+          "name": "authorized_lines",
+          "type": "list[dict]",
+          "description": "{sequence, product_or_service, quantity, place_of_service, provider_npi, authorized_provider_type}."
+        },
+        {
+          "name": "conditions",
+          "type": "list[string]",
+          "description": "site_of_care, quantity_limit, step_therapy_completed, second_opinion, admission_notification_required; default empty."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, expired, voided or superseded."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Replacement authorization number, or null."
+        },
+        {
+          "name": "created_by_review_id",
+          "type": "string",
+          "description": "Provenance review record."
+        },
+        {
+          "name": "citations",
+          "type": "list[string]",
+          "description": "Governing basis."
+        }
+      ]
+    },
+    {
+      "name": "DecisionNotice",
+      "role": "The benefit-determination notice and its statutorily required content, which is what the compliance sweep audits.",
+      "visibility": "direct",
+      "lifecycle": "Issued by issue_decision_notice with the PAS response bundle and delivery facts; delivered notices are immutable so corrections are new notices; read back through get_authorization_request and audited by check_compliance.",
+      "fields": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Generated notice record id."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Case the notice belongs to."
+        },
+        {
+          "name": "authorization_number",
+          "type": "string",
+          "description": "Certification cited on the notice, or null."
+        },
+        {
+          "name": "notice_type",
+          "type": "string",
+          "description": "approval, partial_denial, adverse_determination, pended_info_request, extension_notice or concurrent_reduction."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "electronic, portal, fax, mail or oral_followed_by_written."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "When the notice was issued."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "When delivery completed, or null."
+        },
+        {
+          "name": "delivery_status",
+          "type": "string",
+          "description": "queued, delivered, failed or retrying."
+        },
+        {
+          "name": "content",
+          "type": "dict",
+          "description": "Booleans for specific_reason, plan_provision_reference, additional_material_description, review_procedures_and_time_limits, criterion_reliance_statement, scientific_clinical_judgment_explanation, expedited_review_description and external_review_statement."
+        },
+        {
+          "name": "content_missing",
+          "type": "list[string]",
+          "description": "Required elements absent - the audit finding."
+        },
+        {
+          "name": "appeal_rights",
+          "type": "dict",
+          "description": "{internal_appeal_days, external_review_days:120, expedited_appeal_available, external_review_process}."
+        },
+        {
+          "name": "response_bundle",
+          "type": "dict",
+          "description": "The PAS response Bundle projection delivered with the notice."
+        },
+        {
+          "name": "within_timeframe",
+          "type": "boolean",
+          "description": "Whether the notice issued inside the applicable clock."
+        },
+        {
+          "name": "citations",
+          "type": "list[string]",
+          "description": "Governing citations for the notice content."
+        }
+      ]
+    },
+    {
+      "name": "Appeal",
+      "role": "An internal or external challenge to an adverse determination with its filing window, independence constraints and decision clock.",
+      "visibility": "direct",
+      "lifecycle": "Filed by file_appeal against a notice, read by get_appeal, resolved by record_appeal_decision and, on an upheld denial, advanced by refer_to_external_review and closed by record_external_review_determination.",
+      "fields": [
+        {
+          "name": "appeal_id",
+          "type": "string",
+          "description": "Generated appeal record id."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Case under appeal."
+        },
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Adverse determination notice being appealed."
+        },
+        {
+          "name": "level",
+          "type": "string",
+          "description": "level_1_internal, level_2_internal or external_review."
+        },
+        {
+          "name": "filing_party",
+          "type": "string",
+          "description": "member, provider or authorized_representative."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "standard or expedited."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Appeal clock anchor."
+        },
+        {
+          "name": "filing_window_days",
+          "type": "integer",
+          "description": "180 for group health, 60 otherwise."
+        },
+        {
+          "name": "filing_timely",
+          "type": "boolean",
+          "description": "Whether the appeal was filed inside the window."
+        },
+        {
+          "name": "decision_due_at",
+          "type": "string",
+          "description": "Derived appeal decision deadline."
+        },
+        {
+          "name": "reviewer_id",
+          "type": "string",
+          "description": "Appeal reviewer, who must not be the original decision-maker or a subordinate."
+        },
+        {
+          "name": "consulting_clinician_id",
+          "type": "string",
+          "description": "Clinician consulted when the appeal turns on medical judgment, or null."
+        },
+        {
+          "name": "new_information_considered",
+          "type": "boolean",
+          "description": "Whether information not considered initially was reviewed."
+        },
+        {
+          "name": "resolution",
+          "type": "string",
+          "description": "overturn, uphold, partial_overturn, withdrawn or pending."
+        },
+        {
+          "name": "decision_at",
+          "type": "string",
+          "description": "When resolved, or null."
+        },
+        {
+          "name": "within_timeframe",
+          "type": "boolean",
+          "description": "Whether the decision landed inside the appeal clock."
+        },
+        {
+          "name": "external_review",
+          "type": "dict",
+          "description": "{iro_organization, request_window_end, determination_due_at, expedited, outcome}, or null."
+        },
+        {
+          "name": "citations",
+          "type": "list[string]",
+          "description": "Governing appeal citations."
+        }
+      ]
+    },
+    {
+      "name": "Subscription",
+      "role": "The PAS rest-hook subscription and notification ledger that is the only way a pended result reaches the requestor.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_subscription for the requestor's own sending-system identifier, used by deliver_authorization_notification to close pended cases, surfaced by search_providers, get_authorization_request and check_compliance.",
+      "fields": [
+        {
+          "name": "subscription_id",
+          "type": "string",
+          "description": "Generated subscription record id."
+        },
+        {
+          "name": "org_identifier",
+          "type": "string",
+          "description": "The requestor's ISA06-equivalent sending-system identifier."
+        },
+        {
+          "name": "channel_type",
+          "type": "string",
+          "description": "Fixed rest-hook; the only supported channel."
+        },
+        {
+          "name": "endpoint",
+          "type": "string",
+          "description": "Callback URL."
+        },
+        {
+          "name": "topic",
+          "type": "string",
+          "description": "The single PAS subscription topic."
+        },
+        {
+          "name": "filter_criteria",
+          "type": "string",
+          "description": "org-identifier=<id>, comma-separated for multiple identifiers."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "requested, active, error or off."
+        },
+        {
+          "name": "notifications",
+          "type": "list[dict]",
+          "description": "{notification_id, request_id, event, sent_at, http_status, attempts, delivered_at}."
+        }
+      ]
+    },
+    {
+      "name": "Deadline",
+      "role": "The derived dated-obligation inventory that makes every clock, cost of a miss and statutory exposure visible.",
+      "visibility": "indirect",
+      "lifecycle": "Never written; recomputed on demand by list_deadlines and check_compliance from requests, info requests, notices, appeals and subscriptions against the desk as_of_date.",
+      "fields": [
+        {
+          "name": "deadline_id",
+          "type": "string",
+          "description": "Row id."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "initial_decision, extension_notice, info_request_notice, adverse_notice_delivery, written_after_oral_notice, concurrent_reduction_notice, appeal_decision, external_review_request_window, external_review_decision or notification_delivery."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "authorization_request, appeal or subscription."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Identifier of the subject record."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Computed timestamp."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "upcoming, due_soon, met, missed or at_risk."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "Governing citation."
+        },
+        {
+          "name": "days_late",
+          "type": "number",
+          "description": "Days past due, derived."
+        },
+        {
+          "name": "hours_late",
+          "type": "number",
+          "description": "Hours past due for hour-based (expedited/urgent) obligations, derived."
+        },
+        {
+          "name": "exposure",
+          "type": "string",
+          "description": "Consequence such as deemed_exhaustion, expedited_approval, compliance_violation or pended_result_undelivered."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_plan_profile",
+      "goal": "Establish which clock set, plan products, endpoints, policies and reviewer roster govern before touching a request; its plan_type values feed every decision-clock derivation and its external_review_process feeds refer_to_external_review.",
+      "behavior": "Read-only. Returns the desk's plan_profile including plan_products with each product's plan_type/state/external_review_process, the medical-policy set version, the medical-director roster, the extension policy and as_of_date. No failure mode exists for the signed-in plan.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payer_id": "MDCAP",
+            "payer_name": "Maryland Capital Insurance Company",
+            "naic_company_code": "47012",
+            "pas_base_url": "https://api.mdcap.example/fhir/R4",
+            "isa06_sender_identifier": "9012345678",
+            "plan_products": [
+              {
+                "plan_id": "MDC-PPO-2026",
+                "product_name": "Capital Choice PPO",
+                "plan_type": "erisa_group_health",
+                "state": "MD",
+                "external_review_process": "state"
+              }
+            ],
+            "medical_policy_set_version": "2026.1",
+            "medical_director_roster": [
+              {
+                "reviewer_id": "MD-2201",
+                "credentials": "MD",
+                "specialty": "cardiology",
+                "npi": "1477889900"
+              }
+            ],
+            "extension_policy": {
+              "max_extensions": 1,
+              "notice_required_before_expiry": true
+            },
+            "notification_channels": [
+              "rest-hook",
+              "portal",
+              "fax",
+              "mail"
+            ],
+            "as_of_date": "2026-04-05"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Resolve every enum (plan_type, urgency, review_action_code, denial_reason_code, place_of_service, service_code, decision_clock, appeal_clock, notice_content_element, delivery_status and the rest) before submitting or deciding a case.",
+      "behavior": "Read-only. Returns the requested shipped table with rows, or all tables when table is null; filter narrows rows by a substring/equality match on any column. Unknown table names are refused.",
+      "parameters": [
+        {
+          "name": "table",
+          "type": "string",
+          "description": "Table name to return; null returns every shipped table.",
+          "default": null
+        },
+        {
+          "name": "filter",
+          "type": "string",
+          "description": "Optional value filter applied to the returned rows.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "decision_clock",
+            "rows": [
+              {
+                "plan_type": "erisa_group_health",
+                "request_class": "expedited",
+                "timeframe": "72 hours",
+                "basis": "29 CFR 2560.503-1(f)(2)(i)"
+              },
+              {
+                "plan_type": "medicare_advantage",
+                "request_class": "standard",
+                "timeframe": "7 calendar days (extendable 14)",
+                "basis": "42 CFR 422.568"
+              }
+            ],
+            "tables_available": [
+              "plan_type",
+              "urgency",
+              "review_action_code",
+              "adjudication_category",
+              "request_category",
+              "denial_reason_code",
+              "place_of_service",
+              "diagnosis_code",
+              "service_code",
+              "provider_type_code",
+              "appeal_level",
+              "appeal_resolution",
+              "notice_content_element",
+              "delivery_status",
+              "decision_clock",
+              "appeal_clock"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "unknown_table",
+            "message": "The requested reference table is not shipped by this desk."
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_members",
+      "goal": "Find the member_id that the PAS inquiry and every submitted request must carry, so submit_prior_authorization and query_authorizations have a valid subject.",
+      "behavior": "Read-only. Requires at least one of member_id, name, birth_date or plan_id; returns member summaries with plan, coverage and network_status up to limit. A query with no identifier is refused and changes nothing.",
+      "parameters": [
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Exact member identifier.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Family and/or given name match.",
+          "default": null
+        },
+        {
+          "name": "birth_date",
+          "type": "string",
+          "description": "YYYY-MM-DD date of birth.",
+          "default": null
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Restrict to members covered under this plan product.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum summaries returned.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "members": [
+              {
+                "member_id": "12345678901",
+                "name": {
+                  "family": "SMITH",
+                  "given": [
+                    "JOE"
+                  ]
+                },
+                "birth_date": "1974-06-02",
+                "coverage": {
+                  "coverage_id": "COV-88213",
+                  "plan_id": "MDC-PPO-2026",
+                  "plan_type": "erisa_group_health",
+                  "network_status": "in_network"
+                }
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_search",
+            "message": "At least one of member_id, name, birth_date or plan_id is required."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_member",
+      "goal": "Verify coverage, benefit accumulators, coordination of benefits and special handling before adjudicating or releasing case detail.",
+      "behavior": "Read-only. Returns the full member with coverage, benefit_state, other_coverage and special_handling. Unknown identifiers are refused.",
+      "parameters": [
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Member identifier from search_members or a case.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_id": "12345678901",
+            "name": {
+              "family": "SMITH",
+              "given": [
+                "JOE"
+              ]
+            },
+            "birth_date": "1974-06-02",
+            "gender": "male",
+            "coverage": {
+              "coverage_id": "COV-88213",
+              "payer_id": "MDCAP",
+              "plan_id": "MDC-PPO-2026",
+              "plan_type": "erisa_group_health",
+              "subscriber_id": "12345678901",
+              "relationship": "self",
+              "network_status": "in_network",
+              "effective_date": "2026-01-01",
+              "termination_date": null
+            },
+            "benefit_state": {
+              "deductible_met": 400,
+              "oop_max_met": false,
+              "benefit_categories_remaining": {
+                "imaging": 2
+              }
+            },
+            "pcp_npi": "1234567893",
+            "other_coverage": [],
+            "state": "MD",
+            "military_status": null,
+            "special_handling": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "member_not_found",
+            "message": "No member matches the supplied member_id."
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_providers",
+      "goal": "Verify a requestor/ordering/rendering NPI, its network status, delegated-UM status and any active PAS subscription before accepting a case or delivering a pended result.",
+      "behavior": "Read-only. Filters on npi, name, taxonomy and network_status up to limit and returns provider records with any active subscription summary. Malformed NPIs (not ten digits) and empty result sets are refused distinctly.",
+      "parameters": [
+        {
+          "name": "npi",
+          "type": "string",
+          "description": "Ten-digit NPI to look up.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Practitioner or organization name match.",
+          "default": null
+        },
+        {
+          "name": "taxonomy",
+          "type": "string",
+          "description": "Specialty/taxonomy filter.",
+          "default": null
+        },
+        {
+          "name": "network_status",
+          "type": "string",
+          "description": "in_network, participating_with_conditions or out_of_network.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum records returned.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "providers": [
+              {
+                "npi": "1234567893",
+                "entity_type": "individual",
+                "name": {
+                  "family": "SMITH",
+                  "given": [
+                    "JOE"
+                  ]
+                },
+                "taxonomy": "cardiology",
+                "network_status": "in_network",
+                "state_license": "MD-4471",
+                "delegated_um": false,
+                "subscription_org_identifier": "9012345678",
+                "subscription": {
+                  "subscription_id": "SUB-0007",
+                  "status": "active",
+                  "endpoint": "https://ehr.example/fhir/notification"
+                }
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_npi",
+            "message": "An NPI must be exactly ten digits."
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_medical_policy",
+      "goal": "Discover which criterion governs a requested service code before submission and which criterion to apply when deciding, including the version effective on a given date.",
+      "behavior": "Read-only. Filters by service_code, plan_type, criteria_type and effective_on up to limit and returns matching policies with criteria_elements, auto_certifiable, expedited_capable and the version in force on effective_on. Codes outside the shipped value set are refused.",
+      "parameters": [
+        {
+          "name": "service_code",
+          "type": "string",
+          "description": "HCPCS/CPT code to find criteria for.",
+          "default": null
+        },
+        {
+          "name": "plan_type",
+          "type": "string",
+          "description": "Restrict to criteria applying to this plan type.",
+          "default": null
+        },
+        {
+          "name": "criteria_type",
+          "type": "string",
+          "description": "medical_necessity, site_of_care, experimental_investigational, quantity_limit, step_therapy or pa_required_only.",
+          "default": null
+        },
+        {
+          "name": "effective_on",
+          "type": "string",
+          "description": "Date used to select the policy version in force.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum policies returned.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policies": [
+              {
+                "policy_id": "MDL-118",
+                "title": "Advanced Imaging - Lumbar Spine",
+                "service_codes": [
+                  "72148",
+                  "72158"
+                ],
+                "applies_to_plan_types": [
+                  "erisa_group_health",
+                  "medicare_advantage"
+                ],
+                "criteria_type": "medical_necessity",
+                "version": "2026.1",
+                "effective_from": "2026-01-01",
+                "effective_to": null,
+                "criteria_elements": [
+                  {
+                    "element_id": "E1",
+                    "text": "Six weeks of conservative therapy documented",
+                    "required_evidence": "therapy notes",
+                    "mandatory": true
+                  }
+                ],
+                "auto_certifiable": false,
+                "expedited_capable": true,
+                "citations": [
+                  "Plan Medical Policy 2026.1"
+                ]
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "unknown_service_code",
+            "message": "The service code is not in the shipped service_code value set."
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_prior_authorization",
+      "goal": "The PAS Claim/$submit intake: validate the request bundle against the member/coverage/provider facts, derive the decision clock from plan_type and urgency, auto-certify when every mandatory criterion element is met, or pend/queue the case for review.",
+      "behavior": "Preconditions: member_id must resolve via get_member with active coverage, and requestor/ordering/rendering NPIs must resolve via search_providers. Rejects malformed or duplicate-sequence/duplicate-resource bundles; computes decision_due_at and clock_basis from the coverage plan_type, urgency and review_type at received_at; when a governing policy is auto_certifiable and all mandatory elements are met it returns an approved bundle (outcome=complete, each item A1 with a number) and creates an authorization, otherwise it returns a pended bundle (A4 with an administrationReferenceNumber), sets status pended and pended_requires_subscription when the requestor's sending system has no active subscription. Business errors (e.g. pa_not_required_for_service) are returned inside the ClaimResponse error/processNote, not as an OperationOutcome; 4XX structural refusals leave no case behind.",
+      "parameters": [
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Case subject from search_members/get_member.",
+          "default": null
+        },
+        {
+          "name": "coverage_id",
+          "type": "string",
+          "description": "Coverage to adjudicate under, from get_member.",
+          "default": null
+        },
+        {
+          "name": "requestor_npi",
+          "type": "string",
+          "description": "Requesting practitioner NPI.",
+          "default": null
+        },
+        {
+          "name": "ordering_provider_npi",
+          "type": "string",
+          "description": "Ordering practitioner NPI.",
+          "default": null
+        },
+        {
+          "name": "rendering_provider_npi",
+          "type": "string",
+          "description": "Performing practitioner NPI when proposed.",
+          "default": null
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "professional or institutional.",
+          "default": "professional"
+        },
+        {
+          "name": "review_type",
+          "type": "string",
+          "description": "pre_service, admission, concurrent, retrospective, referral or pharmacy.",
+          "default": "pre_service"
+        },
+        {
+          "name": "urgency",
+          "type": "string",
+          "description": "standard or expedited; a clinical judgment that fixes the clock at receipt.",
+          "default": "standard"
+        },
+        {
+          "name": "place_of_service",
+          "type": "string",
+          "description": "CMS place-of-service code.",
+          "default": null
+        },
+        {
+          "name": "requested_service_period",
+          "type": "dict",
+          "description": "{start, end} requested service window.",
+          "default": null
+        },
+        {
+          "name": "admission_date",
+          "type": "string",
+          "description": "Inpatient admission date when applicable.",
+          "default": null
+        },
+        {
+          "name": "discharge_date",
+          "type": "string",
+          "description": "Inpatient discharge date when applicable.",
+          "default": null
+        },
+        {
+          "name": "diagnosis_codes",
+          "type": "list[string]",
+          "description": "ICD-10-CM codes referenced by the lines.",
+          "default": null
+        },
+        {
+          "name": "service_lines",
+          "type": "list[dict]",
+          "description": "Claim.item set with unique sequence, product_or_service, quantity, service_date, place_of_service and diagnosis_sequence.",
+          "default": null
+        },
+        {
+          "name": "supporting_info",
+          "type": "list[dict]",
+          "description": "{sequence, category, reference} attachments.",
+          "default": []
+        },
+        {
+          "name": "transaction_identifier",
+          "type": "dict",
+          "description": "{system, value} submitter transaction identifier echoed on the response.",
+          "default": null
+        },
+        {
+          "name": "submission_channel",
+          "type": "string",
+          "description": "pas_submit, portal, fax, mail or phone.",
+          "default": "pas_submit"
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Clock anchor; defaults to now.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Bundle",
+            "id": "PA-2026-000471-Response",
+            "meta": {
+              "profile": [
+                "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/profile-pas-response-bundle"
+              ]
+            },
+            "language": "en",
+            "identifier": {
+              "system": "http://example.org/SUBMITTER_TRANSACTION_IDENTIFIER",
+              "value": "A12345"
+            },
+            "type": "collection",
+            "timestamp": "2026-04-02T11:02:00+05:00",
+            "entry": [
+              {
+                "fullUrl": "http://example.org/fhir/ClaimResponse/PractitionerRequestorResponseExample",
+                "resource": {
+                  "resourceType": "ClaimResponse",
+                  "id": "PractitionerRequestorResponseExample",
+                  "meta": {
+                    "profile": [
+                      "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/profile-claimresponse"
+                    ]
+                  },
+                  "identifier": [
+                    {
+                      "system": "http://example.org/PATIENT_EVENT_TRACE_NUMBER",
+                      "value": "111099",
+                      "assigner": {
+                        "identifier": {
+                          "system": "http://example.org/USER_ASSIGNED",
+                          "value": "9012345678"
+                        }
+                      }
+                    }
+                  ],
+                  "status": "active",
+                  "type": {
+                    "coding": [
+                      {
+                        "system": "http://terminology.hl7.org/CodeSystem/claim-type",
+                        "code": "professional"
+                      }
+                    ]
+                  },
+                  "use": "preauthorization",
+                  "patient": {
+                    "reference": "Patient/SubscriberExample"
+                  },
+                  "created": "2026-04-02T11:02:00+05:00",
+                  "insurer": {
+                    "reference": "Organization/InsurerExample"
+                  },
+                  "requestor": {
+                    "reference": "PractitionerRole/ReferralPractitionerRoleExample"
+                  },
+                  "request": {
+                    "reference": "Claim/ReferralAuthorizationExample"
+                  },
+                  "outcome": "complete",
+                  "item": [
+                    {
+                      "extension": [
+                        {
+                          "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-itemRequestedServiceDate",
+                          "valuePeriod": {
+                            "start": "2026-04-02",
+                            "end": "2026-05-02"
+                          }
+                        },
+                        {
+                          "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-itemPreAuthIssueDate",
+                          "valueDate": "2026-04-02"
+                        },
+                        {
+                          "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-itemPreAuthPeriod",
+                          "valuePeriod": {
+                            "start": "2026-04-02",
+                            "end": "2026-05-02"
+                          }
+                        },
+                        {
+                          "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-itemAuthorizedDetail",
+                          "extension": [
+                            {
+                              "url": "productOrServiceCode",
+                              "valueCodeableConcept": {
+                                "coding": [
+                                  {
+                                    "system": "https://codesystem.x12.org/005010/1365",
+                                    "code": "3",
+                                    "display": "Consultation"
+                                  }
+                                ]
+                              }
+                            },
+                            {
+                              "url": "quantity",
+                              "valueQuantity": {
+                                "value": 1
+                              }
+                            }
+                          ]
+                        }
+                      ],
+                      "itemSequence": 1,
+                      "adjudication": [
+                        {
+                          "extension": [
+                            {
+                              "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-reviewAction",
+                              "extension": [
+                                {
+                                  "url": "number",
+                                  "valueString": "AUTH0001"
+                                },
+                                {
+                                  "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-reviewActionCode",
+                                  "valueCodeableConcept": {
+                                    "coding": [
+                                      {
+                                        "system": "https://codesystem.x12.org/005010/306",
+                                        "code": "A1",
+                                        "display": "Certified in total"
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "category": {
+                            "coding": [
+                              {
+                                "system": "http://terminology.hl7.org/CodeSystem/adjudication",
+                                "code": "submitted"
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "desk": {
+              "request_id": "PA-2026-000471",
+              "status": "certified",
+              "decision_due_at": "2026-04-09T11:01:00Z",
+              "clock_basis": "CMS-0057-F (7 calendar days standard)",
+              "decided_at": "2026-04-02T11:02:00Z",
+              "authorization_number": "AUTH0001",
+              "elapsed_hours": 0.02,
+              "within_timeframe": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "issue": [
+              {
+                "severity": "error",
+                "code": "structure",
+                "details": {
+                  "coding": [
+                    {
+                      "system": "http://terminology.hl7.org/CodeSystem/operation-outcome",
+                      "code": "MSG_DUPLICATE_ITEM_SEQUENCE"
+                    }
+                  ]
+                },
+                "diagnostics": "Claim.item.sequence 2 is used by more than one item; sequences SHALL be unique within the Claim (PAS IG §spec-22 / §spec-34).",
+                "expression": [
+                  "Bundle.entry[0].resource.item[1].sequence"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_authorization_requests",
+      "goal": "Work the intake queue by clock risk, filtering open cases by status, plan type, urgency, reviewer and due date before deciding them.",
+      "behavior": "Read-only. Filters by status, plan_type, urgency, review_type, assigned_reviewer_id, due_before and received_from, returning summaries with decision_due_at, hours_remaining and pended_requires_subscription up to limit. Unparseable filter values are refused.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Case status filter, e.g. pended or under_review.",
+          "default": null
+        },
+        {
+          "name": "plan_type",
+          "type": "string",
+          "description": "Plan type of the member's coverage.",
+          "default": null
+        },
+        {
+          "name": "urgency",
+          "type": "string",
+          "description": "standard or expedited.",
+          "default": null
+        },
+        {
+          "name": "review_type",
+          "type": "string",
+          "description": "pre_service, admission, concurrent, retrospective, referral or pharmacy.",
+          "default": null
+        },
+        {
+          "name": "assigned_reviewer_id",
+          "type": "string",
+          "description": "Reviewer the case is assigned to.",
+          "default": null
+        },
+        {
+          "name": "due_before",
+          "type": "string",
+          "description": "Return cases whose decision_due_at falls before this timestamp.",
+          "default": null
+        },
+        {
+          "name": "received_from",
+          "type": "string",
+          "description": "Return cases received on or after this timestamp.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum summaries returned.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requests": [
+              {
+                "request_id": "PA-2026-000472",
+                "member_id": "12345678901",
+                "plan_type": "erisa_group_health",
+                "urgency": "standard",
+                "review_type": "pre_service",
+                "status": "pended",
+                "decision_due_at": "2026-05-19T11:03:00Z",
+                "hours_remaining": 1060.0,
+                "pended_requires_subscription": true
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_filter",
+            "message": "One or more filter values are not valid for this queue."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_authorization_request",
+      "goal": "Read the full case state - lines, reviews, notices, authorization, appeal links, deadline rows and the notification delivery log - before deciding or answering a provider inquiry.",
+      "behavior": "Read-only. Returns the request with its clock block, service_lines carrying adjudication state, clinical_reviews, notices, authorization_id, subscription_required, deliveries and citations; include_bundle adds the projected PAS response bundle. Unknown request ids are refused.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Case id from submit_prior_authorization or list_authorization_requests.",
+          "default": null
+        },
+        {
+          "name": "include_bundle",
+          "type": "boolean",
+          "description": "Include the projected PAS response bundle.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "PA-2026-000472",
+            "claim_id": "ReferralAuthorizationExample",
+            "transaction_identifier": {
+              "system": "http://example.org/SUBMITTER_TRANSACTION_IDENTIFIER",
+              "value": "A12346"
+            },
+            "member_id": "12345678901",
+            "coverage": {
+              "coverage_id": "COV-88213",
+              "plan_id": "MDC-PPO-2026",
+              "plan_type": "erisa_group_health",
+              "network_status": "in_network"
+            },
+            "requestor": {
+              "npi": "1234567893",
+              "ordering_provider_npi": "1234567893",
+              "rendering_provider_npi": "1234567893",
+              "organization_npi": "8189991234"
+            },
+            "review_type": "pre_service",
+            "claim_type": "professional",
+            "urgency": "standard",
+            "received_at": "2026-04-02T11:04:00+05:00",
+            "status": "pended",
+            "clock": {
+              "decision_due_at": "2026-05-19T11:03:00Z",
+              "basis": "29 CFR 2560.503-1(f)(2)(iii)(A)",
+              "tolled": true,
+              "extension_used": false,
+              "info_request": {
+                "needed_items": [
+                  "Serial echocardiogram report"
+                ],
+                "respond_by": "2026-05-17"
+              }
+            },
+            "service_lines": [
+              {
+                "sequence": 1,
+                "product_or_service": "72148",
+                "quantity": 1,
+                "place_of_service": "22",
+                "diagnosis_sequence": [
+                  1
+                ],
+                "authorization_state": "pended",
+                "review_action_code": "A4",
+                "review_action_number": "PEND0001"
+              }
+            ],
+            "clinical_reviews": [
+              {
+                "review_id": "REV-2026-001204",
+                "review_level": "nurse_level_1",
+                "reviewer_id": "RN-4412",
+                "criteria_applied": [
+                  {
+                    "policy_id": "MDL-118",
+                    "version": "2026.1"
+                  }
+                ],
+                "reviewed_at": "2026-04-02T14:40:00Z",
+                "within_timeframe": true
+              }
+            ],
+            "authorization_id": null,
+            "notices": [
+              {
+                "notice_id": "NTC-2026-000319",
+                "notice_type": "pended_info_request",
+                "channel": "electronic",
+                "delivery_status": "delivered"
+              }
+            ],
+            "subscription_required": true,
+            "deliveries": [
+              {
+                "notification_id": "NTF-2026-0031",
+                "event": "pended",
+                "sent_at": "2026-04-02T11:05:00Z",
+                "http_status": 202,
+                "attempts": 1,
+                "delivered_at": "2026-04-02T11:05:01Z"
+              }
+            ],
+            "citations": [
+              "HL7 Da Vinci PAS IG v2.2.1",
+              "29 CFR 2560.503-1(f)(2)(iii)(A)"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "request_not_found",
+            "message": "No authorization request matches the supplied request_id."
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_authorization_request",
+      "goal": "Apply the PAS-sanctioned cancellation or modification of a prior authorization during the pend window, or change lines before a final decision.",
+      "behavior": "Preconditions: the case must be pended or under_review. cancel moves the case to cancelled and voids any certification issued on it; modify replaces the service_lines (or urgency) with a superseded prior version, re-derives decision_due_at from the new content and preserves sequence continuity. Final cases, non-open cases and line sets that change or duplicate an existing sequence are refused without state change.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Case to change.",
+          "default": null
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "cancel or modify.",
+          "default": null
+        },
+        {
+          "name": "service_lines",
+          "type": "list[dict]",
+          "description": "Replacement lines for a modify, keeping existing sequences.",
+          "default": null
+        },
+        {
+          "name": "urgency",
+          "type": "string",
+          "description": "Replacement urgency for a modify.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Stated reason for the change.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "PA-2026-000472",
+            "status": "cancelled",
+            "superseded_request_id": null,
+            "voided_authorization_number": null,
+            "decision_due_at": "2026-05-19T11:03:00Z",
+            "clock_basis": "29 CFR 2560.503-1(f)(2)(iii)(A)",
+            "service_lines": [
+              {
+                "sequence": 1,
+                "product_or_service": "72148",
+                "quantity": 1,
+                "authorization_state": "not_certified"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "request_already_final",
+            "message": "The case already carries a final determination; a cancelled or superseded case cannot be modified."
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_additional_information",
+      "goal": "Pend the case and ask for specific missing information; the request itself is a clocked obligation that tolls the decision period for a pended A4 result.",
+      "behavior": "Preconditions: the case is open and has no open information request, and no extension has been used. Records info_request with requested_at, needed_items, respond_by (derived: at least 48 hours urgent / 45 days non-urgent) and tolled_from; sets status=pended, returns the temporary response bundle with A4 and an administrationReferenceNumber plus pended_requires_subscription, and starts the info_request_notice deadline (24 hours urgent, 5 days on an improperly filed pre-service claim). An already-pended case, a used extension or a final case is refused with no state change.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Case to pend.",
+          "default": null
+        },
+        {
+          "name": "needed_items",
+          "type": "list[string]",
+          "description": "Specific items the requestor must supply.",
+          "default": null
+        },
+        {
+          "name": "clinician_review_required",
+          "type": "boolean",
+          "description": "Whether the follow-up requires clinician review.",
+          "default": false
+        },
+        {
+          "name": "respond_by",
+          "type": "string",
+          "description": "Response deadline; derived from urgency when omitted.",
+          "default": null
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "When the request is sent; defaults to now and anchors the tolling interval.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Bundle",
+            "id": "PA-2026-000472-Response",
+            "type": "collection",
+            "identifier": {
+              "system": "http://example.org/SUBMITTER_TRANSACTION_IDENTIFIER",
+              "value": "A12346"
+            },
+            "timestamp": "2026-04-02T11:04:00+05:00",
+            "entry": [
+              {
+                "fullUrl": "http://example.org/fhir/ClaimResponse/PractitionerRequestorPendingResponseExample",
+                "resource": {
+                  "resourceType": "ClaimResponse",
+                  "id": "PractitionerRequestorPendingResponseExample",
+                  "status": "active",
+                  "type": {
+                    "coding": [
+                      {
+                        "system": "http://terminology.hl7.org/CodeSystem/claim-type",
+                        "code": "professional"
+                      }
+                    ]
+                  },
+                  "use": "preauthorization",
+                  "patient": {
+                    "reference": "Patient/SubscriberExample"
+                  },
+                  "created": "2026-04-02T11:04:00+05:00",
+                  "insurer": {
+                    "reference": "Organization/InsurerExample"
+                  },
+                  "requestor": {
+                    "reference": "PractitionerRole/ReferralPractitionerRoleExample"
+                  },
+                  "request": {
+                    "reference": "Claim/ReferralAuthorizationExample"
+                  },
+                  "outcome": "complete",
+                  "item": [
+                    {
+                      "extension": [
+                        {
+                          "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-administrationReferenceNumber",
+                          "valueString": "PEND0001"
+                        }
+                      ],
+                      "itemSequence": 1,
+                      "adjudication": [
+                        {
+                          "extension": [
+                            {
+                              "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-reviewAction",
+                              "extension": [
+                                {
+                                  "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-reviewActionCode",
+                                  "valueCodeableConcept": {
+                                    "coding": [
+                                      {
+                                        "system": "https://codesystem.x12.org/005010/306",
+                                        "code": "A4",
+                                        "display": "Pending"
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "category": {
+                            "coding": [
+                              {
+                                "system": "http://terminology.hl7.org/CodeSystem/adjudication",
+                                "code": "submitted"
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "desk": {
+              "request_id": "PA-2026-000472",
+              "status": "pended",
+              "info_request": {
+                "requested_at": "2026-04-02T11:04:00+05:00",
+                "needed_items": [
+                  "Serial echocardiogram report",
+                  "Six months of conservative-therapy notes"
+                ],
+                "respond_by": "2026-05-17",
+                "tolled_from": "2026-04-02T11:04:00+05:00",
+                "tolled_to": null
+              },
+              "decision_due_at": "2026-05-19T11:03:00Z",
+              "clock_basis": "29 CFR 2560.503-1(f)(2)(iii)(A) + (f)(4) tolling",
+              "pended_requires_subscription": true,
+              "required_action": "create_subscription for org-identifier=9012345678, then deliver_authorization_notification"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "already_pended",
+            "message": "The case already has an open information request; the clock is tolled until the requestor responds."
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_supplemental_information",
+      "goal": "Resume the tolled decision clock when the requested information arrives, so the case returns to work with a recomputed due date.",
+      "behavior": "Preconditions: the case has an open info_request. Closes the tolling interval (sets tolled_to), records the referenced evidence on the case, recomputes decision_due_at from the tolling rule (urgent cases: decision within 48 hours of receipt of the information) and returns the recomputed clock and case state. A case without an open information request is refused.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Pended case being resumed.",
+          "default": null
+        },
+        {
+          "name": "reference",
+          "type": "string",
+          "description": "QuestionnaireResponse, DocumentReference or record id supplied.",
+          "default": null
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "When the information arrived; defaults to now.",
+          "default": null
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "provider, member or plan.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "PA-2026-000472",
+            "status": "under_review",
+            "info_request": {
+              "requested_at": "2026-04-02T11:04:00+05:00",
+              "needed_items": [
+                "Serial echocardiogram report"
+              ],
+              "respond_by": "2026-05-17",
+              "tolled_from": "2026-04-02T11:04:00+05:00",
+              "tolled_to": "2026-05-12T09:00:00Z"
+            },
+            "decision_due_at": "2026-05-27T09:00:00Z",
+            "clock_basis": "29 CFR 2560.503-1(f)(2)(iii)(A) + (f)(4)",
+            "information_reviewed": [
+              "DocumentReference/echo-2026-04"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "no_open_information_request",
+            "message": "The case has no open information request to close."
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_criteria_check",
+      "goal": "Apply the governing medical policy line-by-line and decide whether the case can be certified without clinician review, before routing or deciding it.",
+      "behavior": "Read-only and changes nothing. Selects the policy by policy_id or auto-selects by service code, plan type and date; returns per-line {sequence, policy_id, version, elements_met, elements_failed, auto_certifiable} and a recommendation. Refuses when no policy applies to the line or the case is already final.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Open case to evaluate.",
+          "default": null
+        },
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "Policy to apply; auto-selected when null.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "PA-2026-000471",
+            "lines": [
+              {
+                "sequence": 1,
+                "policy_id": "MDL-118",
+                "version": "2026.1",
+                "elements_met": [
+                  "E1"
+                ],
+                "elements_failed": [],
+                "auto_certifiable": true
+              }
+            ],
+            "recommendation": "auto_certify",
+            "auto_certifiable": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "policy_not_applicable",
+            "message": "No medical policy applies to the requested service code under this plan type and date."
+          }
+        }
+      ]
+    },
+    {
+      "name": "assign_clinical_reviewer",
+      "goal": "Route an open case to a nurse or medical director of the right specialty and level so the utilization determination can be recorded on an appropriate clock.",
+      "behavior": "Sets assigned_reviewer_id and review_level (reviewer_id defaults to the least-loaded qualified reviewer). Refuses a non-physician for a medical_director_level_2 case (reviewer_credentials_insufficient), a reviewer who already decided the same case at a lower level (reviewer_conflict, 29 CFR 2560.503-1(h)(3)(ii)) and any final case (request_final).",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Open case to route.",
+          "default": null
+        },
+        {
+          "name": "review_level",
+          "type": "string",
+          "description": "nurse_level_1 or medical_director_level_2.",
+          "default": null
+        },
+        {
+          "name": "reviewer_id",
+          "type": "string",
+          "description": "Specific reviewer; least-loaded qualified when null.",
+          "default": null
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Routing note recorded on the case.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "PA-2026-000471",
+            "assigned_reviewer_id": "MD-2201",
+            "review_level": "medical_director_level_2",
+            "status": "under_review",
+            "note": "Cardiology criteria; expedited clock"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "reviewer_credentials_insufficient",
+            "message": "A medical_director_level_2 case requires a physician reviewer (MD or DO)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_clinical_review",
+      "goal": "Record the actual utilization determination: map every requested line to a review action code, create the authorization or the adverse outcome, and set the clock result.",
+      "behavior": "Preconditions: the case is open and a reviewer is assigned. Maps every submitted sequence exactly once into ClaimResponse.item.adjudication.extension(reviewAction).code (A1, A2, A3, A4, or A6 for a modified line with the authorized detail returned in addItem linked by itemSequence); issues the authorization number on the first certification; a denial requires a denial reason carried in processNote plus a CMS-0057-F specific reason; a medical-judgment denial by a non-physician is refused (physician_reviewer_required). Returns the updated response bundle with elapsed_hours and within_timeframe. Final cases, missing denial reasons and unknown sequences are refused.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Case under review.",
+          "default": null
+        },
+        {
+          "name": "determinations",
+          "type": "list[dict]",
+          "description": "[{sequence, review_action_code, denial_reason_code, rationale}] - one entry per submitted line.",
+          "default": null
+        },
+        {
+          "name": "criteria_applied",
+          "type": "list[dict]",
+          "description": "[{policy_id, version, elements_met, elements_failed}] actually applied.",
+          "default": null
+        },
+        {
+          "name": "information_reviewed",
+          "type": "list[string]",
+          "description": "Records and attachments actually considered.",
+          "default": []
+        },
+        {
+          "name": "peer_to_peer_offered",
+          "type": "boolean",
+          "description": "Whether peer-to-peer was offered before non-certification on medical-necessity grounds.",
+          "default": false
+        },
+        {
+          "name": "attestation",
+          "type": "string",
+          "description": "Physician attestation when the reviewer issues a denial.",
+          "default": null
+        },
+        {
+          "name": "reviewed_at",
+          "type": "string",
+          "description": "When the review completed; defaults to now.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "PA-2026-000471",
+            "status": "certified_partial",
+            "authorization_number": "AUTH0001",
+            "item": [
+              {
+                "itemSequence": 1,
+                "adjudication": [
+                  {
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-reviewAction",
+                        "extension": [
+                          {
+                            "url": "number",
+                            "valueString": "AUTH0001"
+                          },
+                          {
+                            "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-reviewActionCode",
+                            "valueCodeableConcept": {
+                              "coding": [
+                                {
+                                  "system": "https://codesystem.x12.org/005010/306",
+                                  "code": "A6",
+                                  "display": "Modified"
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ],
+                    "category": {
+                      "coding": [
+                        {
+                          "system": "http://terminology.hl7.org/CodeSystem/adjudication",
+                          "code": "submitted"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ],
+            "addItem": [
+              {
+                "itemSequence": [
+                  1
+                ],
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-itemAuthorizedDetail",
+                    "extension": [
+                      {
+                        "url": "productOrServiceCode",
+                        "valueCodeableConcept": {
+                          "coding": [
+                            {
+                              "system": "https://codesystem.x12.org/005010/1365",
+                              "code": "3",
+                              "display": "Consultation"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "url": "quantity",
+                        "valueQuantity": {
+                          "value": 3
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "adjudication": [
+                  {
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-reviewAction",
+                        "extension": [
+                          {
+                            "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-reviewActionCode",
+                            "valueCodeableConcept": {
+                              "coding": [
+                                {
+                                  "system": "https://codesystem.x12.org/005010/306",
+                                  "code": "A1",
+                                  "display": "Certified in total"
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ],
+                    "category": {
+                      "coding": [
+                        {
+                          "system": "http://terminology.hl7.org/CodeSystem/adjudication",
+                          "code": "submitted"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ],
+            "processNote": [
+              {
+                "number": 1,
+                "type": "display",
+                "text": "Line 2 not certified: quantity limit exceeded (MDL-330, version 2026.1). A specific reason for this denial is provided per CMS-0057-F and 29 CFR 2560.503-1(g)(1)(i)."
+              }
+            ],
+            "review": {
+              "review_level": "medical_director_level_2",
+              "reviewer_id": "MD-2201",
+              "elapsed_hours": 61.4,
+              "within_timeframe": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "missing_denial_reason",
+            "message": "Every denied line must carry a denial_reason_code and a rationale for the processNote."
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_peer_to_peer",
+      "goal": "Record the clinician-to-clinician discussion that can resolve a proposed non-certification and avoid an adverse determination and its notice.",
+      "behavior": "Preconditions: the case has a pending non-certification for which peer-to-peer was offered and no final determination. Writes the peer-to-peer block; on outcome reversed or modified it flips the affected lines to a certified action and creates or extends the authorization. Cases with no pending non-certification, peer-to-peer not offered, or a final case are refused.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Case holding the proposed non-certification.",
+          "default": null
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "Affected line; all affected lines when null.",
+          "default": null
+        },
+        {
+          "name": "clinician_id",
+          "type": "string",
+          "description": "Reviewer clinician who took the discussion.",
+          "default": null
+        },
+        {
+          "name": "scheduled_for",
+          "type": "string",
+          "description": "When the discussion occurred or is scheduled.",
+          "default": null
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "upheld, reversed or modified.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Discussion notes recorded on the review.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "PA-2026-000471",
+            "peer_to_peer": {
+              "scheduled_for": "2026-04-03T15:00:00Z",
+              "clinician_id": "MD-2201",
+              "outcome": "reversed"
+            },
+            "status": "certified",
+            "authorization_number": "AUTH0012",
+            "service_lines": [
+              {
+                "sequence": 1,
+                "authorization_state": "certified",
+                "review_action_code": "A1",
+                "review_action_number": "AUTH0012"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "no_pending_non_certification",
+            "message": "There is no proposed non-certification open for peer-to-peer on this case."
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_decision_notice",
+      "goal": "Produce and deliver the benefit-determination notice with its required content and the PAS response bundle, and record the delivery facts for the compliance sweep.",
+      "behavior": "Preconditions: a determination exists on the case. Builds content from the case unless overridden, issues the notice with its response_bundle and delivery status, and records issued_at/delivered_at. An urgent adverse determination may be given orally but the written notice deadline of three days is started (written_after_oral_notice); a concurrent_reduction notice is checked for delivery early enough to appeal before the reduction; a notice missing required elements is still issued and returns content_missing for check_compliance. Cases without a determination, or approval notices requested for non-adverse cases where none exists, are refused.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Case the notice covers.",
+          "default": null
+        },
+        {
+          "name": "notice_type",
+          "type": "string",
+          "description": "approval, partial_denial, adverse_determination, pended_info_request, extension_notice or concurrent_reduction; derived from the case when null.",
+          "default": null
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "electronic, portal, fax, mail or oral_followed_by_written.",
+          "default": "electronic"
+        },
+        {
+          "name": "oral_notification_at",
+          "type": "string",
+          "description": "When an urgent adverse determination was given orally.",
+          "default": null
+        },
+        {
+          "name": "content",
+          "type": "dict",
+          "description": "Content-element booleans overriding the values built from the case.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "NTC-2026-000318",
+            "request_id": "PA-2026-000471",
+            "notice_type": "partial_denial",
+            "channel": "electronic",
+            "issued_at": "2026-04-04T09:12:00Z",
+            "delivered_at": "2026-04-04T09:12:04Z",
+            "delivery_status": "delivered",
+            "content": {
+              "specific_reason": true,
+              "plan_provision_reference": true,
+              "additional_material_description": true,
+              "review_procedures_and_time_limits": true,
+              "criterion_reliance_statement": true,
+              "scientific_clinical_judgment_explanation": true,
+              "expedited_review_description": true,
+              "external_review_statement": true,
+              "civil_action_statement": false
+            },
+            "content_missing": [
+              "civil_action_statement"
+            ],
+            "appeal_rights": {
+              "internal_appeal_days": 180,
+              "external_review_days": 120,
+              "expedited_appeal_available": true,
+              "external_review_process": "state"
+            },
+            "citations": [
+              "29 CFR 2560.503-1(g)(1)(i)-(vi)",
+              "29 CFR 2560.503-1(h)(3)(i)",
+              "45 CFR 147.136(d)",
+              "CMS-0057-F"
+            ],
+            "within_timeframe": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "determination_missing",
+            "message": "No determination exists on the case, so no notice can be issued."
+          }
+        }
+      ]
+    },
+    {
+      "name": "query_authorizations",
+      "goal": "The PAS Claim/$inquire query-by-example returning the current result for the submitted identifiers, including authorizations replaced since the identifier was issued.",
+      "behavior": "Requires the member-plus-ordering-or-rendering-NPI match; returns zero or more inquiry response bundles, each with a ClaimResponse carrying the current adjudication state and superseded identifier list. When a matching case is subject to special handling it is suppressed and an OperationOutcome warning with an alternative contact number is returned instead. Missing member/NPI match or malformed identifiers are refused.",
+      "parameters": [
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Member identifier of the inquiry.",
+          "default": null
+        },
+        {
+          "name": "ordering_provider_npi",
+          "type": "string",
+          "description": "Ordering provider NPI used for the match.",
+          "default": null
+        },
+        {
+          "name": "rendering_provider_npi",
+          "type": "string",
+          "description": "Rendering provider NPI used for the match.",
+          "default": null
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Restrict to one known case.",
+          "default": null
+        },
+        {
+          "name": "service_code",
+          "type": "string",
+          "description": "Service code queried; not-applicable means no product or service code.",
+          "default": "not-applicable"
+        },
+        {
+          "name": "date_range",
+          "type": "string",
+          "description": "Restrict results to a service-date range.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "operation": "Claim/$inquire",
+            "matched": 2,
+            "outcome_warning": null,
+            "bundles": [
+              {
+                "resourceType": "Bundle",
+                "type": "collection",
+                "id": "InquiryResponse-PA-2026-000471",
+                "entry": [
+                  {
+                    "resource": {
+                      "resourceType": "ClaimResponse",
+                      "id": "PractitionerRequestorResponseExample",
+                      "use": "preauthorization",
+                      "status": "active",
+                      "outcome": "complete",
+                      "request": {
+                        "reference": "Claim/ReferralAuthorizationExample"
+                      },
+                      "item": [
+                        {
+                          "itemSequence": 1,
+                          "adjudication": [
+                            {
+                              "extension": [
+                                {
+                                  "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-reviewAction",
+                                  "extension": [
+                                    {
+                                      "url": "number",
+                                      "valueString": "AUTH0007"
+                                    },
+                                    {
+                                      "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-reviewActionCode",
+                                      "valueCodeableConcept": {
+                                        "coding": [
+                                          {
+                                            "system": "https://codesystem.x12.org/005010/306",
+                                            "code": "A1",
+                                            "display": "Certified in total"
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                }
+                              ],
+                              "category": {
+                                "coding": [
+                                  {
+                                    "system": "http://terminology.hl7.org/CodeSystem/adjudication",
+                                    "code": "submitted"
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "desk": {
+                  "matched_on": "member_id + ordering_provider_npi",
+                  "superseded_identifiers": [
+                    "AUTH0001"
+                  ],
+                  "current": true
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "member_provider_match_required",
+            "message": "Prior authorization inquiries require a match on the member/subscriber id plus the ordering or rendering provider identifier."
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_authorization",
+      "goal": "Withdraw a certification issued in error or superseded by a later review so downstream claims stop citing it, without erasing the notice or appeal record behind it.",
+      "behavior": "Sets the authorization status to voided (or superseded when superseded_by is given) with the effective_at timestamp and reason; the originating notice, appeal and review records are left intact. Unknown or already-voided authorizations are refused with no state change.",
+      "parameters": [
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "Authorization record to withdraw.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Why the certification is withdrawn.",
+          "default": null
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Replacement authorization number when the certification is replaced.",
+          "default": null
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "When the withdrawal takes effect; defaults to now.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "authorization_id": "AUTH-0001",
+            "authorization_number": "AUTH0001",
+            "status": "voided",
+            "superseded_by": null,
+            "effective_at": "2026-04-05T10:00:00Z",
+            "reason": "Issued in error",
+            "notices_preserved": [
+              "NTC-2026-000318"
+            ],
+            "appeals_preserved": [
+              "APL-2026-000092"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "already_voided",
+            "message": "The authorization is already voided or superseded."
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_subscription",
+      "goal": "Register the requestor's sending system so a pended result can be delivered, since a pended case cannot be finalized for the provider without an active subscription.",
+      "behavior": "Enforces the single-topic, rest-hook-only rules and that only the sending system identified by org_identifier may create its own subscription; filter_criteria defaults to org-identifier=<org_identifier>. Returns the subscription record. A mismatched org identifier or an unsupported channel type is refused with no record created.",
+      "parameters": [
+        {
+          "name": "org_identifier",
+          "type": "string",
+          "description": "The requestor's ISA06-equivalent sending-system identifier.",
+          "default": null
+        },
+        {
+          "name": "endpoint",
+          "type": "string",
+          "description": "Callback URL receiving notifications.",
+          "default": null
+        },
+        {
+          "name": "filter_criteria",
+          "type": "string",
+          "description": "Filter expression; defaults to org-identifier=<org_identifier>.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Initial status, normally requested.",
+          "default": "requested"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subscription_id": "SUB-0007",
+            "org_identifier": "9012345678",
+            "channel_type": "rest-hook",
+            "endpoint": "https://ehr.example/fhir/notification",
+            "topic": "http://hl7.org/fhir/us/davinci-pas/SubscriptionTopic/prior-authorization-response",
+            "filter_criteria": "org-identifier=9012345678",
+            "status": "active",
+            "notifications": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "org_identifier_mismatch",
+            "message": "A subscription may only be created by the sending system identified in org_identifier."
+          }
+        }
+      ]
+    },
+    {
+      "name": "deliver_authorization_notification",
+      "goal": "Push the final or intermediate result to a subscribed endpoint and record the receipt - the desk's proof that a pended case was closed for the requestor.",
+      "behavior": "Preconditions: an active subscription matching the requestor (or the given subscription_id, which must belong to the caller). Idempotent per (request_id, event, subscription): a repeat delivery of the same event is refused with notification_already_delivered; a failed delivery records http_status and attempts and leaves the notification in retrying, retryable when retry_failed is true. Inactive or unowned subscriptions are refused.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Case whose result is delivered.",
+          "default": null
+        },
+        {
+          "name": "subscription_id",
+          "type": "string",
+          "description": "Target subscription; all matching subscriptions when null.",
+          "default": null
+        },
+        {
+          "name": "event",
+          "type": "string",
+          "description": "pended, final, modified or cancelled.",
+          "default": null
+        },
+        {
+          "name": "retry_failed",
+          "type": "boolean",
+          "description": "Retry notifications currently in retrying.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deliveries": [
+              {
+                "notification_id": "NTF-2026-0031",
+                "subscription_id": "SUB-0007",
+                "request_id": "PA-2026-000472",
+                "event": "final",
+                "sent_at": "2026-04-04T10:00:00Z",
+                "http_status": 202,
+                "attempts": 1,
+                "delivered_at": "2026-04-04T10:00:01Z",
+                "delivery_status": "delivered"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "subscription_not_active",
+            "message": "No active subscription exists for the requestor's sending system, so the result cannot be delivered."
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_appeal",
+      "goal": "Open an internal appeal against an adverse determination, set its filing window and decision clock, and pin an independent reviewer.",
+      "behavior": "Preconditions: the cited notice carries an adverse determination on the case. Computes filing_window_days (180 for group health, 60 otherwise), sets filing_timely against received_at, derives decision_due_at from appeal type and level, and refuses a reviewer who made the original determination. An urgent appeal may be filed orally or in writing. Expired windows, exhausted appeals, duplicate appeals and cases with no adverse determination are refused with no appeal created.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Case under appeal.",
+          "default": null
+        },
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Adverse determination notice being appealed.",
+          "default": null
+        },
+        {
+          "name": "level",
+          "type": "string",
+          "description": "level_1_internal or level_2_internal.",
+          "default": "level_1_internal"
+        },
+        {
+          "name": "filing_party",
+          "type": "string",
+          "description": "member, provider or authorized_representative.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "standard or expedited.",
+          "default": "standard"
+        },
+        {
+          "name": "submitted_documents",
+          "type": "list[string]",
+          "description": "Documents filed with the appeal.",
+          "default": []
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Appeal clock anchor; defaults to now.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appeal_id": "APL-2026-000092",
+            "request_id": "PA-2026-000471",
+            "notice_id": "NTC-2026-000318",
+            "level": "level_1_internal",
+            "filing_party": "member",
+            "type": "expedited",
+            "received_at": "2026-04-05T08:00:00Z",
+            "filing_window_days": 180,
+            "filing_timely": true,
+            "decision_due_at": "2026-04-08T08:00:00Z",
+            "clock_basis": "29 CFR 2560.503-1(i)(2)(i) (urgent care 72 hours)",
+            "reviewer_id": "MD-3310",
+            "consulting_clinician_id": "MD-1188",
+            "reviewer_independent": true,
+            "new_information_considered": true,
+            "resolution": "pending",
+            "decision_at": null,
+            "within_timeframe": true,
+            "external_review": null,
+            "citations": [
+              "29 CFR 2560.503-1(h)(3)(ii)",
+              "29 CFR 2560.503-1(h)(3)(iii)",
+              "29 CFR 2560.503-1(i)(2)(i)"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "appeal_window_expired",
+            "message": "The filing window for this adverse determination has closed."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_appeal",
+      "goal": "Read one appeal with its reviewer independence, consulting clinician, clock and external-review linkage before deciding it or referring it.",
+      "behavior": "Read-only. Returns the appeal with its filing facts, derived clock, reviewer and consultant, resolution, external_review block and citations. Unknown appeal ids are refused.",
+      "parameters": [
+        {
+          "name": "appeal_id",
+          "type": "string",
+          "description": "Appeal id from file_appeal.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appeal_id": "APL-2026-000092",
+            "request_id": "PA-2026-000471",
+            "notice_id": "NTC-2026-000318",
+            "level": "level_1_internal",
+            "filing_party": "member",
+            "type": "expedited",
+            "received_at": "2026-04-05T08:00:00Z",
+            "filing_window_days": 180,
+            "filing_timely": true,
+            "decision_due_at": "2026-04-08T08:00:00Z",
+            "reviewer_id": "MD-3310",
+            "consulting_clinician_id": "MD-1188",
+            "reviewer_independent": true,
+            "new_information_considered": true,
+            "resolution": "pending",
+            "decision_at": null,
+            "within_timeframe": null,
+            "external_review": null,
+            "citations": [
+              "29 CFR 2560.503-1(i)(2)(i)"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "appeal_not_found",
+            "message": "No appeal matches the supplied appeal_id."
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_appeal_decision",
+      "goal": "Resolve an internal appeal, apply the independence and consultation rules, reverse the case state on an overturn and set the external-review route on an upheld denial.",
+      "behavior": "Preconditions: the appeal is open. Enforces that the reviewer is neither the original decision-maker nor a subordinate (reviewer_conflict) and that a medical-judgment appeal has a consulting clinician who did not advise on the original determination (consultation_required); recomputes within_timeframe against the appeal clock; on overturn or partial_overturn reverses the authorization/administrative state, and on uphold records the external-review request window. Returns the appeal plus the updated request state. Closed appeals are refused.",
+      "parameters": [
+        {
+          "name": "appeal_id",
+          "type": "string",
+          "description": "Open appeal being resolved.",
+          "default": null
+        },
+        {
+          "name": "resolution",
+          "type": "string",
+          "description": "overturn, uphold or partial_overturn.",
+          "default": null
+        },
+        {
+          "name": "rationale",
+          "type": "string",
+          "description": "Recorded basis for the decision.",
+          "default": null
+        },
+        {
+          "name": "reviewer_id",
+          "type": "string",
+          "description": "Reviewing clinician, independent of the original decision.",
+          "default": null
+        },
+        {
+          "name": "consulting_clinician_id",
+          "type": "string",
+          "description": "Consulting clinician when the appeal turns on medical judgment.",
+          "default": null
+        },
+        {
+          "name": "new_information_considered",
+          "type": "boolean",
+          "description": "Whether information not considered initially was reviewed.",
+          "default": false
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "When resolved; defaults to now.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appeal_id": "APL-2026-000092",
+            "request_id": "PA-2026-000471",
+            "level": "level_1_internal",
+            "resolution": "overturn",
+            "decision_at": "2026-04-06T14:20:00Z",
+            "within_timeframe": true,
+            "reviewer_id": "MD-3310",
+            "consulting_clinician_id": "MD-1188",
+            "reviewer_independent": true,
+            "new_information_considered": true,
+            "resulting_authorization": {
+              "authorization_number": "AUTH0012",
+              "validity_period": {
+                "start": "2026-04-06",
+                "end": "2026-07-06"
+              }
+            },
+            "external_review": null,
+            "request_state": {
+              "status": "certified",
+              "authorization_number": "AUTH0012"
+            },
+            "citations": [
+              "29 CFR 2560.503-1(h)(3)(ii)",
+              "29 CFR 2560.503-1(h)(3)(iii)",
+              "29 CFR 2560.503-1(i)(2)(i)"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "consultation_required",
+            "message": "An appeal turning on medical judgment requires consultation with a clinician of appropriate training and experience who was not consulted on the original determination."
+          }
+        }
+      ]
+    },
+    {
+      "name": "refer_to_external_review",
+      "goal": "Move an upheld denial to independent external review after internal remedies are exhausted, setting the request window and the IRO determination clock.",
+      "behavior": "Preconditions: internal appeals are exhausted on an upheld denial. Sets iro_organization (assigned when null) and process from the plan profile, and records the request window of at least four months from the adverse or final internal adverse determination plus a determination clock of 45 days, or 72 hours when expedited. Unexhausted, out-of-window or non-upheld cases are refused with no external-review block created.",
+      "parameters": [
+        {
+          "name": "appeal_id",
+          "type": "string",
+          "description": "Appeal bearing the upheld denial.",
+          "default": null
+        },
+        {
+          "name": "process",
+          "type": "string",
+          "description": "state or federal; defaults from the plan profile's external_review_process.",
+          "default": null
+        },
+        {
+          "name": "iro_organization",
+          "type": "string",
+          "description": "Independent review organization; assigned when null.",
+          "default": null
+        },
+        {
+          "name": "expedited",
+          "type": "boolean",
+          "description": "Whether the external review is expedited.",
+          "default": false
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "When the consumer requested external review; defaults to now.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appeal_id": "APL-2026-000087",
+            "external_review": {
+              "iro_organization": "IRO-MidAtlantic",
+              "request_window_end": "2026-08-02",
+              "determination_due_at": "2026-05-20",
+              "expedited": false,
+              "outcome": "pending"
+            },
+            "process": "state",
+            "citations": [
+              "45 CFR 147.136(d)"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "internal_appeals_not_exhausted",
+            "message": "External review requires exhaustion of the plan's internal appeal remedies on an upheld denial."
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_external_review_determination",
+      "goal": "Bind the IRO's binding decision back onto the case and the authorization ledger, issuing the certification an overturned denial should have produced.",
+      "behavior": "Preconditions: an external review is pending for the appeal. Records the outcome, determination_at, iro_determination_id and rationale; on overturn or partial_overturn it creates the authorization that must have issued and returns the compliance consequence of the reversed denial, plus refreshed deadlines. A determination after the deadline is recorded and still accepted with a missed-clock consequence; appeals without a pending external review are refused.",
+      "parameters": [
+        {
+          "name": "appeal_id",
+          "type": "string",
+          "description": "Appeal with a pending external review.",
+          "default": null
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "overturn, uphold or partial_overturn.",
+          "default": null
+        },
+        {
+          "name": "determination_at",
+          "type": "string",
+          "description": "When the IRO issued the determination.",
+          "default": null
+        },
+        {
+          "name": "iro_determination_id",
+          "type": "string",
+          "description": "The IRO's determination identifier.",
+          "default": null
+        },
+        {
+          "name": "rationale",
+          "type": "string",
+          "description": "The IRO's stated rationale.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appeal_id": "APL-2026-000087",
+            "resolution": "overturn",
+            "external_review": {
+              "iro_organization": "IRO-MidAtlantic",
+              "request_window_end": "2026-08-02",
+              "determination_due_at": "2026-05-20",
+              "expedited": false,
+              "outcome": "overturn"
+            },
+            "resulting_authorization": {
+              "authorization_number": "AUTH0021",
+              "validity_period": {
+                "start": "2026-05-18",
+                "end": "2026-08-18"
+              }
+            },
+            "compliance_consequence": {
+              "code": "DENIAL_REVERSED_BY_IRO",
+              "exposure": "compliance_violation",
+              "remedy": "honor AUTH0021 and reprocess affected claims"
+            },
+            "deadlines": [
+              {
+                "deadline_id": "DL-2026-004503",
+                "kind": "external_review_decision",
+                "status": "met",
+                "due_at": "2026-05-20",
+                "basis": "45 CFR 147.136(d)"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "external_review_not_pending",
+            "message": "No external review is pending for this appeal."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "The dated obligation inventory across the desk, so open, at-risk and missed clocks can be worked before they become compliance findings.",
+      "behavior": "Read-only and never refuses. Recomputes every deadline on demand from requests, info requests, notices, appeals and subscriptions against the desk as_of_date, filtering by kind, due range, status, subject_id and plan type up to limit. Returns the as_of date and matching deadline rows.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Deadline kind filter, e.g. initial_decision or appeal_decision.",
+          "default": null
+        },
+        {
+          "name": "due_from",
+          "type": "string",
+          "description": "Earliest due_at included.",
+          "default": null
+        },
+        {
+          "name": "due_to",
+          "type": "string",
+          "description": "Latest due_at included.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "upcoming, due_soon, met, missed or at_risk.",
+          "default": null
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Restrict to one request, appeal or subscription.",
+          "default": null
+        },
+        {
+          "name": "plan_type",
+          "type": "string",
+          "description": "Restrict to cases under this plan type.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum rows returned.",
+          "default": 25
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of_date": "2026-04-05",
+            "deadlines": [
+              {
+                "deadline_id": "DL-2026-004471",
+                "kind": "initial_decision",
+                "subject_type": "authorization_request",
+                "subject_id": "PA-2026-000472",
+                "due_at": "2026-05-19T11:03:00Z",
+                "status": "at_risk",
+                "basis": "29 CFR 2560.503-1(f)(2)(iii)(A)",
+                "days_late": 0,
+                "exposure": "compliance_violation"
+              },
+              {
+                "deadline_id": "DL-2026-004472",
+                "kind": "info_request_notice",
+                "subject_type": "authorization_request",
+                "subject_id": "PA-2026-000472",
+                "due_at": "2026-04-02T12:00:00Z",
+                "status": "met",
+                "basis": "29 CFR 2560.503-1(c)(1)(i)/f(2)(i)",
+                "days_late": 0,
+                "exposure": "none"
+              },
+              {
+                "deadline_id": "DL-2026-004480",
+                "kind": "appeal_decision",
+                "subject_type": "appeal",
+                "subject_id": "APL-2026-000092",
+                "due_at": "2026-04-08T08:00:00Z",
+                "status": "met",
+                "basis": "29 CFR 2560.503-1(i)(2)(i)",
+                "hours_late": 0,
+                "exposure": "none"
+              },
+              {
+                "deadline_id": "DL-2026-004491",
+                "kind": "external_review_request_window",
+                "subject_type": "appeal",
+                "subject_id": "APL-2026-000087",
+                "due_at": "2026-08-02",
+                "status": "upcoming",
+                "basis": "45 CFR 147.136(d)",
+                "days_late": 0,
+                "exposure": "external_review_right_lost"
+              },
+              {
+                "deadline_id": "DL-2026-004502",
+                "kind": "notification_delivery",
+                "subject_type": "subscription",
+                "subject_id": "SUB-0007",
+                "due_at": "2026-04-04T10:00:00Z",
+                "status": "missed",
+                "basis": "PAS IG §spec-51/§spec-54",
+                "days_late": 1,
+                "exposure": "pended_result_undelivered"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "goal": "The rule sweep that ties every entity together, recomputes clocks and states what each missed obligation costs, so the desk can remediate before an external finding.",
+      "behavior": "Read-only and never refuses. Recomputes clocks and cross-checks decision timeliness against the plan-type/urgency clock, extension notice timeliness and the one-extension limit, information-request send deadlines, completeness of adverse-notice content, appeal timeliness with independence and consultation, external-review windows and statements, pended cases having an active subscription and a delivered final notification, absence of citations to expired or voided authorizations, and urgent cases not decided on a standard clock. Returns violations with code, subject, message, citations, remedy and exposure, plus the checks that passed and deadline totals.",
+      "parameters": [
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "Date the sweep is computed against; defaults to today.",
+          "default": null
+        },
+        {
+          "name": "plan_type",
+          "type": "string",
+          "description": "Restrict the sweep to one plan type.",
+          "default": null
+        },
+        {
+          "name": "include_ok",
+          "type": "boolean",
+          "description": "Include the checks that passed.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of_date": "2026-04-05",
+            "violations": [
+              {
+                "code": "NOTICE_CONTENT_INCOMPLETE",
+                "subject_id": "NTC-2026-000318",
+                "message": "Adverse determination notice omits the statement of the claimant's right to bring a civil action.",
+                "citations": [
+                  "29 CFR 2560.503-1(g)(1)(iv)"
+                ],
+                "remedy": "issue_decision_notice (corrected notice)",
+                "exposure": "deemed_exhaustion"
+              },
+              {
+                "code": "PENDED_WITHOUT_SUBSCRIPTION",
+                "subject_id": "PA-2026-000472",
+                "message": "Item is pended (A4) and the requestor's sending system has no active PAS subscription, so the final result cannot be delivered.",
+                "citations": [
+                  "PAS IG §spec-51",
+                  "PAS IG §spec-58"
+                ],
+                "remedy": "create_subscription",
+                "exposure": "pended_result_undelivered"
+              },
+              {
+                "code": "URGENT_DECIDED_ON_STANDARD_CLOCK",
+                "subject_id": "PA-2026-000455",
+                "message": "Case was recorded expedited but the decision clock applied was the 15-day pre-service clock.",
+                "citations": [
+                  "29 CFR 2560.503-1(f)(2)(i)"
+                ],
+                "remedy": "list_deadlines / re-decide within 72 hours",
+                "exposure": "compliance_violation"
+              }
+            ],
+            "ok": [
+              "extension_notice_timeliness",
+              "appeal_reviewer_independence",
+              "authorization_validity_cited",
+              "external_review_statements"
+            ],
+            "totals": {
+              "open_deadlines": 41,
+              "at_risk": 6,
+              "missed": 1,
+              "exposures": {
+                "deemed_exhaustion": 1,
+                "pended_result_undelivered": 1
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
