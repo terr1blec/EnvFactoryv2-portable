@@ -1,0 +1,2000 @@
+{
+  "name": "CredApply",
+  "description": "CredApply is a centralized credential-application environment that combines a Cal State Apply-style CAS applicant portal, a CalAPA educator-leadership assessment registration portal, and a small WebAdMIT API console. The agent is a Teaching Credential applicant who completes CAS program applications (sections, materials, recommendations, fees, submission) and registers, submits, and receives results for all three CalAPA cycles while a simulated day-tick clock advances deadlines.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "Applicant",
+      "fields": [
+        {
+          "name": "applicant_id",
+          "type": "string",
+          "description": "Auto-generated 9-digit CAS ID string, e.g. 123456789, used in both portals and in WebAdMIT file naming. Immutable after creation."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "First name, 1 to 50 characters, required at account creation."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Last name, 1 to 50 characters, required at account creation."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Unique login email for the CAS portal; duplicate emails are refused. Recommendation request emails originate from calstateapply@liaisoncas.com."
+        },
+        {
+          "name": "applicant_type",
+          "type": "string",
+          "description": "One of Freshman, Transfer, Returning, Graduate, International, Teaching Credential. Determines which programs are visible and selectable."
+        },
+        {
+          "name": "citizenship_status",
+          "type": "string",
+          "description": "Examples: US Citizen, Permanent Resident, Non-Resident, AB540 Non-Resident Tuition Exception. Affects fee-waiver eligibility."
+        },
+        {
+          "name": "residency_years",
+          "type": "integer",
+          "description": "Number of years as a California resident; must be greater than 1 for fee-waiver eligibility."
+        },
+        {
+          "name": "permanent_home_state",
+          "type": "string",
+          "description": "Permanent home state; must not be the string none or the fee waiver is silently denied."
+        },
+        {
+          "name": "dependent_status",
+          "type": "string",
+          "description": "Dependent or Independent. If Dependent with family_size 1, the fee waiver is silently denied."
+        },
+        {
+          "name": "family_size",
+          "type": "integer",
+          "description": "Family size, integer at least 1. Used in fee-waiver silent-denial checks."
+        },
+        {
+          "name": "adjusted_gross_income",
+          "type": "float",
+          "description": "Adjusted gross income, float >= 0. Must differ from untaxed_income or the fee waiver is silently denied."
+        },
+        {
+          "name": "untaxed_income",
+          "type": "float",
+          "description": "Untaxed income, float >= 0. Must differ from adjusted_gross_income or the fee waiver is silently denied."
+        },
+        {
+          "name": "eop_interest",
+          "type": "boolean",
+          "description": "Defaults false. When true, an EOP tile appears under Supporting Information and EOP recommendation rules apply."
+        },
+        {
+          "name": "ferpa_consent_preference",
+          "type": "string",
+          "description": "Stored per recommendation request, not per applicant; retained here for convenience. Null until a request is created."
+        }
+      ]
+    },
+    {
+      "name": "Term",
+      "fields": [
+        {
+          "name": "term_id",
+          "type": "string",
+          "description": "Internal ID with trm_ prefix. Immutable."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable term name, e.g. Fall 2027 or Spring 2027."
+        },
+        {
+          "name": "application_opens_at",
+          "type": "string",
+          "description": "ISO date the portal opens; for Fall terms this is October 1 of the prior year."
+        },
+        {
+          "name": "application_closes_at",
+          "type": "string",
+          "description": "ISO date the portal closes; June 30 of the cycle year."
+        },
+        {
+          "name": "filing_deadline",
+          "type": "string",
+          "description": "Priority application deadline for the term, e.g. Fall 2027 is 2026-11-30."
+        }
+      ]
+    },
+    {
+      "name": "Program",
+      "fields": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Internal program ID with prg_ prefix."
+        },
+        {
+          "name": "campus",
+          "type": "string",
+          "description": "CSU campus name, e.g. San José State University."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Credential program name, e.g. Multiple Subject Teaching Credential."
+        },
+        {
+          "name": "applicant_type",
+          "type": "string",
+          "description": "Applicant type that can view and apply to this program; programs are hidden when the applicant type does not match."
+        },
+        {
+          "name": "term_id",
+          "type": "string",
+          "description": "Foreign key to the Term this program belongs to."
+        },
+        {
+          "name": "delivery_type",
+          "type": "string",
+          "description": "One of Face-to-face, Online, Hybrid."
+        },
+        {
+          "name": "deadline",
+          "type": "string",
+          "description": "ISO datetime program-specific filing deadline; after this date submission is blocked and the campus must be contacted."
+        },
+        {
+          "name": "application_fee",
+          "type": "float",
+          "description": "Fee to apply to this program; defaults to 70.00."
+        },
+        {
+          "name": "accepts_fee_waiver",
+          "type": "boolean",
+          "description": "False for extension and other programs that cannot accept fee waivers; set per program in reference data."
+        },
+        {
+          "name": "required_documents",
+          "type": "list[string]",
+          "description": "Document types required for this program, e.g. Resume, Personal Statement, Unofficial Transcript."
+        },
+        {
+          "name": "recommendations_required",
+          "type": "integer",
+          "description": "Number of recommendation forms required, e.g. 3 for most programs, 2 for EOP programs."
+        },
+        {
+          "name": "recommendation_rule",
+          "type": "string",
+          "description": "Category rule for accepted recommendations, e.g. at_least_one_academic, at_least_one_work_experience, field_liaison_required, eop_two_with_one_academic."
+        },
+        {
+          "name": "eop_program",
+          "type": "boolean",
+          "description": "Whether the program participates in EOP; affects recommendation counts and deadlines."
+        },
+        {
+          "name": "application_status",
+          "type": "string",
+          "description": "Computed per applicant for this program: In Progress, Received, or Completed."
+        }
+      ]
+    },
+    {
+      "name": "Application",
+      "fields": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Internal application ID with app_ prefix."
+        },
+        {
+          "name": "applicant_id",
+          "type": "string",
+          "description": "Foreign key to the Applicant."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Foreign key to the selected Program. Only one program per campus per term is allowed."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle status: In Progress -> Received -> Completed. Completed is final and available to programs."
+        },
+        {
+          "name": "section_states",
+          "type": "dict",
+          "description": "Four booleans: personal_information, academic_history, supporting_information, program_materials. All must become true before fee-waiver determination and submission."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO datetime when the application was submitted; null until submission."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO datetime when payment was processed and the application became available to programs; null until completion."
+        },
+        {
+          "name": "eop_applied",
+          "type": "boolean",
+          "description": "True when the applicant has eop_interest and the program is an EOP program."
+        }
+      ]
+    },
+    {
+      "name": "Document",
+      "fields": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Internal document ID with doc_ prefix."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Foreign key to the Application the document was uploaded for."
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "One of Resume/CV, Personal Statement, Unofficial Transcript, Test Score Report, Other."
+        },
+        {
+          "name": "filename",
+          "type": "string",
+          "description": "Uploaded filename; must end in .pdf."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Uploaded or Received; Received means the processed receipt date has been set."
+        },
+        {
+          "name": "uploaded_at",
+          "type": "string",
+          "description": "ISO datetime of upload."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO datetime when the document was processed as received; null until then."
+        }
+      ]
+    },
+    {
+      "name": "AcademicRecord",
+      "fields": [
+        {
+          "name": "academic_record_id",
+          "type": "string",
+          "description": "Internal academic record ID with are_ prefix."
+        },
+        {
+          "name": "applicant_id",
+          "type": "string",
+          "description": "Foreign key to the Applicant."
+        },
+        {
+          "name": "institution",
+          "type": "string",
+          "description": "College or university name for the transcript or foreign evaluation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Ordered or Received; Received typically posts about five business days after ordering."
+        },
+        {
+          "name": "ordered_at",
+          "type": "string",
+          "description": "ISO datetime when the transcript or evaluation was ordered."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO datetime when it posted as received; null until then."
+        }
+      ]
+    },
+    {
+      "name": "RecommendationRequest",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Internal request ID with req_ prefix."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Foreign key to the Application the evaluation is for."
+        },
+        {
+          "name": "evaluator_full_name",
+          "type": "string",
+          "description": "Full name of the evaluator; required."
+        },
+        {
+          "name": "evaluator_email",
+          "type": "string",
+          "description": "Email of the evaluator; the request email is sent to this address immediately on creation."
+        },
+        {
+          "name": "evaluator_category",
+          "type": "string",
+          "description": "Academic, Work Experience, or Field Liaison."
+        },
+        {
+          "name": "relationship",
+          "type": "string",
+          "description": "Relationship to the applicant, e.g. Major Professor, Employment Supervisor, Field Liaison, Family Member. Family members are ineligible."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Applicant-assigned ISO date; recommended 1 to 2 weeks before the application deadline."
+        },
+        {
+          "name": "personal_message",
+          "type": "string",
+          "description": "Required message included in the email body to the evaluator."
+        },
+        {
+          "name": "ferpa_waiver",
+          "type": "boolean",
+          "description": "Required and binding; cannot be changed after creation."
+        },
+        {
+          "name": "permission_contact",
+          "type": "boolean",
+          "description": "Permission to contact the recommender/reference."
+        },
+        {
+          "name": "permission_programs_contact",
+          "type": "boolean",
+          "description": "Permission for schools to contact the recommender/reference."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Requested, Accepted, Completed, Declined, or Expired. Expired appears only after the cycle closes."
+        },
+        {
+          "name": "complete_date",
+          "type": "string",
+          "description": "ISO datetime when the recommendation was submitted; null until Completed."
+        },
+        {
+          "name": "submitted_filename",
+          "type": "string",
+          "description": "PDF letter uploaded by the evaluator; null until the request is completed."
+        }
+      ]
+    },
+    {
+      "name": "Payment",
+      "fields": [
+        {
+          "name": "payment_id",
+          "type": "string",
+          "description": "Internal payment ID with pay_ prefix."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Foreign key to the Application being paid for."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Amount actually charged after coupon and fee waiver; normally 70.00 before reductions."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "Credit Card, PayPal, or Pre-paid Card."
+        },
+        {
+          "name": "card_brand",
+          "type": "string",
+          "description": "Visa, Mastercard, American Express, or Discover; present only for credit card payments."
+        },
+        {
+          "name": "coupon_code_id",
+          "type": "string",
+          "description": "Foreign key to the CouponCode applied, if any."
+        },
+        {
+          "name": "fee_waiver_used",
+          "type": "boolean",
+          "description": "True when a fee waiver was applied to this payment."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Paid or Refunded. Refunded is never issued in this environment; application fees are non-refundable."
+        },
+        {
+          "name": "paid_at",
+          "type": "string",
+          "description": "ISO datetime the payment was processed."
+        }
+      ]
+    },
+    {
+      "name": "CouponCode",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Unique coupon code string, e.g. SJSU-FALL27-100."
+        },
+        {
+          "name": "value",
+          "type": "float",
+          "description": "Dollar amount the coupon covers."
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "ISO date after which the coupon cannot be used."
+        },
+        {
+          "name": "used",
+          "type": "boolean",
+          "description": "Single-use flag; true once redeemed on a payment."
+        },
+        {
+          "name": "used_at",
+          "type": "string",
+          "description": "ISO datetime when redeemed; null until used."
+        },
+        {
+          "name": "campus",
+          "type": "string",
+          "description": "Campus the coupon applies to; using it for another campus is refused."
+        }
+      ]
+    },
+    {
+      "name": "FeeWaiver",
+      "fields": [
+        {
+          "name": "waiver_id",
+          "type": "string",
+          "description": "Internal fee waiver ID with fwa_ prefix."
+        },
+        {
+          "name": "applicant_id",
+          "type": "string",
+          "description": "Foreign key to the Applicant."
+        },
+        {
+          "name": "term_id",
+          "type": "string",
+          "description": "Foreign key to the Term. Waivers are per term and non-transferable."
+        },
+        {
+          "name": "eligible",
+          "type": "boolean",
+          "description": "Computed only when all four application sections are green; false before then."
+        },
+        {
+          "name": "waivers_remaining",
+          "type": "integer",
+          "description": "Eligible applicants receive four application fee waivers per term; decremented when one is used."
+        },
+        {
+          "name": "denial_reason",
+          "type": "string",
+          "description": "Nullable; documents the silent-denial cause, e.g. dependent with family size 1, equal income fields, or permanent home state none."
+        }
+      ]
+    },
+    {
+      "name": "CalAPACycle",
+      "fields": [
+        {
+          "name": "cycle_number",
+          "type": "integer",
+          "description": "1, 2, or 3."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Official cycle name, e.g. Leadership Cycle 1: Analyzing Data to Inform School Improvement and Promote Equity."
+        },
+        {
+          "name": "registration_fee",
+          "type": "float",
+          "description": "Cycle 1 is 125.00; Cycles 2 and 3 are 150.00."
+        },
+        {
+          "name": "rubric_count",
+          "type": "integer",
+          "description": "Number of rubrics: 8 for Cycle 1, 7 for Cycles 2 and 3."
+        },
+        {
+          "name": "passing_score",
+          "type": "integer",
+          "description": "Passing standard: 15 for Cycle 1, 14 for Cycles 2 and 3."
+        },
+        {
+          "name": "score_verification_fee",
+          "type": "float",
+          "description": "Score verification fee: 80.00 for Cycle 1, 100.00 for Cycles 2 and 3."
+        },
+        {
+          "name": "materials_version",
+          "type": "string",
+          "description": "Materials version, e.g. Version 09 for the 2026-27 program year."
+        }
+      ]
+    },
+    {
+      "name": "CalAPARegistration",
+      "fields": [
+        {
+          "name": "registration_id",
+          "type": "string",
+          "description": "Internal registration ID with cpa_ prefix."
+        },
+        {
+          "name": "applicant_id",
+          "type": "string",
+          "description": "Foreign key to the Applicant."
+        },
+        {
+          "name": "cycle_number",
+          "type": "integer",
+          "description": "Foreign key to CalAPACycle; one cycle per registration."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Registered, Submitted, Reported, Withdrawn, or Expired."
+        },
+        {
+          "name": "registered_at",
+          "type": "string",
+          "description": "ISO datetime of registration."
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "ISO datetime equal to registered_at plus one year; the registration expires automatically if not submitted or withdrawn."
+        },
+        {
+          "name": "score_report_by_email",
+          "type": "boolean",
+          "description": "Whether the candidate requested results by email."
+        },
+        {
+          "name": "background_answers",
+          "type": "dict",
+          "description": "Identity/background answers: ethnicity, language, preparation_program, program_length, program_type."
+        },
+        {
+          "name": "fee_paid",
+          "type": "boolean",
+          "description": "True once the registration fee has been paid by credit, debit, or check card."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO datetime the cycle was submitted for scoring; null until submission."
+        },
+        {
+          "name": "submission_deadline",
+          "type": "string",
+          "description": "Submit-by deadline for the chosen window, 11:59 p.m. Pacific Time; null until submission."
+        },
+        {
+          "name": "reporting_date",
+          "type": "string",
+          "description": "ISO date on which results are reported for the chosen window; null until submission."
+        },
+        {
+          "name": "result",
+          "type": "dict",
+          "description": "Nullable result dict with score, passed, rubrics, and reported_at; populated on the reporting date."
+        }
+      ]
+    },
+    {
+      "name": "CalAPASubmissionWindow",
+      "fields": [
+        {
+          "name": "reporting_date",
+          "type": "string",
+          "description": "ISO date results are reported, e.g. 2027-03-11."
+        },
+        {
+          "name": "submit_by",
+          "type": "string",
+          "description": "ISO datetime the cycle must be submitted by, 11:59 p.m. Pacific Time on the paired deadline."
+        },
+        {
+          "name": "program_year",
+          "type": "string",
+          "description": "Program year, e.g. 2026-27."
+        }
+      ]
+    },
+    {
+      "name": "Notification",
+      "fields": [
+        {
+          "name": "notification_id",
+          "type": "string",
+          "description": "Internal notification ID with ntf_ prefix."
+        },
+        {
+          "name": "applicant_id",
+          "type": "string",
+          "description": "Foreign key to the Applicant."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Examples: Application Received, Recommendation Completed, Recommendation Declined, Fee Waiver Available, Deadline Reminder, CalAPA Results Available, Program Ineligible."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Human-readable notification text."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO datetime when the notification was created."
+        },
+        {
+          "name": "read",
+          "type": "boolean",
+          "description": "False until the applicant reads the notification."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_account",
+      "description": "Creates the CAS account and Extended Profile for the applicant. Generates a unique 9-digit CAS ID and persists all profile fields; no application is created yet. Returns the Applicant object. Duplicate email is refused with EmailAlreadyExists; invalid applicant_type or invalid email are refused and no account is created.",
+      "parameters": [
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Applicant first name, 1 to 50 chars.",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Applicant last name, 1 to 50 chars.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Unique login email.",
+          "default": null
+        },
+        {
+          "name": "applicant_type",
+          "type": "string",
+          "description": "One of the valid applicant types; determines visible programs.",
+          "default": null
+        },
+        {
+          "name": "citizenship_status",
+          "type": "string",
+          "description": "Citizenship status used for fee-waiver eligibility.",
+          "default": null
+        },
+        {
+          "name": "residency_years",
+          "type": "integer",
+          "description": "Years as a California resident.",
+          "default": null
+        },
+        {
+          "name": "permanent_home_state",
+          "type": "string",
+          "description": "Permanent home state.",
+          "default": null
+        },
+        {
+          "name": "dependent_status",
+          "type": "string",
+          "description": "Dependent or Independent.",
+          "default": null
+        },
+        {
+          "name": "family_size",
+          "type": "integer",
+          "description": "Family size, at least 1.",
+          "default": null
+        },
+        {
+          "name": "adjusted_gross_income",
+          "type": "float",
+          "description": "Adjusted gross income.",
+          "default": null
+        },
+        {
+          "name": "untaxed_income",
+          "type": "float",
+          "description": "Untaxed income.",
+          "default": null
+        },
+        {
+          "name": "eop_interest",
+          "type": "boolean",
+          "description": "Whether the applicant is interested in EOP programs.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "applicant_id": "123456789",
+            "first_name": "Jane",
+            "last_name": "Smith",
+            "email": "jane.smith@example.edu",
+            "applicant_type": "Teaching Credential",
+            "citizenship_status": "US Citizen",
+            "residency_years": 3,
+            "permanent_home_state": "California",
+            "dependent_status": "Independent",
+            "family_size": 2,
+            "adjusted_gross_income": 45000.0,
+            "untaxed_income": 0.0,
+            "eop_interest": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "EmailAlreadyExists"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_account",
+      "description": "Returns the current Applicant with the extended profile. Preconditions: an account must exist. Refused with ApplicantNotFound if the account cannot be found.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "applicant_id": "123456789",
+            "first_name": "Jane",
+            "last_name": "Smith",
+            "email": "jane.smith@example.edu",
+            "applicant_type": "Teaching Credential"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ApplicantNotFound"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_extended_profile",
+      "description": "Updates Extended Profile fields such as applicant type, residency, and financial answers. Only provided fields are changed. Preconditions: no application may have been submitted; otherwise refused with ApplicationSubmittedReadOnly and the profile remains unchanged. Returns the updated Applicant object.",
+      "parameters": [
+        {
+          "name": "applicant_type",
+          "type": "string",
+          "description": "New applicant type.",
+          "default": null
+        },
+        {
+          "name": "citizenship_status",
+          "type": "string",
+          "description": "New citizenship status.",
+          "default": null
+        },
+        {
+          "name": "residency_years",
+          "type": "integer",
+          "description": "New California residency years.",
+          "default": null
+        },
+        {
+          "name": "permanent_home_state",
+          "type": "string",
+          "description": "New permanent home state.",
+          "default": null
+        },
+        {
+          "name": "dependent_status",
+          "type": "string",
+          "description": "New dependent status.",
+          "default": null
+        },
+        {
+          "name": "family_size",
+          "type": "integer",
+          "description": "New family size.",
+          "default": null
+        },
+        {
+          "name": "adjusted_gross_income",
+          "type": "float",
+          "description": "New adjusted gross income.",
+          "default": null
+        },
+        {
+          "name": "untaxed_income",
+          "type": "float",
+          "description": "New untaxed income.",
+          "default": null
+        },
+        {
+          "name": "eop_interest",
+          "type": "boolean",
+          "description": "New EOP interest flag.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "applicant_id": "123456789",
+            "applicant_type": "Teaching Credential",
+            "residency_years": 3,
+            "permanent_home_state": "California",
+            "dependent_status": "Independent",
+            "family_size": 2,
+            "adjusted_gross_income": 45000.0,
+            "untaxed_income": 0.0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ApplicationSubmittedReadOnly"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_programs",
+      "description": "Returns the Application Dates and Deadlines program lookup. Only programs open at the current simulated time and matching the applicant Extended Profile are returned. Optional filters by term, applicant type, or EOP-only. Refused with TermNotFound when an unknown term is requested.",
+      "parameters": [
+        {
+          "name": "term_id",
+          "type": "string",
+          "description": "Optional term filter.",
+          "default": null
+        },
+        {
+          "name": "applicant_type",
+          "type": "string",
+          "description": "Optional applicant type filter.",
+          "default": null
+        },
+        {
+          "name": "eop_only",
+          "type": "boolean",
+          "description": "If true, only EOP programs are returned.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "programs": [
+              {
+                "program_id": "prg_001",
+                "campus": "San José State University",
+                "name": "Multiple Subject Teaching Credential",
+                "delivery_type": "Face-to-face",
+                "deadline": "2026-11-30T23:59:00-08:00",
+                "application_fee": 70.0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "TermNotFound"
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_program",
+      "description": "Selects a program and creates an Application in In Progress status. Rejects with ProgramClosed if the program deadline has passed, ProgramNotAvailableForApplicantType if not open for the applicant type, DuplicateCampusProgram if the applicant already has a program at the same campus for the same term, and TermMismatch for term inconsistency. Returns the created Application.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program to add as a designation.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0001",
+            "applicant_id": "123456789",
+            "program_id": "prg_001",
+            "status": "In Progress",
+            "section_states": {
+              "personal_information": false,
+              "academic_history": false,
+              "supporting_information": false,
+              "program_materials": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "DuplicateCampusProgram"
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_program",
+      "description": "Removes a selected program and its Application. Preconditions: the application must be In Progress and the applicant must still have at least one program selected. Refuses with ApplicationSubmittedReadOnly for submitted applications and LastProgramRemoved when removing the last program; in both cases the application remains. Returns a removal confirmation.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application to remove.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "removed": true,
+            "application_id": "app_0001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "LastProgramRemoved"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_program",
+      "description": "Returns full program details: requirements, required_documents, recommendations_required, recommendation_rule, deadline, fee, and current application status. Refused with ProgramNotFound for an unknown program.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program to inspect.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "program_id": "prg_001",
+            "campus": "San José State University",
+            "name": "Multiple Subject Teaching Credential",
+            "deadline": "2026-11-30T23:59:00-08:00",
+            "application_fee": 70.0,
+            "required_documents": [
+              "Resume",
+              "Personal Statement",
+              "Unofficial Transcript"
+            ],
+            "recommendations_required": 3,
+            "recommendation_rule": "at_least_one_academic",
+            "application_status": "In Progress"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ProgramNotFound"
+          }
+        }
+      ]
+    },
+    {
+      "name": "complete_section",
+      "description": "Completes one of the four application sections and marks it green. When all four sections are true, fee-waiver eligibility is computed and the applicant becomes able to call check_fee_waiver_status; an eligible result also creates a Fee Waiver Available notification. Refused with ApplicationSubmittedReadOnly for submitted applications, ApplicationNotFound for unknown applications, and InvalidSection for an invalid section name.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application whose section is being completed.",
+          "default": null
+        },
+        {
+          "name": "section",
+          "type": "string",
+          "description": "One of personal_information, academic_history, supporting_information, program_materials.",
+          "default": null
+        },
+        {
+          "name": "answers",
+          "type": "dict",
+          "description": "Section answers as a dict; specific keys depend on the section.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0001",
+            "status": "In Progress",
+            "section_states": {
+              "personal_information": true,
+              "academic_history": false,
+              "supporting_information": false,
+              "program_materials": false
+            },
+            "fee_waiver_eligible": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ApplicationSubmittedReadOnly"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_application",
+      "description": "Returns application detail: status, section_states, required materials checklist, recommendations, and payments. Refused with ApplicationNotFound when the application does not exist.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application to inspect.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0001",
+            "program": "San José State University — Multiple Subject Teaching Credential",
+            "status": "In Progress",
+            "section_states": {
+              "personal_information": true,
+              "academic_history": true,
+              "supporting_information": true,
+              "program_materials": false
+            },
+            "required_documents": [
+              "Resume",
+              "Personal Statement",
+              "Unofficial Transcript"
+            ],
+            "recommendations": [],
+            "payments": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ApplicationNotFound"
+          }
+        }
+      ]
+    },
+    {
+      "name": "upload_document",
+      "description": "Uploads a program material for an application. Filename must end in .pdf, otherwise InvalidFileType is refused. A document type not accepted for the program is refused with DocumentTypeNotAccepted. The document starts with status Uploaded; processing later sets Received. Returns the Document object.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application the document is for.",
+          "default": null
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "One of Resume/CV, Personal Statement, Unofficial Transcript, Test Score Report, Other.",
+          "default": null
+        },
+        {
+          "name": "filename",
+          "type": "string",
+          "description": "PDF filename to upload.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_id": "doc_001",
+            "application_id": "app_0001",
+            "document_type": "Resume",
+            "filename": "resume.pdf",
+            "status": "Uploaded",
+            "uploaded_at": "2026-10-05T09:00:00Z",
+            "received_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidFileType"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_recommendation_request",
+      "description": "Creates an Evaluation Request with status Requested and immediately sends the evaluator an email containing the recommendation form. ferpa_waiver must be true or FerpaWaiverRequired is refused; the waiver is binding and immutable after creation. Relationship Family Member is refused with IneligibleEvaluator. Programs enforce a recommendation limit: RequestLimitExceeded is refused when the required count is already reached. Returns the request object with email_sent_to_evaluator true.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application the evaluation is for.",
+          "default": null
+        },
+        {
+          "name": "evaluator_full_name",
+          "type": "string",
+          "description": "Evaluator full name.",
+          "default": null
+        },
+        {
+          "name": "evaluator_email",
+          "type": "string",
+          "description": "Evaluator email; request is sent immediately.",
+          "default": null
+        },
+        {
+          "name": "evaluator_category",
+          "type": "string",
+          "description": "Academic, Work Experience, or Field Liaison.",
+          "default": null
+        },
+        {
+          "name": "relationship",
+          "type": "string",
+          "description": "Relationship to applicant; Family Member is ineligible.",
+          "default": null
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Applicant-assigned due date.",
+          "default": null
+        },
+        {
+          "name": "personal_message",
+          "type": "string",
+          "description": "Required message included in the email body.",
+          "default": null
+        },
+        {
+          "name": "ferpa_waiver",
+          "type": "boolean",
+          "description": "Required, binding, immutable waiver decision.",
+          "default": null
+        },
+        {
+          "name": "permission_contact",
+          "type": "boolean",
+          "description": "Permission to contact the evaluator/reference.",
+          "default": null
+        },
+        {
+          "name": "permission_programs_contact",
+          "type": "boolean",
+          "description": "Permission for schools to contact the evaluator/reference.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "req_0042",
+            "status": "Requested",
+            "evaluator_email": "atorres@example.edu",
+            "ferpa_waiver": true,
+            "email_sent_to_evaluator": true,
+            "message": "An email request with the recommendation form was sent to the recommender immediately."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "RequestLimitExceeded"
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_recommendation_status",
+      "description": "Returns recommendation statuses for an application: Requested, Accepted, Completed, Declined, or Expired, with complete_date for Completed evaluations. Refused with ApplicationNotFound for unknown applications.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application whose recommendations are checked.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "app_0001",
+            "recommendations": [
+              {
+                "evaluator": "Dr. Alma Torres",
+                "status": "Completed",
+                "complete_date": "2026-10-18"
+              },
+              {
+                "evaluator": "Marcus Chen",
+                "status": "Accepted",
+                "complete_date": null
+              },
+              {
+                "evaluator": "Prof. Elena Ruiz",
+                "status": "Requested",
+                "complete_date": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ApplicationNotFound"
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_recommendation_request",
+      "description": "Deletes a recommendation request, used when the wrong evaluator email was entered and must be re-added. Cannot delete a Completed request; RequestAlreadyCompleted is refused and the request remains. Refused with RequestNotFound if the request is unknown.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Recommendation request to delete.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deleted": true,
+            "request_id": "req_0042"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "RequestAlreadyCompleted"
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_recommendation_reminder",
+      "description": "Re-emails an evaluator whose request is still Requested or Accepted; in simulation this shortens the evaluator response delay. Refuses RequestNotActionable if the request is Completed, Declined, or Expired, leaving the request unchanged.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Recommendation request to remind.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "req_0042",
+            "status": "Requested",
+            "reminder_sent": true,
+            "response_delay_shortened": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "RequestNotActionable"
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_fee_waiver_status",
+      "description": "Returns fee-waiver eligibility and waivers_remaining for the application's term. Only callable once all four application sections are green; before that, ApplicationIncomplete is refused. When not eligible, returns eligible false with a denial_reason documenting the cause.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application used to determine fee-waiver eligibility for its term.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "applicant_id": "123456789",
+            "eligible": false,
+            "waivers_remaining": 0,
+            "denial_reason": "dependent_status 'Dependent' with family_size 1"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ApplicationIncomplete"
+          }
+        }
+      ]
+    },
+    {
+      "name": "pay_application_fee",
+      "description": "Pays the program application fee via credit card or PayPal. Applies a coupon first if provided, then applies a fee waiver if requested and eligible. Records a Payment with status Paid. On success with a coupon, the coupon is marked used; with a fee waiver, waivers_remaining is decremented. Refusals include InvalidCard, CardExpired, CouponCodeInvalid, CouponCodeUsed, CouponCodeExpired, CouponCodeWrongCampus, FeeWaiverNotEligible, FeeWaiverExhausted, and PaymentAlreadyProcessed; refused payments leave state unchanged. Paid fees are non-refundable.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application to pay for.",
+          "default": null
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "Credit Card, PayPal, or Pre-paid Card.",
+          "default": null
+        },
+        {
+          "name": "card_brand",
+          "type": "string",
+          "description": "Required when method is Credit Card; Visa, Mastercard, American Express, or Discover.",
+          "default": null
+        },
+        {
+          "name": "card_number",
+          "type": "string",
+          "description": "Masked card number; only the last four digits are stored.",
+          "default": null
+        },
+        {
+          "name": "expiration_month",
+          "type": "integer",
+          "description": "Card expiration month.",
+          "default": null
+        },
+        {
+          "name": "expiration_year",
+          "type": "integer",
+          "description": "Card expiration year.",
+          "default": null
+        },
+        {
+          "name": "coupon_code",
+          "type": "string",
+          "description": "Optional single-use campus coupon.",
+          "default": null
+        },
+        {
+          "name": "use_fee_waiver",
+          "type": "boolean",
+          "description": "Whether to apply an eligible fee waiver.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_id": "pay_0001",
+            "application_id": "app_0001",
+            "amount": 0.0,
+            "method": "Credit Card",
+            "card_brand": "Visa",
+            "coupon_code": "SJSU-FALL27-100",
+            "fee_waiver_used": false,
+            "status": "Paid",
+            "paid_at": "2026-10-20T09:14:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "CouponCodeUsed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_application",
+      "description": "Submits one or more selected programs. Payment is processed through the payment dict for any application without an existing Paid payment. For each application, validates all four sections complete, required documents uploaded, the program's required number of recommendation requests present (they may still be pending), a paid payment, and a deadline not passed. Refusals include ApplicationIncomplete, MissingRequiredDocuments, PaymentRequired, and DeadlinePassed. On success, each application moves to Received and then to Completed once payment is processed, submitted_at and completed_at are set, and an application confirmation notification is emitted.",
+      "parameters": [
+        {
+          "name": "application_ids",
+          "type": "list[string]",
+          "description": "Applications to submit.",
+          "default": null
+        },
+        {
+          "name": "payment",
+          "type": "dict",
+          "description": "Payment details used for applications without an existing Paid payment.",
+          "default": null
+        },
+        {
+          "name": "coupon_codes",
+          "type": "list[string]",
+          "description": "Optional coupon codes to apply at submission.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submitted_applications": [
+              {
+                "application_id": "app_0001",
+                "program": "San José State University — Multiple Subject Teaching Credential",
+                "status": "Completed",
+                "submitted_at": "2026-10-20T09:14:00Z",
+                "completed_at": "2026-10-20T09:14:05Z"
+              }
+            ],
+            "notifications": [
+              {
+                "type": "Application Confirmation",
+                "message": "Your application payment has been successfully submitted and your application is available to your programs.",
+                "read": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "MissingRequiredDocuments"
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_application_status",
+      "description": "Returns per-program status, section states, recommendations, academic records, fee-waiver eligibility, and notifications. Refused with ApplicantNotFound when the applicant cannot be found.",
+      "parameters": [
+        {
+          "name": "applicant_id",
+          "type": "string",
+          "description": "Optional applicant ID; defaults to the current account.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "applicant_id": "123456789",
+            "applications": [
+              {
+                "application_id": "app_0001",
+                "program": "San José State University — Multiple Subject Teaching Credential",
+                "status": "Completed",
+                "submitted_at": "2026-10-20T09:14:00Z",
+                "completed_at": "2026-10-20T09:14:05Z",
+                "sections": {
+                  "personal_information": true,
+                  "academic_history": true,
+                  "supporting_information": true,
+                  "program_materials": true
+                },
+                "recommendations": [
+                  {
+                    "evaluator": "Dr. Alma Torres",
+                    "status": "Completed",
+                    "complete_date": "2026-10-18"
+                  },
+                  {
+                    "evaluator": "Marcus Chen",
+                    "status": "Accepted",
+                    "complete_date": null
+                  },
+                  {
+                    "evaluator": "Prof. Elena Ruiz",
+                    "status": "Requested",
+                    "complete_date": null
+                  }
+                ],
+                "academic_records": [
+                  {
+                    "institution": "San José City College",
+                    "status": "Received"
+                  }
+                ],
+                "fee_waiver": {
+                  "eligible": true,
+                  "waivers_remaining": 3
+                }
+              }
+            ],
+            "notifications": [
+              {
+                "type": "Recommendation Completed",
+                "message": "Dr. Alma Torres submitted a recommendation for SJSU.",
+                "read": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "ApplicantNotFound"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_deadlines",
+      "description": "Returns Application Dates and Deadlines: term opening and closing, per-program deadlines, EOP deadlines, and final dates for requesting and completing recommendations. No refusal is documented; unknown optional terms may return an empty result.",
+      "parameters": [
+        {
+          "name": "term_id",
+          "type": "string",
+          "description": "Optional term to inspect.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "term_id": "trm_2027F",
+            "name": "Fall 2027",
+            "application_opens_at": "2026-10-01",
+            "application_closes_at": "2027-06-30",
+            "filing_deadline": "2026-11-30",
+            "program_deadlines": [
+              {
+                "program_id": "prg_001",
+                "campus": "San José State University",
+                "deadline": "2026-11-30T23:59:00-08:00"
+              }
+            ],
+            "eop_deadlines": {
+              "application_deadline": "2027-01-15",
+              "recommendations_due": "2027-01-31"
+            },
+            "final_recommendation_request_date": "2027-01-15",
+            "final_recommendation_completion_date": "2027-01-31"
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances the simulated day-tick clock by whole days between 1 and 30; other values are refused with InvalidAdvance. Advancing fires evaluator accept/decline/complete events, academic-record postings after about five business days, deadline reminders, CalAPA result reporting at 10 p.m. Pacific Time on reporting dates, and recommendation Expired after the cycle closes. Returns the new date and a summary of events and notifications created.",
+      "parameters": [
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Number of whole days to advance, 1 to 30.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_date": "2026-10-02",
+            "events": [],
+            "notifications_created": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidAdvance"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_calapa_cycles",
+      "description": "Returns the three CalAPA leadership cycles with names, registration fees, rubric counts, passing scores, and materials version.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cycles": [
+              {
+                "cycle_number": 1,
+                "name": "Leadership Cycle 1: Analyzing Data to Inform School Improvement and Promote Equity",
+                "registration_fee": 125.0,
+                "rubric_count": 8,
+                "passing_score": 15,
+                "score_verification_fee": 80.0,
+                "materials_version": "Version 09"
+              },
+              {
+                "cycle_number": 2,
+                "name": "Leadership Cycle 2: Facilitating Communities of Practice",
+                "registration_fee": 150.0,
+                "rubric_count": 7,
+                "passing_score": 14,
+                "score_verification_fee": 100.0,
+                "materials_version": "Version 09"
+              },
+              {
+                "cycle_number": 3,
+                "name": "Leadership Cycle 3: Supporting Teacher Growth",
+                "registration_fee": 150.0,
+                "rubric_count": 7,
+                "passing_score": 14,
+                "score_verification_fee": 100.0,
+                "materials_version": "Version 09"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_calapa_cycle",
+      "description": "Registers the applicant for one CalAPA cycle. Exactly one cycle per registration is allowed. Confirms identity, processes the cycle registration fee by credit, debit, or check card, records status Registered, and sets valid_until to registered_at plus one year. Refusals include CycleNotFound, AlreadyRegisteredForCycle, PaymentDeclined, and IdentityNotConfirmed. Returns the registration object.",
+      "parameters": [
+        {
+          "name": "cycle_number",
+          "type": "integer",
+          "description": "CalAPA cycle number 1, 2, or 3.",
+          "default": null
+        },
+        {
+          "name": "score_report_by_email",
+          "type": "boolean",
+          "description": "Whether the candidate chooses to receive results by email.",
+          "default": false
+        },
+        {
+          "name": "background_answers",
+          "type": "dict",
+          "description": "Identity/background question answers, including ethnicity, language, preparation_program, program_length, and program_type.",
+          "default": null
+        },
+        {
+          "name": "payment",
+          "type": "dict",
+          "description": "Credit/debit/check card payment details.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_id": "cpa_0007",
+            "cycle_number": 1,
+            "cycle_name": "Leadership Cycle 1: Analyzing Data to Inform School Improvement and Promote Equity",
+            "status": "Registered",
+            "registered_at": "2026-10-01T08:00:00Z",
+            "valid_until": "2027-10-01T08:00:00Z",
+            "fee_paid": true,
+            "score_report_by_email": true,
+            "background_answers": {
+              "ethnicity": "Choose not to respond",
+              "language": "English only",
+              "preparation_program": "California candidate enrolled in a Commission-Approved Clear Administrative Services Credential Induction Program"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "AlreadyRegisteredForCycle"
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_calapa_registration",
+      "description": "Withdraws a CalAPA registration before the cycle is submitted. If withdrawal occurs within one year of registration, a full refund is issued; voucher amounts are not refunded. Status changes to Withdrawn and any uploaded cycle materials become no longer viewable. Refusals include RegistrationNotFound, AlreadySubmitted, and RegistrationExpired.",
+      "parameters": [
+        {
+          "name": "registration_id",
+          "type": "string",
+          "description": "CalAPA registration to withdraw.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_id": "cpa_0007",
+            "cycle_number": 1,
+            "status": "Withdrawn",
+            "refunded": true,
+            "refund_amount": 125.0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "AlreadySubmitted"
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_calapa_deadlines",
+      "description": "Returns the CalAPA submission-deadline to reporting-date table for the current program year, filtered to windows whose submit_by is still in the future. Each row gives a reporting_date and a submit_by time of 11:59 p.m. Pacific Time.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "program_year": "2026-27",
+            "windows": [
+              {
+                "reporting_date": "2026-10-29",
+                "submit_by": "2026-10-08T23:59:00-07:00"
+              },
+              {
+                "reporting_date": "2026-12-10",
+                "submit_by": "2026-11-19T23:59:00-08:00"
+              },
+              {
+                "reporting_date": "2027-03-11",
+                "submit_by": "2027-02-18T23:59:00-08:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_calapa_cycle",
+      "description": "Submits a registered CalAPA cycle for scoring. The chosen submission_window selects a reporting_date from the deadlines table; the cycle must be submitted by 11:59 p.m. Pacific Time on the paired deadline. On success, sets submitted_at, submission_deadline, reporting_date, and changes status to Submitted. Refusals include RegistrationNotFound, DeadlinePassed, RegistrationExpired, and AlreadySubmitted; all leave the registration unchanged.",
+      "parameters": [
+        {
+          "name": "registration_id",
+          "type": "string",
+          "description": "CalAPA registration to submit.",
+          "default": null
+        },
+        {
+          "name": "submission_window",
+          "type": "string",
+          "description": "The reporting_date of the window whose submit_by deadline applies, e.g. 2027-03-11.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_id": "cpa_0007",
+            "cycle_number": 1,
+            "status": "Submitted",
+            "submitted_at": "2027-02-18T23:30:00-08:00",
+            "submission_deadline": "2027-02-18T23:59:00-08:00",
+            "reporting_date": "2027-03-11"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "DeadlinePassed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_calapa_results",
+      "description": "Returns CalAPA results for a submitted registration on or after its reporting date. Scores become available at 10 p.m. Pacific Time on the reporting date; before that time NotYetReported is refused. On success, status changes to Reported and the result dict includes score, passed, rubric_count, and reported_at. Refused with RegistrationNotFound for unknown registrations.",
+      "parameters": [
+        {
+          "name": "registration_id",
+          "type": "string",
+          "description": "CalAPA registration whose results are requested.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_id": "cpa_0007",
+            "cycle_number": 1,
+            "status": "Reported",
+            "score": 16,
+            "passed": true,
+            "passing_score": 15,
+            "rubric_count": 8,
+            "reported_at": "2027-03-11T22:00:00-07:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotYetReported"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_user_identities",
+      "description": "WebAdMIT API console: GET /api/v1/user_identities with the configured x-api-key header. Returns the user identity for the CAS cycle. Uses the verbatim API envelope.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "href": "/api/v1/user_identities",
+            "user_identities": [
+              {
+                "id": 42,
+                "type": "Admissions User",
+                "association": "SOPHAS",
+                "institution": "Demo University",
+                "organization": "Demo University School of Public Health",
+                "cycle": "2014 - 2015"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Not Found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_exports",
+      "description": "WebAdMIT API console: GET /api/v1/user_identities/:user_identity_id/exports. Lists export templates available for the identity. Uses the verbatim API envelope and error messages.",
+      "parameters": [
+        {
+          "name": "user_identity_id",
+          "type": "integer",
+          "description": "User identity ID from get_user_identities.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "href": "/api/v1/user_identities/24567/exports",
+            "exports": [
+              {
+                "id": 29897,
+                "name": "Nightly Banner Export",
+                "list_type": "all",
+                "format": "Comma-Separated Values",
+                "mime_type": "text/csv;charset=iso-8859-1"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "User identity '999' not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_export",
+      "description": "WebAdMIT API console: POST /api/v1/user_identities/:user_identity_id/exports/:export_id/export_files. Initiates background generation of an export file and returns the export_files object with a status such as Queued or Available. Uses the verbatim API envelope.",
+      "parameters": [
+        {
+          "name": "user_identity_id",
+          "type": "integer",
+          "description": "User identity ID.",
+          "default": null
+        },
+        {
+          "name": "export_id",
+          "type": "integer",
+          "description": "Export template ID from list_exports.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "export_files": {
+              "id": 74780,
+              "href": "/api/v1/exports/86466/export_files/74780",
+              "export_id": 86446,
+              "status": "Available"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Export '99999999999' not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_export_file",
+      "description": "WebAdMIT API console: GET /api/v1/exports/:export_id/export_files/:export_file_id. Polls export-file status, whose values are Initializing, Queued, In Progress, Available, Success With Errors, Empty List, or Failed. When status is Available, the response includes a download_url. Uses the verbatim API-style envelope.",
+      "parameters": [
+        {
+          "name": "export_id",
+          "type": "integer",
+          "description": "Export template ID.",
+          "default": null
+        },
+        {
+          "name": "export_file_id",
+          "type": "integer",
+          "description": "Export file ID from run_export.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "export_files": {
+              "id": 74780,
+              "href": "/api/v1/exports/86466/export_files/74780",
+              "export_id": 86446,
+              "status": "Available",
+              "download_url": "/api/v1/exports/86466/export_files/74780/download"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Not Found"
+          }
+        }
+      ]
+    }
+  ]
+}

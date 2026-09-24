@@ -1,0 +1,1400 @@
+{
+  "name": "GrantDesk",
+  "description": "Reproduction of the California ASES Universal Grant application workflow. The agent plays an LEA grant writer who builds an ASSIST-style application: cover page and contacts, school site requests by CDS code, an object-series budget with auto indirect cost, a statutory local-match plan, a 12-section program narrative, supporting documents (letters, MOUs, blue-ink Certified Assurances), and an on-time packet submission. Hidden statutory rules (Intent-to-Apply gate, facilities-match cap, 85/15 fiscal ratio, FRPM priority, training requirement) determine whether the application is disqualified, complete, or awarded after the notification date.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "FundingCycle",
+      "fields": [
+        {
+          "name": "cycle_id",
+          "type": "string",
+          "description": "RFA identifier, e.g. ASES-2026-27; immutable reference data."
+        },
+        {
+          "name": "program_name",
+          "type": "string",
+          "description": "After School Education and Safety (ASES) Universal Grant."
+        },
+        {
+          "name": "fy",
+          "type": "string",
+          "description": "Funded fiscal year, e.g. 2026-27; award funding begins July 1 of that FY."
+        },
+        {
+          "name": "date_available",
+          "type": "string",
+          "description": "RFA release date; the simulation clock starts on this date."
+        },
+        {
+          "name": "intent_to_apply_due",
+          "type": "string",
+          "description": "Deadline for the Intent to Apply; submissions after this date are flagged late and not considered."
+        },
+        {
+          "name": "application_due",
+          "type": "string",
+          "description": "Electronic application due datetime; submission must occur by this time."
+        },
+        {
+          "name": "forms_disabled_at",
+          "type": "string",
+          "description": "30 minutes after application_due; ASSIST forms are disabled after this time and no edits are accepted."
+        },
+        {
+          "name": "notification_date",
+          "type": "string",
+          "description": "Award announcement date; review result is finalized on this date."
+        },
+        {
+          "name": "total_available",
+          "type": "float",
+          "description": "Total state funding available for the cycle in dollars."
+        },
+        {
+          "name": "daily_rate",
+          "type": "float",
+          "description": "Allocation rate, $10.18 per student per day."
+        },
+        {
+          "name": "elementary_max",
+          "type": "float",
+          "description": "Maximum grant per elementary site, $152,612.13."
+        },
+        {
+          "name": "middle_max",
+          "type": "float",
+          "description": "Maximum grant per middle school site, $203,482.84."
+        },
+        {
+          "name": "min_site_grant",
+          "type": "float",
+          "description": "Minimum base after-school grant per site, $29,484.00."
+        },
+        {
+          "name": "large_school_threshold_elem",
+          "type": "integer",
+          "description": "Elementary enrollment above this (600) qualifies for the large-school adjustment."
+        },
+        {
+          "name": "large_school_threshold_mid",
+          "type": "integer",
+          "description": "Middle enrollment above this (900) qualifies for the large-school adjustment."
+        },
+        {
+          "name": "large_school_per_pupil",
+          "type": "float",
+          "description": "Additional $113 per pupil above the threshold for large schools."
+        },
+        {
+          "name": "match_fraction",
+          "type": "float",
+          "description": "Required local match fraction of the grant, 1/3."
+        },
+        {
+          "name": "facilities_share_of_match",
+          "type": "float",
+          "description": "Facilities/space may satisfy at most 25% of the required local contribution."
+        },
+        {
+          "name": "indirect_cap",
+          "type": "float",
+          "description": "Indirect cost rate cap, 5% or the CDE-approved rate, whichever is less."
+        },
+        {
+          "name": "admin_cap",
+          "type": "float",
+          "description": "Administrative plus indirect costs may not exceed 15% of the grant; direct services must be at least 85%."
+        },
+        {
+          "name": "frpm_priority_threshold",
+          "type": "float",
+          "description": "Funding priority threshold, 50% of pupils FRPM-eligible."
+        },
+        {
+          "name": "sacs_resource_code",
+          "type": "string",
+          "description": "State accounting resource/revenue codes, 6010 / 8590."
+        }
+      ]
+    },
+    {
+      "name": "ApplicantAgency",
+      "fields": [
+        {
+          "name": "agency_id",
+          "type": "string",
+          "description": "Internal ID, prefix lea_; immutable."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "LEA name, e.g. San Benito Valley Unified School District."
+        },
+        {
+          "name": "agency_type",
+          "type": "string",
+          "description": "school_district | county_office | direct_funded_charter | government_agency | nonprofit."
+        },
+        {
+          "name": "cd_code",
+          "type": "string",
+          "description": "7-digit County-District code; required for LEA applicants, may be absent for non-LEAs."
+        },
+        {
+          "name": "fein",
+          "type": "string",
+          "description": "9-digit Federal Employer Identification Number; a duplicate FEIN causes registration error."
+        },
+        {
+          "name": "calpads_verified",
+          "type": "boolean",
+          "description": "Whether the LEA has verifiable prior-FY CALPADS data; hidden; required to be considered in the Funding Determination."
+        },
+        {
+          "name": "approved_indirect_rate",
+          "type": "float",
+          "description": "CDE-approved indirect cost rate used by the budget auto-calc, capped at 5%; hidden."
+        },
+        {
+          "name": "is_non_lea",
+          "type": "boolean",
+          "description": "True for nonprofit/government agencies; drives the Authorized-Agent requirement and fiscal-agent rules."
+        }
+      ]
+    },
+    {
+      "name": "Application",
+      "fields": [
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "Application Identification Number (AIN), e.g. 27-64527-6010231-26; auto-assigned by start_application and printed at the top of forms."
+        },
+        {
+          "name": "cycle_id",
+          "type": "string",
+          "description": "FK to the FundingCycle."
+        },
+        {
+          "name": "agency_id",
+          "type": "string",
+          "description": "FK to the ApplicantAgency."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: draft → in_progress → assist_submitted → packet_submitted → under_review → complete | awarded | disqualified."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp, set by start_application."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Set when submit_application succeeds; null before."
+        },
+        {
+          "name": "intent_to_apply_submitted",
+          "type": "boolean",
+          "description": "Whether the Intent to Apply was submitted; set by submit_intent_to_apply."
+        },
+        {
+          "name": "intent_to_apply_late",
+          "type": "boolean",
+          "description": "Set true when submit_intent_to_apply is called after intent_to_apply_due; causes disqualification at review."
+        },
+        {
+          "name": "training_completed",
+          "type": "boolean",
+          "description": "Set true by complete_training; required before submit_application will succeed."
+        },
+        {
+          "name": "current_day",
+          "type": "string",
+          "description": "Simulation clock date; starts at date_available and advances only via advance_time."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Cumulative tool calls; when the limit (200) is reached is_active becomes false."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "False when awarded, disqualified, or the call limit is reached."
+        },
+        {
+          "name": "review",
+          "type": "string",
+          "description": "FK to ReviewOutcome; set when the application enters under_review."
+        }
+      ]
+    },
+    {
+      "name": "Contact",
+      "fields": [
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Internal ID, prefix ctc_; immutable."
+        },
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "FK to the parent Application."
+        },
+        {
+          "name": "contact_type",
+          "type": "string",
+          "description": "authorized_agent | fiscal | program | co_applicant | superintendent | other | sub_contractor; only one person per Authorized Agent, Fiscal, and Program."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full name, no abbreviated address words such as Rd. or St."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Job title."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Contact phone number."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email address."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Mailing address, non-abbreviated."
+        },
+        {
+          "name": "is_final",
+          "type": "boolean",
+          "description": "True once the Cover Page is Save as Final, which stamps Date Submitted."
+        }
+      ]
+    },
+    {
+      "name": "Partner",
+      "fields": [
+        {
+          "name": "partner_id",
+          "type": "string",
+          "description": "Internal ID, prefix prt_; immutable."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Organization name, e.g. City of San Benito Parks & Recreation."
+        },
+        {
+          "name": "partner_type",
+          "type": "string",
+          "description": "city_agency | nonprofit | county_office | private | school."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "co_applicant | subcontractor | in_kind_provider | supporter."
+        },
+        {
+          "name": "letter_of_support",
+          "type": "string",
+          "description": "FK to a SupportingDocument; required to document cash donations and partnership commitments."
+        },
+        {
+          "name": "mou",
+          "type": "string",
+          "description": "Optional FK to an MOU SupportingDocument."
+        },
+        {
+          "name": "committed_in_kind",
+          "type": "float",
+          "description": "Dollar value of services the partner commits, usable in the MatchPlan."
+        }
+      ]
+    },
+    {
+      "name": "SiteRequest",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Internal ID, prefix sit_; immutable."
+        },
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "FK to the parent Application."
+        },
+        {
+          "name": "cds_code",
+          "type": "string",
+          "description": "14-digit County-District-School code; must exist in the school catalog."
+        },
+        {
+          "name": "school_name",
+          "type": "string",
+          "description": "Derived from the catalog."
+        },
+        {
+          "name": "school_type",
+          "type": "string",
+          "description": "elementary | middle; derived from grades served; non-elementary/middle sites are rejected."
+        },
+        {
+          "name": "grades_served",
+          "type": "string",
+          "description": "Grade span, e.g. TK-5 or 6-8; 9th grade is fundable only as part of a middle/junior high."
+        },
+        {
+          "name": "frpm_percent",
+          "type": "float",
+          "description": "Free/reduced-price meal percentage, hidden until the site is added; drives FRPM funding priority (>= 50%)."
+        },
+        {
+          "name": "enrollment",
+          "type": "integer",
+          "description": "Total enrollment, hidden until the site is added; >600 elementary / >900 middle enables the large-school adjustment."
+        },
+        {
+          "name": "proposed_days",
+          "type": "integer",
+          "description": "Days the program operates per year; default 180, must be >= 1."
+        },
+        {
+          "name": "proposed_daily_attendance",
+          "type": "integer",
+          "description": "Proposed students served daily; must be >= 1."
+        },
+        {
+          "name": "requested_amount",
+          "type": "float",
+          "description": "Computed as days × daily attendance × 10.18 plus large-school adjustment; capped per site type; stored only by request_site_funds when under the cap."
+        },
+        {
+          "name": "large_school_adjustment",
+          "type": "float",
+          "description": "Computed as max(0, enrollment − threshold) × 113 for large schools."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft | final; final is set by finalize_grant_requests (Save All Grant Requests as Final)."
+        },
+        {
+          "name": "funding_type",
+          "type": "string",
+          "description": "after_school_base, the only funding type offered for the ASES application."
+        }
+      ]
+    },
+    {
+      "name": "Budget",
+      "fields": [
+        {
+          "name": "budget_id",
+          "type": "string",
+          "description": "Internal ID, prefix bdg_; immutable."
+        },
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "FK to the parent Application."
+        },
+        {
+          "name": "total_requested",
+          "type": "float",
+          "description": "Sum of all site requested_amounts; the Budget-Core total must equal this value."
+        },
+        {
+          "name": "is_final",
+          "type": "boolean",
+          "description": "True after Save as Final, which submits the Budget-Core and stamps the checklist."
+        },
+        {
+          "name": "lines",
+          "type": "list",
+          "description": "BudgetLineItems, each {line_id, object_series (1000|2000|3000|4000|5000|5100|7300), amount, description, is_auto, indirect_amount}; the 7300 line is auto-calculated as subtotal(1000–5000 excl. 5100) × min(approved rate, 5%)."
+        }
+      ]
+    },
+    {
+      "name": "MatchPlan",
+      "fields": [
+        {
+          "name": "match_plan_id",
+          "type": "string",
+          "description": "Internal ID, prefix mch_; immutable."
+        },
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "FK to the parent Application."
+        },
+        {
+          "name": "grant_amount",
+          "type": "float",
+          "description": "Sum of site requested amounts; derived from SiteRequests."
+        },
+        {
+          "name": "required_match",
+          "type": "float",
+          "description": "grant_amount / 3, the statutory local match."
+        },
+        {
+          "name": "facilities_max",
+          "type": "float",
+          "description": "required_match × 0.25, the maximum facilities/space may contribute."
+        },
+        {
+          "name": "match_items",
+          "type": "list",
+          "description": "MatchItems, each {item_id, site_id, category (cash_donation|in_kind_staff_time|usda_snack_supper|volunteer_time|lcap_funds|elop_funds|facilities_space|donated_materials), amount, is_facilities, source, documentation_status (no_evidence|evidence_provided), evidence}; items are site-specific."
+        },
+        {
+          "name": "totals",
+          "type": "dict",
+          "description": "Running totals {match_total, facilities_used}; facilities_used is the sum of items whose category is facilities_space."
+        },
+        {
+          "name": "compliance",
+          "type": "dict",
+          "description": "Flags {one_third_met, facilities_within_cap, per_site_met, all_documented} reflecting whether each statutory match condition holds."
+        }
+      ]
+    },
+    {
+      "name": "NarrativeSection",
+      "fields": [
+        {
+          "name": "section_id",
+          "type": "string",
+          "description": "narr_01 through narr_12."
+        },
+        {
+          "name": "standard_number",
+          "type": "integer",
+          "description": "Quality Standard number, 1–12."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Standard title, e.g. Safe and Supportive Environment."
+        },
+        {
+          "name": "prompt_text",
+          "type": "string",
+          "description": "Immutable RFA/Program Plan Guide prompt text for the section."
+        },
+        {
+          "name": "response",
+          "type": "string",
+          "description": "The agent's written response; optional until written."
+        },
+        {
+          "name": "word_count",
+          "type": "integer",
+          "description": "Computed response length; responses over the section word limit are refused."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "incomplete | draft | final; final marks the section complete for checklist purposes."
+        },
+        {
+          "name": "quality_score",
+          "type": "float",
+          "description": "Hidden reviewer score 0–100; sections below threshold cause a not-recommended funding note."
+        }
+      ]
+    },
+    {
+      "name": "SupportingDocument",
+      "fields": [
+        {
+          "name": "doc_id",
+          "type": "string",
+          "description": "Internal ID, prefix doc_; immutable."
+        },
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "FK to the parent Application."
+        },
+        {
+          "name": "doc_type",
+          "type": "string",
+          "description": "intent_to_apply | certified_assurances | letter_of_support | mou | co_applicant_signature | signatures_approvals | award_calculator | designee_offsite | budget_narrative | checklist."
+        },
+        {
+          "name": "source_partner_id",
+          "type": "string",
+          "description": "FK nullable; partner providing a letter of support or MOU."
+        },
+        {
+          "name": "signed",
+          "type": "boolean",
+          "description": "Whether the document is signed."
+        },
+        {
+          "name": "signature_ink",
+          "type": "string",
+          "description": "none | blue | black; the Certified Assurances require an original wet signature in blue ink."
+        },
+        {
+          "name": "attached",
+          "type": "boolean",
+          "description": "Whether the document is uploaded into the packet."
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "description": "Derived; which documents are mandatory for completeness."
+        }
+      ]
+    },
+    {
+      "name": "ChecklistItem",
+      "fields": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Internal ID, prefix itm_; immutable."
+        },
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "FK to the parent Application."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Cover Page | Grant Requests Page | Budget-Core | Program Narrative | Certified Assurances | Intent to Apply | Letters of Support / MOU | Signatures and Approvals | Checklist."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "unsubmitted | submitted | not_applicable; submitted is set with a date stamp after the corresponding Save as Final."
+        },
+        {
+          "name": "date_submitted",
+          "type": "string",
+          "description": "Date/time stamp shown after Save as Final; null before."
+        }
+      ]
+    },
+    {
+      "name": "ReviewOutcome",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Internal ID, prefix rev_; immutable."
+        },
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "FK to the parent Application."
+        },
+        {
+          "name": "stage",
+          "type": "string",
+          "description": "in_review | completeness | funding_determination | final."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "pending | disqualified | complete | not_recommended | awarded; set at notification_date."
+        },
+        {
+          "name": "disqualification_reasons",
+          "type": "list",
+          "description": "Deterministic reasons: missing_intent_to_apply, over_facilities_match, budget_over_cap, assurances_black_ink, missing_authorized_agent, late_submission."
+        },
+        {
+          "name": "funding_notes",
+          "type": "list",
+          "description": "Notes such as site_frpm_below_50, co_applicant_priority, narrative_below_threshold."
+        },
+        {
+          "name": "decided_on",
+          "type": "string",
+          "description": "notification_date when the outcome is final; null before."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "view_rfa",
+      "description": "Returns the full RFA document: program overview, eligibility (LEA fiscal agent, nonprofits with co-applicant, FRPM priority), funding table (rate, caps, match requirement), important dates, and the complete application-requirements checklist. No preconditions beyond an active episode. No side effects. Cannot fail.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rfa_id": "ASES-2026-27",
+            "program": "After School Education and Safety (ASES) Universal Grant",
+            "description": "The ASES Program is the result of the 2002 voter-approved initiative, Proposition 49. These programs are created through partnerships between schools and local community resources to provide literacy, academic enrichment and safe, constructive alternatives for students in kindergarten through ninth grade.",
+            "eligibility": {
+              "fiscal_agent": "The fiscal agent is an LEA, including a direct-funded charter school, and will administer the grant funds (Education Code Section 8482.3[f][4]).",
+              "nonprofit": "Nonprofit organizations are eligible, but with a co-applicant from a local educational agency or public agency that must agree to act as the fiscal agent of the grant.",
+              "frpm_priority": "Priority given to schools where a minimum of 50 percent of pupils are eligible for free or reduced-cost meals (EC 8482.5[a])."
+            },
+            "funding": {
+              "allocation_formula": "$10.18 per student, per day.",
+              "elementary_max": 152612.13,
+              "middle_max": 203482.84,
+              "min_site_grant": 29484.0,
+              "match_requirement": "Cash or in-kind local funds totaling no less than one-third of the grant amount. Facilities or space usage may fulfill no more than 25 percent of the required local contribution (EC 8483.7[a][5] and 8483.75[a][4]).",
+              "sacs_resource_revenue": "6010 / 8590"
+            },
+            "important_dates": {
+              "date_available": "2026-01-14",
+              "intent_to_apply_due": "2026-02-06",
+              "application_due": "2026-02-24T16:00:00",
+              "forms_disabled_at": "2026-02-24T16:30:00",
+              "notification_date": "2026-05-15"
+            },
+            "application_requirements": [
+              "Intent to Apply",
+              "ASSIST Online Application (Cover Page, Grant Requests Page, Budget-Core)",
+              "Program Narrative (required component; document a thoughtful and collaborative planning process)",
+              "Certified Assurances (original 'wet' signature with blue ink)",
+              "Letters of Support / Memoranda of Understanding documenting partner commitments",
+              "Six training videos and an assessment for all applicants and co-applicants"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "start_application",
+      "description": "Begins the ASSIST application for the registered agency on the RFA, assigns the Application Identification Number, creates the Application in status draft, initializes all ChecklistItems as unsubmitted, and sets current_day to date_available. Precondition: the agency is registered (LEA with a valid CDS code, or non-LEA with a unique FEIN). Refuses with InvalidCdsCode if the agency is not registered via a valid CDS code, leaving no application created.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "app_id": "27-64527-6010231-26",
+            "rfa_label": "RFA: ASES (252)—(Universal)",
+            "status": "draft",
+            "current_day": "2026-01-14",
+            "checklist": [
+              {
+                "item": "Cover Page",
+                "status": "unsubmitted"
+              },
+              {
+                "item": "Grant Requests Page",
+                "status": "unsubmitted"
+              },
+              {
+                "item": "Budget-Core",
+                "status": "unsubmitted"
+              },
+              {
+                "item": "Intent to Apply",
+                "status": "unsubmitted"
+              },
+              {
+                "item": "Program Narrative",
+                "status": "unsubmitted"
+              },
+              {
+                "item": "Certified Assurances",
+                "status": "unsubmitted"
+              },
+              {
+                "item": "Letters of Support / MOU",
+                "status": "unsubmitted"
+              }
+            ],
+            "note": "Application Identification Number printed at the top of the forms; use it when emailing the packet."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidCdsCode",
+            "message": "LEA without a valid CDS code cannot apply via ASSIST and must use paper forms."
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_intent_to_apply",
+      "description": "Submits the Intent to Apply for the current application, setting intent_to_apply_submitted = true. If called after intent_to_apply_due, the submission is flagged late (intent_to_apply_late = true) and the CDE will not consider the application at review. Precondition: an application exists. No other side effects. Deadline violations are not refused here; they surface as disqualification at review.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "app_id": "27-64527-6010231-26",
+            "intent_to_apply_submitted": true,
+            "submitted_on": "2026-02-03",
+            "late": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_cover_page",
+      "description": "Edits the Cover Page Yes/No Questions section and adds or edits Contacts by Type. Enforces one person per Type for authorized_agent, fiscal, and program; a non-LEA must include an authorized_agent; the LEA Superintendent auto-appears and need not be entered. When save_as_final is true, stamps date_submitted and flips the Cover Page ChecklistItem to submitted. Refuses DuplicateContactType, MissingAuthorizedAgent, or InvalidContactType and leaves all existing contacts and the checklist unchanged.",
+      "parameters": [
+        {
+          "name": "questions",
+          "type": "dict",
+          "description": "Yes/No answers to Cover Page Questions, e.g. {\"planning_process\": true, \"community_partnerships\": true}.",
+          "default": null
+        },
+        {
+          "name": "contacts",
+          "type": "list",
+          "description": "Contacts to add/edit, each {contact_type, name, title, phone, email, address}.",
+          "default": null
+        },
+        {
+          "name": "save_as_final",
+          "type": "boolean",
+          "description": "Whether to Save as Final and submit the Cover Page.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "app_id": "27-64527-6010231-26",
+            "questions": {
+              "planning_process": true,
+              "community_partnerships": true
+            },
+            "contacts": [
+              {
+                "contact_type": "superintendent",
+                "name": "Dr. River Alvarez",
+                "title": "Superintendent",
+                "phone": "(831) 555-0142",
+                "email": "ralvarez@sbvusd.org",
+                "address": "1101 School Street"
+              },
+              {
+                "contact_type": "fiscal",
+                "name": "M. Chen",
+                "title": "Director of Fiscal Services",
+                "phone": "(831) 555-0177",
+                "email": "mchen@sbvusd.org",
+                "address": "1101 School Street"
+              }
+            ],
+            "cover_page_status": "unsubmitted",
+            "date_submitted": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "DuplicateContactType",
+            "message": "Only one person may be listed for each contact type: Authorized Agent, Fiscal, Program."
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_school_site",
+      "description": "Adds a school on the Grant Requests Page by 14-digit CDS code. The school type, grades served, FRPM percent, and enrollment are derived from the site catalog; only elementary and middle schools are accepted for ASES; funding type is after_school_base. Creates a SiteRequest with requested_amount 0 and status draft. Refuses an unknown CDS code with InvalidCdsCode and the red ASSIST message, refuses a non-elementary/middle site with SchoolTypeNotEligible, and leaves the Grant Requests Page unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "cds_code",
+          "type": "string",
+          "description": "14-digit County-District-School code that must exist in the school catalog.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "School programs saved",
+            "site": {
+              "cds_code": "27645276010231",
+              "school_name": "Mission Valley Elementary",
+              "school_type": "elementary",
+              "funding_type": "after_school_base",
+              "requested_amount": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidCdsCode",
+            "message": "You have entered an invalid CDS code. Please check the number and try again."
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_site_funds",
+      "description": "Request Funds flow for a site: takes proposed_days and proposed_daily_attendance, computes the Award Calculator request as days × daily attendance × $10.18 plus the large_school_adjustment (max(0, enrollment − threshold) × 113 for large schools), and stores it. Refuses RequestOverCap when the computed request exceeds the site-type maximum (elementary $152,612.13, middle $203,482.84), leaving the stored request unchanged; refuses InvalidSite for unknown site_id.",
+      "parameters": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "The SiteRequest to set funds for.",
+          "default": null
+        },
+        {
+          "name": "proposed_days",
+          "type": "integer",
+          "description": "Days of operation per year, must be >= 1.",
+          "default": null
+        },
+        {
+          "name": "proposed_daily_attendance",
+          "type": "integer",
+          "description": "Proposed students served daily, must be >= 1.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_id": "sit_01",
+            "school_name": "Mission Valley Elementary",
+            "proposed_days": 180,
+            "proposed_daily_attendance": 84,
+            "rate": 10.18,
+            "requested_amount": 152612.13,
+            "large_school_adjustment": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "site_id": "sit_01",
+            "school_name": "Mission Valley Elementary",
+            "proposed_days": 180,
+            "proposed_daily_attendance": 84,
+            "rate": 10.18,
+            "requested_amount": 153921.6,
+            "error": {
+              "type": "RequestOverCap",
+              "message": "The budget will be set at a maximum per school site: Elementary, $152,612.13, and Middle, $203,482.84. If the applicant requested over the maximum allowed per site (ex. $153,921.60), the budget will need to be reduced to the maximum allowable ($152,612.13)."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "finalize_grant_requests",
+      "description": "Save All Grant Requests as Final: submits the Award Calculator to the CDE, locks site requests, and flips the Grant Requests Page ChecklistItem to submitted with a date stamp. Idempotent. Site requests may still be changed by request_site_funds until the due date, but the checklist remains submitted.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": "Grant Requests Page saved as final",
+            "checklist_item": "Grant Requests Page",
+            "status": "submitted",
+            "date_submitted": "2026-02-02T09:41:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_budget",
+      "description": "Inputs Budget-Core line items (object series 1000/2000/3000/4000/5000; 5100 excluded from the indirect base) each with a non-empty description. ASSIST auto-calculates the 7300 Indirect Cost line as subtotal(1000–5000 excluding 5100) × min(approved rate, 5%), auto-calculates the total, and refuses with BudgetOverCap when the total exceeds legislative caps, with TotalMismatch when the total does not equal the sum of site requested amounts, and with MissingDescription for empty descriptions, leaving the previous budget unchanged on any refusal. save_as_final=true submits the Budget-Core and flips its ChecklistItem to submitted with a date stamp.",
+      "parameters": [
+        {
+          "name": "lines",
+          "type": "list",
+          "description": "Line items, each {object_series, amount, description}.",
+          "default": null
+        },
+        {
+          "name": "save_as_final",
+          "type": "boolean",
+          "description": "Whether to Save as Final and submit the Budget-Core.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "budget_id": "bdg_01",
+            "lines": [
+              {
+                "object_series": 1000,
+                "amount": 45000.0,
+                "description": "Site Supervisor salaries (85% time at site)"
+              },
+              {
+                "object_series": 2000,
+                "amount": 82000.0,
+                "description": "Instructional aides and site leads"
+              },
+              {
+                "object_series": 3000,
+                "amount": 16000.0,
+                "description": "Employee benefits on salaries"
+              },
+              {
+                "object_series": 4000,
+                "amount": 6500.0,
+                "description": "Supplies and curriculum materials"
+              },
+              {
+                "object_series": 5000,
+                "amount": 2500.0,
+                "description": "Field trip transportation"
+              }
+            ],
+            "indirect": {
+              "object_series": 7300,
+              "amount": 7610.0,
+              "basis": "5% of 1000-5000 excluding 5100"
+            },
+            "total": 159610.0,
+            "is_final": false,
+            "note": "ASSIST will not allow the budgeting of amounts that exceed the legislative caps, including large school adjustments."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "TotalMismatch",
+            "message": "Budget total must equal the sum of the site requested amounts.",
+            "total": 159610.0,
+            "site_total": 152612.13
+          }
+        }
+      ]
+    },
+    {
+      "name": "write_narrative_section",
+      "description": "Writes a Program Narrative response for one of the 12 Quality Standard sections. Enforces the section word limit; refuses WordLimitExceeded and leaves the section unchanged. Marks the section draft, or final when final=true. The reviewer_hint appears only when the section is dangerously thin; quality_score is never returned. The Program Narrative ChecklistItem becomes submitted once all 12 sections are final.",
+      "parameters": [
+        {
+          "name": "section_id",
+          "type": "string",
+          "description": "narr_01 through narr_12; unknown ids refused with SectionNotFound.",
+          "default": null
+        },
+        {
+          "name": "response",
+          "type": "string",
+          "description": "The written narrative response text.",
+          "default": null
+        },
+        {
+          "name": "final",
+          "type": "boolean",
+          "description": "Whether to mark the section final.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "section_id": "narr_01",
+            "standard_number": 1,
+            "status": "final",
+            "word_count": 412,
+            "reviewer_hint": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "WordLimitExceeded",
+            "message": "Response exceeds the section word limit.",
+            "word_count": 812,
+            "limit": 500
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_match_item",
+      "description": "Adds a MatchItem (site, category, amount, source, evidence) to the MatchPlan and recomputes running totals required_match = grant_amount / 3, facilities_max = required_match × 0.25, facilities_used = sum of facilities_space items, and the compliance flags one_third_met, facilities_within_cap, per_site_met, all_documented. Refuses NegativeAmount, SiteNotFound, EvidenceRequired (evidence_provided without evidence text), and cash_donation items without a linked letter_of_support, leaving the MatchPlan unchanged.",
+      "parameters": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "The site the match item supports; match is applied per site.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "cash_donation | in_kind_staff_time | usda_snack_supper | volunteer_time | lcap_funds | elop_funds | facilities_space | donated_materials.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Dollar value of the contribution, must be >= 0.",
+          "default": null
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Who provides the contribution (LEA, partner, USDA, etc.).",
+          "default": null
+        },
+        {
+          "name": "evidence",
+          "type": "string",
+          "description": "Description of how the value was derived; required when documentation_status is evidence_provided.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grant_amount": 152612.13,
+            "required_match": 50870.71,
+            "facilities_max": 12717.68,
+            "match_items": [
+              {
+                "site_id": "sit_01",
+                "category": "usda_snack_supper",
+                "amount": 89760.0,
+                "is_facilities": false,
+                "documentation_status": "evidence_provided"
+              },
+              {
+                "site_id": "sit_01",
+                "category": "facilities_space",
+                "amount": 10296.0,
+                "is_facilities": true,
+                "documentation_status": "evidence_provided"
+              }
+            ],
+            "totals": {
+              "match_total": 100056.0,
+              "facilities_used": 10296.0
+            },
+            "compliance": {
+              "one_third_met": true,
+              "facilities_within_cap": true,
+              "per_site_met": true,
+              "all_documented": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "EvidenceRequired",
+            "message": "Match items with evidence_provided documentation status must include an evidence description.",
+            "item": {
+              "site_id": "sit_01",
+              "category": "cash_donation",
+              "amount": 2500.0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "upload_document",
+      "description": "Attaches a SupportingDocument (letter_of_support, mou, certified_assurances, signatures_approvals, etc.). Letters of support require a source_partner_id, else PartnerRequired. For certified_assurances, records signed and signature_ink; blue ink is required — black or unsigned assurances are flagged deficient and disqualify at review. Returns the document status with its deficient flag.",
+      "parameters": [
+        {
+          "name": "doc_type",
+          "type": "string",
+          "description": "intent_to_apply | certified_assurances | letter_of_support | mou | co_applicant_signature | signatures_approvals | award_calculator | designee_offsite | budget_narrative | checklist.",
+          "default": null
+        },
+        {
+          "name": "source_partner_id",
+          "type": "string",
+          "description": "Required for letter_of_support; the partner providing the letter.",
+          "default": null
+        },
+        {
+          "name": "signed",
+          "type": "boolean",
+          "description": "Whether the document is signed.",
+          "default": true
+        },
+        {
+          "name": "signature_ink",
+          "type": "string",
+          "description": "none | blue | black; blue is the only compliant ink for certified_assurances.",
+          "default": "none"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "doc_id": "doc_07",
+            "doc_type": "certified_assurances",
+            "signed": true,
+            "signature_ink": "blue",
+            "attached": true,
+            "deficient": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "PartnerRequired",
+            "message": "A letter of support requires a source partner."
+          }
+        }
+      ]
+    },
+    {
+      "name": "complete_training",
+      "description": "Completes the six training videos and assessment required of all applicants and co-applicants, setting training_completed = true. Without this, submit_application refuses. No other side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "app_id": "27-64527-6010231-26",
+            "training_completed": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_checklist",
+      "description": "Returns the RFA Checklist: each ChecklistItem with status (unsubmitted/submitted/not_applicable) and date_submitted stamp. Read-only; no side effects. This is the primary progress and discovery tool.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "app_id": "27-64527-6010231-26",
+            "items": [
+              {
+                "item": "Cover Page",
+                "status": "submitted",
+                "date_submitted": "2026-01-28T11:02:00"
+              },
+              {
+                "item": "Grant Requests Page",
+                "status": "submitted",
+                "date_submitted": "2026-02-02T09:41:00"
+              },
+              {
+                "item": "Budget-Core",
+                "status": "unsubmitted"
+              },
+              {
+                "item": "Intent to Apply",
+                "status": "unsubmitted"
+              },
+              {
+                "item": "Program Narrative",
+                "status": "unsubmitted"
+              },
+              {
+                "item": "Certified Assurances",
+                "status": "unsubmitted"
+              },
+              {
+                "item": "Letters of Support / MOU",
+                "status": "unsubmitted"
+              }
+            ],
+            "note": "Verify that the Status for each item has been updated from Unsubmitted to Submitted, with a date and time stamp under Date Submitted."
+          }
+        }
+      ]
+    },
+    {
+      "name": "generate_packet",
+      "description": "Download, Print, and Sign step: selects the packet forms (Cover Page, Co-Applicant Signatures, Signatures and Approvals, Award Calculator, Certified Assurances, Designee and Off-site, Checklist), produces the manifest without overwriting pre-populated data, and flags any item still unsubmitted. Records that the packet was generated, which submit_application requires. Returns a packet_ready flag that is false while any required form is unsubmitted.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "packet_id": "pkt_01",
+            "forms": [
+              {
+                "form": "Cover Page",
+                "status": "submitted"
+              },
+              {
+                "form": "Co-Applicant Signatures",
+                "status": "submitted"
+              },
+              {
+                "form": "Signatures and Approvals",
+                "status": "submitted"
+              },
+              {
+                "form": "Award Calculator",
+                "status": "submitted"
+              },
+              {
+                "form": "Certified Assurances",
+                "status": "submitted"
+              },
+              {
+                "form": "Designee and Off-site",
+                "status": "not_applicable"
+              },
+              {
+                "form": "Checklist",
+                "status": "submitted"
+              }
+            ],
+            "packet_ready": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_application",
+      "description": "Final step: emails the packet to ExpandedLearning@cde.ca.gov with the agency name, the ASSIST AIN, and subject \"ASES Universal FY 26-27 Funding Application\" by the due date/time, then sets status to packet_submitted → under_review, stamps submitted_at, and creates the ReviewOutcome pipeline. Refuses TrainingNotCompleted when training is not done, IncompleteChecklist (listing missing items) when any required ChecklistItem is unsubmitted, PacketNotGenerated when the packet was not generated, and LateSubmission when called after application_due (the application is then disqualified). All refusals leave the application status unchanged.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "email": {
+              "to": "ExpandedLearning@cde.ca.gov",
+              "subject": "ASES Universal FY 26-27 Funding Application",
+              "body": "Agency Name: San Benito Valley Unified School District | ASSIST-generated identification number: 27-64527-6010231-26",
+              "attachments": [
+                "Cover Page.pdf",
+                "Grant Requests.pdf",
+                "Award Calculator.pdf",
+                "Budget-Core.pdf",
+                "Signatures and Approvals.pdf",
+                "Certified Assurances.pdf",
+                "Program Narrative.docx",
+                "Letters of Support.pdf"
+              ]
+            },
+            "status": "under_review",
+            "note": "Mailed or in-person delivery of applications to the CDE is not permitted; all applications must be submitted electronically."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": "IncompleteChecklist",
+            "missing_items": [
+              "Budget-Core",
+              "Certified Assurances"
+            ],
+            "status": "in_progress"
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances the simulation clock by days (1–60). Enforces temporal rules: after intent_to_apply_due, Intent to Apply submissions are late; after forms_disabled_at, all editing tools refuse; after application_due, submit_application fails as late. Returns the new date and any deadline alerts crossed. Refuses OutOfRange when days is outside 1–60, leaving the clock unchanged.",
+      "parameters": [
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Number of days to advance, between 1 and 60.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_day": "2026-02-25",
+            "alerts": [
+              "Intent to Apply deadline passed: 2026-02-06",
+              "Application due passed: 2026-02-24 16:00"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "OutOfRange",
+            "message": "days must be between 1 and 60.",
+            "current_day": "2026-02-03"
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_application_status",
+      "description": "Returns full application status: AIN, status, current_day, total_calls, checklist statuses, budget summary, match compliance flags, narrative completion, and, once under review, the ReviewOutcome stage/result and disqualification reasons or funding notes. Read-only; the primary inspection tool for whether the application was awarded.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "app_id": "27-64527-6010231-26",
+            "status": "awarded",
+            "review": {
+              "stage": "final",
+              "result": "awarded",
+              "decided_on": "2026-05-15",
+              "funding_notes": [
+                "Intent to Apply submitted on time",
+                "All sites meet 50% FRPM priority (EC 8482.5[a])",
+                "Co-applicant designated — priority given",
+                "Match compliant: 1/3 met, facilities within 25% cap, per-site, documented",
+                "Budget within legislative caps; direct services ≥ 85%",
+                "Certified Assurances signed in blue ink"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "query_cde",
+      "description": "Asks the Expanded Learning Division a free-text technical assistance question. Answers are drawn from the RFA/FAQ corpus and can reveal hidden rules (match requirement, indirect cap, blue ink, FRPM priority, etc.). Well-formed questions return a response with revealed_rule; trivial or off-topic questions return boilerplate with revealed_rule null. No side effects.",
+      "parameters": [
+        {
+          "name": "question",
+          "type": "string",
+          "description": "Free-text question about the RFA or ASES rules.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "response": "The local match must be no less than one-third of the grant amount; facilities or space may fulfill no more than 25 percent of that required match (EC 8483.7[a][5]).",
+            "revealed_rule": "match_facilities_cap"
+          }
+        },
+        {
+          "label": "boilerplate",
+          "return": {
+            "response": "Please contact the Expanded Learning Division for assistance.",
+            "revealed_rule": null
+          }
+        }
+      ]
+    }
+  ]
+}

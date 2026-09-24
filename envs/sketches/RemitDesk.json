@@ -1,0 +1,1890 @@
+{
+  "name": "RemitDesk",
+  "description": "Payer-side health claim adjudication and remittance environment modeled on X12 837/835 and FHIR R4 financial resources. Accepts professional claims, runs front-end edits, applies hidden plan benefits, NCCI-style medical edits, fee schedules, timely-filing and authorization gates, determines payment, creates 835-style remittances, and manages appeals and external review.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "Member",
+      "fields": [
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Payer member identifier, prefix MBR-, immutable, auto-assigned."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Member first name, 1-100 characters."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Member last name, 1-100 characters."
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "Member date of birth as ISO date, must be in the past; used by age-based medical edits."
+        },
+        {
+          "name": "gender",
+          "type": "string",
+          "description": "Member gender, one of male|female|other|unknown; used by gender-based medical edits."
+        },
+        {
+          "name": "subscriber_id",
+          "type": "string",
+          "description": "Insurance ID carried on X12 837 as NM1 IL subscriber ID; 1-50 characters."
+        },
+        {
+          "name": "group_id",
+          "type": "string",
+          "description": "Employer or group number, carried on X12 SBR / REF 2Y."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Reference to the member's Plan entity (FK)."
+        },
+        {
+          "name": "network",
+          "type": "string",
+          "description": "One of in-network|out-of-network; drives benefit differences such as network differentials."
+        },
+        {
+          "name": "coverage_start",
+          "type": "string",
+          "description": "ISO date when coverage starts; eligibility is judged on the date of service."
+        },
+        {
+          "name": "coverage_end",
+          "type": "string",
+          "description": "ISO date when coverage ends; member is eligible only on dates of service within [coverage_start, coverage_end]."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the member record is currently active; defaults true."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO timestamp when the member record was created, auto-assigned."
+        }
+      ]
+    },
+    {
+      "name": "Plan",
+      "fields": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan identifier prefix PLN-, immutable."
+        },
+        {
+          "name": "plan_name",
+          "type": "string",
+          "description": "Display name of the plan, e.g. Cascadia Silver PPO."
+        },
+        {
+          "name": "plan_type",
+          "type": "string",
+          "description": "One of hmo|ppo|pos|epo|medicare|medicaid."
+        },
+        {
+          "name": "deductible",
+          "type": "float",
+          "description": "Annual deductible in USD, greater than or equal to 0."
+        },
+        {
+          "name": "deductible_remaining",
+          "type": "float",
+          "description": "Accumulator initialized to deductible at plan-year start; decreased by adjudicated claims until it reaches 0."
+        },
+        {
+          "name": "out_of_pocket_max",
+          "type": "float",
+          "description": "Annual out-of-pocket maximum in USD; caps member cost-share liability."
+        },
+        {
+          "name": "oop_remaining",
+          "type": "float",
+          "description": "Accumulator tracking remaining out-of-pocket maximum; decreases as member-paid amounts are applied to adjudicated claims."
+        },
+        {
+          "name": "coinsurance_rate",
+          "type": "float",
+          "description": "Member coinsurance share after deductible, as a decimal between 0 and 1."
+        },
+        {
+          "name": "copay_schedule",
+          "type": "dict",
+          "description": "Mapping from service category to copay USD, e.g. office_visit 30, specialist 60, urgent_care 75, emergency 300."
+        },
+        {
+          "name": "network_differential",
+          "type": "float",
+          "description": "Multiplier applied to member coinsurance for out-of-network services, e.g. 1.5."
+        },
+        {
+          "name": "covered_categories",
+          "type": "list",
+          "description": "Service categories covered by the plan, e.g. office_visit, preventive, lab, imaging, surgery, emergency; services outside this list are non-covered."
+        },
+        {
+          "name": "requires_auth_categories",
+          "type": "list",
+          "description": "Service categories that need a matching approved PriorAuthorization, e.g. imaging, surgery."
+        },
+        {
+          "name": "timely_filing_days",
+          "type": "integer",
+          "description": "Number of days after service by which a claim must be filed; valid range 90-365. Hidden per plan: the examiner must discover it by probing or predetermination."
+        },
+        {
+          "name": "appeal_days",
+          "type": "integer",
+          "description": "Number of days allowed to file an appeal after denial notice; 60-180."
+        },
+        {
+          "name": "allow_secondary",
+          "type": "boolean",
+          "description": "Whether the plan accepts coordination-of-benefits claims."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the plan is currently active; defaults true."
+        }
+      ]
+    },
+    {
+      "name": "Provider",
+      "fields": [
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Provider identifier prefix PRV-, immutable."
+        },
+        {
+          "name": "provider_name",
+          "type": "string",
+          "description": "Provider or practice display name."
+        },
+        {
+          "name": "npi",
+          "type": "string",
+          "description": "National Provider Identifier, exactly 10 digits; validated on claim submission."
+        },
+        {
+          "name": "taxonomy",
+          "type": "string",
+          "description": "CMS healthcare provider taxonomy code, e.g. 207Q00000X; required on claim submission."
+        },
+        {
+          "name": "contract",
+          "type": "string",
+          "description": "Network contract status, one of participating|non-participating; drives allowed-amount pricing and the parity rule."
+        },
+        {
+          "name": "allowed_schedule",
+          "type": "dict",
+          "description": "Contracted fee schedule mapping procedure_code to allowed USD; used to compute allowed amounts and CO-45 reductions."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the provider is active and can submit claims."
+        }
+      ]
+    },
+    {
+      "name": "Claim",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Payer-issued claim control number prefix CLM-, assigned at front-end acceptance."
+        },
+        {
+          "name": "patient_control_number",
+          "type": "string",
+          "description": "Provider's claim number (X12 CLM01), used to correlate the 835 CLP01 in remittances."
+        },
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Reference to the Member who received the service."
+        },
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Reference to the billing Provider."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Reference to the Plan under which benefits are adjudicated."
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "One of professional|institutional (837P or 837I)."
+        },
+        {
+          "name": "frequency_code",
+          "type": "integer",
+          "description": "Claim frequency code: 1 original, 7 replacement, 8 void."
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "ISO date of claim receipt, auto-set on submission; used for timely filing and prompt-payment clock."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "ISO date of service; drives eligibility and timely-filing computation."
+        },
+        {
+          "name": "service_end_date",
+          "type": "string",
+          "description": "ISO end date of service; must be on or after service_date."
+        },
+        {
+          "name": "place_of_service",
+          "type": "string",
+          "description": "Place-of-service code, e.g. 11 office, 22 outpatient hospital."
+        },
+        {
+          "name": "diagnosis_codes",
+          "type": "list",
+          "description": "List of ICD-10-CM diagnosis codes carried in the 837 HI segment."
+        },
+        {
+          "name": "prior_auth_ref",
+          "type": "string",
+          "description": "Optional reference to an approved PriorAuthorization, nullable; required for auth-required lines."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle status: received, accepted, rejected, pended, adjudicated, paid, partial, denied, voided, appealed, reversed. Transitions follow the documented state machine."
+        },
+        {
+          "name": "total_billed",
+          "type": "float",
+          "description": "Sum of line billed amounts."
+        },
+        {
+          "name": "cob_primary_paid",
+          "type": "float",
+          "description": "Amount already paid by a primary payer for secondary claims; defaults 0; applied under COB rules."
+        },
+        {
+          "name": "denial_notice_date",
+          "type": "string",
+          "description": "ISO date set when the claim is denied; starts the appeal deadline clock."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO timestamp when the claim was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO timestamp of the last state or content change."
+        }
+      ]
+    },
+    {
+      "name": "ClaimLineItem",
+      "fields": [
+        {
+          "name": "line_id",
+          "type": "string",
+          "description": "Line item identifier prefix LIN-, immutable."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Reference to the parent Claim."
+        },
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "1-based service line number, unique within the claim."
+        },
+        {
+          "name": "procedure_code",
+          "type": "string",
+          "description": "CPT/HCPCS procedure code, e.g. 99213."
+        },
+        {
+          "name": "modifiers",
+          "type": "list",
+          "description": "Up to 4 CPT/HCPCS modifiers, e.g. 25, 59, 50, 80."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity of the service, at least 1."
+        },
+        {
+          "name": "unit_price",
+          "type": "float",
+          "description": "Provider-charged unit price in USD."
+        },
+        {
+          "name": "billed_amount",
+          "type": "float",
+          "description": "Computed as quantity * unit_price."
+        },
+        {
+          "name": "allowed_amount",
+          "type": "float",
+          "description": "Contracted allowed amount in USD; null until adjudication begins and set by the pricing step."
+        },
+        {
+          "name": "paid_amount",
+          "type": "float",
+          "description": "Amount the payer will pay for the line; null until adjudication."
+        },
+        {
+          "name": "patient_responsibility",
+          "type": "float",
+          "description": "Member cost-share for the line: deductible plus coinsurance/copay, capped by OOP max; null until adjudication."
+        },
+        {
+          "name": "line_status",
+          "type": "string",
+          "description": "One of pending|paid|denied|bundled|reduced; changes through adjudication."
+        },
+        {
+          "name": "adjustments",
+          "type": "list",
+          "description": "List of X12 835 CAS adjustments: objects with group_code, reason_code (CARC), and amount."
+        },
+        {
+          "name": "remark_codes",
+          "type": "list",
+          "description": "List of RARC strings carried in the 835 LQ HE segment."
+        }
+      ]
+    },
+    {
+      "name": "Adjudication",
+      "fields": [
+        {
+          "name": "adjudication_id",
+          "type": "string",
+          "description": "Adjudication record identifier prefix ADJ-, immutable."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Reference to the Claim being adjudicated."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FHIR ClaimResponse status: draft|active|cancelled|entered-in-error."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "FHIR ClaimResponse outcome: queued|complete|error|partial."
+        },
+        {
+          "name": "disposition",
+          "type": "string",
+          "description": "Human-readable decision message, e.g. describing line-level payment, denials, or bundling."
+        },
+        {
+          "name": "use",
+          "type": "string",
+          "description": "One of claim|predetermination|preauthorization; predetermination results never trigger payment."
+        },
+        {
+          "name": "created",
+          "type": "string",
+          "description": "ISO datetime when the adjudication was created."
+        },
+        {
+          "name": "total_billed",
+          "type": "float",
+          "description": "Total amount billed across all lines."
+        },
+        {
+          "name": "total_allowed",
+          "type": "float",
+          "description": "Total allowed amount after pricing and reductions."
+        },
+        {
+          "name": "total_paid",
+          "type": "float",
+          "description": "Total payer benefit payable across all lines."
+        },
+        {
+          "name": "total_patient_responsibility",
+          "type": "float",
+          "description": "Total member cost-share across all lines."
+        },
+        {
+          "name": "totals",
+          "type": "list",
+          "description": "FHIR-style total breakdown: list of {category, amount} such as submitted, allowed, deductible, coinsurance, copay, benefit payable."
+        },
+        {
+          "name": "payment",
+          "type": "dict",
+          "description": "Payment detail object with type, amount, date, and identifier."
+        },
+        {
+          "name": "process_notes",
+          "type": "list",
+          "description": "FHIR processNote list: {number, type, text}."
+        },
+        {
+          "name": "errors",
+          "type": "list",
+          "description": "FHIR error list: {line_number, code}."
+        }
+      ]
+    },
+    {
+      "name": "Remittance",
+      "fields": [
+        {
+          "name": "remit_id",
+          "type": "string",
+          "description": "Remittance identifier prefix RMT-, immutable."
+        },
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Reference to the Provider receiving the remittance."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "One of EFT|check, carried in the 835 BPR01."
+        },
+        {
+          "name": "payment_amount",
+          "type": "float",
+          "description": "Total payment amount for the remittance, carried in BPR02."
+        },
+        {
+          "name": "check_or_trace_number",
+          "type": "string",
+          "description": "Payment trace or check number, carried in TRN02."
+        },
+        {
+          "name": "payment_date",
+          "type": "string",
+          "description": "ISO date of the payment; respects the prompt-payment floor."
+        },
+        {
+          "name": "claim_payments",
+          "type": "list",
+          "description": "List of claim-level entries, each with patient_control_number, claim_status_code, charge_amount, payment_amount, patient_responsibility, claim_pica, claim_fica, service_lines, and adjustments."
+        }
+      ]
+    },
+    {
+      "name": "Appeal",
+      "fields": [
+        {
+          "name": "appeal_id",
+          "type": "string",
+          "description": "Appeal identifier prefix APL-, immutable."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Reference to the denied Claim being appealed."
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "ISO date when the appeal was filed, auto-set."
+        },
+        {
+          "name": "appeal_deadline",
+          "type": "string",
+          "description": "ISO date equal to denial_notice_date + Plan.appeal_days; late appeals are rejected without merits review."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "One of internal|external."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle status: filed|under_review|upheld|partially_reversed|reversed|deemed_exhausted."
+        },
+        {
+          "name": "grounds",
+          "type": "string",
+          "description": "Reason for appeal, e.g. coding_error|medical_necessity|timely_filing_proof|benefit_coverage."
+        },
+        {
+          "name": "decision_date",
+          "type": "string",
+          "description": "ISO date of the appeal decision, nullable until decided; must respect the 30/60/72-hour SLA."
+        },
+        {
+          "name": "expedited",
+          "type": "boolean",
+          "description": "Whether the appeal uses the 72-hour expedited track; defaults false."
+        }
+      ]
+    },
+    {
+      "name": "PriorAuthorization",
+      "fields": [
+        {
+          "name": "pa_id",
+          "type": "string",
+          "description": "Prior authorization identifier prefix PA-, immutable."
+        },
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Reference to the member covered by the authorization."
+        },
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Reference to the provider who requested the authorization."
+        },
+        {
+          "name": "service_codes",
+          "type": "list",
+          "description": "CPT/HCPCS codes authorized."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of approved|denied|pended|expired."
+        },
+        {
+          "name": "decision_date",
+          "type": "string",
+          "description": "ISO date when the authorization decision was made."
+        },
+        {
+          "name": "valid_from",
+          "type": "string",
+          "description": "ISO date when authorization becomes valid."
+        },
+        {
+          "name": "valid_to",
+          "type": "string",
+          "description": "ISO date when authorization expires; expired authorization fails the PA gate."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "submit_claim",
+      "description": "Validates that member, provider, plan, codes, modifiers, dates, and duplicate status pass the front-end edits; creates a Claim with status received, then either promotes it to accepted with a claim control number or rejects it. On front-end failure the claim is rejected, not denied, and never enters adjudication. Raises NotFoundError for missing referenced entities and InvalidParameterError for malformed parameters.",
+      "parameters": [
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Member on the claim.",
+          "default": null
+        },
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Billing provider on the claim.",
+          "default": null
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan under which the claim is submitted.",
+          "default": null
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "professional or institutional.",
+          "default": null
+        },
+        {
+          "name": "frequency_code",
+          "type": "integer",
+          "description": "1 for original, 7 replacement, 8 void.",
+          "default": null
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "ISO date the first service was rendered.",
+          "default": null
+        },
+        {
+          "name": "service_end_date",
+          "type": "string",
+          "description": "ISO date the last service was rendered; optional for single-date services, otherwise must be >= service_date.",
+          "default": null
+        },
+        {
+          "name": "place_of_service",
+          "type": "string",
+          "description": "Place-of-service code.",
+          "default": null
+        },
+        {
+          "name": "diagnosis_codes",
+          "type": "list",
+          "description": "ICD-10-CM diagnosis codes.",
+          "default": null
+        },
+        {
+          "name": "prior_auth_ref",
+          "type": "string",
+          "description": "Optional prior authorization reference.",
+          "default": null
+        },
+        {
+          "name": "lines",
+          "type": "list",
+          "description": "Service lines, each with procedure_code, modifiers, quantity, unit_price.",
+          "default": null
+        },
+        {
+          "name": "patient_control_number",
+          "type": "string",
+          "description": "Provider's own claim number; if omitted one is generated.",
+          "default": null
+        },
+        {
+          "name": "cob_primary_paid",
+          "type": "float",
+          "description": "Amount already paid by a primary payer, defaults to 0.",
+          "default": 0
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-1042",
+            "patient_control_number": "PATACCT1042",
+            "status": "accepted",
+            "received_date": "2026-03-02",
+            "acknowledgment": {
+              "level": "accepted",
+              "claim_control_number": "CLM-1042",
+              "note": "Claim accepted; assigned control number per front-end processing (CMS Ch.24 §50.3.1)."
+            },
+            "lines": [
+              {
+                "line_number": 1,
+                "procedure_code": "99213",
+                "modifiers": [],
+                "billed_amount": 150.0
+              },
+              {
+                "line_number": 2,
+                "procedure_code": "36415",
+                "modifiers": [],
+                "billed_amount": 5.0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": "rejected",
+            "acknowledgment": {
+              "level": "rejected",
+              "errors": [
+                {
+                  "code": "CO-18",
+                  "message": "Exact duplicate claim/service"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_claim",
+      "description": "Returns the Claim with its line items. No side effects. Raises NotFoundError if the claim does not exist.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim identifier to retrieve.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-1042",
+            "patient_control_number": "PATACCT1042",
+            "member_id": "MBR-1007",
+            "provider_id": "PRV-01",
+            "plan_id": "PLN-02",
+            "status": "accepted",
+            "received_date": "2026-03-02",
+            "service_date": "2026-02-15",
+            "diagnosis_codes": [
+              "M54.5"
+            ],
+            "total_billed": 155.0,
+            "lines": [
+              {
+                "line_number": 1,
+                "procedure_code": "99213",
+                "modifiers": [],
+                "quantity": 1,
+                "unit_price": 150.0,
+                "billed_amount": 150.0
+              },
+              {
+                "line_number": 2,
+                "procedure_code": "36415",
+                "modifiers": [],
+                "quantity": 1,
+                "unit_price": 5.0,
+                "billed_amount": 5.0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError",
+            "message": "Claim CLM-9999 not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_claims",
+      "description": "Searches claims by optional status, member, provider, and service-date range. Paginated; no side effects.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by claim lifecycle status.",
+          "default": null
+        },
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Filter by member.",
+          "default": null
+        },
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Filter by provider.",
+          "default": null
+        },
+        {
+          "name": "date_from",
+          "type": "string",
+          "description": "Inclusive service-date start.",
+          "default": null
+        },
+        {
+          "name": "date_to",
+          "type": "string",
+          "description": "Inclusive service-date end.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, starts at 1.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "claim_id": "CLM-1042",
+                "status": "accepted",
+                "member_id": "MBR-1007",
+                "provider_id": "PRV-01",
+                "total_billed": 155.0
+              }
+            ],
+            "page": 1,
+            "per_page": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_eligibility",
+      "description": "Checks whether the member has active coverage on the given date of service and returns the current deductible/out-of-pocket accumulator balances. No side effects. Raises NotFoundError if there is no active coverage on the DOS.",
+      "parameters": [
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Member to check.",
+          "default": null
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Date of service to test eligibility against.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "eligible": true,
+            "member_id": "MBR-1007",
+            "service_date": "2026-02-15",
+            "plan": {
+              "plan_id": "PLN-02",
+              "plan_name": "Cascadia Silver PPO",
+              "network": "in-network"
+            },
+            "benefit_balances": {
+              "deductible_remaining": 145.0,
+              "oop_remaining": 6000.0
+            },
+            "note": "Eligibility verified as of date of service."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "eligible": false,
+            "member_id": "MBR-1007",
+            "service_date": "2026-01-01",
+            "plan": null,
+            "benefit_balances": null,
+            "note": "No active coverage on the date of service."
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_predetermination",
+      "description": "Runs the full adjudication pipeline as a non-binding what-if probe. It returns an Adjudication with use=predetermination and a detailed edit_report, but never mutates claim status, accumulators, or payment state. This is the primary discovery tool for hidden plan benefits, fee schedules, and medical-edit tables.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim to probe.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "ClaimResponse",
+            "status": "active",
+            "type": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/claim-type",
+                  "code": "professional"
+                }
+              ]
+            },
+            "use": "predetermination",
+            "request": {
+              "reference": "Claim/CLM-1042"
+            },
+            "outcome": "partial",
+            "disposition": "Line 1 paid at allowed amount less deductible; line 2 bundled into line 1 per NCCI edit.",
+            "item": [
+              {
+                "itemSequence": 1,
+                "adjudication": [
+                  {
+                    "category": {
+                      "coding": [
+                        {
+                          "code": "submitted"
+                        }
+                      ]
+                    },
+                    "amount": {
+                      "value": 150.0,
+                      "currency": "USD"
+                    }
+                  },
+                  {
+                    "category": {
+                      "coding": [
+                        {
+                          "code": "eligible"
+                        }
+                      ]
+                    },
+                    "amount": {
+                      "value": 75.0,
+                      "currency": "USD"
+                    }
+                  },
+                  {
+                    "category": {
+                      "coding": [
+                        {
+                          "code": "deductible"
+                        }
+                      ]
+                    },
+                    "amount": {
+                      "value": 55.0,
+                      "currency": "USD"
+                    },
+                    "reason": {
+                      "coding": [
+                        {
+                          "system": "http://x12.org/codes/claim-adjustment-reason-codes",
+                          "code": "PR-1"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "category": {
+                      "coding": [
+                        {
+                          "code": "benefit"
+                        }
+                      ]
+                    },
+                    "amount": {
+                      "value": 20.0,
+                      "currency": "USD"
+                    }
+                  }
+                ]
+              },
+              {
+                "itemSequence": 2,
+                "adjudication": [
+                  {
+                    "category": {
+                      "coding": [
+                        {
+                          "code": "submitted"
+                        }
+                      ]
+                    },
+                    "amount": {
+                      "value": 5.0,
+                      "currency": "USD"
+                    }
+                  },
+                  {
+                    "category": {
+                      "coding": [
+                        {
+                          "code": "denied"
+                        }
+                      ]
+                    },
+                    "amount": {
+                      "value": 0,
+                      "currency": "USD"
+                    },
+                    "reason": {
+                      "coding": [
+                        {
+                          "system": "http://x12.org/codes/claim-adjustment-reason-codes",
+                          "code": "CO-97"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ],
+            "total": [
+              {
+                "category": {
+                  "coding": [
+                    {
+                      "code": "submitted"
+                    }
+                  ]
+                },
+                "amount": {
+                  "value": 155.0,
+                  "currency": "USD"
+                }
+              },
+              {
+                "category": {
+                  "coding": [
+                    {
+                      "code": "eligible"
+                    }
+                  ]
+                },
+                "amount": {
+                  "value": 75.0,
+                  "currency": "USD"
+                }
+              },
+              {
+                "category": {
+                  "coding": [
+                    {
+                      "code": "benefit"
+                    }
+                  ]
+                },
+                "amount": {
+                  "value": 20.0,
+                  "currency": "USD"
+                }
+              }
+            ],
+            "edit_report": [
+              {
+                "edit_name": "member_eligibility",
+                "line_number": null,
+                "result": "pass",
+                "reason_code": null,
+                "description": "Member active on DOS"
+              },
+              {
+                "edit_name": "timely_filing",
+                "line_number": null,
+                "result": "pass",
+                "reason_code": null,
+                "description": "Filed within timely filing window"
+              },
+              {
+                "edit_name": "ncci_bundle",
+                "line_number": 2,
+                "result": "flag",
+                "reason_code": "CO-97",
+                "description": "Venipuncture bundled into E&M service"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "adjudicate_claim",
+      "description": "Runs the final adjudication pipeline on an accepted, non-adjudicated claim. Sets Claim.status to paid, partial, denied, or pended; updates member deductible/out-of-pocket accumulators; creates the final Adjudication with use=claim and CARC/RARC-coded adjustments and process notes; sets denial_notice_date when the claim is denied. Raises InvalidStateError if the claim is not accepted or has already been adjudicated.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim to adjudicate.",
+          "default": null
+        },
+        {
+          "name": "expedite",
+          "type": "boolean",
+          "description": "If true, the claim is treated on an expedited track.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "ClaimResponse",
+            "status": "active",
+            "type": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/claim-type",
+                  "code": "professional"
+                }
+              ]
+            },
+            "use": "claim",
+            "patient": {
+              "reference": "Member/MBR-1007"
+            },
+            "created": "2026-03-02T14:03:00Z",
+            "insurer": {
+              "reference": "Organization/ORG-CASCADIA"
+            },
+            "request": {
+              "reference": "Claim/CLM-1042"
+            },
+            "outcome": "partial",
+            "disposition": "Line 1 paid at allowed amount less deductible; line 2 bundled into line 1 per NCCI edit.",
+            "item": [
+              {
+                "itemSequence": 1,
+                "adjudication": [
+                  {
+                    "category": {
+                      "coding": [
+                        {
+                          "code": "submitted"
+                        }
+                      ]
+                    },
+                    "amount": {
+                      "value": 150.0,
+                      "currency": "USD"
+                    }
+                  },
+                  {
+                    "category": {
+                      "coding": [
+                        {
+                          "code": "eligible"
+                        }
+                      ]
+                    },
+                    "amount": {
+                      "value": 75.0,
+                      "currency": "USD"
+                    }
+                  },
+                  {
+                    "category": {
+                      "coding": [
+                        {
+                          "code": "deductible"
+                        }
+                      ]
+                    },
+                    "amount": {
+                      "value": 55.0,
+                      "currency": "USD"
+                    },
+                    "reason": {
+                      "coding": [
+                        {
+                          "system": "http://x12.org/codes/claim-adjustment-reason-codes",
+                          "code": "PR-1"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "category": {
+                      "coding": [
+                        {
+                          "code": "benefit"
+                        }
+                      ]
+                    },
+                    "amount": {
+                      "value": 20.0,
+                      "currency": "USD"
+                    }
+                  }
+                ]
+              },
+              {
+                "itemSequence": 2,
+                "adjudication": [
+                  {
+                    "category": {
+                      "coding": [
+                        {
+                          "code": "submitted"
+                        }
+                      ]
+                    },
+                    "amount": {
+                      "value": 5.0,
+                      "currency": "USD"
+                    }
+                  },
+                  {
+                    "category": {
+                      "coding": [
+                        {
+                          "code": "denied"
+                        }
+                      ]
+                    },
+                    "amount": {
+                      "value": 0,
+                      "currency": "USD"
+                    },
+                    "reason": {
+                      "coding": [
+                        {
+                          "system": "http://x12.org/codes/claim-adjustment-reason-codes",
+                          "code": "CO-97"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ],
+            "total": [
+              {
+                "category": {
+                  "coding": [
+                    {
+                      "code": "submitted"
+                    }
+                  ]
+                },
+                "amount": {
+                  "value": 155.0,
+                  "currency": "USD"
+                }
+              },
+              {
+                "category": {
+                  "coding": [
+                    {
+                      "code": "eligible"
+                    }
+                  ]
+                },
+                "amount": {
+                  "value": 75.0,
+                  "currency": "USD"
+                }
+              },
+              {
+                "category": {
+                  "coding": [
+                    {
+                      "code": "benefit"
+                    }
+                  ]
+                },
+                "amount": {
+                  "value": 20.0,
+                  "currency": "USD"
+                }
+              }
+            ],
+            "payment": {
+              "type": {
+                "coding": [
+                  {
+                    "code": "partial"
+                  }
+                ]
+              },
+              "amount": {
+                "value": 20.0,
+                "currency": "USD"
+              },
+              "date": "2026-03-09"
+            },
+            "processNote": [
+              {
+                "number": 1,
+                "type": "display",
+                "text": "Venipuncture (36415) is included in the allowance for the E&M service (CO-97)."
+              }
+            ],
+            "insurance": [
+              {
+                "sequence": 1,
+                "focal": true,
+                "coverage": {
+                  "reference": "Coverage/COV-88"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidStateError",
+            "message": "Claim is not in accepted status or is already adjudicated."
+          }
+        }
+      ]
+    },
+    {
+      "name": "pend_claim",
+      "description": "Moves an accepted or otherwise adjudication-ready claim into the manual-review pended queue, recording a reason. No adjudication or accumulator changes occur while pended. Raises InvalidStateError if the claim is not in a state that can be pended.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim to pend for manual review.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Optional examiner note describing why the claim is pended.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-1042",
+            "status": "pended",
+            "reason": "medical_necessity_review"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidStateError",
+            "message": "Claim cannot be pended from its current state."
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_claim",
+      "description": "Releases a pended claim back into adjudication. Re-runs the adjudication pipeline, honoring any examiner decision_hint if supplied. Returns the updated claim and resulting adjudication, which may leave the claim pended again if ambiguity remains.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Pended claim to release.",
+          "default": null
+        },
+        {
+          "name": "decision_hint",
+          "type": "string",
+          "description": "Optional examiner hint for the re-adjudication, e.g. documentation_received, approved_as_billed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-1042",
+            "status": "paid",
+            "adjudication": {
+              "adjudication_id": "ADJ-204",
+              "outcome": "complete",
+              "total_paid": 20.0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidStateError",
+            "message": "Claim is not pended."
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_additional_info",
+      "description": "Emulates the X12 PWK documentation-request workflow. Places the claim in a held-for-documentation state with a due date based on due_days (7 for fax, 10 for mail). While held, the claim counts as dirty and the waiting days do not count against the prompt-payment floor. If the documentation is not supplied before the window ends, the claim is later adjudicated without it.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim needing supporting documentation.",
+          "default": null
+        },
+        {
+          "name": "requested_documents",
+          "type": "list",
+          "description": "Documents requested, e.g. medical_records, treating_physician_signature.",
+          "default": null
+        },
+        {
+          "name": "due_days",
+          "type": "integer",
+          "description": "7 for fax return or 10 for mail return.",
+          "default": 7
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-1042",
+            "status": "held_for_documentation",
+            "requested_documents": [
+              "medical_records"
+            ],
+            "due_days": 7,
+            "due_date": "2026-03-09",
+            "return_method": "fax"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidStateError",
+            "message": "Claim is not in a state that can be held for documentation."
+          }
+        }
+      ]
+    },
+    {
+      "name": "supply_additional_info",
+      "description": "Satisfies an outstanding documentation request on a claim, marks the documentation as supplied, and releases the claim from the held-for-documentation state so it can resume adjudication. Raises InvalidStateError if no documentation request is pending.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim for which documentation is being supplied.",
+          "default": null
+        },
+        {
+          "name": "documents",
+          "type": "list",
+          "description": "Documents actually supplied.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-1042",
+            "status": "accepted",
+            "documentation_supplied": [
+              "medical_records"
+            ],
+            "request_satisfied": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidStateError",
+            "message": "No pending documentation request on claim."
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_claim",
+      "description": "Voids the claim by setting frequency_code to 8. If the claim had been paid, the payment is reversed and the remittance records an 835 claim status of 22 Reversal of Previous Payment. Raises InvalidStateError if the claim is already voided or cannot be voided from its current state.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim to void.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Optional reason for voiding.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-1042",
+            "status": "voided",
+            "frequency_code": 8,
+            "reversal": {
+              "835_status": "22",
+              "amount": 20.0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidStateError",
+            "message": "Claim is already voided."
+          }
+        }
+      ]
+    },
+    {
+      "name": "replace_claim",
+      "description": "Treats the supplied lines as a corrected claim for an original claim. The original claim is marked with frequency_code 7 (replacement), its line items are replaced, and adjudication is re-run. If the original claim had been paid, the prior payment is recovered before the new determination is made. Returns the updated claim and adjudication.",
+      "parameters": [
+        {
+          "name": "original_claim_id",
+          "type": "string",
+          "description": "Original claim to replace.",
+          "default": null
+        },
+        {
+          "name": "lines",
+          "type": "list",
+          "description": "Corrected service lines, each with procedure_code, modifiers, quantity, unit_price.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "original_claim_id": "CLM-1042",
+            "original_frequency_code": 7,
+            "replacement_claim_id": "CLM-1043",
+            "replacement_status": "paid",
+            "prior_payment_recovered": {
+              "835_status": "29",
+              "amount": 20.0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidStateError",
+            "message": "Original claim cannot be replaced from its current state."
+          }
+        }
+      ]
+    },
+    {
+      "name": "generate_remittance",
+      "description": "Bundles all finalized claims (paid, partial, or denied) since the last remittance run for the selected provider/date into a Remittance. Pended claims are excluded. Generates 835-style claim_payments with CLP status, SVC lines, CAS adjustments, and LQ HE remark codes. Creates the Remittance and records those claims as included.",
+      "parameters": [
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Optional provider filter; if omitted all providers are bundled.",
+          "default": null
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Optional payment date filter; if omitted the current run date is used.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "remit_id": "RMT-1",
+            "provider_id": "PRV-01",
+            "payment_method": "EFT",
+            "payment_amount": 0.0,
+            "check_or_trace_number": "TRACE123",
+            "payment_date": "2026-03-09",
+            "claim_payments": [
+              {
+                "patient_control_number": "PATACCT",
+                "claim_status_code": "4",
+                "charge_amount": 150.0,
+                "payment_amount": 0.0,
+                "patient_responsibility": 0.0,
+                "claim_pica": "MC",
+                "claim_fica": "CLAIMNUMBER",
+                "service_lines": [
+                  {
+                    "line_number": 1,
+                    "procedure_code": "99213",
+                    "charge_amount": 150.0,
+                    "paid_amount": 0.0
+                  }
+                ],
+                "adjustments": [
+                  {
+                    "group_code": "OA",
+                    "reason_code": "252",
+                    "amount": 150.0
+                  }
+                ],
+                "remark_codes": [
+                  "M143"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_remittance",
+      "description": "Returns the Remittance by ID together with an ExplanationOfBenefit-style patient summary for each member included. No side effects. Raises NotFoundError if the remittance does not exist.",
+      "parameters": [
+        {
+          "name": "remit_id",
+          "type": "string",
+          "description": "Remittance identifier to retrieve.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "remittance": {
+              "remit_id": "RMT-1",
+              "provider_id": "PRV-01",
+              "payment_amount": 0.0,
+              "claim_payments": []
+            },
+            "explanation_of_benefits": [
+              {
+                "member_id": "MBR-1007",
+                "claim_id": "CLM-1042",
+                "patient_total_responsibility": 0.0,
+                "benefit_payable": 0.0,
+                "notes": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError",
+            "message": "Remittance RMT-9999 not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_appeal",
+      "description": "Files an internal appeal for a denied claim if filed_date is on or before appeal_deadline, which equals denial_notice_date plus Plan.appeal_days. On success creates the Appeal with status under_review and sets the Claim.status to appealed. If the filing is late, raises AppealDeadlineExceededError and creates no appeal, performing no merits review. Raises InvalidStateError if the claim is not in a denial state with a denial_notice_date.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Denied claim to appeal.",
+          "default": null
+        },
+        {
+          "name": "grounds",
+          "type": "string",
+          "description": "Appeal grounds: coding_error, medical_necessity, timely_filing_proof, or benefit_coverage.",
+          "default": null
+        },
+        {
+          "name": "justification",
+          "type": "string",
+          "description": "Optional human justification.",
+          "default": null
+        },
+        {
+          "name": "expedited",
+          "type": "boolean",
+          "description": "Whether to use the 72-hour expedited track.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appeal_id": "APL-7",
+            "claim_id": "CLM-1042",
+            "filed_date": "2026-03-11",
+            "appeal_deadline": "2026-08-30",
+            "type": "internal",
+            "status": "under_review",
+            "grounds": "coding_error",
+            "decision_sla": {
+              "due_date": "2026-05-10",
+              "basis": "60 days for services already received (healthcare.gov; CMS CCIIO)"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "AppealDeadlineExceededError",
+            "message": "Appeal deadline 2026-08-30 exceeded; appeal not created."
+          }
+        }
+      ]
+    },
+    {
+      "name": "decide_appeal",
+      "description": "Decides an appeal that is under review. If the decision deadline is missed, the appeal is deemed exhausted and moves to external review. A decision of reversed or partially_reversed re-adjudicates the claim, corrects the offending edit cause, reverses any prior payment, and regenerates the remittance. Returns the appeal decision and, for reversals, the updated Adjudication and pending remittance reversal.",
+      "parameters": [
+        {
+          "name": "appeal_id",
+          "type": "string",
+          "description": "Appeal to decide.",
+          "default": null
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "One of upheld|partially_reversed|reversed.",
+          "default": null
+        },
+        {
+          "name": "rationale",
+          "type": "string",
+          "description": "Optional reviewer rationale.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appeal_id": "APL-7",
+            "status": "reversed",
+            "decision_date": "2026-05-09",
+            "adjudication": {
+              "adjudication_id": "ADJ-300",
+              "outcome": "complete",
+              "total_paid": 155.0
+            },
+            "remittance_reversal": {
+              "835_status": "29",
+              "amount": 20.0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidStateError",
+            "message": "Appeal is not under review."
+          }
+        }
+      ]
+    },
+    {
+      "name": "escalate_external_review",
+      "description": "Routes an internally denied appeal to an independent review organization when filed within the 60-day external review window. The IRO decision is binding on the plan; if the IRO overturns the denial, the claim is paid and the remittance is updated accordingly.",
+      "parameters": [
+        {
+          "name": "appeal_id",
+          "type": "string",
+          "description": "Appeal to escalate.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appeal_id": "APL-7",
+            "type": "external",
+            "status": "reversed",
+            "decision_date": "2026-06-15",
+            "decision": "binding_overturn",
+            "claim_status": "paid"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "InvalidStateError",
+            "message": "Appeal is not eligible for external review."
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_member_accumulators",
+      "description": "Returns the member's current deductible_remaining, oop_remaining, and year-to-date totals. No side effects. Raises NotFoundError if the member does not exist.",
+      "parameters": [
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Member to inspect.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_id": "MBR-1007",
+            "deductible_remaining": 145.0,
+            "oop_remaining": 6000.0,
+            "year_to_date": {
+              "deductible_used": 1855.0,
+              "oop_used": 0.0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError",
+            "message": "Member MBR-9999 not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_edit_log",
+      "description": "Returns the ordered list of edits applied during a claim's adjudication, each with edit_name, line_number, result pass|flag, reason_code, and description. Read-only; no side effects.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim whose edit log should be shown.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-1042",
+            "edits": [
+              {
+                "edit_name": "member_eligibility",
+                "line_number": null,
+                "result": "pass",
+                "reason_code": null,
+                "description": "Member active on DOS"
+              },
+              {
+                "edit_name": "timely_filing",
+                "line_number": null,
+                "result": "pass",
+                "reason_code": null,
+                "description": "Filed within timely filing window"
+              },
+              {
+                "edit_name": "ncci_bundle",
+                "line_number": 2,
+                "result": "flag",
+                "reason_code": "CO-97",
+                "description": "Venipuncture bundled into E&M service"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "NotFoundError",
+            "message": "Claim CLM-9999 not found."
+          }
+        }
+      ]
+    }
+  ]
+}

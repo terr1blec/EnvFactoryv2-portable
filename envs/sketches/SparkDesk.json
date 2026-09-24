@@ -1,0 +1,1283 @@
+{
+  "name": "SparkDesk",
+  "description": "Live facilitation of a two-session, 180-minute 'Light Up Your Life' electronics workshop for six senior participants who each build a Blink-an-LED circuit; the facilitator tracks per-participant build progress (Arduino IoT Cloud style), answers SparkFun troubleshooting questions, runs Typeform-style feedback polls, manages shared component inventory and attention, and wins only if all six builds are verified and average satisfaction is at least 4.0 within 36 five-minute ticks.",
+  "domain": "general",
+  "entities": [
+    {
+      "name": "Workshop",
+      "fields": [
+        {
+          "name": "workshop_id",
+          "type": "string",
+          "description": "Unique identifier, prefix wks_. Immutable."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Workshop title; default 'Light Up Your Life: Build a Blinking LED Circuit'."
+        },
+        {
+          "name": "start_at",
+          "type": "string",
+          "description": "ISO 8601 session start; end_at must be after start."
+        },
+        {
+          "name": "end_at",
+          "type": "string",
+          "description": "ISO 8601 session end."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "IANA timezone, default 'America/New_York'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle state: scheduled -> live -> ended, changed only by start_workshop and end_workshop."
+        },
+        {
+          "name": "capacity",
+          "type": "integer",
+          "description": "Maximum attendees, fixed at 6."
+        },
+        {
+          "name": "is_free",
+          "type": "boolean",
+          "description": "True; this is a free community workshop."
+        },
+        {
+          "name": "online_event",
+          "type": "boolean",
+          "description": "False; the workshop is in-person."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code, always 'USD'."
+        },
+        {
+          "name": "tick",
+          "type": "integer",
+          "description": "Number of 5-minute ticks elapsed, 0..36; advanced by advance_time and take_break."
+        },
+        {
+          "name": "minute",
+          "type": "integer",
+          "description": "Derived minutes elapsed, tick x 5."
+        },
+        {
+          "name": "attention",
+          "type": "integer",
+          "description": "Interventions available this tick, 0..3; refilled to 3 by advance_time and consumed by intervention tools."
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "Derived from tick: setup (ticks 0-1), building (2-32), wrap_up (33-36)."
+        },
+        {
+          "name": "avg_satisfaction",
+          "type": "float",
+          "description": "Mean rating of the latest poll, 1-5; null until the first poll."
+        },
+        {
+          "name": "incident_count",
+          "type": "integer",
+          "description": "Damaged or burned components so far; incremented each time an Incident is created."
+        }
+      ]
+    },
+    {
+      "name": "Participant",
+      "fields": [
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Unique identifier, prefix prt_. Immutable."
+        },
+        {
+          "name": "profile",
+          "type": "dict",
+          "description": "Visible attendee profile {first_name, last_name, email, name}."
+        },
+        {
+          "name": "checked_in",
+          "type": "boolean",
+          "description": "True once the workshop starts; start_workshop sets it true for all six attendees."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Attendee status: 'attending', 'Checked In', or 'not_attending'."
+        },
+        {
+          "name": "ticket_class_name",
+          "type": "string",
+          "description": "Ticket class, default 'Senior Electronics'."
+        },
+        {
+          "name": "answers",
+          "type": "list",
+          "description": "Registration answers as [{question_id, text}]; only the experience self-report is visible."
+        },
+        {
+          "name": "created",
+          "type": "string",
+          "description": "ISO 8601 attendee creation timestamp."
+        },
+        {
+          "name": "changed",
+          "type": "string",
+          "description": "ISO 8601 attendee last-change timestamp."
+        },
+        {
+          "name": "experience_level",
+          "type": "integer",
+          "description": "Hidden 0-3; baseline build speed and question selection; inferred only via hints/comments."
+        },
+        {
+          "name": "dexterity",
+          "type": "integer",
+          "description": "Hidden 1-5; low values cause fumbled legs and component damage."
+        },
+        {
+          "name": "vision_comfort",
+          "type": "integer",
+          "description": "Hidden 1-5; low values cause wrong part choice (resistor bands / LED polarity)."
+        },
+        {
+          "name": "confidence",
+          "type": "integer",
+          "description": "Hidden 1-5; affects asking vs struggling silently and drops on wrong answers."
+        },
+        {
+          "name": "stamina",
+          "type": "integer",
+          "description": "Hidden 1-5; decays each tick by fatigue_rate and is restored by take_break."
+        },
+        {
+          "name": "fatigue_rate",
+          "type": "float",
+          "description": "Hidden 0.02-0.06; per-tick stamina decay."
+        },
+        {
+          "name": "learning_style",
+          "type": "string",
+          "description": "Hidden: 'visual', 'verbal', or 'hands_on'; help-mode matching drives intervention effectiveness."
+        },
+        {
+          "name": "satisfaction",
+          "type": "float",
+          "description": "Hidden 1-5, starts 3.5; only revealed as bands/ratings via polls."
+        },
+        {
+          "name": "engagement_band",
+          "type": "string",
+          "description": "Derived visible proxy for satisfaction+stamina: 'eager', 'steady', 'flagging', or 'frustrated'."
+        }
+      ]
+    },
+    {
+      "name": "Build",
+      "fields": [
+        {
+          "name": "build_id",
+          "type": "string",
+          "description": "Unique Thing id, prefix bld_ (UUID style)."
+        },
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Owning Participant id."
+        },
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "Assigned kit (RedBoard) id, prefix dev_."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Thing name, 'Blink LED - <First Name>'."
+        },
+        {
+          "name": "properties",
+          "type": "list",
+          "description": "The 8 BuildProperty cloud variables, one per BuildStep."
+        },
+        {
+          "name": "progress",
+          "type": "float",
+          "description": "Derived 0.0-1.0; fraction of the 8 properties whose step_state is done."
+        },
+        {
+          "name": "blink_verified",
+          "type": "boolean",
+          "description": "Terminal success flag; true exactly when the stp_verify_blink property's step_state is done."
+        }
+      ]
+    },
+    {
+      "name": "BuildProperty",
+      "fields": [
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Unique property id, prefix prp_."
+        },
+        {
+          "name": "build_id",
+          "type": "string",
+          "description": "Parent Build id."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Cloud variable name, e.g. led_inserted."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "All build steps are boolean."
+        },
+        {
+          "name": "permission",
+          "type": "string",
+          "description": "READ_WRITE; the facilitator may read and write."
+        },
+        {
+          "name": "update_strategy",
+          "type": "string",
+          "description": "ON_CHANGE; value changes only when the step state changes."
+        },
+        {
+          "name": "last_value",
+          "type": "boolean",
+          "description": "Current value, default false; true when the step is done."
+        },
+        {
+          "name": "step_id",
+          "type": "string",
+          "description": "BuildStep tracked by this property."
+        },
+        {
+          "name": "step_state",
+          "type": "string",
+          "description": "pending -> in_progress -> done; in_progress -> error on failure; error -> in_progress when cleared (progress reset to 0.5, attempts +1)."
+        },
+        {
+          "name": "progress",
+          "type": "float",
+          "description": "Accumulated progress on this step, 0.0-1.0; only accrues when the previous step is done."
+        },
+        {
+          "name": "attempts",
+          "type": "integer",
+          "description": "Number of times this step failed and was reset."
+        }
+      ]
+    },
+    {
+      "name": "BuildStep",
+      "fields": [
+        {
+          "name": "step_id",
+          "type": "string",
+          "description": "Unique step id, prefix stp_; steps proceed strictly in registry order from stp_baseplate to stp_verify_blink."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Step display name, e.g. 'Insert LED at A1(-)/A2(+) with correct polarity'."
+        },
+        {
+          "name": "parts",
+          "type": "string",
+          "description": "Parts used by this step."
+        },
+        {
+          "name": "base_rate",
+          "type": "float",
+          "description": "Per-tick progress rate of this step, e.g. 0.35 for physical steps, 0.25 for upload_sketch/verify_blink."
+        },
+        {
+          "name": "questions",
+          "type": "list",
+          "description": "Question ids that can be asked on this step."
+        }
+      ]
+    },
+    {
+      "name": "Question",
+      "fields": [
+        {
+          "name": "question_id",
+          "type": "string",
+          "description": "Unique id, prefix qst_."
+        },
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Participant who asked."
+        },
+        {
+          "name": "build_id",
+          "type": "string",
+          "description": "Their Build."
+        },
+        {
+          "name": "step_id",
+          "type": "string",
+          "description": "BuildStep they are on."
+        },
+        {
+          "name": "question_type",
+          "type": "string",
+          "description": "troubleshooting, concept, parts, or safety; drives which help mode matches."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Verbatim question text from the question bank."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open -> answered -> resolved; or open -> escalated -> answered; resolution happens on a later tick."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 when asked."
+        },
+        {
+          "name": "answered_at",
+          "type": "string",
+          "description": "ISO 8601 when answered, null until then."
+        },
+        {
+          "name": "ticks_open",
+          "type": "integer",
+          "description": "Ticks the question has stayed open; escalation triggers when > 2."
+        },
+        {
+          "name": "canonical_tokens",
+          "type": "list",
+          "description": "Hidden reference keywords a correct answer must hit."
+        },
+        {
+          "name": "hint",
+          "type": "string",
+          "description": "Pointer to the guide, visible only after one wrong attempt."
+        }
+      ]
+    },
+    {
+      "name": "InventoryItem",
+      "fields": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Unique id, prefix inv_."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g. '330 Ohm Resistor (orange, orange, brown)'."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "component, tool, or consumable."
+        },
+        {
+          "name": "stock_total",
+          "type": "integer",
+          "description": "Fixed initial stock per the SIK parts list."
+        },
+        {
+          "name": "stock_available",
+          "type": "integer",
+          "description": "Remaining stock 0..stock_total; decremented by replace_component and by LED burn-on-power-up incidents."
+        },
+        {
+          "name": "unit_cost",
+          "type": "float",
+          "description": "USD unit cost; informational."
+        }
+      ]
+    },
+    {
+      "name": "FeedbackPoll",
+      "fields": [
+        {
+          "name": "poll_id",
+          "type": "string",
+          "description": "Form id, prefix pol_."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Poll title, default 'Workshop Feedback'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft -> open -> closed; opened by run_feedback_poll and closed once all responses are in."
+        },
+        {
+          "name": "started_at",
+          "type": "string",
+          "description": "ISO 8601 when opened."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "ISO 8601 when closed."
+        }
+      ]
+    },
+    {
+      "name": "FeedbackResponse",
+      "fields": [
+        {
+          "name": "response_id",
+          "type": "string",
+          "description": "Auto id like Typeform landing_id, prefix rsp_."
+        },
+        {
+          "name": "poll_id",
+          "type": "string",
+          "description": "Parent poll."
+        },
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Who responded."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 submission time."
+        },
+        {
+          "name": "answers",
+          "type": "list",
+          "description": "Typeform-shaped answers: rating (number 1-5), opinion_scale (number 1-5), long_text comment."
+        },
+        {
+          "name": "rating",
+          "type": "float",
+          "description": "Extracted satisfaction, 1.0-5.0."
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Text from the hidden-profile comment pool; qualitatively reveals hidden attributes."
+        }
+      ]
+    },
+    {
+      "name": "Incident",
+      "fields": [
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Unique id, prefix inc_."
+        },
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Participant who damaged the component."
+        },
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "InventoryItem consumed."
+        },
+        {
+          "name": "cause",
+          "type": "string",
+          "description": "burned_led, broken_jumper, reversed_polarity, or wrong_resistor."
+        },
+        {
+          "name": "tick",
+          "type": "integer",
+          "description": "Tick 0-36 when the incident happened."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "start_workshop",
+      "description": "Transitions the workshop from scheduled to live and auto-checks in all six attendees (checked_in=true, status='Checked In'), so the full roster is present from tick 0. Returns a workshop summary. Refused with InvalidTransition (state unchanged) when status is not scheduled.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workshop_id": "wks_001",
+            "name": "Light Up Your Life: Build a Blinking LED Circuit",
+            "status": "live",
+            "tick": 0,
+            "attendees_checked_in": 6
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "InvalidTransition",
+              "message": "Workshop is not in scheduled status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_workshop_status",
+      "description": "Read-only dashboard: phase, tick, minute, attention left, a per-participant row (name, current step, progress band, engagement band, satisfaction band which is 'not yet surveyed' until the first poll), incident list, and low-stock warnings. Never mutates state.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workshop_id": "wks_001",
+            "status": "live",
+            "phase": "building",
+            "tick": 14,
+            "minute": 70,
+            "attention_left": 2,
+            "avg_satisfaction": null,
+            "participants": [
+              {
+                "participant_id": "prt_001",
+                "name": "Margaret Chen",
+                "current_step": "stp_insert_led",
+                "progress_band": "on_track",
+                "engagement_band": "steady",
+                "satisfaction_band": "not yet surveyed"
+              }
+            ],
+            "incidents": [],
+            "low_stock_warnings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_participants",
+      "description": "Returns the Eventbrite-style attendee array with pagination, optionally filtered by status ('attending', 'Checked In', or 'not_attending'). Read-only; never reveals hidden attributes.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Optional filter: 'attending', 'Checked In', or 'not_attending'.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attendees": [
+              {
+                "id": "prt_001",
+                "profile": {
+                  "first_name": "Margaret",
+                  "last_name": "Chen",
+                  "email": "margaret.chen@example.com",
+                  "name": "Margaret Chen"
+                },
+                "answers": [
+                  {
+                    "question_id": "q_exp",
+                    "text": "A little — I did crafts with circuits once"
+                  }
+                ],
+                "checked_in": true,
+                "cancelled": false,
+                "refunded": false,
+                "status": "Checked In",
+                "ticket_class_name": "Senior Electronics",
+                "event_id": "wks_001",
+                "order_id": "ord_881",
+                "created": "2025-01-10T14:00:00Z",
+                "changed": "2025-01-10T14:02:11Z"
+              }
+            ],
+            "pagination": {
+              "object_count": 6,
+              "page_number": 1,
+              "page_size": 50,
+              "page_count": 1,
+              "has_more_items": false,
+              "continuation": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_participant",
+      "description": "Returns a participant's visible profile, build summary (progress, blink_verified), open questions, and qualitative bands (energy: energetic/steady/tired/exhausted; confidence: confident/uncertain). Never exposes hidden numeric attributes. Refused with ParticipantNotFound when participant_id is unknown.",
+      "parameters": [
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Target participant.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "participant_id": "prt_001",
+            "profile": {
+              "first_name": "Margaret",
+              "last_name": "Chen",
+              "email": "margaret.chen@example.com",
+              "name": "Margaret Chen"
+            },
+            "build": {
+              "progress": 0.24,
+              "blink_verified": false
+            },
+            "open_questions": [
+              {
+                "question_id": "qst_014",
+                "body": "Which one is the 330 ohm resistor?",
+                "status": "open"
+              }
+            ],
+            "energy": "steady",
+            "confidence": "confident"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ParticipantNotFound",
+              "message": "Unknown participant_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_build",
+      "description": "Returns the Arduino IoT Cloud Thing view for a participant: all 8 properties with id, name, type, permission, update_strategy, last_value, step_id, step_state, progress, attempts, plus build progress and blink_verified. Read-only. Refused with ParticipantNotFound when participant_id is unknown.",
+      "parameters": [
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Owner of the build to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "bld_6e171f42-ed71-44a8-8425-0bff2724855d",
+            "name": "Blink LED - Margaret",
+            "device_id": "dev_91a2",
+            "properties": [
+              {
+                "id": "prp_led_inserted",
+                "name": "led_inserted",
+                "type": "boolean",
+                "permission": "READ_WRITE",
+                "update_strategy": "ON_CHANGE",
+                "last_value": false,
+                "step_id": "stp_insert_led",
+                "step_state": "in_progress",
+                "progress": 0.55,
+                "attempts": 0
+              },
+              {
+                "id": "prp_blink_verified",
+                "name": "blink_verified",
+                "type": "boolean",
+                "permission": "READ_WRITE",
+                "update_strategy": "ON_CHANGE",
+                "last_value": false,
+                "step_id": "stp_verify_blink",
+                "step_state": "pending",
+                "progress": 0.0,
+                "attempts": 0
+              }
+            ],
+            "progress": 0.24,
+            "blink_verified": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ParticipantNotFound",
+              "message": "Unknown participant_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_build_property",
+      "description": "Returns a single build property detail for a participant: id, name, type, permission, update_strategy, last_value, step_id, step_state, progress, attempts. Read-only. Refused with PropertyNotFound when the participant has no property with that id.",
+      "parameters": [
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Owner of the build.",
+          "default": null
+        },
+        {
+          "name": "property_id",
+          "type": "string",
+          "description": "Property to read, e.g. prp_led_inserted.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "prp_led_inserted",
+            "name": "led_inserted",
+            "type": "boolean",
+            "permission": "READ_WRITE",
+            "update_strategy": "ON_CHANGE",
+            "last_value": false,
+            "step_id": "stp_insert_led",
+            "step_state": "in_progress",
+            "progress": 0.55,
+            "attempts": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PropertyNotFound",
+              "message": "No such property for this participant"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_questions",
+      "description": "Returns the question array with body (verbatim), type, step, ticks_open, and status, optionally filtered by status or participant_id. Read-only.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Optional filter on question status.",
+          "default": null
+        },
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Optional filter on the asking participant.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "questions": [
+              {
+                "question_id": "qst_014",
+                "participant_id": "prt_004",
+                "build_id": "bld_6e171f42-ed71-44a8-8425-0bff2724855d",
+                "step_id": "stp_insert_resistor",
+                "question_type": "parts",
+                "body": "Which one is the 330 ohm resistor?",
+                "status": "open",
+                "created_at": "2025-01-10T14:25:00Z",
+                "answered_at": null,
+                "ticks_open": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "answer_question",
+      "description": "Costs 1 attention. Answers an open or escalated question by scoring answer_text against the hidden canonical_tokens. On a correct answer the question becomes answered (and resolved on the next advance_time), the participant gains +0.15 progress and +0.1 satisfaction, and any latent error the question predicted is prevented. On an incorrect answer the question still becomes answered but the participant loses 0.25 satisfaction and 0.3 confidence, and parts questions such as q_which_resistor set the associated property to error. help_mode interacts with the hidden learning style (visual with demonstrate, verbal with explain, hands_on with assist, troubleshoot with troubleshooting questions); a style-matched answer gives x1.15 progress for the next 2 ticks. Refused (state unchanged) with QuestionNotFound, QuestionAlreadyAnswered, NoAttention, or WorkshopNotLive.",
+      "parameters": [
+        {
+          "name": "question_id",
+          "type": "string",
+          "description": "Question to answer.",
+          "default": null
+        },
+        {
+          "name": "answer_text",
+          "type": "string",
+          "description": "Facilitator's answer; scored against canonical_tokens.",
+          "default": null
+        },
+        {
+          "name": "help_mode",
+          "type": "string",
+          "description": "One of explain, demonstrate, assist, troubleshoot.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "correct",
+          "return": {
+            "question_id": "qst_014",
+            "status": "answered",
+            "correct": true,
+            "progress_gain": 0.15,
+            "satisfaction_gain": 0.1
+          }
+        },
+        {
+          "label": "incorrect",
+          "return": {
+            "question_id": "qst_014",
+            "status": "answered",
+            "correct": false,
+            "satisfaction_delta": -0.25
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NoAttention",
+              "message": "No attention left this tick"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "assist_participant",
+      "description": "Costs 1 attention. Provides hands-on help. If the participant's current property has an error matching the assist type (seat_led clears reversed_polarity, replace_wire clears broken_jumper, correct_component clears wrong_value), the error clears: step_state goes error -> in_progress with progress reset to 0.5 and attempts +1, then the step gains +0.1 progress. show_where counts as demonstrate, walk_through as explain, and the rest as assist for learning-style matching; a style-matched assist gives +0.1 satisfaction and x1.15 progress for the next 2 ticks. Refused (state unchanged) with ParticipantNotFound, NoAttention, or NothingToAssist when no error matches the assist type.",
+      "parameters": [
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Participant to assist.",
+          "default": null
+        },
+        {
+          "name": "assist_type",
+          "type": "string",
+          "description": "One of correct_component, seat_led, bend_legs, replace_wire, walk_through, show_where.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "participant_id": "prt_003",
+            "assist_type": "seat_led",
+            "cleared_error": "reversed_polarity",
+            "progress_gain": 0.1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NothingToAssist",
+              "message": "No matching error to assist"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_in_participant",
+      "description": "Costs 1 attention. One-on-one check-in: returns 1-2 qualitative hints drawn from the participant's hidden-attribute hint pool (never numeric hidden values) and raises that participant's satisfaction by +0.1. Refused (state unchanged) with ParticipantNotFound or NoAttention.",
+      "parameters": [
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Participant to check in with.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "participant_id": "prt_005",
+            "hints": [
+              "He squints hard at the resistor bands."
+            ],
+            "satisfaction_gain": 0.1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NoAttention",
+              "message": "No attention left this tick"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_feedback_poll",
+      "description": "Costs 1 attention. Opens a feedback poll (default title 'Workshop Feedback'); every checked-in participant immediately submits a Typeform-shaped FeedbackResponse with rating (number 1-5), confidence (opinion_scale number 1-5), and comment (long_text from the hidden-profile comment pool). Updates workshop avg_satisfaction to the mean rating and makes satisfaction bands visible in get_workshop_status thereafter. Refused (state unchanged) with PollCooldown when fewer than 2 ticks have elapsed since the previous poll, NoAttention, or WorkshopNotLive.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Poll title; default 'Workshop Feedback'.",
+          "default": "Workshop Feedback"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "poll_id": "pol_002",
+            "total_items": 6,
+            "items": [
+              {
+                "landing_id": "rsp_5a2c",
+                "token": "rsp_5a2c",
+                "submitted_at": "2025-01-10T15:02:22Z",
+                "answers": [
+                  {
+                    "field": {
+                      "id": "f_rating",
+                      "type": "rating",
+                      "ref": "satisfaction"
+                    },
+                    "type": "number",
+                    "number": 4
+                  },
+                  {
+                    "field": {
+                      "id": "f_conf",
+                      "type": "opinion_scale",
+                      "ref": "confidence"
+                    },
+                    "type": "number",
+                    "number": 3
+                  },
+                  {
+                    "field": {
+                      "id": "f_comment",
+                      "type": "long_text",
+                      "ref": "comments"
+                    },
+                    "type": "text",
+                    "text": "The color bands are too small for me to read."
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PollCooldown",
+              "message": "Wait at least 2 ticks between polls"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_feedback_responses",
+      "description": "Returns FeedbackResponses (ratings and comments) for the given poll_id, or the latest poll when omitted. Read-only. Refused with NoPoll when there is no poll yet.",
+      "parameters": [
+        {
+          "name": "poll_id",
+          "type": "string",
+          "description": "Poll to read; default is the latest poll.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "poll_id": "pol_002",
+            "responses": [
+              {
+                "response_id": "rsp_5a2c",
+                "participant_id": "prt_005",
+                "submitted_at": "2025-01-10T15:02:22Z",
+                "rating": 4,
+                "comment": "The color bands are too small for me to read."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NoPoll",
+              "message": "No feedback poll has been run"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_inventory",
+      "description": "Returns inventory rows with item_id, name, category, stock_total, stock_available, and unit_cost, optionally filtered by category. Read-only.",
+      "parameters": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Optional filter: component, tool, or consumable.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "item_id": "inv_resistor_330",
+                "name": "330 Ohm Resistor (orange, orange, brown)",
+                "category": "component",
+                "stock_total": 12,
+                "stock_available": 10,
+                "unit_cost": 0.05
+              },
+              {
+                "item_id": "inv_led_red",
+                "name": "Red LED",
+                "category": "component",
+                "stock_total": 9,
+                "stock_available": 7,
+                "unit_cost": 0.2
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "replace_component",
+      "description": "Costs 1 attention. Replaces a damaged component for a participant: stock_available of item_id decreases by 1, an Incident is created with the cause matching the failure mode, and the component-related property error clears (step_state error -> in_progress with progress reset to 0.5 and attempts +1). Refused (state unchanged) with ParticipantNotFound, ItemNotFound, OutOfStock (when stock_available is 0, after which the affected participant's build cannot complete), or NoAttention.",
+      "parameters": [
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Participant whose component is replaced.",
+          "default": null
+        },
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "InventoryItem to draw from stock.",
+          "default": null
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional facilitation note.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "incident_id": "inc_003",
+            "participant_id": "prt_004",
+            "item_id": "inv_led_red",
+            "stock_available": 8,
+            "cleared_error": "wrong_value"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OutOfStock",
+              "message": "No stock available for this item"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "take_break",
+      "description": "Takes a 5- or 10-minute break: advances the clock by 1 or 2 ticks, restores +2 stamina (capped at 5) to every participant, and no stamina decay runs during the break. Refused (state unchanged) with BreakCooldown when the previous time-advancing call was also take_break, and with WorkshopOver once tick 36 is reached.",
+      "parameters": [
+        {
+          "name": "minutes",
+          "type": "integer",
+          "description": "Break length: 5 or 10 (1 or 2 ticks).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tick": 15,
+            "minutes_advanced": 5,
+            "stamina_restored_for": 6
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "BreakCooldown",
+              "message": "Cannot take breaks back to back"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances the clock by 1-3 ticks. Each tick refills attention to 3, applies per-participant progress (rate = step base_rate x experience factor x stamina factor x confidence factor x learning factor; zero when blocked by an open/escalated question or an error state), spawns new questions, decays stamina by fatigue_rate, escalates questions with ticks_open > 2, fires step failures including the wrong-resistor -> burned-LED causal chain, and returns a narrative of events. Refused (state unchanged) with WorkshopNotLive before start_workshop and with WorkshopOver at tick 36.",
+      "parameters": [
+        {
+          "name": "ticks",
+          "type": "integer",
+          "description": "Number of 5-minute ticks to advance, 1-3.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tick": 14,
+            "attention_refilled_to": 3,
+            "events": [
+              "Margaret finished inserting her LED (led_inserted = true).",
+              "James asked: \"Which one is the 330 ohm resistor?\" (qst_014, open).",
+              "Evelyn's question qst_011 escalated (3 ticks open).",
+              "Doris' LED burned out when the circuit powered up (wrong 330 Ohm resistor was used).",
+              "Frank is getting tired (energy band: steady)."
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "WorkshopOver",
+              "message": "The workshop clock is at tick 36"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_troubleshooting_guide",
+      "description": "Returns the verbatim SparkFun troubleshooting rows (problem/solution pairs) for the given step_id, or the whole table when omitted. Read-only; always succeeds.",
+      "parameters": [
+        {
+          "name": "step_id",
+          "type": "string",
+          "description": "Optional step to look up, else the full table.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "step_id": "stp_verify_blink",
+            "troubleshooting": [
+              {
+                "problem": "I get an error when uploading my code",
+                "solution": "The most likely cause is that you have the wrong board selected in the Arduino IDE. Make sure you have selected Tools > Board > Arduino/Genuino Uno."
+              },
+              {
+                "problem": "My code uploads, but my LED won't turn on",
+                "solution": "LEDs will only work in one direction. Try taking it out of your breadboard, turning it 180 degrees, and reinserting it."
+              },
+              {
+                "problem": "Still not working?",
+                "solution": "Jumper wires unfortunately can go \"bad\" from getting bent too much... try replacing one or more of the jumper wires for the component that is not working."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "end_workshop",
+      "description": "Ends the workshop: live -> ended, and returns the final report with builds completed, avg satisfaction, incidents, spares left, and pass/fail. pass is true only when all six builds have blink_verified=true and avg_satisfaction >= 4.0; otherwise the report names the participants without a verified build and the satisfaction shortfall. Refused (state unchanged) with InvalidTransition/WorkshopNotLive when not live.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workshop_id": "wks_001",
+            "status": "ended",
+            "builds_completed": 5,
+            "avg_satisfaction": 3.8,
+            "incidents": 2,
+            "spares_left": {
+              "inv_led_red": 7
+            },
+            "pass": false,
+            "failures": {
+              "unverified_participants": [
+                "prt_005"
+              ],
+              "satisfaction_shortfall": 0.2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "InvalidTransition",
+              "message": "Workshop is not live"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_note",
+      "description": "Appends a facilitator note to the workshop log. No state effect on the simulation; always succeeds.",
+      "parameters": [
+        {
+          "name": "note_text",
+          "type": "string",
+          "description": "Note to log.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "recorded"
+          }
+        }
+      ]
+    }
+  ]
+}

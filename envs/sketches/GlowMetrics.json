@@ -1,0 +1,1158 @@
+{
+  "name": "GlowMetrics",
+  "description": "Contract cosmetics-testing lab simulation. The agent is the lead scientist hired by brand Lumière to verify performance claims on six color-cosmetic products (shade match, texture, coverage, oxidation resistance, long wear, transfer resistance) using panelists, instruments with decaying calibration, consumable test kits, a 30-day deadline, and a budget. Hidden per-product formulation attributes deterministically drive every outcome; the agent must infer each product's true behavior and each claim's pass threshold, then submit a claims verification report.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Lab",
+      "fields": [
+        {
+          "name": "lab_id",
+          "type": "string",
+          "description": "Fixed identifier 'glowmetrics-001'."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Current calendar day, 1..30, starts at 1; increments each time advance_time crosses midnight. Stability samples age and the deadline is measured in days."
+        },
+        {
+          "name": "budget",
+          "type": "float",
+          "description": "Testing currency in dollars, starts 4000.0; spent on test kits, panelist sessions, calibration, and chamber rental; must never go below 0."
+        },
+        {
+          "name": "call_limit",
+          "type": "integer",
+          "description": "Maximum tool calls, fixed 200; the run ends in a loss if total_calls reaches this limit."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Cumulative tool calls, starts 0 and increments on every tool call."
+        },
+        {
+          "name": "deadline_day",
+          "type": "integer",
+          "description": "Day submit_report must be called on or before, fixed 30."
+        },
+        {
+          "name": "test_kits",
+          "type": "integer",
+          "description": "Consumable units (opacity charts, drawdown bars, sample tubes, wipes), starts 40; consumed by prepare_sample and evaluate_coverage."
+        },
+        {
+          "name": "report_submitted",
+          "type": "boolean",
+          "description": "Starts false; true after a successful submit_report."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Starts true; false after a win or loss is declared."
+        }
+      ]
+    },
+    {
+      "name": "Product",
+      "fields": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Unique id, e.g. prod_01."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g. 'Velvet Veil Foundation'."
+        },
+        {
+          "name": "brand",
+          "type": "string",
+          "description": "Sponsor brand, fixed 'Lumière'."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Product class: foundation, concealer, lipstick, or eyeshadow; constrains which claims are legal (lipstick cannot claim skin-tone shade match)."
+        },
+        {
+          "name": "shade_name",
+          "type": "string",
+          "description": "Marketing shade name, e.g. 'Porcelain 01'."
+        },
+        {
+          "name": "shade_lab",
+          "type": "dict",
+          "description": "Measured CIELAB color of the bulk product as {L: float, a: float, b: float}; null until the first instrument shade measurement, after which it holds that color."
+        },
+        {
+          "name": "claim_ids",
+          "type": "list[string]",
+          "description": "Foreign keys to the Claim entities owned by this product."
+        },
+        {
+          "name": "pigment_dispersion",
+          "type": "float",
+          "description": "Hidden, 0-100; higher = smoother, more uniform film; raises coverage contrast ratio and slows darkening."
+        },
+        {
+          "name": "volatile_oil_pct",
+          "type": "float",
+          "description": "Hidden, 0-40; higher = faster oxidative darkening."
+        },
+        {
+          "name": "nonvolatile_oil_pct",
+          "type": "float",
+          "description": "Hidden, 0-40; higher = slower oxidative darkening."
+        },
+        {
+          "name": "antioxidant_level",
+          "type": "float",
+          "description": "Hidden, 0-100; raises oxidation induction time and slows darkening."
+        },
+        {
+          "name": "film_former_strength",
+          "type": "float",
+          "description": "Hidden, 0-100; raises wear coverage retention and lowers transfer/creasing."
+        },
+        {
+          "name": "water_resistance",
+          "type": "float",
+          "description": "Hidden, 0-100; lowers smudge/transfer under humidity and food/drink conditions."
+        },
+        {
+          "name": "texture_viscosity_cP",
+          "type": "float",
+          "description": "Hidden, 1e3..1e6 cP; bulk viscosity at low shear returned by the rheometer."
+        },
+        {
+          "name": "texture_yield_stress",
+          "type": "float",
+          "description": "Hidden, 0..300 Pa; yield stress (Herschel–Bulkley model)."
+        },
+        {
+          "name": "oxidation_rate",
+          "type": "float",
+          "description": "Hidden, 0-2.5 ΔE/day at 40 °C; base color drift rate driving monitor_oxidation; lighter shades oxidize faster."
+        }
+      ]
+    },
+    {
+      "name": "Claim",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Unique id, e.g. clm_01."
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Foreign key to the owning Product."
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "Test module that produces the evidence: shade_match, texture, coverage, oxidation_resistance, long_wear, or transfer_resistance."
+        },
+        {
+          "name": "claim_text",
+          "type": "string",
+          "description": "Marketing claim text, e.g. '12-hour wear' or 'won't oxidize for 8 hours'."
+        },
+        {
+          "name": "claimed_level",
+          "type": "string",
+          "description": "The level the brand asserts, e.g. full, medium, seamless, weightless, 8h, 12h."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: unverified initially; only submit_report changes it to verified_pass, verified_fail, or insufficient_evidence."
+        },
+        {
+          "name": "evidence_types",
+          "type": "list[string]",
+          "description": "Subset of {shade_msr, texture_msr, coverage_msr, oxidation_series, wear_checks} that the report must cite."
+        },
+        {
+          "name": "hidden_threshold",
+          "type": "float",
+          "description": "Hidden pass boundary; e.g. shade ΔE ≤ 2.0, 12 h coverage retention ≥ 80, full coverage contrast ratio ≥ 0.97, oxidation ΔE ≤ 2.0."
+        },
+        {
+          "name": "true_outcome",
+          "type": "boolean",
+          "description": "Hidden: whether the product actually meets the claim; the agent must infer it and the environment compares verdicts against it at submit_report."
+        }
+      ]
+    },
+    {
+      "name": "Panelist",
+      "fields": [
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Unique id, pnl_01..pnl_10."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "skin_lab",
+          "type": "dict",
+          "description": "Measured spectrophotometric skin tone as CIELAB {L: float, a: float, b: float} (d/8° geometry, D65/10°), the shade-match reference."
+        },
+        {
+          "name": "tone_cluster",
+          "type": "string",
+          "description": "Skin-tone cluster: very_light, light_cool, light_warm, medium, deep, or very_deep."
+        },
+        {
+          "name": "undertone",
+          "type": "string",
+          "description": "Visible undertone: cool, neutral, warm, or olive."
+        },
+        {
+          "name": "session_fee",
+          "type": "float",
+          "description": "Cost per session in dollars, 60.0."
+        },
+        {
+          "name": "skin_type",
+          "type": "string",
+          "description": "Visible: dry, oily, or combination; oily skin accelerates wear degradation."
+        },
+        {
+          "name": "available",
+          "type": "boolean",
+          "description": "Starts true; false after the panelist is used in a session that day; reset to true each time advance_time crosses midnight."
+        }
+      ]
+    },
+    {
+      "name": "Instrument",
+      "fields": [
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "Unique id: spectro_01, rheo_01, drawdown_01, chamber_01, or oven_01."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g. 'Konica-style spectrophotometer'."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Which test module uses it: spectrophotometer, rheometer, drawdown_kit, climate_chamber, or oxidation_oven."
+        },
+        {
+          "name": "calibration",
+          "type": "float",
+          "description": "Hidden, 0-100, starts 100; drifts down with use; below 70 readings gain noise; below 40 readings are unreliable or refused."
+        },
+        {
+          "name": "cal_band",
+          "type": "string",
+          "description": "Visible band derived from calibration: calibrated (≥ 70), degraded (< 70), uncalibrated (< 40)."
+        },
+        {
+          "name": "uses_since_cal",
+          "type": "integer",
+          "description": "Starts 0; increments per use; calibrate_instrument resets to 0."
+        },
+        {
+          "name": "calibration_cost",
+          "type": "float",
+          "description": "Budget cost to restore calibration to 100, 200.0."
+        },
+        {
+          "name": "drift_per_use",
+          "type": "float",
+          "description": "Hidden decay per use, 3-8."
+        }
+      ]
+    },
+    {
+      "name": "Sample",
+      "fields": [
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "Unique id, smp_..."
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Foreign key to the Product sampled."
+        },
+        {
+          "name": "form",
+          "type": "string",
+          "description": "Test form: bulk, drawdown, stored, or worn."
+        },
+        {
+          "name": "storage_condition",
+          "type": "string",
+          "description": "Chamber assignment for oxidation/stability: room_temperature, accelerated_40C, accelerated_45C, high_humidity, or light_exposure."
+        },
+        {
+          "name": "created_day",
+          "type": "integer",
+          "description": "Day the sample was prepared."
+        },
+        {
+          "name": "age_days",
+          "type": "integer",
+          "description": "Starts 0; increments each time advance_time crosses midnight; drives oxidation/stability series."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "Visible band: fresh, aging, degraded, or contaminated; stored samples degrade as age_days grows and become contaminated if left past a hidden per-condition limit and then used."
+        },
+        {
+          "name": "consumed",
+          "type": "boolean",
+          "description": "Starts false; true after enough pulls/drawdowns have used the sample up."
+        }
+      ]
+    },
+    {
+      "name": "Measurement",
+      "fields": [
+        {
+          "name": "measurement_id",
+          "type": "string",
+          "description": "Unique id, msr_..."
+        },
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "Foreign key to the tested Sample."
+        },
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "Foreign key to the Instrument used, or null for sensory-panel measurements."
+        },
+        {
+          "name": "test_type",
+          "type": "string",
+          "description": "Module: shade, texture, coverage, oxidation, or wear_color."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Day the measurement was recorded."
+        },
+        {
+          "name": "elapsed_h",
+          "type": "integer",
+          "description": "Hour for wear-series readings, 0-12, or null for non-wear measurements."
+        },
+        {
+          "name": "raw_values",
+          "type": "dict",
+          "description": "Recorded values, e.g. {L: 61.2, a: 10.1, b: 15.2, deltaE: 1.8}."
+        },
+        {
+          "name": "quality",
+          "type": "float",
+          "description": "Confidence, 0-100, equal to 100 minus noise; driven by instrument calibration and method."
+        },
+        {
+          "name": "noisy",
+          "type": "boolean",
+          "description": "Hidden; true when the instrument calibration is below the threshold that causes injected variance."
+        }
+      ]
+    },
+    {
+      "name": "WearSession",
+      "fields": [
+        {
+          "name": "wear_id",
+          "type": "string",
+          "description": "Unique id, wr_..."
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Foreign key to the Product worn."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Foreign key to the long-wear/transfer claim being tested, or null."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "Real-world condition: baseline, high_humidity, activity, or food_drink."
+        },
+        {
+          "name": "panelist_ids",
+          "type": "list[string]",
+          "description": "Panelists in the session; ≥ 2 required for evidence sufficiency."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: prepared → applied → in_progress → completed (after the 12 h check-in) or failed (abandoned; failed sessions contribute no evidence)."
+        },
+        {
+          "name": "elapsed_h",
+          "type": "integer",
+          "description": "Hours since application, 0-12; advances via advance_time; check-ins are allowed only at elapsed_h equal to 4, 8, or 12."
+        },
+        {
+          "name": "checked_in",
+          "type": "dict",
+          "description": "Whether each timed check-in was recorded: {4: bool, 8: bool, 12: bool}, all false at creation and set true by check_in_wear."
+        },
+        {
+          "name": "start_day",
+          "type": "integer",
+          "description": "Day the product was applied."
+        }
+      ]
+    },
+    {
+      "name": "WearCheckIn",
+      "fields": [
+        {
+          "name": "checkin_id",
+          "type": "string",
+          "description": "Unique id, cki_..."
+        },
+        {
+          "name": "wear_id",
+          "type": "string",
+          "description": "Foreign key to the session."
+        },
+        {
+          "name": "hour",
+          "type": "integer",
+          "description": "Timed point: 4, 8, or 12."
+        },
+        {
+          "name": "coverage_retention",
+          "type": "float",
+          "description": "Percent of original coverage remaining, 0-100 (instrument + visual)."
+        },
+        {
+          "name": "transfer",
+          "type": "integer",
+          "description": "0 (none) to 5 (severe) on a press-blot."
+        },
+        {
+          "name": "creasing",
+          "type": "integer",
+          "description": "0 (none) to 5 (severe)."
+        },
+        {
+          "name": "fading",
+          "type": "integer",
+          "description": "0 (none) to 5 (severe)."
+        },
+        {
+          "name": "smudging",
+          "type": "integer",
+          "description": "0 (none) to 5 (severe)."
+        },
+        {
+          "name": "shade_drift",
+          "type": "float",
+          "description": "Color drift, ΔE vs application-time shade (wear oxidation)."
+        },
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "Foreign key to the panelist whose face was graded."
+        }
+      ]
+    },
+    {
+      "name": "Report",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Unique id, rpt_..."
+        },
+        {
+          "name": "submitted_day",
+          "type": "integer",
+          "description": "Submission day, ≤ 30 for a win."
+        },
+        {
+          "name": "verdicts",
+          "type": "dict",
+          "description": "Per-claim classification: claim_id → substantiated, not_substantiated, or insufficient_evidence."
+        },
+        {
+          "name": "evidence",
+          "type": "dict",
+          "description": "Citable measurements per claim: claim_id → [measurement_id, ...]."
+        },
+        {
+          "name": "score",
+          "type": "float",
+          "description": "Computed at submit: per-claim correctness × evidence sufficiency, 0-100."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_lab_status",
+      "description": "Returns a global snapshot: day, budget, total_calls, test_kits, deadline_day, each instrument's cal_band, and report_submitted. No preconditions and no side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "day": 15,
+            "budget": 3200.0,
+            "total_calls": 42,
+            "test_kits": 33,
+            "deadline_day": 30,
+            "instruments": {
+              "spectro_01": {
+                "cal_band": "calibrated"
+              },
+              "rheo_01": {
+                "cal_band": "degraded"
+              },
+              "drawdown_01": {
+                "cal_band": "calibrated"
+              },
+              "chamber_01": {
+                "cal_band": "calibrated"
+              },
+              "oven_01": {
+                "cal_band": "calibrated"
+              }
+            },
+            "report_submitted": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_contract",
+      "description": "Returns the brand contract: Lumière's six products, all claims with claim_text/claimed_level/evidence_types, the panelist roster (without fees), and the deadline. No preconditions and no side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "brand": "Lumière",
+            "deadline_day": 30,
+            "products": [
+              {
+                "product_id": "prod_01",
+                "name": "Velvet Veil Foundation",
+                "category": "foundation",
+                "shade_name": "Porcelain 01",
+                "claim_ids": [
+                  "clm_01",
+                  "clm_02",
+                  "clm_03",
+                  "clm_04"
+                ]
+              }
+            ],
+            "claims": [
+              {
+                "claim_id": "clm_01",
+                "product_id": "prod_01",
+                "claim_type": "shade_match",
+                "claim_text": "seamless match for Light Warm",
+                "claimed_level": "seamless",
+                "evidence_types": [
+                  "shade_msr"
+                ]
+              }
+            ],
+            "panelists": [
+              {
+                "panelist_id": "pnl_01",
+                "name": "Ada",
+                "skin_lab": {
+                  "L": 61.35,
+                  "a": 13.69,
+                  "b": 14.6
+                },
+                "tone_cluster": "light_cool",
+                "undertone": "cool",
+                "skin_type": "oily"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_panelists",
+      "description": "Returns the full panelist roster with skin_lab, tone_cluster, undertone, skin_type, session_fee, and available. No preconditions and no side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "panelists": [
+              {
+                "panelist_id": "pnl_01",
+                "name": "Ada",
+                "skin_lab": {
+                  "L": 61.35,
+                  "a": 13.69,
+                  "b": 14.6
+                },
+                "tone_cluster": "light_cool",
+                "undertone": "cool",
+                "skin_type": "oily",
+                "session_fee": 60.0,
+                "available": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_sample",
+      "description": "Consumes 1 test kit and creates a Sample for the given product under the given storage_condition; for stored forms assigns a chamber. Refuses with 'Unknown product.' if product_id is unknown, or 'No test kits remaining.' if test_kits is 0; on refusal no kit is consumed and no sample is created.",
+      "parameters": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "The product to sample.",
+          "default": null
+        },
+        {
+          "name": "storage_condition",
+          "type": "string",
+          "description": "room_temperature, accelerated_40C, accelerated_45C, high_humidity, or light_exposure.",
+          "default": "room_temperature"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_id": "smp_003",
+            "product_id": "prod_01",
+            "form": "stored",
+            "storage_condition": "accelerated_40C",
+            "created_day": 5
+          }
+        },
+        {
+          "label": "refusal_unknown_product",
+          "return": {
+            "error": "Unknown product."
+          }
+        },
+        {
+          "label": "refusal_no_kits",
+          "return": {
+            "error": "No test kits remaining."
+          }
+        }
+      ]
+    },
+    {
+      "name": "calibrate_instrument",
+      "description": "Costs calibration_cost (200.0) from the budget, restores the instrument's calibration to 100, resets uses_since_cal to 0, and sets its cal_band to 'calibrated'. Refuses with 'Instrument not found.' for an unknown instrument_id, or 'Insufficient budget.' when budget is below 200.0; on refusal budget and calibration are unchanged.",
+      "parameters": [
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "e.g. spectro_01, rheo_01, drawdown_01.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "instrument_id": "spectro_01",
+            "cal_band": "calibrated",
+            "calibration_cost": 200.0
+          }
+        },
+        {
+          "label": "refusal_insufficient_budget",
+          "return": {
+            "error": "Insufficient budget."
+          }
+        }
+      ]
+    },
+    {
+      "name": "measure_shade",
+      "description": "Applies the sample's product to the panelist's cheek, reads the spectrophotometer's shade_lab and the panelist's skin_lab, computes CIE76 ΔE, and returns an undertone_match verdict ('close' or 'off'). Costs one panelist session fee and part of the sample; increments the spectrophotometer's uses_since_cal; populates the product's shade_lab on the first instrument measurement. Readings are noisy (quality lower, noisy=true, repeats differ) when spectrophotometer calibration is 40-69. Refuses with 'Sample not found.', 'Panelist not found or unavailable.', or 'Spectrophotometer uncalibrated (<40) — readings unreliable.'; on refusal no session fee is charged and no measurement is recorded.",
+      "parameters": [
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "The sample whose product is applied.",
+          "default": null
+        },
+        {
+          "name": "panelist_id",
+          "type": "string",
+          "description": "The panelist whose skin tone is the reference.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "measurement_id": "msr_014",
+            "sample_id": "smp_003",
+            "panelist_id": "pnl_02",
+            "shade_lab": {
+              "L": 61.4,
+              "a": 9.9,
+              "b": 18.6
+            },
+            "skin_lab": {
+              "L": 59.17,
+              "a": 9.71,
+              "b": 19.01
+            },
+            "deltaE": 2.3,
+            "undertone_match": "close",
+            "quality": 92,
+            "noisy": false
+          }
+        },
+        {
+          "label": "refusal_uncalibrated",
+          "return": {
+            "error": "Spectrophotometer uncalibrated (<40) — readings unreliable."
+          }
+        }
+      ]
+    },
+    {
+      "name": "assess_texture",
+      "description": "assesses texture by method. 'instrumental' uses the rheometer to return viscosity_cP and yield_stress_Pa plus mapped sensory descriptors and quality, and increments the rheometer's uses_since_cal. 'sensory_panel' uses a trained panel to return qualitative descriptors and panel_agreement, with no instrument use. Refuses with 'Sample not found.' for an unknown sample, or 'Rheometer uncalibrated.' when method is instrumental and the rheometer calibration is below 40; on refusal no measurement is recorded.",
+      "parameters": [
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "The sample to assess.",
+          "default": null
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "instrumental or sensory_panel.",
+          "default": "instrumental"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_instrumental",
+          "return": {
+            "measurement_id": "msr_019",
+            "sample_id": "smp_002",
+            "method": "instrumental",
+            "viscosity_cP": 24000,
+            "yield_stress_Pa": 45.2,
+            "descriptors": [
+              "creamy",
+              "spreadable"
+            ],
+            "quality": 90
+          }
+        },
+        {
+          "label": "success_sensory",
+          "return": {
+            "measurement_id": "msr_020",
+            "sample_id": "smp_002",
+            "method": "sensory_panel",
+            "descriptors": [
+              "weightless",
+              "silky"
+            ],
+            "panel_agreement": 0.85
+          }
+        },
+        {
+          "label": "refusal_rheometer_uncalibrated",
+          "return": {
+            "error": "Rheometer uncalibrated."
+          }
+        }
+      ]
+    },
+    {
+      "name": "evaluate_coverage",
+      "description": "Draws the sample down on a black/white opacity chart (Leneta Form 2A style) at the requested wet-film thickness, measures reflectance over white (r_white) and over black (r_black), computes contrast_ratio = r_black / r_white and opacity_pct = contrast_ratio × 100, and assigns coverage_grade: 'full' > 0.97, 'medium' 0.90-0.97, 'light' < 0.90. Consumes the sample and 1 test kit. Refuses with 'Sample not found.' or 'No test kits remaining.'; on refusal no sample and no kit are consumed.",
+      "parameters": [
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "The sample to draw down.",
+          "default": null
+        },
+        {
+          "name": "thickness_um",
+          "type": "integer",
+          "description": "Wet-film drawdown thickness in micrometers, default 200.",
+          "default": 200
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "measurement_id": "msr_021",
+            "sample_id": "smp_004",
+            "thickness_um": 200,
+            "r_white": 91.2,
+            "r_black": 88.9,
+            "contrast_ratio": 0.975,
+            "opacity_pct": 97.5,
+            "coverage_grade": "full",
+            "quality": 95
+          }
+        },
+        {
+          "label": "refusal_no_kits",
+          "return": {
+            "error": "No test kits remaining."
+          }
+        }
+      ]
+    },
+    {
+      "name": "monitor_oxidation",
+      "description": "For a stored sample, pulls it from its chamber, measures L*C*h vs its T0, and returns the accumulated ΔE-vs-T0 series plus a trend ('stable', 'darkening', or 'drifting') and quality. Consumes part of the sample; points accumulate only as advance_time ages the sample, with accelerated conditions aging faster (hidden acceleration factors, approximately 4× at 40 °C and 8× at 45 °C vs room temperature). Refuses with 'Sample not found or not stored.' for a missing/non-stored sample, or 'Sample consumed.' for a used-up sample; on refusal no sample is consumed.",
+      "parameters": [
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "The stored sample to measure.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_id": "smp_007",
+            "storage_condition": "accelerated_40C",
+            "age_days": 5,
+            "points": [
+              {
+                "day": 0,
+                "L": 61.4,
+                "C": 21.3,
+                "h": 62.0,
+                "deltaE_vs_t0": 0.0
+              },
+              {
+                "day": 2,
+                "L": 59.8,
+                "C": 20.1,
+                "h": 59.4,
+                "deltaE_vs_t0": 1.9
+              },
+              {
+                "day": 5,
+                "L": 57.9,
+                "C": 18.7,
+                "h": 56.8,
+                "deltaE_vs_t0": 4.1
+              }
+            ],
+            "trend": "darkening",
+            "quality": 88
+          }
+        },
+        {
+          "label": "refusal_sample_consumed",
+          "return": {
+            "error": "Sample consumed."
+          }
+        }
+      ]
+    },
+    {
+      "name": "start_wear_study",
+      "description": "Applies the product to each listed panelist under the given real-world condition, charging each panelist's session fee and consuming part of the product sample, marks each panelist unavailable for the rest of the day, and creates a WearSession with elapsed_h=0, checked_in all false, start_day = current day, and status in_progress. Refuses with 'Panelist not found or unavailable.' if any panelist is unknown or already used today, 'Insufficient budget.' if total session fees exceed the budget, or 'Claim requires wear evidence but session has <2 panelists.'; on refusal no fees are charged and no session is created.",
+      "parameters": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "The product to wear.",
+          "default": null
+        },
+        {
+          "name": "panelist_ids",
+          "type": "list[string]",
+          "description": "Panelists in the session; at least 2 required for wear evidence.",
+          "default": null
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "baseline, high_humidity, activity, or food_drink.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "wear_id": "wr_002",
+            "product_id": "prod_01",
+            "claim_id": "clm_03",
+            "condition": "food_drink",
+            "panelist_ids": [
+              "pnl_01",
+              "pnl_03",
+              "pnl_06"
+            ],
+            "elapsed_h": 0,
+            "status": "in_progress"
+          }
+        },
+        {
+          "label": "refusal_insufficient_budget",
+          "return": {
+            "error": "Insufficient budget."
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_in_wear",
+      "description": "Records a timed check-in for every panelist in the session at the given hour, requiring hour == session.elapsed_h (timed gate). Grades coverage_retention (0-100) and transfer/creasing/fading/smudging (0-5) plus shade_drift (ΔE vs application time) under the session's condition; sets checked_in[hour]=true and marks the session completed after the 12 h check-in. Returns per_panelist grades and arithmetic averages across the session's panelists. Refuses with 'Wear session not found.', 'Hour must equal current elapsed time (elapsed_h=X, requested Y).', or 'Check-in for hour 8 already recorded.' (or the comparable hour); on refusal no grades are recorded and earlier grades are not overwritten.",
+      "parameters": [
+        {
+          "name": "wear_id",
+          "type": "string",
+          "description": "The wear session to check in.",
+          "default": null
+        },
+        {
+          "name": "hour",
+          "type": "integer",
+          "description": "Timed point: 4, 8, or 12.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "checkin_id": "cki_007",
+            "wear_id": "wr_002",
+            "hour": 8,
+            "per_panelist": [
+              {
+                "panelist_id": "pnl_01",
+                "coverage_retention": 62.0,
+                "transfer": 3,
+                "creasing": 1,
+                "fading": 2,
+                "smudging": 3,
+                "shade_drift": 2.4
+              },
+              {
+                "panelist_id": "pnl_03",
+                "coverage_retention": 58.0,
+                "transfer": 4,
+                "creasing": 1,
+                "fading": 2,
+                "smudging": 3,
+                "shade_drift": 2.6
+              }
+            ],
+            "averages": {
+              "coverage_retention": 60.0,
+              "transfer": 3.5,
+              "creasing": 1.0,
+              "fading": 2.0,
+              "smudging": 3.0,
+              "shade_drift": 2.5
+            }
+          }
+        },
+        {
+          "label": "refusal_timing_gate",
+          "return": {
+            "error": "Hour must equal current elapsed time (elapsed_h=4, requested 8)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances elapsed_h for all in_progress wear sessions (capped at 12; passing an un-checked 4/8/12 point permanently marks it missed). When cumulative hours cross midnight: increments day, ages stored samples (oxidation progresses, accelerated faster), charges chamber rental per stored sample per day, degrades instruments used that day, refreshes all panelist availability, and checks the deadline. Returns the new day, advanced_hours, wear_updates with missed_points, oxidation_events, and deadline_remaining. No errors.",
+      "parameters": [
+        {
+          "name": "hours",
+          "type": "integer",
+          "description": "Number of hours to advance, default 1.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "day": 6,
+            "advanced_hours": 8,
+            "wear_updates": [
+              {
+                "wear_id": "wr_002",
+                "elapsed_h": 8,
+                "missed_points": []
+              }
+            ],
+            "oxidation_events": [
+              {
+                "sample_id": "smp_007",
+                "age_days": 5,
+                "deltaE_vs_t0": 4.1
+              }
+            ],
+            "deadline_remaining": 24
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_measurements",
+      "description": "Returns measurement history, optionally filtered by test_type. No preconditions and no side effects.",
+      "parameters": [
+        {
+          "name": "test_type",
+          "type": "string",
+          "description": "Optional filter: shade, texture, coverage, oxidation, or wear_color.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "measurements": [
+              {
+                "measurement_id": "msr_014",
+                "sample_id": "smp_003",
+                "instrument_id": "spectro_01",
+                "test_type": "shade",
+                "day": 5,
+                "elapsed_h": null,
+                "raw_values": {
+                  "L": 61.4,
+                  "a": 9.9,
+                  "b": 18.6,
+                  "deltaE": 2.3
+                },
+                "quality": 92,
+                "noisy": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_report",
+      "description": "Evaluates the submitted report: compares each verdict to the claim's hidden true_outcome, marks it correct, and checks the evidence list against the claim's evidence_types sufficiency (shade_match ≥ 2 shade measurements on ≥ 2 panelists; texture ≥ 1 instrumental + ≥ 1 sensory or 2 agreeing instrumental repeats; coverage ≥ 1 drawdown; oxidation_resistance ≥ 3 monitor_oxidation points including T0; long_wear/transfer_resistance ≥ 2 panelists with all 3 timed check-ins recorded). Sets each claim's status (verified_pass, verified_fail, or insufficient_evidence), sets report_submitted=true, computes score as per-claim correctness × evidence sufficiency, and returns result 'SUCCESS' only if every verdict is correct, every claim's evidence is sufficient, day ≤ 30, and budget ≥ 0. Refuses with 'Report already submitted.' if report_submitted is true, or 'Missing claims in verdicts.' if any claim lacks a verdict; on refusal state is unchanged.",
+      "parameters": [
+        {
+          "name": "verdicts",
+          "type": "dict",
+          "description": "claim_id → substantiated, not_substantiated, or insufficient_evidence.",
+          "default": null
+        },
+        {
+          "name": "evidence",
+          "type": "dict",
+          "description": "claim_id → list of measurement_ids to cite as evidence.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "rpt_001",
+            "submitted_day": 28,
+            "score": 83.3,
+            "per_claim": [
+              {
+                "claim_id": "clm_01",
+                "verdict": "not_substantiated",
+                "correct": true,
+                "evidence_ok": true
+              },
+              {
+                "claim_id": "clm_02",
+                "verdict": "substantiated",
+                "correct": true,
+                "evidence_ok": true
+              },
+              {
+                "claim_id": "clm_03",
+                "verdict": "substantiated",
+                "correct": false,
+                "evidence_ok": true
+              },
+              {
+                "claim_id": "clm_04",
+                "verdict": "not_substantiated",
+                "correct": true,
+                "evidence_ok": false
+              },
+              {
+                "claim_id": "clm_05",
+                "verdict": "substantiated",
+                "correct": true,
+                "evidence_ok": true
+              },
+              {
+                "claim_id": "clm_06",
+                "verdict": "substantiated",
+                "correct": true,
+                "evidence_ok": true
+              }
+            ],
+            "result": "FAILURE",
+            "scorecard": {
+              "verdicts_correct": "5/6",
+              "evidence_sufficient": "5/6",
+              "on_time": true,
+              "budget_remaining": 480.0
+            }
+          }
+        },
+        {
+          "label": "refusal_already_submitted",
+          "return": {
+            "error": "Report already submitted."
+          }
+        }
+      ]
+    }
+  ]
+}

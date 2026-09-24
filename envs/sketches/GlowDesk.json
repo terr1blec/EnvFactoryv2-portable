@@ -1,0 +1,1222 @@
+{
+  "name": "GlowDesk",
+  "description": "A beauty-salon management simulation over 30 operating days. The agent plans and runs appointments, manages staff, equipment, contracts, and payments while uncovering hidden lifecycle rules: equipment wear and stress-test diagnostics, maintenance that can backfire, deposits that lock bookings, contract amendments that only apply inside a hidden window, dunning that degrades contracts, and a hygiene gate tied to sterilization. Success requires $8,000 cumulative profit, reputation at least 75, at most one equipment breakdown, no grade-D health inspection, and at least three active contracts.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Salon",
+      "fields": [
+        {
+          "name": "salon_id",
+          "type": "string",
+          "description": "Fixed identifier, glowdesk-001."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Current operating day from 0 to 30; increment_day advances it."
+        },
+        {
+          "name": "cash",
+          "type": "float",
+          "description": "Liquid funds; spent on wages, overhead, supplies, tests, parts, maintenance, fines and refunds; increased by payments, deposits, tips and contract billings. If negative at day end the salon closes."
+        },
+        {
+          "name": "cumulative_profit",
+          "type": "float",
+          "description": "Running sum of daily net profit; win metric."
+        },
+        {
+          "name": "reputation_band",
+          "type": "string",
+          "description": "Visible band only: struggling, steady, popular, renowned, or beloved; exact numeric reputation is hidden."
+        },
+        {
+          "name": "hygiene_band",
+          "type": "string",
+          "description": "Visible band only: sparkling, clean, acceptable, questionable, or poor; exact numeric hygiene_score is hidden."
+        },
+        {
+          "name": "receivables_total",
+          "type": "float",
+          "description": "Sum of all open invoice balances; visible."
+        },
+        {
+          "name": "incident_count",
+          "type": "integer",
+          "description": "Equipment breakdowns and liability events; win metric requiring at most 1."
+        },
+        {
+          "name": "last_inspection_day",
+          "type": "integer",
+          "description": "Hidden day of last health inspection; next inspection occurs 8-14 days later during advance_day."
+        },
+        {
+          "name": "notes",
+          "type": "list",
+          "description": "Free-text hypotheses appended by record_hypothesis; never interpreted."
+        }
+      ]
+    },
+    {
+      "name": "Service",
+      "fields": [
+        {
+          "name": "service_id",
+          "type": "string",
+          "description": "Service identifier, e.g. blowout, balayage."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the service."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "hair, nails, skin, or body."
+        },
+        {
+          "name": "duration_min",
+          "type": "integer",
+          "description": "Scheduled duration in minutes."
+        },
+        {
+          "name": "price",
+          "type": "float",
+          "description": "List price charged at checkout when no contract entitlement covers the visit."
+        },
+        {
+          "name": "role_required",
+          "type": "string",
+          "description": "Staff role needed: stylist, nail_tech, esthetician, or therapist."
+        },
+        {
+          "name": "equipment_required",
+          "type": "list",
+          "description": "Equipment types the service uses, e.g. styling chair, dryer, sterilizer batches."
+        },
+        {
+          "name": "consumable_cost",
+          "type": "float",
+          "description": "Hidden cost per service used in profit calculation."
+        },
+        {
+          "name": "deposit_pct",
+          "type": "float",
+          "description": "Hidden deposit percentage for the service category: 0 for standard, 25 for skin/body, 50 for chemical, 100 for spa/bridal."
+        },
+        {
+          "name": "notice_hours",
+          "type": "integer",
+          "description": "Hidden rescheduling notice window in hours: 24 standard, 48 chemical/lash, 72 bridal/spa."
+        },
+        {
+          "name": "wear_points",
+          "type": "dict",
+          "description": "Hidden wear added to each piece of equipment the service uses."
+        },
+        {
+          "name": "visit_weight",
+          "type": "float",
+          "description": "Hidden number of contract visits consumed by one service; a color service may consume 3 while a cut consumes 1."
+        },
+        {
+          "name": "requires_patch_test",
+          "type": "boolean",
+          "description": "True for chemical services with new clients; can affect service quality and incident risk."
+        }
+      ]
+    },
+    {
+      "name": "StaffMember",
+      "fields": [
+        {
+          "name": "staff_id",
+          "type": "string",
+          "description": "Stable id, e.g. staff_sasha."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Sasha, Marcus, Tessa, Yuki, Priya, or Jonas."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "stylist, nail_tech, esthetician, or therapist; immutable."
+        },
+        {
+          "name": "visible_skill",
+          "type": "integer",
+          "description": "Visible skill 1-10; train_staff raises it until the hidden ceiling."
+        },
+        {
+          "name": "skill_ceiling",
+          "type": "integer",
+          "description": "Hidden maximum train_staff can reach; once reached the tool reports a training plateau."
+        },
+        {
+          "name": "license",
+          "type": "list",
+          "description": "Hidden subset of licenses such as chemical or lashes; a staff member without the chemical license refuses chemical services at booking time."
+        },
+        {
+          "name": "wage_daily",
+          "type": "float",
+          "description": "Daily wage deducted from cash each worked day."
+        },
+        {
+          "name": "energy_band",
+          "type": "string",
+          "description": "Visible fatigue band: energized, fresh, steady, tired, or worn out; exact fatigue is hidden."
+        },
+        {
+          "name": "loyalty",
+          "type": "float",
+          "description": "Hidden 0-100 loyalty; falls when overworked or overcharged and staff members may quit if it drops below 20."
+        },
+        {
+          "name": "shifts_worked",
+          "type": "integer",
+          "description": "Consecutive days worked; used to update fatigue."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "working, rest, or sick; sick is set by high fatigue and clears after one rest day."
+        }
+      ]
+    },
+    {
+      "name": "Equipment",
+      "fields": [
+        {
+          "name": "equipment_id",
+          "type": "string",
+          "description": "Stable id, e.g. hood_dryer_a, autoclave, styling_chair_a."
+        },
+        {
+          "name": "equipment_type",
+          "type": "string",
+          "description": "dryer, clipper, sterilizer, nail_lamp, steamer, table, chair, basin, or warmer."
+        },
+        {
+          "name": "usage_count",
+          "type": "integer",
+          "description": "Visible count of services that used the unit."
+        },
+        {
+          "name": "condition_band",
+          "type": "string",
+          "description": "Visible band: excellent, good, showing signs of wear, worn, or failing; exact wear is hidden."
+        },
+        {
+          "name": "wear",
+          "type": "float",
+          "description": "Hidden 0-100 aggregate wear from sub-components."
+        },
+        {
+          "name": "failure_threshold",
+          "type": "float",
+          "description": "Hidden wear value at which the next use fails, between 70 and 95 depending on type."
+        },
+        {
+          "name": "effective_threshold",
+          "type": "float",
+          "description": "Hidden failure threshold reduced by a latent defect, e.g. 60 instead of 85."
+        },
+        {
+          "name": "latent_defect",
+          "type": "string",
+          "description": "Hidden defect such as cracked_heating_element, worn_hydraulic, dull_blade, or seal_fatigue; only the matching stress-test mode reveals it."
+        },
+        {
+          "name": "sub_components",
+          "type": "dict",
+          "description": "Hidden 0-100 values such as motor_wear, heating_element_health, filter_clog, blade_wear, seal_integrity, structural_fatigue, bulb_life, hydraulic_wear."
+        },
+        {
+          "name": "out_of_service",
+          "type": "boolean",
+          "description": "Set true after a mid-service failure until repaired with the required part."
+        },
+        {
+          "name": "part_required",
+          "type": "string",
+          "description": "Part id required to repair the unit after a breakdown; null until a failure occurs."
+        }
+      ]
+    },
+    {
+      "name": "Client",
+      "fields": [
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Stable id, e.g. cli_01."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "tier",
+          "type": "string",
+          "description": "Visible tier: new, regular, or vip."
+        },
+        {
+          "name": "loyalty_score",
+          "type": "float",
+          "description": "Hidden 0-100 loyalty; grows with visits and payments; drives first-time no-show forgiveness."
+        },
+        {
+          "name": "no_show_count",
+          "type": "integer",
+          "description": "Visible count of no-shows and late cancels in the current contract term; two in a term can auto-cancel a contract."
+        },
+        {
+          "name": "no_show_rate",
+          "type": "float",
+          "description": "Hidden 0-0.4 propensity to no-show; used by advance_day."
+        },
+        {
+          "name": "balance_due",
+          "type": "float",
+          "description": "Visible total unpaid invoice balance."
+        },
+        {
+          "name": "credit_limit",
+          "type": "float",
+          "description": "Hidden credit limit by tier: new $60, regular $150, vip $250; exceeding it triggers a balance hold."
+        },
+        {
+          "name": "on_file_card",
+          "type": "boolean",
+          "description": "Whether the client has a card on file; required for deposits and contract autopay."
+        },
+        {
+          "name": "preferred_staff",
+          "type": "string",
+          "description": "Client may insist on a specific staff member; assigning anyone else is refused."
+        },
+        {
+          "name": "sensitivity",
+          "type": "string",
+          "description": "Hidden sensitivity such as dye_sensitive, acne_prone, or coarse_hair; affects quality and incident risk."
+        },
+        {
+          "name": "satisfaction",
+          "type": "float",
+          "description": "Hidden moving average 0-100 satisfaction."
+        },
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "Active contract id, if any."
+        }
+      ]
+    },
+    {
+      "name": "Appointment",
+      "fields": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Stable id."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Client served."
+        },
+        {
+          "name": "staff_id",
+          "type": "string",
+          "description": "Assigned staff member."
+        },
+        {
+          "name": "service_id",
+          "type": "string",
+          "description": "Service performed."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Day of service."
+        },
+        {
+          "name": "start_min",
+          "type": "integer",
+          "description": "Start minutes after 10:00."
+        },
+        {
+          "name": "duration_min",
+          "type": "integer",
+          "description": "Scheduled duration."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "requested, confirmed, checked_in, completed, no_show, cancelled, or declined."
+        },
+        {
+          "name": "deposit_paid",
+          "type": "boolean",
+          "description": "True once a deposit is collected; locks the booking against staff changes and rescheduling inside the notice window."
+        },
+        {
+          "name": "deposit_amount",
+          "type": "float",
+          "description": "Amount collected as a deposit."
+        },
+        {
+          "name": "payment_status",
+          "type": "string",
+          "description": "unpaid, partial, paid, or waived."
+        },
+        {
+          "name": "fee_assessed",
+          "type": "float",
+          "description": "No-show or cancellation fee assessed, if any."
+        },
+        {
+          "name": "satisfaction",
+          "type": "float",
+          "description": "Hidden satisfaction outcome."
+        },
+        {
+          "name": "delay_min",
+          "type": "integer",
+          "description": "Hidden lateness in minutes; affects quality and downstream scheduling."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text notes."
+        }
+      ]
+    },
+    {
+      "name": "BookingRequest",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Stable id."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Requesting client."
+        },
+        {
+          "name": "service_id",
+          "type": "string",
+          "description": "Requested service."
+        },
+        {
+          "name": "preferred_day",
+          "type": "integer",
+          "description": "Day the client prefers."
+        },
+        {
+          "name": "preferred_slot",
+          "type": "integer",
+          "description": "Preferred start time after 10:00."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "online, phone, or walkin."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending, accepted, declined, or expired; requests expire after 3 days."
+        },
+        {
+          "name": "expires_day",
+          "type": "integer",
+          "description": "Day the request expires if unhandled."
+        },
+        {
+          "name": "requires_deposit",
+          "type": "boolean",
+          "description": "Hidden flag derived from the service category."
+        },
+        {
+          "name": "on_hold_reason",
+          "type": "string",
+          "description": "Present when the client is on balance hold, e.g. Client has an outstanding balance of $X — collect before booking."
+        }
+      ]
+    },
+    {
+      "name": "ContractPlan",
+      "fields": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan identifier, e.g. glow_member, unlimited_blowout, color_club, nails_pro, spa_escape, signature_12."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "monthly_price",
+          "type": "float",
+          "description": "Monthly billing amount, or one-time price for a pack."
+        },
+        {
+          "name": "term_months",
+          "type": "integer",
+          "description": "Contract term length."
+        },
+        {
+          "name": "commitment_months",
+          "type": "integer",
+          "description": "Commitment length; downgrading inside it requires an early-cancel fee."
+        },
+        {
+          "name": "early_cancel_fee_months",
+          "type": "integer",
+          "description": "Early-cancel fee expressed as months of the monthly price."
+        },
+        {
+          "name": "cooling_off_days",
+          "type": "integer",
+          "description": "Days after creation during which cancellation is free."
+        },
+        {
+          "name": "included_services",
+          "type": "list",
+          "description": "Services covered by the plan."
+        },
+        {
+          "name": "visits_per_period",
+          "type": "integer",
+          "description": "Entitled visits per billing period, or a total for a pack."
+        },
+        {
+          "name": "rollover_limit",
+          "type": "integer",
+          "description": "Hidden maximum unused visits that roll into the next period."
+        },
+        {
+          "name": "fair_use_cap",
+          "type": "integer",
+          "description": "Hidden cap on included services per period, e.g. unlimited blowout caps at 10 per month."
+        },
+        {
+          "name": "discount_pct",
+          "type": "float",
+          "description": "Discount percentage applied to non-covered services."
+        },
+        {
+          "name": "billing_cycle_days",
+          "type": "integer",
+          "description": "Length of one billing cycle in days, usually 30."
+        },
+        {
+          "name": "amend_limit_per_term",
+          "type": "integer",
+          "description": "Maximum amendments allowed per term, usually 2."
+        }
+      ]
+    },
+    {
+      "name": "Contract",
+      "fields": [
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "Stable id."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Owning client."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Selected plan."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, grace, suspended, cancelled, or expired."
+        },
+        {
+          "name": "start_day",
+          "type": "integer",
+          "description": "Day contract began."
+        },
+        {
+          "name": "current_period_start",
+          "type": "integer",
+          "description": "Start of the current billing period."
+        },
+        {
+          "name": "next_billing_day",
+          "type": "integer",
+          "description": "Next scheduled billing day."
+        },
+        {
+          "name": "term_end_day",
+          "type": "integer",
+          "description": "End of the full term."
+        },
+        {
+          "name": "commitment_end_day",
+          "type": "integer",
+          "description": "End of the commitment period; upgrades can extend it."
+        },
+        {
+          "name": "auto_renew",
+          "type": "boolean",
+          "description": "Whether the contract bills and renews automatically on the billing day."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "Payment method on file for billing."
+        },
+        {
+          "name": "visits_used",
+          "type": "integer",
+          "description": "Entitlement visits used this period."
+        },
+        {
+          "name": "visits_entitled",
+          "type": "integer",
+          "description": "Entitlement visits permitted this period."
+        },
+        {
+          "name": "accrued_visits",
+          "type": "integer",
+          "description": "Banked unused visits."
+        },
+        {
+          "name": "rollover_used",
+          "type": "integer",
+          "description": "Rollover visits used this period."
+        },
+        {
+          "name": "pending_amendment",
+          "type": "dict",
+          "description": "Staged amendment with effective day, if one is waiting for the next billing cycle."
+        },
+        {
+          "name": "amendments_this_term",
+          "type": "integer",
+          "description": "Amendments applied during the current term."
+        },
+        {
+          "name": "payment_fail_count",
+          "type": "integer",
+          "description": "Consecutive failed payments; drives dunning."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text notes."
+        }
+      ]
+    },
+    {
+      "name": "Invoice",
+      "fields": [
+        {
+          "name": "invoice_id",
+          "type": "string",
+          "description": "Stable id."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Billed client."
+        },
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Related appointment, if any."
+        },
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "Related contract, if any."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "appointment, contract, fee, amendment, or deposit."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Original invoice amount."
+        },
+        {
+          "name": "balance",
+          "type": "float",
+          "description": "Remaining unpaid balance."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft, open, paid, void, or past_due."
+        },
+        {
+          "name": "due_day",
+          "type": "integer",
+          "description": "Day payment is due."
+        },
+        {
+          "name": "created_day",
+          "type": "integer",
+          "description": "Day invoice was created."
+        },
+        {
+          "name": "paid_day",
+          "type": "integer",
+          "description": "Day invoice was fully paid, if any."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "Method used to pay or expected to pay."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text notes."
+        }
+      ]
+    },
+    {
+      "name": "Payment",
+      "fields": [
+        {
+          "name": "payment_id",
+          "type": "string",
+          "description": "Stable id."
+        },
+        {
+          "name": "invoice_id",
+          "type": "string",
+          "description": "Invoice the payment applies to."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Amount paid."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "card, cash, gift_card, or deposit."
+        },
+        {
+          "name": "date",
+          "type": "integer",
+          "description": "Day the payment was recorded."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "checkout, deposit, autopay, no_show_fee, cancel_fee, amendment_fee, or waiver."
+        }
+      ]
+    },
+    {
+      "name": "Part",
+      "fields": [
+        {
+          "name": "part_id",
+          "type": "string",
+          "description": "Stable id, e.g. part_filter, part_blades, part_seal, part_bulb, part_piston, part_element."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "for_type",
+          "type": "string",
+          "description": "Equipment type the part repairs."
+        },
+        {
+          "name": "price",
+          "type": "float",
+          "description": "Cost to order."
+        },
+        {
+          "name": "delivery_delay_days",
+          "type": "integer",
+          "description": "Hidden number of days before the part arrives during advance_day."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "view_dashboard",
+      "description": "Returns current day, cash, cumulative_profit, reputation band, hygiene band, incident_count, receivables_total, active contracts count, and count of pending booking requests. No failure.",
+      "parameters": []
+    },
+    {
+      "name": "view_calendar",
+      "description": "Returns appointments for a given day, or the current day if no day is given, including client, service, staff, start time, status, and per-staff booked minutes. No failure.",
+      "parameters": [
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Day to inspect; defaults to current day.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_booking_requests",
+      "description": "Returns pending booking requests with client tier, service, preferred day and slot, and an on_hold_reason when a client is blocked by an outstanding balance. No failure.",
+      "parameters": []
+    },
+    {
+      "name": "accept_request",
+      "description": "Accepts a pending request and creates a confirmed appointment. If require_deposit is true it also tries to collect the service's hidden deposit; without a card on file the booking remains pending with a message. Assigns the client's preferred staff member if set and available, otherwise refuses. Fails with state unchanged when the staff member is busy, unlicensed for a chemical service, too fatigued and needs rest, when required equipment is out of service, when the client is on balance hold, or when the request has expired. On success returns the appointment with its payment status.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Booking request to accept.",
+          "default": null
+        },
+        {
+          "name": "staff_id",
+          "type": "string",
+          "description": "Optional staff member to assign; otherwise the system chooses an available staff member.",
+          "default": null
+        },
+        {
+          "name": "require_deposit",
+          "type": "boolean",
+          "description": "If true, attempt to collect the hidden deposit during acceptance.",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "decline_request",
+      "description": "Marks a pending booking request as declined and returns confirmation.",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Booking request to decline.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "reschedule_appointment",
+      "description": "Moves an appointment to a new day and slot. Refuses when the appointment already has a deposit paid and the new slot lies inside the service's hidden notice window, and refuses when the assigned staff member or required equipment is unavailable at the new slot. On success returns new appointment details.",
+      "parameters": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Appointment to move.",
+          "default": null
+        },
+        {
+          "name": "new_day",
+          "type": "integer",
+          "description": "New operating day.",
+          "default": null
+        },
+        {
+          "name": "new_slot",
+          "type": "integer",
+          "description": "New start minute after 10:00.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_appointment",
+      "description": "Cancels a confirmed appointment for a salon-side reason such as sick staff or broken equipment. No fee is charged, the slot is freed, waitlist clients may surface as new requests, and reputation is preserved. Returns confirmation.",
+      "parameters": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Appointment to cancel.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason for cancellation.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "assign_staff",
+      "description": "Changes the assigned staff member of an appointment only if no deposit has been paid. If a deposit is paid it refuses and leaves the appointment unchanged because the booking is locked.",
+      "parameters": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Appointment to update.",
+          "default": null
+        },
+        {
+          "name": "staff_id",
+          "type": "string",
+          "description": "Staff member to assign.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_staff",
+      "description": "Without an id, lists all staff with role, visible skill, wage, status, and energy band. With an id, adds license information and a qualitative training note such as a plateau or near-limit warning.",
+      "parameters": [
+        {
+          "name": "staff_id",
+          "type": "string",
+          "description": "Optional staff member to inspect in detail.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "train_staff",
+      "description": "Costs $50 and attempts to raise a staff member's visible skill by 0.5. If the hidden skill ceiling is reached it reports that no further improvement seems possible and leaves skill unchanged.",
+      "parameters": [
+        {
+          "name": "staff_id",
+          "type": "string",
+          "description": "Staff member to train.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "schedule_rest",
+      "description": "Marks a staff member as resting on a chosen day, reducing fatigue by 35 when that day advances. Refused if the staff member has confirmed appointments that day unless those appointments are cancelled first.",
+      "parameters": [
+        {
+          "name": "staff_id",
+          "type": "string",
+          "description": "Staff member to rest.",
+          "default": null
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Day to rest.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_equipment",
+      "description": "Returns usage count, condition band, and symptom prose driven by the worst hidden sub-component, such as wheezing, burnt dust smell, uneven heating, creaking, or cracked seals. Never returns numeric wear. Also reports whether a part is required.",
+      "parameters": [
+        {
+          "name": "equipment_id",
+          "type": "string",
+          "description": "Equipment unit to inspect.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "run_stress_test",
+      "description": "Runs a diagnostic mode on an equipment unit. Each test costs cash and adds hidden wear. Returns qualitative bands for revealed sub-components, an overall remaining-life word, and may reveal a latent defect if the correct matching mode is used; an unsupported mode reports that the test is not applicable, and a wrong mode on a defective unit reports no anomalies.",
+      "parameters": [
+        {
+          "name": "equipment_id",
+          "type": "string",
+          "description": "Equipment unit to test.",
+          "default": null
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "Diagnostic mode: visual, electrical, thermal, load, pressure, or blade.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "perform_maintenance",
+      "description": "Performs a maintenance action costing $20-60. If the action matches the worn hidden component it reports that maintenance is complete and the unit seems smoother. If it does not match, it reports that the maintenance did not address anything; some mismatched actions worsen hidden wear and produce worse symptoms on a later day.",
+      "parameters": [
+        {
+          "name": "equipment_id",
+          "type": "string",
+          "description": "Equipment unit to maintain.",
+          "default": null
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "Maintenance action such as clean_filter, lubricate, descale, replace_filter, replace_blades, replace_heating_element, replace_seal, professional_service, or tighten.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "order_part",
+      "description": "Deducts the part price from cash and schedules delivery after a hidden delivery delay; the part arrives during advance_day. Returns the expected delivery day.",
+      "parameters": [
+        {
+          "name": "part_id",
+          "type": "string",
+          "description": "Part to order.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "run_sterilization_cycle",
+      "description": "Runs the autoclave if operational, adding 12 sterile batches that cover nail, skin, and lash services, costing $8 and wearing the autoclave. Refused when the autoclave is out of service.",
+      "parameters": []
+    },
+    {
+      "name": "view_sterilization",
+      "description": "Returns the remaining sterile batches and the autoclave's condition band. No failure.",
+      "parameters": []
+    },
+    {
+      "name": "clean_salon",
+      "description": "Costs $25 and raises the hidden hygiene score by 5. Returns the new hygiene band.",
+      "parameters": []
+    },
+    {
+      "name": "view_contract_plans",
+      "description": "Lists available contract plans with plan id, name, monthly price, term, commitment, included services, visits per period, and discount. Does not return fair-use caps or amendment windows.",
+      "parameters": []
+    },
+    {
+      "name": "view_contract",
+      "description": "Returns a contract's plan, status, start day, current period start, next billing day, visits used and entitled, accrued visits, rollover used, amendments this term, pending amendment, and payment fail count. Does not return fair-use caps or the exact amendment window.",
+      "parameters": [
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "Contract to inspect.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_contract",
+      "description": "Creates an active contract for a client, requires a card on file, bills a prorated first period, and starts the 3-day cooling-off window. Refused if the client already has an active contract. Returns the new contract.",
+      "parameters": [
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Client purchasing the contract.",
+          "default": null
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan to purchase.",
+          "default": null
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "Payment method for billing.",
+          "default": "card"
+        }
+      ]
+    },
+    {
+      "name": "amend_contract",
+      "description": "Attempts to amend a contract's plan, included services, or auto-renew setting. The amendment applies immediately only inside a hidden window; otherwise it is staged as a pending change effective at the next billing cycle. Returns whether the amendment applied immediately or was staged, or reports that the amendment limit for the term has been reached. Downgrades inside the commitment term are refused unless the early-cancel fee is explicitly accepted.",
+      "parameters": [
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "Contract to amend.",
+          "default": null
+        },
+        {
+          "name": "changes",
+          "type": "dict",
+          "description": "Amendment changes such as plan_id, add_service, remove_service, or auto_renew.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_contract",
+      "description": "Cancels a contract. Free within the cooling-off window; after commitment end it is free at term end; otherwise it charges an early-cancel fee to an invoice. Accrued and rollover visits are forfeited and status becomes cancelled.",
+      "parameters": [
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "Contract to cancel.",
+          "default": null
+        },
+        {
+          "name": "confirm_fee",
+          "type": "boolean",
+          "description": "Accept the early-cancel fee when cancellation is inside the commitment term.",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "renew_contract",
+      "description": "Manually renews a contract and resets the billing period. Auto-renewal also happens during advance_day unless auto_renew is false.",
+      "parameters": [
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "Contract to renew.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "collect_deposit",
+      "description": "Charges the hidden deposit percentage of the service, or an explicit amount if given, and marks the appointment deposit_paid. Records a payment and locks the booking against later staff changes and rescheduling inside the notice window. Refused if the client has no card on file or if the deposit is already paid.",
+      "parameters": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Appointment to collect a deposit for.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Optional explicit deposit amount; otherwise the service's hidden deposit percentage is used.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "record_payment",
+      "description": "Applies cash to a client's balance or to a specific invoice; if no invoice is given, applies to the oldest open invoice. Returns the updated client balance. Refused with state unchanged when the amount is non-positive or exceeds the outstanding balance.",
+      "parameters": [
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Paying client.",
+          "default": null
+        },
+        {
+          "name": "invoice_id",
+          "type": "string",
+          "description": "Optional invoice to pay; otherwise oldest open invoice.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Payment amount.",
+          "default": null
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "Payment method: card, cash, or gift_card.",
+          "default": "card"
+        }
+      ]
+    },
+    {
+      "name": "view_invoices",
+      "description": "With a client id, lists that client's invoices with status and balance. Without a client id, summarizes open invoices by type. No failure.",
+      "parameters": [
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Optional client to inspect.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "waive_fee",
+      "description": "Voids a fee invoice such as a no-show or cancellation fee. Reputation can drop if the fee is waived for a loyal client or the system would have forgiven it anyway; returns confirmation and the new client balance.",
+      "parameters": [
+        {
+          "name": "invoice_id",
+          "type": "string",
+          "description": "Fee invoice to waive.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason for waiving.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "refund_payment",
+      "description": "Issues a refund from salon cash for a recorded payment, used for cooling-off cancellations or salon-caused failures. Returns confirmation.",
+      "parameters": [
+        {
+          "name": "payment_id",
+          "type": "string",
+          "description": "Payment to refund.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Refund amount.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason for refund.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_parts",
+      "description": "Lists available parts with part id, name, equipment type, and price. Delivery delay is not returned until an order is placed.",
+      "parameters": []
+    },
+    {
+      "name": "advance_day",
+      "description": "Advances the simulation one operating day. In order it delivers due parts, runs confirmed appointments with hidden no-show and delay dynamics, executes services with quality affected by staff skill, fatigue, equipment condition, client sensitivity, and delay, charges checkout, accumulates equipment wear, triggers equipment failure when wear is at or above the effective threshold, deducts wages and overhead, updates fatigue, processes due contract billings with dunning transitions, drifts hygiene, runs health inspections when due, generates new booking requests, and enforces contract fair-use and no-show rules. Returns a DayReport with appointment outcomes, incidents, hygiene band, wear notes, billings processed, requests arrived, and any inspection result. If cash is below zero at day end the episode ends unsuccessfully with closure.",
+      "parameters": []
+    },
+    {
+      "name": "record_hypothesis",
+      "description": "Appends free-text notes to the salon log and returns confirmation. The text is never interpreted by the environment.",
+      "parameters": [
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Hypothesis to record.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "submit_results",
+      "description": "Evaluates the win condition at day 30 and returns a final scorecard covering profit, reputation, incidents, last inspection grade, and active contracts, along with success or failure.",
+      "parameters": []
+    }
+  ]
+}

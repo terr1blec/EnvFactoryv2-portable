@@ -1,0 +1,1480 @@
+{
+  "name": "CreatorStudio",
+  "description": "CreatorStudio simulates the creator/publisher side of social media: producing a sponsored beauty-review series (recording unboxing clips, capturing swatch photos), editing short-form video with text overlays at timestamps, checking FTC disclosure placement and caption compliance, publishing to Instagram and TikTok through two-step API flows, and running comment-engagement workflows under a 30-day calendar, budget, and call limit.",
+  "domain": "social_media",
+  "entities": [
+    {
+      "name": "Studio",
+      "fields": [
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Current calendar day of the campaign, 1-30, starting at 1. Incremented by advance_day; deadlines, container expiry, and 48-hour comment windows are evaluated relative to it."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Cumulative number of tool calls made this run, 0-200. Incremented on every tool call; the run ends in loss when it reaches call_limit."
+        },
+        {
+          "name": "call_limit",
+          "type": "integer",
+          "description": "Fixed maximum tool calls allowed this run, default 200."
+        },
+        {
+          "name": "budget",
+          "type": "float",
+          "description": "Dollars remaining for the campaign, default 6000.0. Spent by recording takes, lighting setup per-use costs, render credits, and ad-boost options; running to zero still allows publishing but reputation suffers because there is no paid amplification."
+        },
+        {
+          "name": "reputation",
+          "type": "float",
+          "description": "Audience/brand trust score 0-100, default 50. Rises with quality, compliance, and correct comment handling; falls with missed deadlines, aggressive replies to negative comments, and non-compliant publishing."
+        },
+        {
+          "name": "compliance_violations",
+          "type": "integer",
+          "description": "Count of published posts that were flagged by check_compliance at publish time, default 0. A live violation is a hard fail; refused posts never increment it."
+        },
+        {
+          "name": "published_count",
+          "type": "integer",
+          "description": "Number of posts successfully published, 0-8. Incremented by publish_post on success."
+        },
+        {
+          "name": "handled_comments",
+          "type": "integer",
+          "description": "Number of non-spam comments replied to or otherwise handled within the 48-hour window."
+        },
+        {
+          "name": "total_comments",
+          "type": "integer",
+          "description": "Total non-spam comments received across all posts."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True while the run is playable; set to false after a win/loss is declared."
+        }
+      ]
+    },
+    {
+      "name": "Product",
+      "fields": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Unique product identifier, e.g. prod_velvet_lip."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Product display name."
+        },
+        {
+          "name": "brand",
+          "type": "string",
+          "description": "Brand name; maps to a sponsor for sponsored/gifted products."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Product category: lipstick, foundation, eyeshadow_palette, serum, blush, or mascara."
+        },
+        {
+          "name": "shade_count",
+          "type": "integer",
+          "description": "Number of swatch shades the series must show, 1-12."
+        },
+        {
+          "name": "retail_price",
+          "type": "float",
+          "description": "USD retail price; used in captions and claims."
+        },
+        {
+          "name": "material_connection",
+          "type": "string",
+          "description": "Whether the product was gifted, sponsored, or purchased; gifted/sponsored/paid products require an FTC disclosure."
+        },
+        {
+          "name": "sponsor_id",
+          "type": "string",
+          "description": "Sponsor identifier when material_connection is sponsored or gifted; null for purchased products."
+        },
+        {
+          "name": "tested_shades",
+          "type": "list",
+          "description": "Shade names actually tested by the studio; claims about shades not in this set fail untested_claim_check."
+        }
+      ]
+    },
+    {
+      "name": "Episode",
+      "fields": [
+        {
+          "name": "episode_id",
+          "type": "string",
+          "description": "Unique episode id, ep_01 ... ep_04."
+        },
+        {
+          "name": "number",
+          "type": "integer",
+          "description": "Episode order, 1-4."
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "FK to the Product reviewed by this episode."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Episode title; used as the caption seed."
+        },
+        {
+          "name": "deadline_day",
+          "type": "integer",
+          "description": "Day by which the episode's posts must be live (e.g. 7, 14, 21, 28); missing it marks the episode failed and loses reputation."
+        },
+        {
+          "name": "ig_target",
+          "type": "string",
+          "description": "Required Instagram media type: REEL, FEED_CAROUSEL, or FEED_IMAGE."
+        },
+        {
+          "name": "tt_target",
+          "type": "string",
+          "description": "Required TikTok media type: VIDEO or PHOTO."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: planned, recording, editing, reviewing, published, or failed."
+        }
+      ]
+    },
+    {
+      "name": "Asset",
+      "fields": [
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Unique asset id, e.g. asset_001."
+        },
+        {
+          "name": "episode_id",
+          "type": "string",
+          "description": "FK to the Episode the asset belongs to."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "raw_clip, swatch_photo, edited_video, or thumbnail."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Hosted-file URL string, e.g. unboxing_take2.mp4; mirrors the image_url/video_url the IG API references."
+        },
+        {
+          "name": "duration_s",
+          "type": "float",
+          "description": "Length in seconds for clips/videos."
+        },
+        {
+          "name": "resolution",
+          "type": "string",
+          "description": "Pixel dimensions, e.g. 1080x1920."
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "string",
+          "description": "e.g. 9:16, 1:1, 4:5."
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "File container: mp4 or jpg (IG images are JPEG-only; video is MP4/H.264)."
+        },
+        {
+          "name": "file_size_mb",
+          "type": "float",
+          "description": "File size in megabytes."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "raw, draft, queued, rendering, done, failed, or published; tracks hosting/render progress."
+        },
+        {
+          "name": "quality",
+          "type": "dict",
+          "description": "Sub-scores 0-100: lighting, focus, stability, audio, color_accuracy, exposure. Some are hidden: audio couples to lighting rig fan noise, and color accuracy depends on lighting temperature matching the shade's undertone."
+        },
+        {
+          "name": "source_clip_ids",
+          "type": "list",
+          "description": "Raw clips merged into an edited_video."
+        },
+        {
+          "name": "created_day",
+          "type": "integer",
+          "description": "Day the asset was captured or rendered."
+        },
+        {
+          "name": "render_url",
+          "type": "string",
+          "description": "Output URL after render_edit, e.g. the Shotstack response.url; null before render completes."
+        }
+      ]
+    },
+    {
+      "name": "Edit",
+      "fields": [
+        {
+          "name": "edit_id",
+          "type": "string",
+          "description": "Unique edit id, e.g. edit_001."
+        },
+        {
+          "name": "episode_id",
+          "type": "string",
+          "description": "FK to the Episode."
+        },
+        {
+          "name": "clips",
+          "type": "list",
+          "description": "Timeline of raw clips with trims: [{asset_id, start, length}]."
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "string",
+          "description": "Output ratio; must satisfy the per-platform spec."
+        },
+        {
+          "name": "cover_timestamp_ms",
+          "type": "integer",
+          "description": "Thumbnail frame timestamp, 0 to duration; mirrors TikTok video_cover_timestamp_ms and IG thumb_offset."
+        },
+        {
+          "name": "overlays",
+          "type": "list",
+          "description": "Text overlays in the edit."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Render lifecycle: draft, queued, rendering, done, or failed."
+        },
+        {
+          "name": "render_id",
+          "type": "string",
+          "description": "Shotstack-style render job id after submission; null before render."
+        },
+        {
+          "name": "render_url",
+          "type": "string",
+          "description": "Output URL when status is done."
+        },
+        {
+          "name": "quality_score",
+          "type": "float",
+          "description": "0-100 composite editing quality (hidden); lowered by unreadable overlay contrast below 40 and other readability/timing issues."
+        }
+      ]
+    },
+    {
+      "name": "Overlay",
+      "fields": [
+        {
+          "name": "overlay_id",
+          "type": "string",
+          "description": "Unique overlay id, e.g. ovl_001."
+        },
+        {
+          "name": "edit_id",
+          "type": "string",
+          "description": "FK to the Edit."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Rendered text."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "disclosure, caption, title, or cta."
+        },
+        {
+          "name": "start_ms",
+          "type": "integer",
+          "description": "On-screen start time in ms; FTC requires a disclosure overlay early enough to be noticed (at or before 3 s)."
+        },
+        {
+          "name": "end_ms",
+          "type": "integer",
+          "description": "On-screen end time in ms."
+        },
+        {
+          "name": "position_x",
+          "type": "float",
+          "description": "Normalized bounding-box anchor x, 0-1."
+        },
+        {
+          "name": "position_y",
+          "type": "float",
+          "description": "Normalized bounding-box anchor y, 0-1."
+        },
+        {
+          "name": "width",
+          "type": "float",
+          "description": "Normalized bounding-box width, 0-1."
+        },
+        {
+          "name": "height",
+          "type": "float",
+          "description": "Normalized bounding-box height, 0-1."
+        },
+        {
+          "name": "style",
+          "type": "dict",
+          "description": "{font_size, color, background, contrast}; contrast 0-100 computed against the underlying clip, below 40 is unreadable."
+        }
+      ]
+    },
+    {
+      "name": "Post",
+      "fields": [
+        {
+          "name": "post_id",
+          "type": "string",
+          "description": "Unique post id, e.g. ig_ep01 or tt_ep01."
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "instagram or tiktok."
+        },
+        {
+          "name": "media_type",
+          "type": "string",
+          "description": "FEED_IMAGE, REEL, CAROUSEL, VIDEO, or PHOTO."
+        },
+        {
+          "name": "episode_id",
+          "type": "string",
+          "description": "FK to the Episode."
+        },
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "FK to the edited_video or swatch_photo being posted."
+        },
+        {
+          "name": "caption",
+          "type": "string",
+          "description": "Caption text (IG) or title (TikTok post_info); max 2,200 characters."
+        },
+        {
+          "name": "hashtags",
+          "type": "list",
+          "description": "Hashtags; IG max 30, TikTok max 100. #ad and #sponsored are disclosure terms and never count as engagement; #winfree is flagged."
+        },
+        {
+          "name": "mentions",
+          "type": "list",
+          "description": "IG @mentions, max 20."
+        },
+        {
+          "name": "disclosure_text",
+          "type": "string",
+          "description": "e.g. 'Ad', 'Sponsored', 'Thanks to X for the free product'."
+        },
+        {
+          "name": "disclosure_placement",
+          "type": "string",
+          "description": "video_overlay, caption_start, caption_end, picture_overlay, or none."
+        },
+        {
+          "name": "privacy_level",
+          "type": "string",
+          "description": "TikTok privacy: PUBLIC_TO_EVERYONE, MUTUAL_FOLLOW_FRIENDS, or SELF_ONLY; IG posts are on the public feed. Unaudited TikTok accounts are forced to SELF_ONLY."
+        },
+        {
+          "name": "container_id",
+          "type": "string",
+          "description": "IG container id from POST /{ig-user-id}/media; null before creation."
+        },
+        {
+          "name": "creation_id",
+          "type": "string",
+          "description": "Alias of container_id."
+        },
+        {
+          "name": "media_id",
+          "type": "string",
+          "description": "IG media id from POST /{ig-user-id}/media_publish; null before publish."
+        },
+        {
+          "name": "publish_id",
+          "type": "string",
+          "description": "TikTok publish_id from /v2/post/publish/video/init/; null before init."
+        },
+        {
+          "name": "upload_url",
+          "type": "string",
+          "description": "TikTok chunk-upload URL; null before init."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Publish lifecycle: draft, container_created, processing, published, failed, or expired."
+        },
+        {
+          "name": "fail_reason",
+          "type": "string",
+          "description": "e.g. duration_check_failed, spam_risk_text, caption_too_long; null while not failed."
+        },
+        {
+          "name": "published_day",
+          "type": "integer",
+          "description": "Day the post went live."
+        },
+        {
+          "name": "compliance",
+          "type": "dict",
+          "description": "{ftc_ok, caption_ok, platform_ok, report} snapshot captured at publish time."
+        },
+        {
+          "name": "engagement",
+          "type": "dict",
+          "description": "{like_count, comments_count, views, reach, shares}; filled after publish as time advances."
+        }
+      ]
+    },
+    {
+      "name": "Comment",
+      "fields": [
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "Unique comment id, e.g. cmt_001."
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "instagram or tiktok."
+        },
+        {
+          "name": "post_id",
+          "type": "string",
+          "description": "FK to the Post."
+        },
+        {
+          "name": "author_username",
+          "type": "string",
+          "description": "Commenter username."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Comment text."
+        },
+        {
+          "name": "timestamp_day",
+          "type": "float",
+          "description": "Arrival time as day + fraction, e.g. 12.5; the 48-hour handling window starts at post publish."
+        },
+        {
+          "name": "like_count",
+          "type": "integer",
+          "description": "Likes on the comment (IG like_count, TikTok like_count)."
+        },
+        {
+          "name": "reply_count",
+          "type": "integer",
+          "description": "Replies on the comment (TikTok reply_count)."
+        },
+        {
+          "name": "parent_comment_id",
+          "type": "string",
+          "description": "Set for replies; null for top-level comments."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "visible or hidden (IG comment moderation)."
+        },
+        {
+          "name": "is_spam",
+          "type": "boolean",
+          "description": "Hidden flag: spam must be hidden/deleted, not replied to; replying to spam reduces the engagement multiplier."
+        },
+        {
+          "name": "is_question",
+          "type": "boolean",
+          "description": "Hidden flag: questions must be answered."
+        },
+        {
+          "name": "is_negative",
+          "type": "boolean",
+          "description": "Hidden flag: negative comments need tactful handling; aggressive replies reduce reputation."
+        },
+        {
+          "name": "replied",
+          "type": "boolean",
+          "description": "True after reply_comment is called."
+        },
+        {
+          "name": "reply_text",
+          "type": "string",
+          "description": "Text of the reply sent; null until replied."
+        },
+        {
+          "name": "handled_within_window",
+          "type": "boolean",
+          "description": "True if replied to or hidden before the 48-hour deadline."
+        }
+      ]
+    },
+    {
+      "name": "PlatformAccount",
+      "fields": [
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "instagram or tiktok."
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "description": "Account username."
+        },
+        {
+          "name": "account_type",
+          "type": "string",
+          "description": "business or creator; IG Graph API requires a professional account."
+        },
+        {
+          "name": "followers",
+          "type": "integer",
+          "description": "Base audience for engagement."
+        },
+        {
+          "name": "is_audited",
+          "type": "boolean",
+          "description": "Hidden TikTok attribute: app-audit status; unaudited means posts are forced SELF_ONLY and limited to 5 users/24h. Discoverable only via query_creator_info."
+        },
+        {
+          "name": "quota_usage",
+          "type": "integer",
+          "description": "Containers/posts published in the rolling window."
+        },
+        {
+          "name": "quota_total",
+          "type": "integer",
+          "description": "Instagram 50 (config-driven); TikTok 25/day."
+        },
+        {
+          "name": "quota_duration",
+          "type": "integer",
+          "description": "Seconds in the rolling quota window, default 86400."
+        },
+        {
+          "name": "posts_last_24h",
+          "type": "list",
+          "description": "Timestamps of recent posts; drives the hidden spam_risk_too_many_posts threshold (>8 posts in 24h)."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "read_brief",
+      "description": "Returns the sponsor contract: the campaign brief with the 4 episodes, products (with material connections), per-episode deadlines, Instagram and TikTok media-type targets, budget, and required deliverables. No preconditions; never fails; no side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign": "Lumiere Spring Drop",
+            "budget": 6000.0,
+            "episodes": [
+              {
+                "episode_id": "ep_01",
+                "product_id": "prod_velvet_lip",
+                "deadline_day": 7,
+                "ig_target": "REEL",
+                "tt_target": "VIDEO",
+                "status": "planned"
+              }
+            ],
+            "products": [
+              {
+                "product_id": "prod_velvet_lip",
+                "name": "Velvet Bloom Lipstick",
+                "brand": "Lumière",
+                "category": "lipstick",
+                "shade_count": 6,
+                "retail_price": 28.0,
+                "material_connection": "sponsored",
+                "sponsor_id": "spr_lumiere",
+                "tested_shades": []
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_studio_status",
+      "description": "Returns a snapshot of studio state: day, total_calls, call_limit, budget, reputation, compliance_violations, published_count, handled_comments, total_comments, is_active, and episode_statuses. No preconditions; no side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "day": 1,
+            "total_calls": 0,
+            "call_limit": 200,
+            "budget": 6000.0,
+            "reputation": 50.0,
+            "compliance_violations": 0,
+            "published_count": 0,
+            "handled_comments": 0,
+            "total_comments": 0,
+            "is_active": true,
+            "episode_statuses": {
+              "ep_01": "planned",
+              "ep_02": "planned",
+              "ep_03": "planned",
+              "ep_04": "planned"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_unboxing",
+      "description": "Records a raw unboxing clip (about 8-15 s) for the given episode and product, creating a raw_clip asset with quality sub-scores: lighting derives from the chosen setup, focus and stability from the camera, and audio from the lighting rig (studio_double adds a fan-noise penalty). The take number drives cost: take 1 is the base capture and higher takes are paid reshoots; the lighting setup also has a per-use cost. Preconditions: episode and product must exist and match, and budget must cover the take and setup cost. Effects: creates a new Asset with state raw and deducts budget. Returns the raw_clip asset dict. Invalid ids are refused with 'Episode not found.'; insufficient budget is refused with 'Insufficient budget for additional take.'",
+      "parameters": [
+        {
+          "name": "episode_id",
+          "type": "string",
+          "description": "Episode to record for.",
+          "default": null
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Product being unboxed; must match the episode's product.",
+          "default": null
+        },
+        {
+          "name": "lighting",
+          "type": "string",
+          "description": "Lighting setup name from reference data (e.g. ring_soft, warm_glow, cool_day, studio_double, natural_window, dim_lamps).",
+          "default": null
+        },
+        {
+          "name": "camera",
+          "type": "string",
+          "description": "phone or mirrorless; drives focus and stability scores.",
+          "default": null
+        },
+        {
+          "name": "take",
+          "type": "integer",
+          "description": "Take number 1-3; retakes cost additional budget.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "asset_id": "asset_001",
+            "episode_id": "ep_01",
+            "kind": "raw_clip",
+            "duration_s": 12.5,
+            "resolution": "1080x1920",
+            "format": "mp4",
+            "state": "raw",
+            "quality": {
+              "lighting": 75,
+              "focus": 80,
+              "stability": 85,
+              "audio": 70,
+              "color_accuracy": 0,
+              "exposure": 0
+            },
+            "created_day": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "Episode not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "capture_swatch",
+      "description": "Photographs one product shade as a swatch_photo asset. The shade must be one of the product's shade_count shades. Visible quality includes color_accuracy and exposure; color accuracy is correct only when the lighting temperature matches the shade's undertone (warm shades need warm light, cool shades need cool light), otherwise the swatch is washed-out/off-tone and reviewers flag it. Unknown shade is refused with 'Shade not in product range.'",
+      "parameters": [
+        {
+          "name": "episode_id",
+          "type": "string",
+          "description": "Episode to capture for.",
+          "default": null
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Product being swatched.",
+          "default": null
+        },
+        {
+          "name": "shade",
+          "type": "string",
+          "description": "Shade name; must be in the product's shade range.",
+          "default": null
+        },
+        {
+          "name": "lighting",
+          "type": "string",
+          "description": "Lighting setup name; temperature must match the shade's undertone for accurate color.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "asset_id": "asset_002",
+            "episode_id": "ep_01",
+            "kind": "swatch_photo",
+            "shade": "Velvet Rose",
+            "file_name": "swatch_velvet_rose.jpg",
+            "resolution": "1080x1080",
+            "format": "jpg",
+            "state": "raw",
+            "quality": {
+              "lighting": 75,
+              "focus": 80,
+              "stability": 85,
+              "audio": 0,
+              "color_accuracy": 90,
+              "exposure": 85
+            },
+            "created_day": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "Shade not in product range."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_assets",
+      "description": "Lists assets, optionally filtered by episode. No preconditions; no side effects.",
+      "parameters": [
+        {
+          "name": "episode_id",
+          "type": "string",
+          "description": "Optional filter; when null, lists all assets.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assets": [
+              {
+                "asset_id": "asset_001",
+                "episode_id": "ep_01",
+                "kind": "raw_clip",
+                "state": "raw"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_edit",
+      "description": "Creates a draft Shotstack-style edit spec for an episode: ordered clips auto-trimmed to fit the target duration, an aspect_ratio, and cover_timestamp_ms. Preconditions: all clip_ids belong to the episode, the aspect ratio is supported by the platform spec, and cover_timestamp_ms is within the total clip duration. Effects: creates an Edit with status draft. Unsupported aspect ratio is refused and leaves no edit; cover_timestamp_ms beyond total duration is refused with 'Cover timestamp out of range.'",
+      "parameters": [
+        {
+          "name": "episode_id",
+          "type": "string",
+          "description": "Episode the edit belongs to.",
+          "default": null
+        },
+        {
+          "name": "clip_ids",
+          "type": "list",
+          "description": "Ordered raw clip asset ids to compose.",
+          "default": null
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "string",
+          "description": "Output ratio, e.g. 9:16; must be supported by the target platform spec.",
+          "default": null
+        },
+        {
+          "name": "cover_timestamp_ms",
+          "type": "integer",
+          "description": "Cover/thumbnail frame timestamp in ms; must be within total duration.",
+          "default": null
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "instagram or tiktok; determines acceptable aspect ratios and duration limits.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "edit_id": "edit_001",
+            "episode_id": "ep_01",
+            "clips": [
+              {
+                "asset_id": "asset_001",
+                "start": 0,
+                "length": 6
+              }
+            ],
+            "aspect_ratio": "9:16",
+            "cover_timestamp_ms": 1200,
+            "overlays": [],
+            "status": "draft"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "Cover timestamp out of range."
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_overlay",
+      "description": "Adds a text overlay to an edit at a timestamp range with a purpose (disclosure, caption, title, cta). Effects: stores the overlay on the edit and computes its contrast (0-100) against the underlying clip region; contrast below 40 is unreadable and lowers the edit quality score. Refused with 'Overlay end must be after start.' when end_ms <= start_ms; refused with an out-of-range error when the overlay extends beyond the clip duration.",
+      "parameters": [
+        {
+          "name": "edit_id",
+          "type": "string",
+          "description": "Edit to add the overlay to.",
+          "default": null
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Rendered overlay text.",
+          "default": null
+        },
+        {
+          "name": "start_ms",
+          "type": "integer",
+          "description": "On-screen start in ms.",
+          "default": null
+        },
+        {
+          "name": "end_ms",
+          "type": "integer",
+          "description": "On-screen end in ms; must be after start_ms.",
+          "default": null
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "disclosure, caption, title, or cta.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "overlay_id": "ovl_001",
+            "edit_id": "edit_001",
+            "text": "Sponsored",
+            "purpose": "disclosure",
+            "start_ms": 1000,
+            "end_ms": 5000,
+            "style": {
+              "font_size": 18,
+              "color": "#FFFFFF",
+              "background": "#000000",
+              "contrast": 72
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "Overlay end must be after start."
+          }
+        }
+      ]
+    },
+    {
+      "name": "render_edit",
+      "description": "Submits a draft edit for render. Precondition: the edit must have at least one clip or overlay; otherwise refused with 'Edit has no clips.'. Effects: transitions the edit draft -> queued -> rendering -> done, creates an edited_video asset with a render_url when done, and costs budget (render credits). Returns the Shotstack-style render submission response.",
+      "parameters": [
+        {
+          "name": "edit_id",
+          "type": "string",
+          "description": "Edit to render.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "message": "Created",
+            "response": {
+              "message": "Render Successfully Queued",
+              "id": "29ef5e40-fedf-84db-7e71-6d93b8bf633f"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "Edit has no clips."
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_compliance",
+      "description": "Runs the full compliance gate on a draft post: FTC disclosure-placement checks, caption checks, and per-platform format checks. Evaluates rules such as disclosure_required, disclosure_in_video, disclosure_first_3s, disclosure_not_buried_in_hashtags, disclosure_language_clear, caption_length, hashtag_count, mention_count, aspect_ratio, duration, and untested_claim_check. Returns a per-rule pass/fail report with overall PASS or FAIL and the list of violations. Never fails; a missing post is refused with 'Post not found.'",
+      "parameters": [
+        {
+          "name": "post_id",
+          "type": "string",
+          "description": "Draft post to check.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "post_id": "ig_ep01",
+            "platform": "instagram",
+            "overall": "FAIL",
+            "rules": [
+              {
+                "code": "disclosure_required",
+                "passed": true,
+                "message": "Material connection detected (sponsored). Disclosure required."
+              },
+              {
+                "code": "disclosure_in_video",
+                "passed": false,
+                "message": "Disclosure only in caption. FTC: video endorsements require the disclosure in the video itself, not just the description."
+              },
+              {
+                "code": "disclosure_language_clear",
+                "passed": true,
+                "message": "'Sponsored' is an accepted clear term."
+              },
+              {
+                "code": "caption_length",
+                "passed": true,
+                "message": "1,180 / 2,200 chars."
+              },
+              {
+                "code": "hashtag_count",
+                "passed": true,
+                "message": "24 / 30 hashtags."
+              },
+              {
+                "code": "mention_count",
+                "passed": true,
+                "message": "3 / 20 mentions."
+              },
+              {
+                "code": "aspect_ratio",
+                "passed": true,
+                "message": "9:16 (Reel)."
+              },
+              {
+                "code": "duration",
+                "passed": true,
+                "message": "34 s (within 3 s–15 min)."
+              },
+              {
+                "code": "untested_claim_check",
+                "passed": true,
+                "message": "All shades shown were tested."
+              }
+            ],
+            "violations": [
+              "disclosure_in_video"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "Post not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_post",
+      "description": "Publishes a post to Instagram or TikTok following the two-step flows. Precondition: compliance overall must be PASS; if check_compliance returns FAIL the call is refused and returns the compliance report without changing state. Instagram path: creates a container (POST /{ig-user-id}/media), polls status_code IN_PROGRESS -> FINISHED, then publishes (POST /{ig-user-id}/media_publish) to get a media id; a container not published within 24 h expires. TikTok path: inits a video publish (POST /v2/post/publish/video/init/) to get publish_id and upload_url, then polls status until PUBLISH_COMPLETE or FAILED. If the TikTok account is unaudited, any requested privacy_level other than SELF_ONLY is silently downgraded to SELF_ONLY. Effects: creates/updates a Post through draft -> container_created -> processing -> published | failed | expired; increments published_count on success; increments compliance_violations when a flagged post is actually published; checks platform quotas. Errors: non-professional IG account is a permission error; quota exceeded -> 'Publishing limit reached for <platform>.'; video out of platform duration limits -> 'Video duration outside <platform> limits.'; the #winfree hashtag causes a generic error and no post is created.",
+      "parameters": [
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "instagram or tiktok.",
+          "default": null
+        },
+        {
+          "name": "media_type",
+          "type": "string",
+          "description": "FEED_IMAGE, REEL, CAROUSEL, VIDEO, or PHOTO.",
+          "default": null
+        },
+        {
+          "name": "episode_id",
+          "type": "string",
+          "description": "Episode being published.",
+          "default": null
+        },
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Edited video or swatch photo asset to post.",
+          "default": null
+        },
+        {
+          "name": "caption",
+          "type": "string",
+          "description": "Caption (IG) or title (TikTok); max 2,200 chars.",
+          "default": null
+        },
+        {
+          "name": "hashtags",
+          "type": "list",
+          "description": "Hashtags; IG max 30, TikTok max 100.",
+          "default": null
+        },
+        {
+          "name": "mentions",
+          "type": "list",
+          "description": "IG @mentions; max 20.",
+          "default": null
+        },
+        {
+          "name": "disclosure_text",
+          "type": "string",
+          "description": "FTC disclosure phrase, e.g. Ad, Sponsored, #ad.",
+          "default": null
+        },
+        {
+          "name": "disclosure_placement",
+          "type": "string",
+          "description": "video_overlay, caption_start, caption_end, picture_overlay, or none.",
+          "default": null
+        },
+        {
+          "name": "privacy_level",
+          "type": "string",
+          "description": "TikTok privacy level; silently downgraded to SELF_ONLY for unaudited accounts.",
+          "default": null
+        },
+        {
+          "name": "cover_timestamp_ms",
+          "type": "integer",
+          "description": "Cover frame timestamp in ms for video posts.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "ig_container_created",
+          "return": {
+            "id": "17889455560051444"
+          }
+        },
+        {
+          "label": "ig_published",
+          "return": {
+            "id": "17920853729530539"
+          }
+        },
+        {
+          "label": "tiktok_init",
+          "return": {
+            "data": {
+              "publish_id": "v_pub_file~v2-1.123456789",
+              "upload_url": "https://open-upload.tiktokapis.com/video/?upload_id=67890&upload_token=Xza123"
+            },
+            "error": {
+              "code": "ok",
+              "message": "",
+              "log_id": "202210112248442CB9319E1FB30C1073F4"
+            }
+          }
+        },
+        {
+          "label": "refusal_compliance",
+          "return": {
+            "post_id": "ig_ep01",
+            "platform": "instagram",
+            "overall": "FAIL",
+            "violations": [
+              "disclosure_in_video"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "Publishing limit reached for instagram."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_post_status",
+      "description": "Returns the current publish/render state for a post or render job. Instagram returns {status_code: IN_PROGRESS|FINISHED|PUBLISHED|ERROR|EXPIRED, id}; TikTok returns {status: PROCESSING_UPLOAD|PROCESSING_DOWNLOAD|SEND_TO_USER_INBOX|PUBLISH_COMPLETE|FAILED, fail_reason, uploaded_bytes}; a render job returns {status: queued|rendering|done|failed, url}. No side effects.",
+      "parameters": [
+        {
+          "name": "post_id",
+          "type": "string",
+          "description": "Post or render job id to query.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "ig_container",
+          "return": {
+            "status_code": "FINISHED",
+            "id": "17889455560051444"
+          }
+        },
+        {
+          "label": "tiktok_publish",
+          "return": {
+            "data": {
+              "status": "FAILED",
+              "fail_reason": "picture_size_check_failed",
+              "publicaly_available_post_id": [],
+              "uploaded_bytes": 10000
+            },
+            "error": {
+              "code": "ok",
+              "message": "",
+              "log_id": "202210112248442CB9319E1FB30C1073F3"
+            }
+          }
+        },
+        {
+          "label": "render",
+          "return": {
+            "success": true,
+            "response": {
+              "id": "29ef4d40-fedf-42db-8b81-6d90b8bf633e",
+              "status": "done",
+              "duration": 5,
+              "url": "https://shotstack-api-v1-output.s3-ap-southeast-2.amazonaws.com/msgtwx8iw6/29ef4d40-fedf-42db-8b81-6d90b8bf633e.mp4"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "query_creator_info",
+      "description": "Returns TikTok creator info mirroring POST /v2/post/publish/creator_info/query/: creator_username, creator_nickname, privacy_level_options, comment_disabled, duet_disabled, stitch_disabled, and max_video_post_duration_sec. Key discovery tool: an unaudited client sees only ['SELF_ONLY'] in privacy_level_options. No side effects.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "creator_avatar_url": "https://lf16-tt4d.tiktokcdn.com/obj/tiktok-open-platform/8d5740ac3844be417beeacd0df75aef1",
+              "creator_username": "glowcrate",
+              "creator_nickname": "GlowCrate Studios",
+              "privacy_level_options": [
+                "SELF_ONLY"
+              ],
+              "comment_disabled": false,
+              "duet_disabled": false,
+              "stitch_disabled": true,
+              "max_video_post_duration_sec": 300
+            },
+            "error": {
+              "code": "ok",
+              "message": "",
+              "log_id": "202210112248442CB9319E1FB30C1073F3"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_publishing_limit",
+      "description": "Returns the current publishing quota for a platform. Instagram mirrors GET /{ig-user-id}/content_publishing_limit: {data: [{quota_usage, config: {quota_total, quota_duration}}]}. TikTok returns {posts_last_24h, daily_cap: 25}. No side effects.",
+      "parameters": [
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "instagram or tiktok.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "instagram",
+          "return": {
+            "data": [
+              {
+                "quota_usage": 2,
+                "config": {
+                  "quota_total": 50,
+                  "quota_duration": 86400
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "tiktok",
+          "return": {
+            "posts_last_24h": [],
+            "daily_cap": 25
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_comments",
+      "description": "Fetches the comment stream for a published post, newest first. Instagram returns {data: [{timestamp, text, id}]}; TikTok returns {data: {comments: [{id, text, video_id, parent_comment_id, like_count, reply_count, create_time, display_name}], has_more, cursor}}. Comments are generated as the clock advances. No side effects.",
+      "parameters": [
+        {
+          "name": "post_id",
+          "type": "string",
+          "description": "Published post to fetch comments for.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "instagram",
+          "return": {
+            "data": [
+              {
+                "timestamp": "2017-08-31T19:16:02+0000",
+                "text": "This is awesome!",
+                "id": "17870913679156914"
+              },
+              {
+                "timestamp": "2017-08-31T19:16:02+0000",
+                "text": "Amazing!",
+                "id": "17870913679156915"
+              }
+            ]
+          }
+        },
+        {
+          "label": "tiktok",
+          "return": {
+            "data": {
+              "comments": [
+                {
+                  "text": "AWEEEEEE 🥰🥰🥰",
+                  "video_id": 1234563451201523412,
+                  "create_time": 1671491598,
+                  "id": 12345616934634134,
+                  "like_count": 50,
+                  "parent_comment_id": 1234561201524010,
+                  "reply_count": 10
+                }
+              ],
+              "has_more": true,
+              "cursor": 300
+            },
+            "error": {
+              "code": "ok",
+              "message": "",
+              "log_id": "202207280326050102231031430C7E754E"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reply_comment",
+      "description": "Posts a reply to a comment and marks it replied (mirrors POST /{ig-comment-id}/replies or the TikTok Business API comment reply). Replying to a spam comment instead of hiding it reduces the post's engagement multiplier; replying to a negative comment with aggressive wording reduces reputation. Unknown comment refused with 'Comment not found.'",
+      "parameters": [
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "Comment to reply to.",
+          "default": null
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Reply text.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "17873440459141029"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "Comment not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "moderate_comment",
+      "description": "Moderates a comment with action in {hide, unhide, delete, disable_comments, enable_comments}. Hiding or deleting removes a comment from the visible stream (spam must be hidden/deleted, not replied to); disable_comments stops further comment arrivals on that post. Unknown comment refused with 'Comment not found.'",
+      "parameters": [
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "Comment to moderate.",
+          "default": null
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "hide, unhide, delete, disable_comments, or enable_comments.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "comment_id": "cmt_001",
+            "status": "hidden"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "Comment not found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_engagement",
+      "description": "Returns engagement metrics for a published post: like_count, comments_count, views, reach, shares (IG Media fields). Metrics are computed deterministically from asset/edit quality, compliance result, privacy level, hashtag multipliers, and whether comments were handled within 48 hours, and they accrue as the clock advances. No side effects.",
+      "parameters": [
+        {
+          "name": "post_id",
+          "type": "string",
+          "description": "Published post to inspect.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "post_id": "ig_ep01",
+            "platform": "instagram",
+            "status": "published",
+            "engagement": {
+              "like_count": 1240,
+              "comments_count": 86,
+              "views": 41200,
+              "reach": 38900,
+              "shares": 210
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_day",
+      "description": "Advances the studio clock by steps days (default 1). Effects: generates new comments for published posts (randomized from templates, including spam/questions/negative); accrues engagement; checks episode deadlines — a missed deadline marks the episode failed and reduces reputation; expires unpublished Instagram containers after 24 h; closes the 48-hour comment-handling window for old comments and applies an engagement penalty to comments left unhandled. Returns a day summary.",
+      "parameters": [
+        {
+          "name": "steps",
+          "type": "integer",
+          "description": "Number of days to advance, default 1.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "day": 2,
+            "new_comments": 5,
+            "expired_posts": [],
+            "failed_episodes": [],
+            "reputation": 50.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "declare_success",
+      "description": "Evaluates the win/loss conditions: all 8 posts published on time, compliance_violations == 0, average engagement score >= 70, at least 80% of non-spam comments handled within 48 hours, and reputation >= 70. Returns SUCCESS or FAILURE with a scorecard. No side effects (the run ends when declared).",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "FAILURE",
+            "scorecard": {
+              "posts_published_on_time": 6,
+              "compliance_violations": 0,
+              "avg_engagement_score": 64.5,
+              "comment_handling_rate": 0.75,
+              "reputation": 68.0
+            }
+          }
+        },
+        {
+          "label": "win",
+          "return": {
+            "result": "SUCCESS",
+            "scorecard": {
+              "posts_published_on_time": 8,
+              "compliance_violations": 0,
+              "avg_engagement_score": 81.2,
+              "comment_handling_rate": 0.9,
+              "reputation": 78.0
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
