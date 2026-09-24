@@ -48,6 +48,69 @@ python scripts/gen/run_gradegen.py
 `run_gradegen.py` is a checkpoint debugging utility; set its target constants
 before running it.
 
+For ecosystem maintenance, Plan, Seed, and the QueryGen handoff, see the
+[ScenGen module guide](src/gen/scen_gen/README.md).
+
+### Maintain ecosystems after generating environments
+
+```bash
+python scripts/gen/run_ecosystemgen.py
+# Explicitly plan an unchanged queue, or one below the normal threshold:
+python scripts/gen/run_ecosystemgen.py --flush
+```
+
+Maintenance checks registered environments for authoring compatibility, then matches
+each environment against all eligible ecosystems in one model call. Every genuine fit
+is added; membership in one ecosystem does not prevent membership in another. Matches
+update descriptions without removing existing members or changing their responsibilities.
+Environments with no usable membership persist in
+`configs/ecosystem_pending.json`. After all new environments have been considered,
+a queue of at least `ecosystem_pending_threshold` (default 8) is planned as one batch.
+The agent may create several overlapping ecosystems and reuse existing supporting
+environments. Planning favors a few concrete shared settings with several life/work
+facets; membership does not imply direct API integration or shared operator access.
+After new ecosystems are created, ALL available environments are considered for them,
+including members already covered elsewhere. `checked_ecosystems` in the queue file
+records completed environment/ecosystem decisions so repeated runs skip the same pairs;
+the first run with an older queue file fills in missing cross-ecosystem memberships.
+An unchanged, previously planned queue is not submitted for batch planning again
+automatically. An interrupted run retains completed assignments and matching decisions.
+Maintenance reports record each action's `ecosystems` list and `considered` candidates.
+Run one maintenance process at a time; production batches retain their loaded ecosystem.
+
+`max_ecosystem_envs` defaults to 16 and limits ecosystem membership independently of
+`max_lifecycle_envs` (8), which limits a persona's actual phase plan. Neither setting
+requires a minimum ecosystem size. The existing four-field ecosystem format is retained.
+Full model logs, decisions, exclusions, and before/after registry snapshots are written
+under `log_v5/EcosystemGen/`. Pending members are a reported outcome, not hidden failures;
+excluded environments or API/validation failures cause a nonzero exit.
+
+ScenGen now consumes maintained ecosystems and does not create one implicitly. Set
+`ECOSYSTEM_NAME` to select an existing ecosystem; an unknown/unavailable name fails.
+Without a name, selection prioritizes environments with fewer recorded scheduling
+attempts. Each lifecycle receives a target environment that must occur in its first
+phase. Attempts are recorded in ScenGen batch summaries before model work, including
+failed attempts; this is scheduling fairness, not a claim of successful tool use.
+Seed, environment implementations, and task acceptance criteria are unchanged.
+
+The maintenance command uses the usual `deepseek` model alias. For the official API:
+
+```bash
+set -a
+source .env
+set +a
+export DEEPSEEK_MODEL="${DEEPSEEK_V41_MODEL:?missing model}"
+export DEEPSEEK_API_KEY="${DEEPSEEK_OFFICIAL_API_KEY:?missing official key}"
+export DEEPSEEK_BASE_URL="${DEEPSEEK_OFFICIAL_BASE_URL:?missing official URL}"
+python scripts/gen/run_ecosystemgen.py
+```
+
+Offline maintenance regression checks:
+
+```bash
+python -m unittest discover -s tests -p test_ecosystem_maintenance.py
+```
+
 ### Run one rollout
 
 QueryGen code is organized by stage; see [the module guide](src/gen/query_gen/README.md).

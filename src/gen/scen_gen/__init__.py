@@ -25,12 +25,12 @@ from src.gen.query_gen.query import (
 )
 from src.gen.scen_gen.instructions import get_plan_agent_instructions
 from src.gen.scen_gen.ecosystem import (
-    load_ecosystems, register_ecosystem, render_ecosystem, validate_ecosystem,
+    covered_environments, least_scheduled, load_ecosystems, read_target_counts,
+    render_ecosystem, usable_ecosystems,
 )
 from src.gen.scen_gen.prompts import (
     PLAN_AGENT_USER_PROMPT,
     SEED_AGENT_PROMPT, SEED_AGENT_USER_PROMPT,
-    ECOSYSTEM_AGENT_PROMPT, ECOSYSTEM_AGENT_USER_PROMPT,
 )
 from src.tools.tool_manager import ToolManager
 from src.tools.world_author import (
@@ -73,13 +73,16 @@ class ScenGenConfig(GenConfig):
     max_retries: int = 3
     num_lifecycles: int = 10
     max_lifecycle_envs: int = 8 # Distinct-env cap across one lifecycle ladder
+    max_ecosystem_envs: int = 16
+    ecosystem_pending_threshold: int = 8
     max_phases: int = 4
 
     # File management
     environment_config_path: str = "configs/environment_config.json"
     sketch_folder: str = "envs/sketches"
     ecosystem_config_path: str = "configs/ecosystem_config.json"
-    ecosystem_name: Optional[str] = None # Reuse this name, or generate it if absent
+    ecosystem_name: Optional[str] = None # Reuse this name; maintenance owns creation
+    ecosystem_pending_path: str = "configs/ecosystem_pending.json"
 
     def __post_init__(self):
         super().__post_init__()
@@ -89,9 +92,12 @@ class ScenGenConfig(GenConfig):
             )
         if self.max_lifecycle_envs < 1:
             raise ValueError("max_lifecycle_envs must be >= 1.")
+        if min(self.max_ecosystem_envs, self.ecosystem_pending_threshold) < 1:
+            raise ValueError("Ecosystem capacity and queue threshold must be positive.")
         self.environment_config_path = Path(self.environment_config_path)
         self.sketch_folder = Path(self.sketch_folder)
         self.ecosystem_config_path = Path(self.ecosystem_config_path)
+        self.ecosystem_pending_path = Path(self.ecosystem_pending_path)
         if self.ecosystem_name is not None and (
             not isinstance(self.ecosystem_name, str)
             or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", self.ecosystem_name)
@@ -121,20 +127,15 @@ class ScenGen(Gen):
         self.ecosystem = {}
         self.last_batch_summary = {}
         self._stages = {}
+        self._target_envs = {}
 
     def load_models(self):
         """Load models and settings through litellm interface."""
         self.plan_model = self._load_model(self.config.plan_model, replay_reasoning=False)
-        self.ecosystem_model = self._load_model(self.config.ecosystem_model, replay_reasoning=False)
         self.seed_model = self._load_model(self.config.seed_model, replay_reasoning=False)
 
     def load_agents(self):
         """Load and initialize agents using OpenAI Agent SDK."""
-        self.ecosystem_agent = Agent(
-            name="EcosystemAgent", model=self.ecosystem_model,
-            model_settings=self.model_settings, instructions=ECOSYSTEM_AGENT_PROMPT,
-            tools=[search, extract],
-        )
         self.plan_agent = Agent(
             name="PlanAgent",
             model=self.plan_model,
@@ -264,10 +265,18 @@ class ScenGen(Gen):
         agent = self.plan_agent
 
         def build_prompt() -> str:
-            return PLAN_AGENT_USER_PROMPT.format(
+            prompt = PLAN_AGENT_USER_PROMPT.format(
                 persona=chain.persona,
                 sketches=self._planning_catalog(chain),
             )
+            target = self._target_envs.get(chain.id)
+            if target:
+                prompt += (
+                    f"\n\nThis lifecycle is scheduled to use {target}. Choose a plausible "
+                    "persona with the operator responsibilities for this environment, and "
+                    "include it in the first phase. Select other systems only when natural."
+                )
+            return prompt
 
         output_json = await self._run_stage(
             agent, id=chain.id, sub_id=agent.name, context=context,
@@ -281,6 +290,8 @@ class ScenGen(Gen):
         for field_name in ("persona", "scenario"):
             assert isinstance(plan[field_name], str) and plan[field_name].strip(), f"Plan {field_name} must be a non-empty string."
         phases = self._load_phases(chain, plan["phases"])
+        target = self._target_envs.get(chain.id)
+        assert not target or target in phases[0].envs, f"The first phase must use scheduled environment {target}"
         start_time = parse_iso_time(phases[0].event.scheduled_at)
         assert start_time is not None, (
             "The first phase at must be an ISO 8601 timestamp, "
@@ -457,60 +468,25 @@ class ScenGen(Gen):
             raise ValueError("No compatible ecosystem environments. Run environment development first.")
 
     async def _prepare_ecosystem(self, context: ScenGenContext, registry: dict) -> None:
-        """Reuse an entire compatible ecosystem, or author one before planning lifecycles."""
-        def usable(spec):
-            return (len(spec["environments"]) <= self.config.max_lifecycle_envs
-                    and set(spec["environments"]) <= set(self._admitted_envs))
-
+        """Select a maintained ecosystem; each batch keeps this loaded definition."""
+        choices = usable_ecosystems(registry, self._admitted_envs, self.config.max_ecosystem_envs)
+        self._target_counts = read_target_counts(self.config.log_folder)
         requested = self.config.ecosystem_name
-        if requested in registry:
-            spec = registry[requested]
-            if not usable(spec):
+        if requested is not None:
+            if requested not in choices:
                 raise ValueError(
-                    f"Ecosystem {requested!r} exceeds max_lifecycle_envs or contains unavailable "
-                    "environments. Fix/build its members first; its scope will not be silently reduced."
+                    f"Ecosystem {requested!r} is absent, exceeds max_ecosystem_envs, or has "
+                    "unavailable members. Run scripts/gen/run_ecosystemgen.py or repair its members."
                 )
-        elif requested is None and (choices := [s for s in registry.values() if usable(s)]):
-            spec = self._rng.choice(choices)
+            spec = choices[requested]
+            target = least_scheduled(list(spec["environments"]), self._target_counts, self._rng)
         else:
-            spec = await self._generate_ecosystem(context, registry)
-            # Persistence failures are infrastructure errors, not model-correctable retries.
-            register_ecosystem(self.config.ecosystem_config_path, spec)
-            self.ecosystem, self._ecosystem_source = spec, "generated"
-            return
+            if not choices:
+                raise ValueError("No usable ecosystem. Run scripts/gen/run_ecosystemgen.py first.")
+            target = least_scheduled(sorted(covered_environments(choices)), self._target_counts, self._rng)
+            spec = self._rng.choice([s for s in choices.values() if target in s["environments"]])
+        self._first_target = target
         self.ecosystem, self._ecosystem_source = spec, "reused"
-
-    @retry("ecosystem_agent")
-    async def _generate_ecosystem(self, context: ScenGenContext, registry: dict) -> dict:
-        agent = self.ecosystem_agent
-
-        def build_prompt():
-            return ECOSYSTEM_AGENT_USER_PROMPT.format(
-                previous=json.dumps(registry, ensure_ascii=False, indent=2),
-                requested_name=self.config.ecosystem_name or "Choose a new unique name.",
-                max_envs=self.config.max_lifecycle_envs,
-                sketches=load_sketches_from_config(
-                    self.config.environment_config_path, self.config.sketch_folder,
-                    {}, env_names=self._admitted_envs,
-                ),
-            )
-
-        output = await self._run_stage(
-            agent, id=context.id, sub_id=agent.name, context=context,
-            tags=("ecosystem",), build_prompt=build_prompt,
-        )
-        try:
-            spec = validate_ecosystem(output["ecosystem"])
-        except ValueError as exc:
-            raise ModelOutputValidationError(str(exc)) from exc
-        assert spec["name"] not in registry, "Choose a unique ecosystem name; existing entries are immutable here."
-        assert not self.config.ecosystem_name or spec["name"] == self.config.ecosystem_name, (
-            f"Use the requested ecosystem name exactly: {self.config.ecosystem_name}"
-        )
-        assert len(spec["environments"]) <= self.config.max_lifecycle_envs, "Ecosystem exceeds max_lifecycle_envs."
-        unknown = sorted(set(spec["environments"]) - set(self._admitted_envs))
-        assert not unknown, f"Choose only supplied compatible environments; unavailable: {unknown}."
-        return spec
 
     def _write_batch_summary(self, context: ScenGenContext, chains: List[QueryGenContext],
                              batch_error: str | None = None) -> None:
@@ -525,6 +501,7 @@ class ScenGen(Gen):
                 "outcome": chain.outcome or ("failed" if chain.error else "incomplete"),
                 "error": chain.error,
                 "persona": chain.persona,
+                "target_env": self._target_envs.get(chain.id),
                 "planning_envs": chain.planning_envs,
                 "envs": chain.envs,
                 "phases_done": sum(phase.status == "done" for phase in chain.phases),
@@ -568,6 +545,7 @@ class ScenGen(Gen):
         active: List[QueryGenContext] = []
         batch_error = None
         self._stages = {}
+        self._target_envs = {}
         self.ecosystem = {}
         self._ecosystem_source = None
         self._admission_errors = {}
@@ -581,6 +559,15 @@ class ScenGen(Gen):
                                 planning_envs=list(self.ecosystem["environments"]))
                 for _ in range(self.config.num_lifecycles)
             ]
+            for index, chain in enumerate(active):
+                target = self._first_target if index == 0 else least_scheduled(
+                    list(self.ecosystem["environments"]), self._target_counts, self._rng,
+                )
+                self._target_envs[chain.id] = target
+                self._target_counts[target] = self._target_counts.get(target, 0) + 1
+            # Persist scheduling before model work so failed/interrupted batches still
+            # count as attempts; envs alone includes unexecuted future phases.
+            self._write_batch_summary(context, active)
             self.logger.logger.info("🗺️ Plan %d isolated lifecycle(s).", len(active))
             await self._run_batch(context, active)
         except BaseException as exc:

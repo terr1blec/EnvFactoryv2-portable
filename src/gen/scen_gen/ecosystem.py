@@ -81,8 +81,24 @@ def register_ecosystem(path: str | Path, spec: dict) -> None:
     if spec["name"] in registry:
         raise ValueError(f"ecosystem name already registered: {spec['name']}")
     registry[spec["name"]] = spec
+    save_ecosystems(path, registry)
+
+
+def save_ecosystems(path: str | Path, registry: dict) -> None:
+    """Publish a fully validated maintenance result with one registry write."""
+    normalized = {}
+    for name, value in registry.items():
+        if value.get("name", name) != name:
+            raise ValueError(f"ecosystem name does not match registry key {name!r}")
+        normalized[name] = validate_ecosystem({**value, "name": name})
     payload = {name: {k: v for k, v in entry.items() if k != "name"}
-               for name, entry in registry.items()}
+               for name, entry in normalized.items()}
+    write_ecosystem_json(path, payload)
+
+
+def write_ecosystem_json(path: str | Path, payload: dict) -> None:
+    """Write maintenance state atomically; one maintenance process owns the files."""
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
@@ -95,6 +111,54 @@ def register_ecosystem(path: str | Path, spec: dict) -> None:
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def usable_ecosystems(registry: dict, admitted: list[str], max_envs: int) -> dict:
+    available = set(admitted)
+    return {name: spec for name, spec in registry.items()
+            if len(spec["environments"]) <= max_envs
+            and set(spec["environments"]) <= available}
+
+
+def covered_environments(registry: dict) -> set[str]:
+    return {env for spec in registry.values() for env in spec["environments"]}
+
+
+def load_pending(path: str | Path) -> dict:
+    path = Path(path)
+    if not path.exists():
+        return {"pending": {}, "last_planned": [], "checked_ecosystems": {}}
+    state = json.loads(path.read_text(encoding="utf-8"))
+    if (not isinstance(state, dict) or not isinstance(state.get("pending"), dict)
+            or any(not isinstance(k, str) or not isinstance(v, str)
+                   for k, v in state["pending"].items())
+            or not isinstance(state.get("last_planned"), list)
+            or any(not isinstance(n, str) for n in state["last_planned"])):
+        raise ValueError("Invalid ecosystem queue: expected pending reasons and last_planned names")
+    checked = state.setdefault("checked_ecosystems", {})
+    if (not isinstance(checked, dict)
+            or any(not isinstance(env, str) or not isinstance(names, list)
+                   or any(not isinstance(name, str) for name in names)
+                   for env, names in checked.items())):
+        raise ValueError("checked_ecosystems must map environment names to lists of ecosystem names")
+    return state
+
+
+def read_target_counts(log_folder: str | Path) -> dict[str, int]:
+    """Count scheduling attempts, not the union of unexecuted future phases."""
+    counts = {}
+    for path in Path(log_folder).glob("batch_*.json"):
+        batch = json.loads(path.read_text(encoding="utf-8"))
+        for chain in batch.get("chains", []):
+            target = chain.get("target_env")
+            if isinstance(target, str) and target:
+                counts[target] = counts.get(target, 0) + 1
+    return counts
+
+
+def least_scheduled(names: list[str], counts: dict[str, int], rng) -> str:
+    minimum = min(counts.get(name, 0) for name in names)
+    return rng.choice(sorted(name for name in names if counts.get(name, 0) == minimum))
 
 
 def render_ecosystem(spec: dict) -> str:
