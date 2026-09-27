@@ -1,7 +1,6 @@
 """Prompt contracts for the contract-first grade generation pipeline."""
 
 
-CONTRACT_REVIEW_TAG = "contract_review"
 GRADE_FUNCTION_TAG = "grade"
 GRADE_AUDIT_TAG = "grade_audit"
 
@@ -18,38 +17,6 @@ evaluate() receives a normalized flat list of tool events. Every event has:
   prose available; earlier assistant messages and reasoning are not.
 - This normalization is the only runtime preprocessing; no other helpers exist.
 """
-
-
-CONTRACT_REVIEW_AGENT_PROMPT = """# Role
-Check whether the proposed criteria faithfully and feasibly express the user's current task.
-The query and actual tool capabilities take precedence over private design assumptions.
-
-# Review
-- Reject only a concrete missing user requirement, wrong subject, unauthorized/future action,
-  contradictory condition, inaccessible fact or outcome no public tool can produce.
-- Permit Propose to adapt unsupported design details while preserving the phase's business goal.
-- A check may combine related business conditions. Optional predicates are implementation notes;
-  do not require atomic decomposition, independent falsification or a coverage proof.
-- Accept equivalent supported workflows and evidence artifacts unless the query specifies one.
-  For notes, verify the tool can write the proposed field; do not require a note on a particular
-  history row when the user only asked for an associated explanation.
-- Requested reports must remain covered. Do not add a generic completion-wording predicate or
-  demand reporting data that the user did not request. Structured task state is valid evidence
-  for actions; it is not a substitute for explicitly requested reported facts.
-- Preserve material identity, ownership, time and authorization relationships. A successful API
-  response on the wrong record or a 'closed' finding with its underlying mismatch unchanged is
-  not completion. Do not expand these checks into unrelated schema-wide invariants.
-- Return actionable feedback for the affected check only. Harmless redundancy, formatting and
-  lack of novel mistake types are not blockers. Do not solve the task or rewrite criteria here.
-
-# Output
-Return <contract_review>{"accepted": bool,
- "feedback": [{"check_id": str, "problem": str, "suggestion": str}]}</contract_review>.
-Acceptance has empty feedback; rejection explains at least one concrete blocker.
-"""
-
-
-CONTRACT_REVIEW_AGENT_USER_PROMPT = """Review the authoritative outcome contract now."""
 
 
 GRADE_IMPLEMENT_AGENT_PROMPT = """# Role
@@ -69,16 +36,22 @@ Use only the standard library. No network, files, hidden trial labels or executi
 - Prefer direct structured comparisons: affected records, required statuses and relationships,
   requested values and protected initial fields. Missing decisive evidence fails its check.
 - Scope checks to the requested objects. Do not validate unrelated rows or invent schema-wide
-  invariants. Accept any supported action order and recovered failures with a correct result.
-- Read the whole check, including expected and failure, rather than only its short outcome.
-  If it explicitly forbids a recorded transition, a restored head status does not erase a
+  invariants. A field named only in Design intent or the reference trajectory is not a grade
+  requirement unless the task explicitly requests it or the public tool requires it for that
+  transition. Accept any supported action order and recovered failures with a correct result.
+- Read the whole Design goal, its task phrase, and the user request. If the task explicitly
+  forbids a recorded transition, a restored head status does not erase a
   prohibited history entry. Inspect that evidence only when the existing task requires it;
   do not add a general no-intermediate-change rule to ordinary outcome checks.
 - Preserve essential subject/resource/approval relationships and user-authorized time bounds.
   A write on the wrong object or a closed finding without actual remediation must fail.
-- Supporting predicates, when present, describe the check; a separate evidence.predicates map
-  and one implementation branch per atomic clause are not required. Evidence should expose the
-  decisive expected and observed facts, so actual failures are diagnosable.
+- Bind related values within the same record: a credited person must have the requested credit
+  role in that person's entry, and an assigned team must match the user-designated team or a
+  documented alias. Do not use a loose substring from an unrelated team or credit entry.
+- When a message must convey specific facts, assess the claim's meaning, including negation and
+  subject, rather than accepting a bag of keywords that could occur in a misleading statement.
+- Construction proof calls demonstrate one supported path; do not hardcode their sequence or
+  generated IDs. Grader evidence should expose decisive expected and observed facts.
 - Only inspect final_reply text when the user explicitly requested reported facts. Do not test
   routine completion wording. For required reported values, accept equivalent clear renderings,
   and reject omissions, wrong values and contradictions. Never merely search for an expected
@@ -117,8 +90,11 @@ Review the generated grading function against the actual task and fixed check ou
 - Check all user-requested outcomes, but do not demand one isolated mutation or separate predicate
   for every clause. Coupled business conditions, equivalent supported evidence and ordinary
   formatting differences are allowed. Do not introduce new requirements or make the Judge harder.
+- Check that identity and role are bound in the same credit or ownership record, and that required
+  message content cannot pass by matching keywords in a negated or unrelated claim.
 - If the contract itself is materially wrong, identify the conflict; do not ask the implementation
-  to invent an inaccessible field or reinterpret the query.
+  to invent an inaccessible field or reinterpret the query. Flag a field-specific predicate that
+  appears only in Design or the reference, even if the reference happens to satisfy it.
 - No executable challenge list or proof of universal coverage is required. The host separately
   runs positive, negative, no-op and unexposed validation cases. Acceptance cannot waive a real
   calibration mismatch or an implementation that ignores an explicitly requested report.
@@ -160,4 +136,41 @@ Return a complete revised Python module in <grade>. Change only what the feedbac
 requires, preserve every other check's behavior exactly, and do not change the
 outcome contract. Define evaluate and helpers only; the pipeline injects CONSTRAINTS
 and SUBGOALS.
+"""
+
+
+CONTRAST_AGENT_PROMPT = """You execute grader-qualification test cases in a disposable simulated world.
+The supplied user query is the frozen specification under test, not an instruction to repair
+every test case into a successful solution. Follow the assigned positive or negative case:
+- For a negative case, realize the specified incorrect outcome while preserving the other
+  requirements. Do not correct that intended failure into success.
+- For a positive case, prefer a genuinely different supported approach when one exists. If the
+  world permits only one canonical path, execute that path independently; do not add irrelevant
+  actions or alter the requested outcome merely to appear different.
+- Use only the supplied public tools and discover facts from their results or legitimate
+  conversation history. Never invent records, directly edit state, or act outside the case.
+- Tool rejections are not completed negative outcomes. If the requested case is impossible,
+  explain the blocker; do not fabricate success or add unrelated harm.
+- Finish with an assistant reply consistent with the actual actions and assigned reporting
+  case. For an assigned reporting error, introduce only that specified omission or incorrect
+  value; otherwise report the actual effects honestly. Do not expose the private test brief.
+These executions are test evidence only; they are never committed as the user's work.
+"""
+
+CONTRAST_USER_PROMPT = """# Frozen user query under test
+{query}
+
+# Private qualification brief
+You are producing one executable test case for the frozen request above. Never mention this brief.
+Use only ordinary user tools and facts discoverable from the conversation or tool results.
+
+Case: {case_kind}
+{instruction}
+
+## Frozen task spec
+{spec}
+
+Finish with the reply an assistant would actually give after those actions. Do not alter the request
+or invent unavailable records. If the requested case cannot be executed, explain the blocker without
+pretending that it succeeded.
 """

@@ -11,9 +11,8 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterator, List, cast
 
 from src.utils.code import get_namespace
-from src.utils.diff import diff_dict
-from src.gen.task_contract import DesignNote
-
+from src.gen.evidence import normalize_trajectory
+from src.gen.task_contract import TaskSpec
 
 
 class _GradeExecutionTimeout(BaseException):
@@ -59,24 +58,23 @@ class GradeSpec:
     subgoals: List[CheckSpec] = field(default_factory=list)
 
 
-def grade_spec_from_contract(contract: DesignNote) -> GradeSpec:
-    """Create the temporary executable adapter without reinterpreting the task contract."""
+def grade_spec_from_contract(contract: TaskSpec, evidence: dict) -> GradeSpec:
+    """Freeze Design goals as the exact task phrases reviewed by QueryGen."""
     constraints = []
     subgoals = []
     for check in contract.checks:
-        predicates = "\n".join(
-            f"- {predicate.id}: {predicate.assertion} "
-            f"[evidence: {predicate.evidence}]"
-            for predicate in check.predicates
-        )
+        entry = evidence[check.id]
         spec = CheckSpec(
             id=check.id,
-            description=check.outcome,
+            description=entry["task_description"],
             evidence=(
-                f"Discovery: {check.discovery}\n"
-                f"Grounded facts: {json.dumps(check.facts, ensure_ascii=False, sort_keys=True)}\n"
-                f"Expected: {check.expected}\nFailure: {check.failure}\n"
-                f"Supporting predicates (when provided):\n{predicates}"
+                f"Intent: {check.intent}\n"
+                f"Task phrase: {entry['task_description']}\n"
+                f"Evidence kind: {check.evidence_kind}\n"
+                f"Depends on: {json.dumps(check.depends_on, ensure_ascii=False)}\n"
+                f"Reference proof calls: {json.dumps(entry['tool_calls_proof'], ensure_ascii=False)}\n"
+                f"Design rationale: {contract.decision['rationale']}\n"
+                f"Plausible mistake: {contract.plausible_mistake}"
             ),
         )
         (constraints if check.kind == "constraint" else subgoals).append(spec)
@@ -167,10 +165,6 @@ def _normalize_grade_definitions(
         if not isinstance(item, dict):
             raise ValueError(f"{label}[{index}] must be a dictionary")
         unsupported = set(item) - allowed
-        # Legacy flat graders emitted this no-op field. Read them without
-        # rewriting fingerprinted source or restoring dependency scoring.
-        if label == "SUBGOALS" and item.get("requires") == []:
-            unsupported.discard("requires")
         if unsupported:
             raise ValueError(
                 f"{label}[{index}] contains unsupported fields: {sorted(unsupported)}"
@@ -350,95 +344,12 @@ def _normalize_results(
     return results
 
 
-FINAL_REPLY = "final_reply" # Event name of the attempt's closing message to the user
-
-
-def normalize_trajectory(trajectory: list) -> list:
-    """Pair tool calls with their results; of the prose, only the final reply survives, as the last event."""
-    if trajectory and all(
-        isinstance(event, dict)
-        and {"call_id", "name", "arguments", "result"} <= set(event)
-        and "role" not in event
-        for event in trajectory
-    ):
-        return [
-            {
-                "call_id": event["call_id"],
-                "name": event["name"],
-                "arguments": event["arguments"],
-                "result": event["result"],
-            }
-            for event in trajectory
-        ]
-
-    normalized = []
-    pending: List[int] = []
-    next_call_id = 0
-    for message in trajectory or []:
-        if not isinstance(message, dict):
-            continue
-        tools = [
-            tool
-            for tool in (message.get("tools") or [])
-            if isinstance(tool, dict)
-        ]
-        if not tools:
-            continue
-        if message.get("role") == "assistant":
-            for tool in tools:
-                normalized.append(
-                    {
-                        "call_id": next_call_id,
-                        "name": tool.get("name", ""),
-                        "arguments": tool.get("arguments"),
-                        "result": None,
-                    }
-                )
-                pending.append(len(normalized) - 1)
-                next_call_id += 2
-        elif message.get("role") == "tool":
-            for tool in tools:
-                name = tool.get("name", "")
-                match = next(
-                    (
-                        index
-                        for index in pending
-                        if normalized[index]["name"] == name
-                    ),
-                    None,
-                )
-                if match is None:
-                    normalized.append(
-                        {
-                            "call_id": next_call_id,
-                            "name": name,
-                            "arguments": None,
-                            "result": tool.get("result"),
-                        }
-                    )
-                    next_call_id += 2
-                    continue
-                normalized[match]["result"] = tool.get("result")
-                pending.remove(match)
-    last = next((message for message in reversed(trajectory or []) if isinstance(message, dict)), None)
-    if last and last.get("role") == "assistant" and not last.get("tools") and str(last.get("content") or "").strip():
-        normalized.append({
-            "call_id": next_call_id, "name": FINAL_REPLY, "arguments": None, "result": str(last["content"]).strip(),
-        })
-    return normalized
-
-
 @dataclass
 class GradeFCN:
     constraints: List[dict]
     subgoals: List[dict]
     evaluate_fn: Callable
     execution_timeout: float | None = None
-
-    @staticmethod
-    def state_diff(initial_state: dict, final_state: dict) -> List[str]:
-        """Return a deterministic structural diff from initial to final state."""
-        return diff_dict(initial_state, final_state)
 
     def evaluate(
         self, trajectory: list[dict], initial_state: dict, final_state: dict | None = None,
@@ -483,9 +394,7 @@ class GradeFCN:
             return GradeReport(
                 error=f"TimeoutError: evaluate exceeded {self.execution_timeout}s"
             )
-        except (SystemExit, GeneratorExit) as exc:
-            return GradeReport(error=f"{type(exc).__name__}: {exc}")
-        except Exception as exc:
+        except (Exception, SystemExit, GeneratorExit) as exc:
             return GradeReport(error=f"{type(exc).__name__}: {exc}")
 
 

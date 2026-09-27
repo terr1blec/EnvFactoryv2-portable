@@ -154,7 +154,7 @@ def _task_sig(task):
     """Cheap identity of a task, used to spot the best_task copy among the tasks."""
     if not isinstance(task, dict):
         return None
-    return (task.get('evolve_step'), task.get('query'))
+    return (task.get('candidate_index'), task.get('query'))
 
 
 def parse_sample_data(raw, file_path=None):
@@ -175,18 +175,16 @@ def parse_sample_data(raw, file_path=None):
         best_sig = _task_sig(turn.get('best_task'))
         for ki, task in enumerate(turn.get('tasks', []) or []):
             grade_split = _grade_split_metrics(task)
-            evidence_count = sum(
-                isinstance(task.get(name), dict)
-                for name in ("reference", "witness")
-            ) + len((task.get("construction") or {}).get("cases") or [])
+            evidence_count = isinstance(task.get("reference"), dict) + len(
+                (task.get("construction") or {}).get("cases") or []
+            )
             task_index.append({
                 'key': f'{ti}:{ki}',
                 'turn_idx': ti,
                 'task_idx': ki,
-                'evolve_step': task.get('evolve_step', 0),
+                'candidate_index': task.get('candidate_index', 0),
                 'mode': task.get('mode', ''),
                 'grade_status': task.get('grade_status', ''),
-                'difficulty': task.get('difficulty') or 'unrated',
                 'has_rubric': bool(_grade_code(task)),
                 'n_evidence': evidence_count,
                 'is_best': best_sig is not None and _task_sig(task) == best_sig,
@@ -389,10 +387,10 @@ def find_run_counterpart(sample_id):
 
 # ---------- Outline & summary for one selected sample ----------
 def _task_in_scope(card, selected_turn, selected_step):
-    """Whether a task card survives the Turn and Step (evolve-step) filters."""
+    """Whether a task card survives the turn and candidate-index filters."""
     if selected_turn != 'All' and str(card['turn_idx']) != selected_turn:
         return False
-    if selected_step != 'All' and str(card['evolve_step']) != selected_step:
+    if selected_step != 'All' and str(card['candidate_index']) != selected_step:
         return False
     return True
 
@@ -464,12 +462,12 @@ def index():
                 selected_turn.isdigit() and int(selected_turn) < sample_data['n_turns']
             ):
                 selected_turn = 'All'
-            # Turn gates the Step options (evolve steps within the chosen turn).
+            # Turn gates the candidate options within the chosen turn.
             turn_cards = [
                 c for c in task_index
                 if selected_turn == 'All' or str(c['turn_idx']) == selected_turn
             ]
-            step_options = sorted({c['evolve_step'] for c in turn_cards})
+            step_options = sorted({c['candidate_index'] for c in turn_cards})
             if selected_step != 'All' and not (
                 selected_step.isdigit() and int(selected_step) in step_options
             ):
@@ -477,7 +475,7 @@ def index():
             # Turn + Step gate the evidence-case options.
             scope_cards = [
                 c for c in turn_cards
-                if selected_step == 'All' or str(c['evolve_step']) == selected_step
+                if selected_step == 'All' or str(c['candidate_index']) == selected_step
             ]
             max_attempts = max((c['n_evidence'] for c in scope_cards), default=0)
             attempt_options = list(range(max_attempts))
@@ -568,11 +566,10 @@ def api_sample_task(sample_id, turn_idx, task_idx):
 
     attempts = []
     judge_config = sample_data.get('judge_config', {}) or {}
-    canonical = [
-        {**task[name], "id": name, "provenance": name}
-        for name in ("reference", "witness")
-        if isinstance(task.get(name), dict)
-    ]
+    canonical = (
+        [{**task["reference"], "id": "reference", "provenance": "reference"}]
+        if isinstance(task.get("reference"), dict) else []
+    )
     raw_attempts = [
         {
             **case,
@@ -602,7 +599,7 @@ def api_sample_task(sample_id, turn_idx, task_idx):
             'trajectory': attempt.get('trajectory', []),
             'state_diff': attempt.get('state_diff', ''),
             'judge_sft': _judge_sft_preview(attempt, judge_config),
-            'is_best': attempt.get('id') == 'witness',
+            'is_best': attempt.get('id') == 'reference',
         })
 
     resp = jsonify({
@@ -610,15 +607,15 @@ def api_sample_task(sample_id, turn_idx, task_idx):
         'turn_idx': turn_idx,
         'task_idx': task_idx,
         'query': task.get('query', ''),
+        'spec': task.get('spec') or {},
         'goals': task.get('goals', ''),
         'answer': task.get('answer', ''),
         'rubric': _grade_code(task),
-        'evolve_step': task.get('evolve_step', 0),
+        'candidate_index': task.get('candidate_index', 0),
         'mode': task.get('mode', ''),
         'grade_status': task.get('grade_status', ''),
         'grade_error': task.get('grade_error', ''),
         'construction': task.get('construction') or {},
-        'difficulty': task.get('difficulty') or 'unrated',
         **grade_split,
         'attempts': attempts,
     })

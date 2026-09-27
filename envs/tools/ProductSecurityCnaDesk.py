@@ -6,7 +6,7 @@ Every piece of state lives in ``ProductSecurityCnaDesk.config``.
 """
 
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from math import floor
 from typing import Dict, List, Optional
 
@@ -248,16 +248,15 @@ def _fmt(dt: datetime) -> str:
 
 
 def _parse_ts(value: str) -> datetime:
-    """Parse an ISO-8601 timestamp, tolerating a trailing Z and fractional seconds."""
-    text = str(value).strip().replace("Z", "")
-    if "." in text:
-        text = text.split(".", 1)[0]
-    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d"):
-        try:
-            return datetime.strptime(text, fmt)
-        except ValueError:
-            continue
-    raise ValueError("unparseable timestamp: %s" % value)
+    """Parse ISO-8601 timestamps as naive UTC for the desk's date arithmetic."""
+    try:
+        parsed = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("unparseable timestamp: %s" % value) from exc
+    return (
+        parsed.astimezone(timezone.utc).replace(tzinfo=None)
+        if parsed.tzinfo is not None else parsed
+    )
 
 
 def _roundup(x: float) -> float:

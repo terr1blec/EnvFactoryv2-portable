@@ -367,7 +367,6 @@ class GenConfig:
     """Base configuration for generation pipeline."""
 
     # Model configuration
-    model_name: str = "deepseek"
     temperature: float = 1.0
     top_p: float = 1.0
     presence_penalty: float = 0.0
@@ -532,9 +531,10 @@ class Gen(ABC):
             extra_args = {"timeout": self.config.request_timeout},
         )
 
+    @abstractmethod
     def load_models(self):
-        """Load models through litellm entrypoint."""
-        self.model = self._load_model(self.config.model_name)
+        """Load pipeline-specific models through the litellm entrypoint."""
+        raise NotImplementedError
 
     @staticmethod
     def load_config(config_cls: Type[ConfigT], path: str | Path, **overrides) -> ConfigT:
@@ -611,14 +611,13 @@ class Gen(ABC):
         build_prompt: Callable[[], str],
         tags: Tuple[str, ...] = (),
         mailbox_sub_id: Optional[str] = None,
-        max_turns: Optional[int] = None,
         bare_json_tag: Optional[str] = None,
     ) -> dict:
         """Run one contract-bound agent turn: mailbox or built prompt, run, log, tag checks.
 
         `mailbox_sub_id` overrides the retry-mailbox key when it differs from the
         session `sub_id` (the retry decorator deposits under its own `sub_id` kwarg
-        or the agent name). `max_turns` defaults to the config's `max_agent_turns`.
+        or the agent name).
         """
         session = self.context_manager.get_session(id=id, sub_id=sub_id)
         prompt_key = mailbox_sub_id or sub_id
@@ -633,7 +632,7 @@ class Gen(ABC):
 
         output = await self._run_agent(
             agent, input=prompt, session=session, context=context,
-            max_turns=self.config.max_agent_turns if max_turns is None else max_turns,
+            max_turns=self.config.max_agent_turns,
         )
         output_json = await self.log(id=id, sub_id=sub_id, agent=agent, output=output)
 

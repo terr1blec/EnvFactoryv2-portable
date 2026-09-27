@@ -8,9 +8,9 @@ _BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 if _BASE_DIR not in sys.path:
     sys.path.insert(0, _BASE_DIR)
 
-from flask import Blueprint, render_template, request, jsonify
+from flask import Blueprint, render_template, request, jsonify  # noqa: E402
 
-from src.utils.pricing import estimate_cost
+from src.utils.pricing import estimate_cost  # noqa: E402
 
 # Mounted at /logs by viewer.py, the single entry point for both viewers.
 log_bp = Blueprint('logs', __name__)
@@ -238,10 +238,10 @@ def _matches_agent(entry, selected_agent):
 def _matches_subq(sub_id, subq):
     """Segment-aware sub_id filter used by cross-links from the data viewer.
 
-    Sub_ids follow ``{Agent}:{turn}:{evolve_step}[:{attempt}]``; ``subq`` like
+    Sub_ids follow ``{Agent}:{turn}:{candidate_index}[:{attempt}]``; ``subq`` like
     ':0:1' matches sub_ids whose segments right after the agent name are
-    ('0', '1') — e.g. SolveAgent:0:1:3 and JudgeAgent:0:1, but NOT
-    SolveAgent:0:10:3 (plain substring) or SolveAgent:0:0:1 (unanchored).
+    ('0', '1') — e.g. ProposeAgent:0:1:3 and BackwardJudgeAgent:0:1, but NOT
+    ProposeAgent:0:10:3 (plain substring) or ProposeAgent:0:0:1 (unanchored).
     """
     if not subq:
         return True

@@ -1,34 +1,39 @@
-"""Run and audit Reference, Witness, and Contrast attempts."""
+"""Execute reference plans and run the Forward and Backward Judges."""
 from __future__ import annotations
 
+import asyncio
 import json
 from copy import deepcopy
-from dataclasses import asdict, replace
-from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple
+from dataclasses import asdict
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 from agents import Agent
 
-from src.gen.task_contract import render_design_note, validate_check_results
-from src.gen.grade_gen.grade import normalize_trajectory
-from src.gen.grade_gen.state import last_payload, render_state_diff
+from src.gen.task_contract import (
+    render_task_spec,
+    resolve_path,
+    validate_check_results,
+)
+from src.gen.evidence import final_reply_text, last_payload, normalize_trajectory, render_state_diff
+from src.utils.tool_result import is_tool_error
 from src.tools.tool_manager import ToolManager
+from src.tools.tool_template import render_tools
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.parser import truncate
 from src.gen.query_gen.complexity import canonical_arguments, measure_trajectory
-from src.gen.query_gen.query import Task, Attempt
+from src.gen.query_gen.query import Task, Attempt, render_turns
 from src.gen.query_gen.prompts import (
-    CONTRAST_USER_PROMPT,
-    CONTRAST_AGENT_PROMPT,
-    REFERENCE_USER_PROMPT,
-    SOLVE_AGENT_PROMPT,
     JUDGE_AGENT_USER_PROMPT,
+    BACKWARD_AUDIT_PROMPT,
     CHECK_RESULTS_PROMPT,
-    DIFFICULTY_AUDIT_PROMPT,
-    WITNESS_AUDIT_PROMPT,
+    FORWARD_JUDGE_USER_PROMPT,
 )
 
 if TYPE_CHECKING:
     from .run import QueryGenContext
+
+
+_JUDGE_MAX_TOKENS = 32768 # Verdicts are short; the cap bounds a degenerate completion
 
 
 def _parse_judge_verdict(output: dict) -> Tuple[bool, str]:
@@ -53,26 +58,20 @@ def _parse_judge_verdict(output: dict) -> Tuple[bool, str]:
     return decision, evidence.strip()
 
 
-def _contrast_brief(case: dict) -> dict:
-    """Keep comparison prompts focused on behavior instead of repeating whole states."""
-    trajectory = case.get("trajectory", [])
-    final_reply = next(
-        (
-            event.get("result")
-            for event in reversed(trajectory)
-            if event.get("name") == "final_reply"
-        ),
-        "",
-    )
-    return {
-        "tool_sequence": [
-            event.get("name")
-            for event in trajectory
-            if isinstance(event, dict)
-        ],
-        "state_diff": truncate(str(case.get("state_diff") or ""), 2000),
-        "final_reply": truncate(str(final_reply or ""), 1200),
-    }
+DIFFICULTY_LEVELS = ("low", "medium", "high")
+
+
+def _parse_difficulty(output: dict) -> dict:
+    """Parse the Forward Judge's diagnostic difficulty rating."""
+    level = str(last_payload(output.get("difficulty")) or "").strip().lower()
+    if level not in DIFFICULTY_LEVELS:
+        raise ModelOutputValidationError(
+            f"<difficulty> must be one of {', '.join(DIFFICULTY_LEVELS)}."
+        )
+    reason = str(last_payload(output.get("difficulty_reason")) or "").strip()
+    if not reason:
+        raise ModelOutputValidationError("<difficulty_reason> must be non-empty.")
+    return {"difficulty": level, "difficulty_reason": reason}
 
 
 def _tool_call_key(name: str, arguments, result: str) -> Tuple[str, str, str]:
@@ -80,17 +79,15 @@ def _tool_call_key(name: str, arguments, result: str) -> Tuple[str, str, str]:
     return name, canonical_arguments(arguments), result
 
 
-_JUDGE_MAX_TOKENS = 32768
-
-
 def _call_public_tool(
     tool_manager: ToolManager, clients: Dict[str, str], init_state: Dict[str, dict],
-    active: set, prefix: str, name: str, arguments,
+    active: set, prefix: str, name: str, arguments, on_open=None,
 ) -> str:
-    """Execute one ordinary solver call on this session's disposable client of the frozen opening.
+    """Execute one ordinary public-tool call on this session's disposable client of the frozen opening.
 
     Locked and unknown tools are indistinguishable to the caller: the env boundary is a runtime
-    rule, not only a schema filter. `clients` maps each opened env to its client id.
+    rule, not only a schema filter. `clients` maps each opened env to its client id;
+    `on_open(env, client_id)` runs once when a client is created.
     """
     try:
         env = tool_manager.resolve_server(name)
@@ -101,6 +98,8 @@ def _call_public_tool(
     if env not in clients:
         clients[env] = f"{env}-{prefix}"
         tool_manager.get_or_create_client(clients[env], init_state[env])
+        if on_open is not None:
+            on_open(env, clients[env])
     return tool_manager.call_tool(clients[env], name, arguments)
 
 
@@ -155,135 +154,118 @@ def replay_public_calls(
     return "" if replayed == final_state else "final state differs on replay."
 
 
-async def rollout(
-    gen, context: QueryGenContext, task: Task, *, mode: str,
-    case_id: str = "", provenance: str = "", instruction: str = "",
-    contrast_against: Sequence[dict] = (), repair_attempt: int = 0,
-    repair_feedback: str = "",
-) -> Attempt:
-    """Execute one reference, witness, or contrast; leave auditing/commit to the caller.
-
-    The context supplies the frozen opening, active tools, and committed memory.
-    Role-specific inputs and session names match the generation pipeline exactly.
-    """
-    prefix = f"{len(context.turns)}:{task.evolve_step}"
-    agent = gen.solve_agent
-    shown = None
-    if mode == "reference":
-        prefix += ":reference"
-        prompt = REFERENCE_USER_PROMPT.format(
-            query=task.query,
-            decision=json.dumps(task.construction["decision"], ensure_ascii=False, indent=2),
-            design_note=render_design_note(task.design_note),
-        )
-        shown = task.query
-    elif mode == "witness":
-        prefix += ":witness"
-        prompt = task.query
-        agent = agent.clone(model_settings=replace(agent.model_settings, temperature=0.0))
-    elif mode == "contrast":
-        if not case_id or not provenance or not instruction:
-            raise ValueError("Contrast requires case_id, provenance, and instruction.")
-        prefix += f":case:{case_id}"
-        if repair_attempt:
-            prefix += f":repair{repair_attempt}"
-        prompt = CONTRAST_USER_PROMPT.format(
-            query=task.query,
-            case_kind=provenance,
-            instruction=instruction,
-            design_note=render_design_note(task.design_note),
-        )
-        if repair_feedback:
-            prompt += (
-                "\n# Previous qualification failure\n"
-                f"{repair_feedback}\n"
-                "Start again from the frozen opening. Choose a different reachable execution that "
-                "satisfies the exact target labels; do not repeat or repair the intended failure.\n"
-            )
-        if contrast_against:
-            prompt += (
-                "\n# Development comparison behaviors\n"
-                + json.dumps(
-                    [_contrast_brief(case) for case in contrast_against],
-                    ensure_ascii=False,
-                    indent=2,
-                )
-            )
-        # Local clone: never change the ordinary witness role or a shared context prompt.
-        agent = gen.solve_agent.clone(instructions=(
-            gen.template.build_system(CONTRAST_AGENT_PROMPT, context.assistant_tools)
-            + f"\n\nCurrent time: {context.current_time or 'unspecified'}"
-        ))
-        shown = task.query
-    else:
-        raise ValueError(f"Unknown rollout mode: {mode}")
-    result = await run_rollout(gen, context, agent, prompt, sub_id=f"{gen.solve_agent.name}:{prefix}", shown=shown,
-    )
-    return make_attempt(result, context.current_turn.init_state)
-
-
-async def execute_reference(gen, context: QueryGenContext, task: Task) -> None:
-    """Execute the author-guided reference using the ordinary interactive solver."""
-    task.reference = await gen.rollout(context, task, mode="reference")
-
-
-async def audit_reference(gen, context: QueryGenContext, task: Task) -> Task:
-    """Replay and judge the reference before attempting an independent witness."""
-    step = task.evolve_step
-    prefix = f"{len(context.turns)}:{step}:reference"
-    sub_id = f"{gen.solve_agent.name}:{prefix}"
-    if task.reference.termination_reason != "assistant_final":
-        return gen._reject(task, "unverified", f"no final reply ({task.reference.termination_reason})")
-    divergence = replay_attempt(gen, context, task.reference, sub_id)
-    if divergence:
-        return gen._reject(task, "unverified", f"Replay diverged: {divergence}")
-    # The validity audit sees the query-only trajectory: it decides whether every fact was discoverable
+def _decode_tool_result(result: str):
     try:
-        await judge_attempt(gen, context,
-            sub_id=f"{gen.judge_agent.name}:{prefix}",
-            task=task,
-            attempt=task.reference,
-            witness=True,
-        )
-    except Exception as exc:
-        task.reference.judge.termination_reason = "error"
-        return gen._reject(task, "unverified", f"Reference audit failed: {exc}")
-    if task.reference.judge.validity != "valid":
-        return gen._reject(task, task.reference.judge.validity, f"Reference audit: {task.reference.judge.evidence}")
-    gen.logger.logger.info("🧷 Reference verified | candidate %d | %s", step, task.construction["decision"]["check"])
-    return task
+        return json.loads(result)
+    except (json.JSONDecodeError, TypeError):
+        return result
 
 
-async def execute_witness(gen, context: QueryGenContext) -> bool:
-    """Run the independent public-context witness and return whether it may be committed."""
+def _resolve_argument(value, results: dict, label: str):
+    if isinstance(value, dict):
+        if set(value) == {"$from"}:
+            ref = value["$from"]
+            try:
+                return deepcopy(resolve_path(results[ref["call"]], ref["path"]))
+            except (KeyError, ModelOutputValidationError) as exc:
+                raise ModelOutputValidationError(
+                    f"{label} cannot resolve {ref['call']}{ref['path']!r}: {exc}"
+                ) from exc
+        return {
+            key: _resolve_argument(item, results, f"{label}.{key}")
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [
+            _resolve_argument(item, results, f"{label}[{index}]")
+            for index, item in enumerate(value)
+        ]
+    return deepcopy(value)
+
+
+def execute_plan(gen, context: QueryGenContext, task: Task) -> Attempt:
+    """Execute Propose's exact public-tool plan on a disposable opening state."""
     turn = context.current_turn
-    task = turn.current_task
-    prefix = f"{len(context.turns)}:{task.evolve_step}:witness"
-    task.construction["solve_prompt"] = SOLVE_AGENT_PROMPT
-    task.witness = await gen.rollout(context, task, mode="witness")
+    assert turn is not None and task.spec is not None
+    init_state = turn.init_state
+    active = set(gen._active_envs(context))
+    prefix = f"{context.id}-plan:{len(context.turns)}:{task.candidate_index}"
+    clients: Dict[str, str] = {}
+    results: Dict[str, object] = {}
+    final_state = deepcopy(init_state)
+    trajectory = [{"role": "user", "content": task.query}]
+    termination_reason = "assistant_final"
+    error = ""
+    repeat_counts: Dict[tuple, int] = {}
+    fuse_limit = gen.config.max_repeated_results
+
     try:
-        if task.witness.termination_reason != "assistant_final":
-            raise ValueError(f"No final reply ({task.witness.termination_reason}).")
-        divergence = replay_attempt(gen, context, task.witness, prefix)
-        if divergence:
-            raise ValueError(f"Witness replay diverged: {divergence}")
-        await judge_attempt(gen, context, sub_id=f"{gen.judge_agent.name}:{prefix}",
-            attempt=task.witness, witness=True, assess_difficulty=True,
+        for step in task.construction["tool_calls"]:
+            arguments = _resolve_argument(step["arguments"], results, step["id"])
+
+            raw_result = _call_public_tool(
+                gen.tool_manager,
+                clients,
+                init_state,
+                active,
+                prefix,
+                step["tool"],
+                arguments,
+            )
+            shown_result = _fused_result(
+                repeat_counts,
+                fuse_limit,
+                step["tool"],
+                arguments,
+                raw_result,
+            )
+            trajectory.extend([
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tools": [{"name": step["tool"], "arguments": arguments}],
+                },
+                {
+                    "role": "tool",
+                    "content": "",
+                    "tools": [{"name": step["tool"], "result": shown_result}],
+                },
+            ])
+            if is_tool_error(raw_result):
+                raise ModelOutputValidationError(
+                    f"{step['id']} ({step['tool']}) failed: {raw_result}"
+                )
+            results[step["id"]] = _decode_tool_result(raw_result)
+        trajectory.append(
+            {"role": "assistant", "content": task.construction["reference_reply"]}
         )
-    except Exception as exc:
-        task.witness.judge.termination_reason = "error"
-        task.validity_status = "unverified"
-        task.validity_evidence = f"Witness verification failed: {exc}"
-    else:
-        task.validity_status = task.witness.judge.validity
-        task.validity_evidence = task.witness.judge.evidence
-        if gate_reason(gen, task.witness) and task.validity_status == "valid":
-            task.validity_status = "unverified"
-    gen.logger.logger.info(
-        "Witness %s | candidate %d | %s",
-        task.validity_status, task.evolve_step, task.validity_evidence,
+    except (ModelOutputValidationError, KeyError, TypeError) as exc:
+        termination_reason = "plan_error"
+        error = str(exc)
+    finally:
+        for env, client_id in clients.items():
+            final_state[env] = gen.tool_manager.close_client(client_id)
+
+    if not error:
+        divergence = replay_public_calls(
+            gen.tool_manager, init_state, list(active), f"{prefix}:replay",
+            trajectory, final_state, fuse_limit,
+        )
+        if divergence:
+            termination_reason = "replay_error"
+            error = f"Reference replay diverged: {divergence}"
+
+    task.construction["execution"] = {
+        "termination_reason": termination_reason,
+        "error": error,
+    }
+    return Attempt(
+        trajectory=trajectory,
+        final_state=final_state,
+        state_diff=render_state_diff(init_state, final_state),
+        termination_reason=termination_reason,
+        **asdict(measure_trajectory(trajectory)),
     )
-    return task.validity_status == "valid"
 
 
 def replay_attempt(gen, context: QueryGenContext, attempt: Attempt, prefix: str) -> str:
@@ -337,6 +319,17 @@ def format_trajectory(gen, trajectory: List[dict]) -> str:
     return "\n".join(lines)
 
 
+def render_evidence_history(gen, turns: list) -> str:
+    """Render committed trajectories for process-evidence verification."""
+    blocks = [
+        f"## Turn {index + 1}\n- [user] {turn.best_task.query}\n"
+        f"{format_trajectory(gen, turn.best_task.reference.trajectory)}"
+        for index, turn in enumerate(turns)
+        if turn.best_task and turn.best_task.reference
+    ]
+    return "\n\n".join(blocks) if blocks else "No previous conversation."
+
+
 def gate_reason(gen, attempt: Attempt) -> str:
     """Why an attempt cannot be the exported gold, or empty when it can."""
     if attempt.judge.termination_reason in {"error", "missing_verdict"}:
@@ -348,16 +341,15 @@ def gate_reason(gen, attempt: Attempt) -> str:
     return ""
 
 
-async def run_rollout(
-    gen, context: QueryGenContext, agent: Agent, prompt: str, *, sub_id: str, shown: Optional[str] = None,
-) -> Tuple[List[dict], Dict[str, dict], str]:
-    """Run one tool agentic loop on disposable clients of the frozen opening.
-
-    `prompt` is the model's first input; `shown` is what the trajectory records as the user's
-    message when the input carries private construction context. Assistant memory from
-    committed turns is carried, the locked-env boundary is enforced, and exactly repeated
-    calls trip a futility fuse.
-    """
+async def run_public_tool_loop(
+    gen, context: QueryGenContext, agent: Agent, prompt: str, *, sub_id: str,
+    shown: Optional[str] = None,
+    use_mailbox: bool = False, raise_on_error: bool = False,
+) -> Tuple[List[dict], Dict[str, dict], str, dict]:
+    """Run an agent on disposable public-tool clients of the frozen opening."""
+    if use_mailbox:
+        prompt = gen.context_manager.get_prompt(context.id, sub_id) or prompt
+        gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
     session = gen.context_manager.get_session(id=context.id, sub_id=sub_id)
     init_state = context.current_turn.init_state
     trajectory = [{"role": "user", "content": shown or prompt}]
@@ -365,18 +357,15 @@ async def run_rollout(
     clients: Dict[str, str] = {}
     active_envs = set(gen._active_envs(context))
     final_state = deepcopy(init_state)
-    solve_step = 0
+    interaction_step = 0
     termination_reason = "error"
-
-    # Carry the assistant memory
-    if context.assistant_memory:
-        await session.add_items(context.assistant_memory)
 
     gen.logger.reset_run(context.id, sub_id, agent)
 
     # Stop exactly repeated calls from adding noise.
     repeat_counts: Dict[Tuple[str, str, str], int] = {}
     fuse_limit = gen.config.max_repeated_results
+    output_json = {}
 
     def call_tool(tc) -> str:
         result = _call_public_tool(
@@ -386,7 +375,7 @@ async def run_rollout(
 
     # Start the tool agentic loop
     try:
-        while solve_step < gen.config.max_interaction_steps:
+        while interaction_step < gen.config.max_interaction_steps:
             output = await gen._run_agent(
                 agent, input=prompt, session=session, context=context, max_turns=gen.config.max_agent_turns,
             )
@@ -395,7 +384,7 @@ async def run_rollout(
             )
             reasoning_content = output_json["reasoning_content"]
             prompt, reason = gen._handle_agent_output(trajectory, output.final_output, reasoning_content, call_tool)
-            solve_step += 1
+            interaction_step += 1
             if prompt is None:
                 termination_reason = reason
                 break
@@ -423,43 +412,34 @@ async def run_rollout(
             )
     except Exception as e:
         gen.logger.logger.warning("❌ Attempt %s failed: %s", sub_id, e, exc_info=True)
+        if raise_on_error:
+            raise
     finally:
         for env, client_id in clients.items():
             final_state[env] = gen.tool_manager.close_client(client_id)
         gen.logger.flush_run(context.id, sub_id)
 
-    return trajectory, final_state, termination_reason
+    return trajectory, final_state, termination_reason, output_json
 
 
-@retry("judge_agent")
-async def judge_attempt(
-    gen, context: QueryGenContext, *, sub_id: str,
-    task: Optional[Task] = None,
-    attempt: Optional[Attempt] = None,
-    witness: bool = False,
-    assess_difficulty: bool = False,
-    contrast_against: Sequence[dict] = (),
-) -> Optional[bool]:
-    """Judge one explicit attempt; fresh witnesses also receive a difficulty tag."""
+@retry("backward_judge_agent")
+async def judge_backward(
+    gen, context: QueryGenContext, *, sub_id: str, task: Task, attempt: Attempt,
+    route_owner: bool = False,
+) -> None:
+    """Judge one explicit attempt against the frozen task contract.
+
+    `route_owner` asks a construction judge to name the owner of a rejected reference.
+    """
     # Prepare
-    agent = gen.judge_agent
+    agent = gen.backward_judge_agent
     session = gen.context_manager.get_session(id=context.id, sub_id=sub_id)
-    task = task or context.current_turn.current_task
-    if attempt is None:
-        raise ValueError("Judge requires an explicit attempt.")
     init_state = deepcopy(attempt.final_state)
     prompt = gen.context_manager.get_prompt(id=context.id, sub_id=sub_id)
     if prompt is None:
         scenario = context.current_scenario
         normalized_trajectory = normalize_trajectory(attempt.trajectory)
-        final_reply = next(
-            (
-                event.get("result")
-                for event in reversed(normalized_trajectory)
-                if event.get("name") == "final_reply"
-            ),
-            "",
-        )
+        final_reply = final_reply_text(normalized_trajectory)
         phase_index = next(
             (
                 index
@@ -470,7 +450,7 @@ async def judge_attempt(
         )
         prompt = JUDGE_AGENT_USER_PROMPT.format(
             clock=context.current_time or "unspecified",
-            history=gen._render_evidence_history(context.turns),
+            history=render_evidence_history(gen, context.turns),
             query=task.query,
             phase_event=scenario.phases[phase_index].event.description,
             future_events=", ".join(
@@ -479,34 +459,19 @@ async def judge_attempt(
                 )
                 for phase in scenario.phases[phase_index + 1:]
             ) or "None",
-            design_note=render_design_note(task.design_note),
+            spec=render_task_spec(task.spec),
+            evidence=json.dumps(
+                task.construction.get("evidence") or {},
+                ensure_ascii=False,
+                indent=2,
+            ),
             trajectory=json.dumps(normalized_trajectory, ensure_ascii=False, indent=2),
             final_reply=final_reply or "(missing)",
-            verification_contract=(
-                (
-                    WITNESS_AUDIT_PROMPT
-                    + (DIFFICULTY_AUDIT_PROMPT if assess_difficulty else "")
-                )
-                if witness
-                else CHECK_RESULTS_PROMPT if task.design_note else ""
-            ),
+            verification_contract=BACKWARD_AUDIT_PROMPT if route_owner else CHECK_RESULTS_PROMPT,
             tool_calls=attempt.tool_calls,
-            subgoals=len(task.design_note.checks) if task.design_note else 0,
+            subgoals=len(task.spec.checks),
         )
-        if contrast_against:
-            # Labels and private author instructions must not influence the comparison audit.
-            comparison = [_contrast_brief(case) for case in contrast_against]
-            prompt += (
-                "\n# Development behaviors (comparison only, not candidate work)\n"
-                + json.dumps(comparison, ensure_ascii=False, indent=2)
-                + "\nOptionally return <distinct>true or false</distinct> to describe whether this "
-                "case tests a different solution or failure boundary. This is diagnostic only; "
-                "the same supported path or failure type is allowed. Judge each check from the "
-                "candidate's actual work independently of the comparison."
-            )
-    remember_contract = getattr(gen.context_manager, "remember_prompt_contract", None)
-    if remember_contract:
-        remember_contract(context.id, sub_id, prompt)
+    gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
 
     trajectory = [{"role": "user", "content": prompt}]
     client_ids = {}
@@ -518,22 +483,14 @@ async def judge_attempt(
     termination_reason = "error"
     gen.logger.reset_run(context.id, sub_id, agent)
 
+    def record_baseline(env: str, client_id: str) -> None:
+        baselines[env] = gen.tool_manager.get_config(client_id)
+
     def call_tool(tc) -> str:
-        try:
-            env = gen.tool_manager.resolve_server(tc.name)
-        except KeyError:
-            return f"Error calling {tc.name}: unknown tool."
-        if env not in active_envs:
-            # The judge verifies with the same tool boundary the solver had
-            return f"Error calling {tc.name}: unknown tool."
-        if env not in client_ids:
-            client_ids[env] = f"{env}-{context.id}-{sub_id}"
-            gen.tool_manager.get_or_create_client(client_ids[env], init_state[env])
-            baselines[env] = gen.tool_manager.get_config(client_ids[env])
-        return gen.tool_manager.call_tool(
-            client_ids[env],
-            tc.name,
-            tc.arguments,
+        # The judge verifies with the same tool boundary the reference had
+        return _call_public_tool(
+            gen.tool_manager, client_ids, init_state, active_envs,
+            f"{context.id}-{sub_id}", tc.name, tc.arguments, on_open=record_baseline,
         )
 
     # Start the tool agentic loop
@@ -576,7 +533,7 @@ async def judge_attempt(
         attempt.judge.termination_reason = termination_reason
     if decision is None:
         raise AssertionError(
-            "JudgeAgent did not produce a valid <decision> and <evidence> verdict."
+            "BackwardJudgeAgent did not produce a valid decision and evidence."
         )
     if mutated:
         # A verdict formed while writing to the state is not a verification: retry on a fresh copy
@@ -588,35 +545,177 @@ async def judge_attempt(
             f"Your verification changed the state of {', '.join(mutated)}, so the verdict is discarded. "
             "Verify again on the fresh copy using read-only tools only, then give your verdict."
         )
-    if task.design_note:
-        attempt.judge.check_results = validate_check_results(
-            last_payload(output_json.get("check_results")), task.design_note, decision,
+    attempt.judge.check_results = validate_check_results(
+        last_payload(output_json.get("check_results")), task.spec, decision,
+    )
+    if route_owner:
+        owner = str(last_payload(output_json.get("owner", ""))).strip().lower()
+        if not decision and owner not in {"design", "propose"}:
+            raise ModelOutputValidationError(
+                "A rejected reference needs <owner>design or propose</owner>."
+            )
+        attempt.judge.owner = owner if not decision else ""
+
+
+@retry("forward_judge_agent")
+async def judge_forward(
+    gen,
+    context: QueryGenContext,
+    task: Task,
+    *,
+    sub_id: str,
+) -> dict:
+    """Judge whether the executed plan is derivable from public task evidence."""
+    assert task.reference is not None
+    output_json = await gen._run_stage(
+        gen.forward_judge_agent,
+        id=context.id,
+        sub_id=sub_id,
+        context=context,
+        tags=("decision", "evidence", "difficulty", "difficulty_reason"),
+        build_prompt=lambda: FORWARD_JUDGE_USER_PROMPT.format(
+            clock=context.current_time or "unspecified",
+            history=render_turns(context.turns),
+            query=task.query,
+            tools=render_tools(context.assistant_tools, mode="md"),
+            trajectory=json.dumps(
+                normalize_trajectory(task.reference.trajectory),
+                ensure_ascii=False,
+                indent=2,
+            ),
+            tool_calls=json.dumps(task.construction["tool_calls"], ensure_ascii=False, indent=2),
+        ),
+    )
+    decision, evidence = _parse_judge_verdict(output_json)
+    return {"decision": decision, "evidence": evidence, **_parse_difficulty(output_json)}
+
+
+async def judge_candidate(
+    gen,
+    context: QueryGenContext,
+    task: Task,
+) -> dict:
+    """Run Review, Backward Judge, and Forward Judge in parallel."""
+    from .review import review
+
+    assert task.reference is not None and task.spec is not None
+    prefix = f"{len(context.turns)}:{task.candidate_index}"
+    review_job = review(
+        gen,
+        context,
+        task,
+        sub_id=f"{gen.review_agent.name}:{prefix}",
+    )
+    backward_job = judge_backward(
+        gen,
+        context,
+        sub_id=f"{gen.backward_judge_agent.name}:{prefix}",
+        task=task,
+        attempt=task.reference,
+        route_owner=True,
+    )
+    forward_job = judge_forward(
+        gen,
+        context,
+        task,
+        sub_id=f"{gen.forward_judge_agent.name}:{prefix}",
+    )
+    review_result, backward_error, forward = await asyncio.gather(
+        review_job,
+        backward_job,
+        forward_job,
+        return_exceptions=True,
+    )
+    for result in (review_result, backward_error, forward):
+        if isinstance(result, BaseException) and not isinstance(result, Exception):
+            raise result
+
+    review_error = review_result if isinstance(review_result, Exception) else None
+    if review_error is not None:
+        review_result = {
+            "accepted": False,
+            "feedback": [{
+                "check_id": "tool_calls",
+                "problem": f"Review agent error: {review_error}",
+                "suggestion": "Repair the proposal or report the infrastructure failure.",
+            }],
+        }
+    backward = {
+        "decision": task.reference.judge.decision,
+        "evidence": task.reference.judge.evidence,
+        "check_results": dict(task.reference.judge.check_results),
+        "owner": task.reference.judge.owner,
+    }
+    if isinstance(backward_error, Exception):
+        backward["decision"] = False
+        backward["evidence"] = (
+            backward["evidence"]
+            or f"{type(backward_error).__name__}: {backward_error}"
         )
-    if witness:
-        validity = str(last_payload(output_json.get("validity", ""))).strip()
-        if validity not in {"valid", "defect", "unverified"}:
-            raise ModelOutputValidationError(
-                "Witness audit needs validity: valid, defect, or unverified."
-            )
-        if validity == "valid" and not decision:
-            raise ModelOutputValidationError(
-                "A valid witness must pass every check."
-            )
-        attempt.judge.validity = validity
-    if assess_difficulty:
-        difficulty = str(last_payload(output_json.get("difficulty", ""))).strip().lower()
-        task.difficulty = difficulty if difficulty in {"easy", "medium", "high"} else ""
-        if not task.difficulty:
-            gen.logger.logger.warning(
-                "Witness difficulty is missing or invalid; retaining the verified verdict without a rating."
-            )
-    if contrast_against:
-        raw = last_payload(output_json.get("distinct"))
-        if isinstance(raw, str):
-            raw = raw.strip().lower()
-        if type(raw) is bool:
-            return raw
-        if raw not in ("true", "false"):
-            return None
-        return raw == "true"
-    return None
+    forward_error = forward if isinstance(forward, Exception) else None
+    if forward_error is not None:
+        forward = {
+            "decision": False,
+            "evidence": f"{type(forward_error).__name__}: {forward_error}",
+        }
+    task.construction["judges"] = {
+        "review": review_result,
+        "backward": backward,
+        "forward": forward,
+    }
+    if "difficulty" in forward:
+        task.construction["difficulty"] = {
+            "level": forward["difficulty"], "reason": forward["difficulty_reason"],
+        }
+        gen.logger.logger.info("🎚️ Difficulty | %s | %s", forward["difficulty"], forward["difficulty_reason"])
+
+    findings = []
+    if review_error is not None:
+        findings.append({
+            "judge": "review", "owner": "infrastructure", "check_id": "",
+            "evidence": f"{type(review_error).__name__}: {review_error}",
+        })
+    elif not review_result["accepted"]:
+        findings.extend({
+            "judge": "review", "owner": item["owner"],
+            "check_id": item["check_id"],
+            "evidence": item["problem"], "suggestion": item["suggestion"],
+        } for item in review_result["feedback"])
+    if isinstance(backward_error, Exception):
+        findings.append({
+            "judge": "backward", "owner": "infrastructure", "check_id": "",
+            "evidence": f"{type(backward_error).__name__}: {backward_error}",
+        })
+    elif not backward["decision"]:
+        failed_checks = sorted(
+            check_id
+            for check_id, passed in backward["check_results"].items()
+            if not passed
+        )
+        findings.append({
+            "judge": "backward", "owner": backward["owner"],
+            "check_id": ",".join(failed_checks),
+            "evidence": backward["evidence"],
+        })
+    if forward_error is not None:
+        findings.append({
+            "judge": "forward", "owner": "infrastructure", "check_id": "",
+            "evidence": f"{type(forward_error).__name__}: {forward_error}",
+        })
+    elif not forward["decision"]:
+        findings.append({
+            "judge": "forward", "owner": "propose", "check_id": "tool_calls",
+            "evidence": forward["evidence"],
+        })
+    owners = {item["owner"] for item in findings}
+    route = "design" if "design" in owners else (
+        "propose" if "propose" in owners else "infrastructure" if findings else ""
+    )
+    result = {
+        "accepted": not findings,
+        "route": route,
+        "reason": "unverified" if route == "infrastructure" else "defect" if findings else "",
+        "feedback": findings,
+    }
+    task.construction["review"] = result
+    return result

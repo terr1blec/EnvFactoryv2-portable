@@ -765,18 +765,17 @@
                                             <div class="sub-id-name">
                                                 <i class="fas fa-chevron-right chevron"></i>
                                                 <i class="fas fa-diagram-project tag-icon"></i>
-                                                Step {{ task.evolve_step }}
+                                                Step {{ task.candidate_index }}
                                                 <span class="agent-badge">{{ task.mode }}</span>
                                                 {% if task.is_best %}<span class="agent-badge best-badge"><i class="fas fa-star"></i> best</span>{% endif %}
                                             </div>
                                             <div class="sub-id-agents">
-                                                <span class="stat-badge">difficulty {{ task.difficulty }}</span>
                                                 <span class="stat-badge">{{ task.n_evidence }} evidence</span>
                                                 {% if run_counterpart %}
                                                     <a class="sub-link"
-                                                       href="/logs/?run={{ run_counterpart|urlencode }}&subq={{ (':' ~ task.turn_idx ~ ':' ~ task.evolve_step)|urlencode }}"
+                                                       href="/logs/?run={{ run_counterpart|urlencode }}&subq={{ (':' ~ task.turn_idx ~ ':' ~ task.candidate_index)|urlencode }}"
                                                        onclick="event.stopPropagation(); showPageProgress();"
-                                                       title="Open this task's solve/judge sub IDs in the Log Viewer">
+                                                       title="Open this task's review/judge sub IDs in the Log Viewer">
                                                         <i class="fas fa-cube"></i> log
                                                     </a>
                                                 {% endif %}
@@ -881,7 +880,7 @@
                 </div>`;
         }
 
-        // Render a solve trajectory: user / assistant (text + tools) / tool.
+        // Render a public-tool trajectory: user / assistant (text + tools) / tool.
         function renderTrajectory(trajectory) {
             return (trajectory || []).map(msg => {
                 if (!msg.role && msg.name !== undefined && msg.call_id !== undefined) {
@@ -1080,7 +1079,7 @@
         }
 
         function renderAttempt(att) {
-            const solveBody = renderTrajectory(att.trajectory)
+            const trajectoryBody = renderTrajectory(att.trajectory)
                 + block('diff', 'fa-code-compare', 'State Diff',
                         att.state_diff ? renderStateDiff(att.state_diff) : '', true)
                 + renderGradeReport(att.grade_report);
@@ -1101,16 +1100,16 @@
                     </div>
                     <div class="messages attempt-content">
                         <div class="attempt-tabs" role="tablist" aria-label="Attempt data view">
-                            <button class="attempt-tab active" data-view="solve" role="tab" aria-selected="true"
-                                    onclick="switchAttemptView(event, this, 'solve')">
-                                <i class="fas fa-route"></i> Solve Trajectory
+                            <button class="attempt-tab active" data-view="trajectory" role="tab" aria-selected="true"
+                                    onclick="switchAttemptView(event, this, 'trajectory')">
+                                <i class="fas fa-route"></i> Reference Trajectory
                             </button>
                             <button class="attempt-tab" data-view="sft" role="tab" aria-selected="false"
                                     onclick="switchAttemptView(event, this, 'sft')">
                                 <i class="fas fa-graduation-cap"></i> Judge SFT
                             </button>
                         </div>
-                        <div class="attempt-view active" data-attempt-view="solve">${solveBody}</div>
+                        <div class="attempt-view active" data-attempt-view="trajectory">${trajectoryBody}</div>
                         <div class="attempt-view" data-attempt-view="sft">${sftBody}</div>
                     </div>
                 </div>`;
@@ -1133,19 +1132,18 @@
         function renderTaskBody(data) {
             const spec =
                   block('query', 'fa-comment', 'Query', asContent(data.query), false)
+                + block('rubric', 'fa-list-check', 'TaskSpec',
+                        asContent(data.spec), true)
                 + block('goals', 'fa-bullseye', 'Goals', asContent(data.goals), true)
                 + block('answer', 'fa-circle-check', 'Reference Answer', asContent(data.answer), true)
                 + block('rubric', 'fa-shield-halved', 'Construction Evidence',
-                        asContent(data.construction), true)
-                + block('rubric', 'fa-chart-line', 'Difficulty',
-                        asContent(data.difficulty || 'unrated'), true);
+                        asContent(data.construction), true);
             const specWrap = `
                 <div class="log-entry folded">
                     <div class="log-entry-header" onclick="toggleEntry(this)">
                         <div class="log-entry-agent">
                             <i class="fas fa-chevron-right entry-chevron"></i>
                             <i class="fas fa-clipboard-list"></i> Task Spec
-                            <span class="stat-badge">difficulty ${escapeHtml(data.difficulty || 'unrated')}</span>
                             ${data.rubric ? '<span class="stat-badge">grader qualified</span>' : ''}
                         </div>
                         <div class="log-entry-controls">

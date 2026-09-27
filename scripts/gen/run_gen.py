@@ -34,6 +34,8 @@ async def run_scengen() -> None:
         scen_overrides["ecosystem_name"] = ecosystem_name
     if num_lifecycles := os.getenv("SCENGEN_NUM_LIFECYCLES"):
         scen_overrides["num_lifecycles"] = int(num_lifecycles)
+    if max_phases := os.getenv("SCENGEN_MAX_PHASES"):
+        scen_overrides["max_phases"] = int(max_phases)
     if environment_config := os.getenv("ENVIRONMENT_CONFIG_PATH"):
         shared_overrides["environment_config_path"] = environment_config
         scen_overrides.update(shared_overrides)

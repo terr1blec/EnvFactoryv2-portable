@@ -4,7 +4,7 @@ from dataclasses import dataclass, field, fields
 from datetime import datetime
 from typing import Dict, List, Literal, Optional
 
-from src.gen.task_contract import DesignNote, TaskCheck, TaskPredicate
+from src.gen.task_contract import TaskSpec, load_task_spec
 
 Message = Dict[str, object]
 State = Dict[str, dict]
@@ -87,8 +87,8 @@ class Scenario:
 class Judge:
     decision: bool = False
     evidence: str = ""
+    owner: str = "" # design | propose for a rejected construction reference
     check_results: Dict[str, bool] = field(default_factory=dict)
-    validity: str = "" # valid | defect | unverified; witness and reference audits only
 
     # Agent-as-Judge
     trajectory: List[Message] = field(default_factory=list)
@@ -116,15 +116,14 @@ class Attempt:
 class Task:
     query: str = ""
 
-    evolve_step: int = 0
+    candidate_index: int = 0
     covered: List[str] = field(default_factory=list) # Ids of the phases this task addresses
-    design_note: Optional[DesignNote] = None
-    witness: Optional[Attempt] = None
+    spec: Optional[TaskSpec] = None
     validity_status: str = "pending"
     validity_evidence: str = ""
-    # Construction evidence: sketch, decision, cases, qualification, or rejection
+    # Construction evidence: exploration, tool calls, goal mapping, judges, qualification, or rejection
     construction: Dict[str, object] = field(default_factory=dict)
-    reference: Optional[Attempt] = None # Author-guided proof of existence; never a learner sample
+    reference: Optional[Attempt] = None # Executed and judged Propose plan
 
     grade_status: Literal["successful", "failed", "skipped"] = "skipped"
     grade_error: str = ""
@@ -134,14 +133,13 @@ class Task:
     grade_spec: Dict[str, object] = field(default_factory=dict)
 
     grade_trustworthy: Optional[bool] = None # None when skipped; otherwise whether GradeGen succeeded
-    difficulty: Literal["", "easy", "medium", "high"] = ""
 
     @property
     def solvable(self) -> bool:
-        """Whether there is a verified solution, independent of learner difficulty."""
+        """Whether the public reference completed the reviewed task."""
         return (
-            self.validity_status == "valid" and self.witness is not None
-            and self.witness.judge.decision
+            self.validity_status == "valid" and self.reference is not None
+            and self.reference.judge.decision
         )
 
 
@@ -153,7 +151,6 @@ class Turn:
     final_state: State = field(default_factory=dict)
     next_state: State = field(default_factory=dict)
     advance: Optional[AdvanceRecord] = None
-    assistant_memory: List[dict] = field(default_factory=list)
 
     tasks: List[Task] = field(default_factory=list)
     best_task: Optional[Task] = None
@@ -164,67 +161,51 @@ class Turn:
         return self.tasks[-1] if self.tasks else None
 
 
-def load_authored_phase(data: dict, index: int) -> Phase:
-    """Load model-authored fields without accepting runtime progress injection."""
-    return Phase(
-        id=f"phase_{index + 1}",
-        event=load_event(data.get("event") or {}),
-        envs=list(data.get("envs") or []),
-    )
+def _checkpoint_values(data: dict, model, *, nested: set[str] = frozenset()) -> dict:
+    if not isinstance(data, dict):
+        raise ValueError(f"{model.__name__} checkpoint must be an object.")
+    expected = {item.name for item in fields(model)}
+    if set(data) != expected:
+        raise ValueError(
+            f"{model.__name__} checkpoint must contain exactly {sorted(expected)}."
+        )
+    return {name: data[name] for name in expected - nested}
 
 
 def load_phase(data: dict) -> Phase:
     """Load a Phase from a trusted checkpoint."""
-    names = {f.name for f in fields(Phase)} - {"event"}
-    phase = Phase(**{k: v for k, v in data.items() if k in names})
-    phase.event = load_event(data.get("event") or {})
+    values = _checkpoint_values(data, Phase, nested={"event"})
+    phase = Phase(**values)
+    phase.event = load_event(data["event"])
     return phase
 
 
 def load_event(data: dict) -> Event:
     """Load the authored fields of one scheduled lifecycle event."""
-    return Event(
-        description=str(data.get("description") or "").strip(),
-        scheduled_at=str(data.get("scheduled_at") or "").strip(),
-    )
+    return Event(**_checkpoint_values(data, Event))
 
 
 def _load_advance(data: dict) -> AdvanceRecord:
-    names = {f.name for f in fields(AdvanceRecord)}
-    return AdvanceRecord(**{k: v for k, v in data.items() if k in names})
+    return AdvanceRecord(**_checkpoint_values(data, AdvanceRecord))
 
 
 def _load_judge(data: dict) -> Judge:
-    names = {f.name for f in fields(Judge)}
-    return Judge(**{k: v for k, v in data.items() if k in names})
+    return Judge(**_checkpoint_values(data, Judge))
 
 
 def _load_attempt(data: dict) -> Attempt:
-    names = {f.name for f in fields(Attempt)} - {"judge"}
-    attempt = Attempt(**{k: v for k, v in data.items() if k in names})
-    attempt.judge = _load_judge(data.get("judge") or {})
+    values = _checkpoint_values(data, Attempt, nested={"judge"})
+    attempt = Attempt(**values)
+    attempt.judge = _load_judge(data["judge"])
     return attempt
 
 
 def _load_task(data: dict) -> Task:
-    names = {f.name for f in fields(Task)} - {"witness", "reference", "design_note"}
-    task = Task(**{k: v for k, v in data.items() if k in names})
-    if data.get("design_note"):
-        task.design_note = DesignNote(checks=[
-            TaskCheck(
-                **{
-                    **item,
-                    "predicates": [
-                        TaskPredicate(**predicate)
-                        for predicate in item.get("predicates", [])
-                    ],
-                }
-            )
-            for item in data["design_note"]["checks"]
-        ])
-    if data.get("witness"):
-        task.witness = _load_attempt(data["witness"])
-    if data.get("reference"):
+    values = _checkpoint_values(data, Task, nested={"reference", "spec"})
+    task = Task(**values)
+    if data["spec"] is not None:
+        task.spec = load_task_spec(data["spec"])
+    if data["reference"] is not None:
         task.reference = _load_attempt(data["reference"])
     return task
 
@@ -233,12 +214,12 @@ def render_turns(turns: List[Turn]) -> str:
     """Render only the user-visible dialogue from committed turns."""
     blocks = []
     for i, turn in enumerate(turns):
-        if not turn.best_task or not turn.best_task.witness:
+        if not turn.best_task or not turn.best_task.reference:
             continue
         reply = next(
             (
                 str(step.get("content") or "")
-                for step in reversed(turn.best_task.witness.trajectory)
+                for step in reversed(turn.best_task.reference.trajectory)
                 if step.get("role") == "assistant" and step.get("content")
             ),
             "",
@@ -252,14 +233,20 @@ def render_turns(turns: List[Turn]) -> str:
 
 
 def load_turn(data: dict) -> Turn:
-    names = {f.name for f in fields(Turn)} - {"tasks", "best_task", "advance"}
-    turn = Turn(**{k: v for k, v in data.items() if k in names})
-    if data.get("advance") is not None:
+    values = _checkpoint_values(
+        data,
+        Turn,
+        nested={"tasks", "best_task", "advance"},
+    )
+    turn = Turn(**values)
+    if data["advance"] is not None:
         turn.advance = _load_advance(data["advance"])
-    raw_tasks = data.get("tasks") or []
+    raw_tasks = data["tasks"]
+    if not isinstance(raw_tasks, list):
+        raise ValueError("Turn checkpoint tasks must be a list.")
     turn.tasks = [_load_task(item) for item in raw_tasks]
-    raw_best = data.get("best_task")
-    if raw_best:
+    raw_best = data["best_task"]
+    if raw_best is not None:
         turn.best_task = next(
             (task for raw, task in zip(raw_tasks, turn.tasks) if raw == raw_best),
             _load_task(raw_best),
@@ -269,19 +256,13 @@ def load_turn(data: dict) -> Turn:
 
 def load_scenario(data: dict) -> Scenario:
     """Load the nested lifecycle checkpoint schema."""
-    legacy = sorted({"seed_baseline", "seed_calls"} & set(data))
-    if legacy:
-        raise ValueError(
-            "Legacy replay-based Seed checkpoint is not resumable; "
-            f"found {', '.join(legacy)}. Regenerate it with a declarative Seed snapshot."
-        )
+    values = _checkpoint_values(data, Scenario, nested={"phases", "turns"})
+    if not isinstance(data["phases"], list) or not isinstance(data["turns"], list):
+        raise ValueError("Scenario checkpoint phases and turns must be lists.")
     scenario = Scenario(
-        narrative=data.get("narrative", ""),
-        start_time=data.get("start_time", ""),
-        phases=[load_phase(item) for item in data.get("phases", [])],
-        state=data.get("state", {}),
-        seed_receipt=data.get("seed_receipt", {}),
-        turns=[load_turn(item) for item in data.get("turns", [])],
+        **values,
+        phases=[load_phase(item) for item in data["phases"]],
+        turns=[load_turn(item) for item in data["turns"]],
     )
     validate_scenario_progress(scenario)
     return scenario

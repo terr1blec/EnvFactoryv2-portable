@@ -111,30 +111,24 @@ Offline maintenance regression checks:
 python -m unittest discover -s tests -p test_ecosystem_maintenance.py
 ```
 
-### Run one rollout
+### Replay one reference
 
 QueryGen code is organized by stage; see [the module guide](src/gen/query_gen/README.md).
 
-Run a saved task using the same Reference, Witness, or Contrast execution used
-by QueryGen. Indices are zero-based; `--task` selects an entry in `turn.tasks`.
+Replay a saved task's reference plan on its frozen opening state. `--scenario`,
+`--turn`, and `--task` select zero-based entries; `--config` and
+`--environment-config` override their saved defaults.
 
 ```bash
-python scripts/gen/run_rollout.py --checkpoint path/to/sample.json --mode witness
-python scripts/gen/run_rollout.py --checkpoint path/to/sample.json --mode reference
-python scripts/gen/run_rollout.py --checkpoint path/to/sample.json --mode contrast \
-  --case-kind near_miss --instruction "Leave the requested update undone and report that accurately."
+python scripts/gen/run_rollout.py --checkpoint path/to/sample.json
 ```
 
-Use `--scenario`, `--turn`, and `--task` to select a task, `--model` to override
-the solve-model alias, and `--max-steps` to override the interaction budget.
-Reference uses saved construction guidance; Witness keeps its public input and
-temperature 0; Contrast uses the supplied behavior instruction. The command
-restores the selected turn's initial state, active tools, and preceding committed
-assistant memory. It supports the current checkpoint format's committed turns.
+The command executes the saved declarative tool-call plan without advancing the
+lifecycle. Contrast case construction and grader qualification belong to GradeGen.
 
 Results default to `data_v5/rollouts/`; `--output result.json` selects the result
 file, with execution logs under the sibling `logs/` directory. Each result contains
-the source selection, initial state/history, and an `Attempt` with trajectory,
+the source selection, initial state, and an `Attempt` with trajectory,
 final state, termination reason, and tool-call statistics.
 
 This command only executes: it does not run Replay/Judge, advance phases, or

@@ -5,8 +5,8 @@ import random
 import re
 from pathlib import Path
 
-from src.gen.query_gen.prompts import SOLVE_AGENT_PROMPT as INSTRUCTION
-from src.gen.query_gen import (
+from src.gen.query_gen.prompts import REFERENCE_ASSISTANT_PROMPT as INSTRUCTION
+from src.gen.grade_gen.evidence import (
     _sha256_json,
     candidate_input_identity,
     qualification_evidence_digest,
@@ -136,7 +136,7 @@ def _gold_tool_calls(trajectory: list) -> list:
             name, args = call.get("name"), call.get("arguments")
             # `arguments` is the raw parser string, so "{}" — a no-argument call —
             # is truthy and kept; only a genuinely absent one is dropped.
-            if name and args:
+            if name and args is not None:
                 args = to_JSON(args)
                 calls.append({"name": name, "arguments": args if isinstance(args, dict) else {}})
     return calls
@@ -170,15 +170,15 @@ def _task_and_attempts(
     require_trust: bool,
     input_identity: dict | None = None,
 ) -> tuple[dict, list[dict]] | None:
-    """Return the current committed task and its witness."""
+    """Return the current committed task and its reference."""
     task = turn.get("best_task")
     if not isinstance(task, dict):
         return None
-    witness = task.get("witness")
+    reference = task.get("reference")
     if (
-        not isinstance(witness, dict)
+        not isinstance(reference, dict)
         or task.get("validity_status") != "valid"
-        or not (witness.get("judge") or {}).get("decision")
+        or not (reference.get("judge") or {}).get("decision")
     ):
         return None
     if require_trust:
@@ -192,14 +192,14 @@ def _task_and_attempts(
             or qualification.get("input_sha256") != input_identity.get("digest")
             or not task.get("grade_fcn")
             or qualification.get("grade_fcn_sha256") != hashlib.sha256(task["grade_fcn"].encode("utf-8")).hexdigest()
-            or not task.get("design_note")
-            or qualification.get("contract_sha256") != _sha256_json(task["design_note"])
+            or not task.get("spec")
+            or qualification.get("contract_sha256") != _sha256_json(task["spec"])
             or qualification.get("evidence_sha256") != qualification_evidence_digest(task)
             or not task.get("grade_spec")
             or qualification.get("grade_spec_sha256") != _sha256_json(task["grade_spec"])
         ):
             return None
-    return task, [witness]
+    return task, [reference]
 
 
 def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None) -> list:
@@ -216,7 +216,9 @@ def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None) -> 
                 tool_manager,
                 opening=turn.get("init_state") or {},
                 query=task.get("query", ""),
-                design_note=task.get("design_note"),
+                spec=task.get("spec"),
+                evidence=(task.get("construction") or {}).get("evidence") or {},
+                tool_calls=(task.get("construction") or {}).get("tool_calls") or [],
                 history=render_turns(committed),
                 opening_time=turn.get("start_time", ""),
                 active_envs=[env for env in sample.get("envs", []) if env in active],
@@ -265,6 +267,16 @@ def split_raw_data(samples: list, train_val_split_ratio: float = 0.9):
     return train, val
 
 
+def _task_metrics(task: dict, reference: dict) -> dict:
+    """Per-task construction metrics carried into RL rows for filtering and curricula."""
+    construction = task.get("construction") or {}
+    return {
+        "grade_score": float(reference.get("grade_score") or 0.0),
+        "grade_separation": construction.get("grade_separation"),
+        "difficulty": (construction.get("difficulty") or {}).get("level"),
+    }
+
+
 def convert_to_verl_format(
     sample: dict,
     data_source: str = "tool_agent",
@@ -284,15 +296,15 @@ def convert_to_verl_format(
         envs = json.dumps(unlocked_envs(phases, turn, init_state), ensure_ascii=False)
 
         for task, _ in exportable:
-            witness = task.get("witness")
-            if not witness:
+            reference = task.get("reference")
+            if not reference:
                 continue
-            gold_calls = _gold_tool_calls(witness.get("trajectory") or [])
+            gold_calls = _gold_tool_calls(reference.get("trajectory") or [])
             if not gold_calls:  # nothing for the trace reward to match against
                 continue
             query = task.get("query", "")
 
-            prompt = [{"role": "system", "content": (task.get("construction") or {}).get("solve_prompt") or INSTRUCTION}]
+            prompt = [{"role": "system", "content": INSTRUCTION}]
             prompt.extend(history)
             prompt.append({"role": "user", "content": query})
 
@@ -308,18 +320,15 @@ def convert_to_verl_format(
                         environment_config_path or sample.get("environment_config_path")
                     ),
                     "initial_state": initial_state,
-                    "final_state": json.dumps(witness.get("final_state") or {}, ensure_ascii=False),
+                    "final_state": json.dumps(reference.get("final_state") or {}, ensure_ascii=False),
                     "grade_fcn": task.get("grade_fcn") or "",
-                    "difficulty": task.get("difficulty") or "",
-                    "metrics": {
-                        "grade_score": float(witness.get("grade_score") or 0.0),
-                    },
+                    "metrics": _task_metrics(task, reference),
                 },
             })
 
         # Add the best attempt to history
         best_task = turn.get("best_task") or {}
-        best_traj = (best_task.get("witness") or {}).get("trajectory")
+        best_traj = (best_task.get("reference") or {}).get("trajectory")
         if best_traj:
             history = history + _trajectory_to_messages(best_traj)
     return rows
@@ -349,15 +358,15 @@ def convert_to_slime_format(
         unlocked = unlocked_envs(phases, turn, init_state)
 
         for task, _ in exportable:
-            witness = task.get("witness")
-            if not witness:
+            reference = task.get("reference")
+            if not reference:
                 continue
-            gold_calls = _gold_tool_calls(witness.get("trajectory") or [])
+            gold_calls = _gold_tool_calls(reference.get("trajectory") or [])
             if not gold_calls:  # nothing for the trace reward to match against
                 continue
             query = task.get("query", "")
 
-            prompt = [{"role": "system", "content": (task.get("construction") or {}).get("solve_prompt") or INSTRUCTION}]
+            prompt = [{"role": "system", "content": INSTRUCTION}]
             prompt.extend(history)
             prompt.append({"role": "user", "content": query})
 
@@ -372,12 +381,9 @@ def convert_to_slime_format(
                     ),
                     "envs": unlocked,
                     "initial_state": init_state,
-                    "final_state": witness.get("final_state") or {},
+                    "final_state": reference.get("final_state") or {},
                     "grade_fcn": task.get("grade_fcn") or "",
-                    "difficulty": task.get("difficulty") or "",
-                    "metrics": {
-                        "grade_score": float(witness.get("grade_score") or 0.0),
-                    },
+                    "metrics": _task_metrics(task, reference),
                 },
             })
             if image:
@@ -385,7 +391,7 @@ def convert_to_slime_format(
 
         # Add the best attempt to history
         best_task = turn.get("best_task") or {}
-        best_traj = (best_task.get("witness") or {}).get("trajectory")
+        best_traj = (best_task.get("reference") or {}).get("trajectory")
         if best_traj:
             history = history + _trajectory_to_messages(best_traj)
     return rows
@@ -497,7 +503,7 @@ def convert_to_swift_format(
                 if not _is_trainable(attempt):
                     continue
                 messages = (
-                    [{"role": "system", "content": (task.get("construction") or {}).get("solve_prompt") or INSTRUCTION}]
+                    [{"role": "system", "content": INSTRUCTION}]
                     + history
                     + _trajectory_to_swift_messages(trajectory=attempt["trajectory"])
                 )
@@ -507,10 +513,10 @@ def convert_to_swift_format(
 
         # Add best attempt messages to history
         best_task = turn.get("best_task") or {}
-        witness = best_task.get("witness")
-        if witness:
+        reference = best_task.get("reference")
+        if reference:
             history = history + _trajectory_to_swift_messages(
-                trajectory=witness["trajectory"], think=False, loss=False,
+                trajectory=reference["trajectory"], think=False, loss=False,
             )
     return rows
 
@@ -623,11 +629,11 @@ def print_stats(path, samples: list, rows: list) -> None:
             tasks = turn.get("tasks") or []
             n_tasks += len(tasks)
             for task in tasks:
-                witness = task.get("witness")
-                if witness:
-                    gold_steps.append(_count_steps(witness.get("trajectory") or []))
+                reference = task.get("reference")
+                if reference:
+                    gold_steps.append(_count_steps(reference.get("trajectory") or []))
                     # The RL converter drops these; the SFT one keeps them.
-                    if not _gold_tool_calls(witness.get("trajectory") or []):
+                    if not _gold_tool_calls(reference.get("trajectory") or []):
                         n_no_gold += 1
 
     n_solvable = len(gold_steps)  # tasks that become rows

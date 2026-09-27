@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 
 from agents import Agent
 
 from src.gen import Gen, GenConfig
-from src.gen.task_contract import DesignNote
+from src.gen.task_contract import TaskSpec
 from src.gen.grade_gen.instructions import (
-    get_contract_review_agent_instructions,
     get_grade_audit_agent_instructions,
     get_grade_implement_agent_instructions,
 )
@@ -22,8 +21,7 @@ from src.gen.grade_gen.grade import (
     validate_grade_implementation,
 )
 from src.gen.grade_gen.prompts import (
-    CONTRACT_REVIEW_AGENT_USER_PROMPT,
-    CONTRACT_REVIEW_TAG,
+    CONTRAST_AGENT_PROMPT,
     GRADE_AUDIT_AGENT_USER_PROMPT,
     GRADE_AUDIT_TAG,
     GRADE_FUNCTION_TAG,
@@ -41,6 +39,7 @@ from src.gen.grade_gen.state import (
     render_json,
     render_mismatch_rationales,
     render_outcomes,
+    separation,
     validate_audit_scope,
     validate_context,
 )
@@ -53,9 +52,9 @@ class GradeGenConfig(GenConfig):
     """Configuration for the contract-first grade-function pipeline."""
 
     # Model configuration
-    contract_review_model: str = "deepseek"
     grade_implement_model: str = "deepseek"
     grade_audit_model: str = "deepseek"
+    contrast_model: str = "deepseek"
 
     # Pipeline configuration
     max_retries: int = 2
@@ -77,8 +76,9 @@ class GradeGenContext:
     run_id: str = ""
 
     query: str = ""
-    design_note: Optional[DesignNote] = None
-    decision_sketch: Dict[str, Any] = field(default_factory=dict)
+    spec: Optional[TaskSpec] = None
+    evidence: Dict[str, dict] = field(default_factory=dict)
+    tool_calls: List[dict] = field(default_factory=list)
     history: str = ""
     phase_scope: str = ""
     initial_state: Dict[str, dict] = field(default_factory=dict)
@@ -92,10 +92,9 @@ class GradeGenContext:
     grade_spec: GradeSpec | None = None
     grade_fcn: str = ""
     grade_reports: Dict[str, GradeReport] = field(default_factory=dict)
-    contract_review: Dict[str, Any] = field(default_factory=dict)
-    grade_feedback: Dict[str, Any] = field(default_factory=dict)
+    review: Dict[str, object] = field(default_factory=dict)
+    grade_feedback: Dict[str, object] = field(default_factory=dict)
     validation_findings: List[dict] = field(default_factory=list)
-    challenge_reports: Dict[str, dict] = field(default_factory=dict)
 
     separation: Optional[float] = None
     trustworthy: bool = False
@@ -114,19 +113,17 @@ class GradeGen(Gen):
 
     def load_models(self) -> None:
         """Load models and settings through litellm interface."""
-        self.contract_review_model = self._load_model(
-            self.config.contract_review_model, replay_reasoning=False,
-        )
         self.grade_implement_model = self._load_model(self.config.grade_implement_model, replay_reasoning=False)
         self.grade_audit_model = self._load_model(self.config.grade_audit_model, replay_reasoning=False)
+        self.contrast_model = self._load_model(self.config.contrast_model)
 
     def load_agents(self) -> None:
         """Load and initialize agents using OpenAI Agent SDK."""
-        self.contract_review_agent = Agent(
-            name="ContractReviewAgent",
-            model=self.contract_review_model,
-            model_settings=self.non_think_model_settings,
-            instructions=get_contract_review_agent_instructions,
+        self.contrast_agent = Agent(
+            name="ContrastAgent",
+            model=self.contrast_model,
+            model_settings=self.model_settings,
+            instructions=CONTRAST_AGENT_PROMPT,
         )
         self.grade_implement_agent = Agent(
             name="GradeImplementAgent",
@@ -144,29 +141,6 @@ class GradeGen(Gen):
     def _agent_sub_id(self, context: GradeGenContext, agent: Agent) -> str:
         """Session key per agent and task run."""
         return f"{agent.name}:{context.run_id}" if context.run_id else agent.name
-
-    @retry("contract_review_agent")
-    async def review_contract(
-        self,
-        context: GradeGenContext,
-        *,
-        sub_id: Optional[str] = None,
-    ) -> dict:
-        """Independently review the authoritative contract before execution evidence exists."""
-        if context.design_note is None:
-            raise ValueError("Contract review requires a design note.")
-        output_json = await self._run_stage(
-            self.contract_review_agent,
-            id=context.id,
-            sub_id=sub_id or self._agent_sub_id(context, self.contract_review_agent),
-            context=context,
-            tags=(CONTRACT_REVIEW_TAG,),
-            build_prompt=lambda: CONTRACT_REVIEW_AGENT_USER_PROMPT,
-        )
-        review = parse_audit(output_json[CONTRACT_REVIEW_TAG], CONTRACT_REVIEW_TAG)
-        validate_audit_scope(context, review, tag=CONTRACT_REVIEW_TAG)
-        context.contract_review = review
-        return review
 
     @retry("grade_implement_agent")
     async def _implement_grade(
@@ -223,9 +197,9 @@ class GradeGen(Gen):
             self.grade_audit_agent, id=context.id, sub_id=sub_id, context=context,
             tags=(GRADE_AUDIT_TAG,), build_prompt=build_prompt,
         )
-        check_ids = [check.id for check in context.design_note.checks]
+        check_ids = [check.id for check in context.spec.checks]
         review = parse_audit(
-            output_json[GRADE_AUDIT_TAG], GRADE_AUDIT_TAG, check_ids=check_ids,
+            output_json[GRADE_AUDIT_TAG], check_ids=check_ids,
         )
         validate_audit_scope(context, review)
         return review
@@ -245,12 +219,7 @@ class GradeGen(Gen):
         """Run the design / audit / implement loop; `gen` persists the agent log."""
         validate_context(context)
 
-        if not context.contract_review.get("accepted"):
-            review = await self.review_contract(context)
-            if not review["accepted"]:
-                raise ValueError("ContractReviewAgent rejected the outcome contract")
-
-        context.grade_spec = grade_spec_from_contract(context.design_note)
+        context.grade_spec = grade_spec_from_contract(context.spec, context.evidence)
         self.logger.logger.info(
             "✅ Outcome contract accepted | %d constraints | %d subgoals",
             len(context.grade_spec.constraints), len(context.grade_spec.subgoals),
@@ -321,9 +290,10 @@ class GradeGen(Gen):
                     )
                     raise ValueError("Grade function failed heldout validation")
                 context.trustworthy = True
+                context.separation = separation(context)
                 self.logger.logger.info(
-                    "✅ Grade function accepted | separation %s",
-                    _metric(context.separation),
+                    "✅ Grade function accepted | separation %s over %d trials",
+                    _metric(context.separation), len(context.grade_reports) - 1,
                 )
                 return context.grade_fcn
 

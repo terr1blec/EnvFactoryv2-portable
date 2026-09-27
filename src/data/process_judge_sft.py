@@ -15,7 +15,7 @@ from typing import List, Optional, Tuple
 
 from src.data.process_data import _write_jsonl, turns_with_phases, unlocked_envs
 from src.gen.env_gen.prompts import AGENT_JUDGE_PROMPT as ENVGEN_AGENT_JUDGE_PROMPT
-from src.gen.query_gen.prompts import AGENT_JUDGE_PROMPT as QUERYGEN_AGENT_JUDGE_PROMPT
+from src.gen.query_gen.prompts import JUDGE_AGENT_PROMPT as QUERYGEN_AGENT_JUDGE_PROMPT
 from src.tools.tool_manager import ToolManager
 
 # =============================================================================
@@ -295,27 +295,24 @@ def convert_querygen_sample_to_rows(
             envs = sample.get("envs") or []
             tools = fallback_tools or []
         for task in turn.get("tasks") or []:
-            for attempt in (
-                task.get("reference"),
-                task.get("witness"),
-            ):
-                if not isinstance(attempt, dict):
-                    continue
-                status = judge_attempt_status(attempt)
-                if not status["verified"]:
-                    continue
+            attempt = task.get("reference")
+            if not isinstance(attempt, dict):
+                continue
+            status = judge_attempt_status(attempt)
+            if not status["verified"]:
+                continue
 
-                judge = attempt.get("judge") or {}
-                rows.append({
-                    "messages": trajectory_to_sft_messages(system_prompt, judge["trajectory"]),
-                    "tools": tools,
-                    "meta_info": {
-                        "source": "QueryGen",
-                        "envs": envs,
-                        "decision": judge["decision"],
-                        "teacher": "DeepSeek-V4-Flash",
-                    },
-                })
+            judge = attempt.get("judge") or {}
+            rows.append({
+                "messages": trajectory_to_sft_messages(system_prompt, judge["trajectory"]),
+                "tools": tools,
+                "meta_info": {
+                    "source": "QueryGen",
+                    "envs": envs,
+                    "decision": judge["decision"],
+                    "teacher": "DeepSeek-V4-Flash",
+                },
+            })
 
     return rows
 

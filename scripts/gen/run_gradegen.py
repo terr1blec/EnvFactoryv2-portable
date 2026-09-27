@@ -17,34 +17,33 @@ sys.path.insert(0, os.fspath(ROOT))
 from src.gen import Gen  # noqa: E402
 from src.data.process_data import unlocked_envs  # noqa: E402
 from src.gen.grade_gen import GradeGen, GradeGenConfig, GradeGenContext  # noqa: E402
-from src.gen.grade_gen.grade import normalize_trajectory  # noqa: E402
+from src.gen.evidence import normalize_trajectory, render_state_diff  # noqa: E402
 from src.gen.grade_gen.state import (  # noqa: E402
-    render_state_diff,
     select_evidence_envs,
 )
 from src.tools.tool_manager import ToolManager  # noqa: E402
 from src.tools.tool_template import render_tools  # noqa: E402
-from src.gen.task_contract import parse_design_note  # noqa: E402
-from src.gen.query_gen import candidate_input_identity  # noqa: E402
+from src.gen.task_contract import parse_task_spec  # noqa: E402
+from src.gen.grade_gen.evidence import candidate_input_identity  # noqa: E402
 from src.gen.query_gen.query import load_turn, render_turns  # noqa: E402
 
 
 # Debug target. Environment variables override these defaults.
 CKPT_PATH = Path(os.getenv(
     "GRADEGEN_CKPT_PATH",
-    ROOT / "data/queries_llm/20260813_033127_evo_deepseek_sol_deepseek_id16062028.json",
+    "",
 ))
 ENV_CONFIG_PATH = Path(os.getenv(
     "ENVIRONMENT_CONFIG_PATH",
-    ROOT / "configs/environment_config_v4.json",
+    ROOT / "configs/environment_config_v5.json",
 ))
 GRADE_CONFIG_PATH = ROOT / "configs/gen/grade_gen.yaml"
 SCENARIO_INDEX = int(os.getenv("GRADEGEN_SCENARIO_INDEX", "0"))
 TURN_INDEX = int(os.getenv("GRADEGEN_TURN_INDEX", "0"))
 TASK_INDEX = int(os.getenv("GRADEGEN_TASK_INDEX", "1"))
 
-LOG_FOLDER = ROOT / "log_v3/GradeGenDebug"
-RESULT_FOLDER = ROOT / "data_v3/gradegen_debug"
+LOG_FOLDER = ROOT / "log_v5/GradeGenDebug"
+RESULT_FOLDER = ROOT / "data_v5/gradegen_debug"
 
 
 def _checkpoint_task(checkpoint: dict) -> tuple[dict, dict]:
@@ -110,12 +109,10 @@ def _build_context(
         }
 
     reference = task.get("reference")
-    witness = task.get("witness")
-    if not isinstance(reference, dict) or not isinstance(witness, dict):
-        raise ValueError("GradeGen requires canonical reference and witness attempts")
+    if not isinstance(reference, dict):
+        raise ValueError("GradeGen requires a judged reference attempt")
     trials = [
         canonical_case(reference, "reference", "reference"),
-        canonical_case(witness, "witness", "witness"),
         *deepcopy(construction.get("cases") or []),
     ]
     calibration = [
@@ -127,10 +124,7 @@ def _build_context(
         if trial.get("split") == "heldout"
     ]
 
-    note = (
-        parse_design_note(task["design_note"], query=task["query"], state=turn["init_state"])
-        if task.get("design_note") else None
-    )
+    spec = parse_task_spec(task["spec"]) if task.get("spec") else None
     history = _render_history(checkpoint)
     available_envs = checkpoint.get("envs") or list((turn.get("init_state") or {}).keys())
     scenario = checkpoint["scenarios"][SCENARIO_INDEX]
@@ -145,7 +139,9 @@ def _build_context(
         tool_manager,
         opening=turn.get("init_state") or {},
         query=task.get("query", ""),
-        design_note=note,
+        spec=spec,
+        evidence=construction.get("evidence") or {},
+        tool_calls=construction.get("tool_calls") or [],
         history=history,
         opening_time=turn.get("start_time", ""),
         active_envs=active_envs,
@@ -154,9 +150,7 @@ def _build_context(
         raise ValueError("The saved contrast evidence does not match the current task inputs.")
     envs = select_evidence_envs(
         available_envs,
-        _required_envs(checkpoint, task) + [
-            fact["path"][0] for check in (note.checks if note else []) for fact in check.facts
-        ],
+        _required_envs(checkpoint, task),
         [trial["trajectory"] for trial in trials],
         builtin_envs=tool_manager.builtin_servers,
     )
@@ -187,7 +181,9 @@ def _build_context(
         id=debug_id,
         run_id=f"debug:{SCENARIO_INDEX}:{TURN_INDEX}:{TASK_INDEX}",
         query=task.get("query", ""),
-        design_note=note,
+        spec=spec,
+        evidence=deepcopy(construction.get("evidence") or {}),
+        tool_calls=deepcopy(construction.get("tool_calls") or []),
         history=history,
         initial_state=initial_state,
         evidence_schema=evidence_schema,
@@ -196,6 +192,7 @@ def _build_context(
         heldout_indices=heldout,
         noop_check_results=deepcopy(construction.get("noop_check_results") or {}),
         input_identity=deepcopy(construction.get("input_identity") or {}),
+        review=deepcopy((construction.get("judges") or {}).get("review") or {}),
     )
 
 
@@ -210,7 +207,7 @@ def _result_payload(context: GradeGenContext, error: str) -> dict:
         },
         "id": context.id,
         "query": context.query,
-        "design_note": asdict(context.design_note) if context.design_note else None,
+        "spec": asdict(context.spec) if context.spec else None,
         "calibration_indices": context.calibration_indices,
         "heldout_indices": context.heldout_indices,
         "grade_spec": asdict(context.grade_spec) if context.grade_spec else None,
@@ -227,6 +224,8 @@ def _result_payload(context: GradeGenContext, error: str) -> dict:
 
 
 async def main() -> None:
+    if not CKPT_PATH.is_file():
+        raise ValueError("Set GRADEGEN_CKPT_PATH to a QueryGen checkpoint.")
     checkpoint = json.loads(CKPT_PATH.read_text(encoding="utf-8"))
     grade_config = Gen.load_config(
         GradeGenConfig,

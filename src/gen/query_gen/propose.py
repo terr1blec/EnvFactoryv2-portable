@@ -1,29 +1,23 @@
-"""Bind a sketch to a query and review its task contract."""
+"""Match Design goals to a task and executable reference calls."""
 from __future__ import annotations
 
 import json
-from copy import deepcopy
-from dataclasses import asdict
 from typing import TYPE_CHECKING
 
-from src.gen.task_contract import DecisionSketch, parse_proposal, render_decision_sketch
-from src.gen.grade_gen import GradeGenContext
-from src.gen.grade_gen.state import last_payload
-from src.tools.tool_template import render_tools
-from src.utils.decorator import retry
-from src.gen.query_gen.query import Task, render_ladder
+from src.gen.task_contract import TaskSpec, parse_proposal, render_task_spec
+from src.utils.decorator import ModelOutputValidationError, retry
+from src.utils.parser import parse_structured_output
+from src.gen.query_gen.query import Task, render_ladder, render_turns
 from src.gen.query_gen.prompts import PROPOSE_CONTEXT_USER_PROMPT, PROPOSE_USER_PROMPT
 
-from .design import render_state
+from .execute import run_public_tool_loop
 
 if TYPE_CHECKING:
     from .run import QueryGenContext
 
 
 def render_context(gen, context: QueryGenContext) -> str:
-    """The authoring view of the frozen opening; locked envs pass through un-rendered."""
-    turn = context.current_turn
-    active = set(gen._active_envs(context))
+    """Render public lifecycle context; state discovery happens through tools."""
     pending = context.current_scenario.pending_phases
     return PROPOSE_CONTEXT_USER_PROMPT.format(
         scenario=context.current_scenario.narrative,
@@ -31,110 +25,76 @@ def render_context(gen, context: QueryGenContext) -> str:
         ladder=render_ladder(context.current_scenario),
         clock=context.current_time or "unspecified",
         event=pending[0].event.description,
-        tools=render_tools(context.assistant_tools, mode="md"),
-        init_state=render_state({env: state for env, state in turn.init_state.items() if env in active}),
-        history=gen._render_turns(context.turns),
+        history=render_turns(context.turns),
     )
 
 
-@retry("propose_agent", max_retries=1)
+@retry("propose_agent", max_retries=1, fresh_session_on_retry=True)
 async def propose(
     gen,
     context: QueryGenContext,
-    sketch: DecisionSketch,
+    design: TaskSpec,
     *,
     sub_id: str,
     feedback: str = "",
 ) -> dict:
-    """Propose: bind a design to the frozen state, query and task criteria."""
+    """Realize the Design spec after exploring public tools on a disposable world."""
     agent = gen.propose_agent
-    active = set(gen._active_envs(context))
-    init_state = {env: state for env, state in context.current_turn.init_state.items() if env in active}
-    # Session, mailbox, and retry contract share `sub_id`: one candidate, one binding session
-    output_json = await gen._run_stage(
-        agent,
-        id=context.id,
-        sub_id=sub_id,
-        context=context,
-        tags=("proposal",),
-        bare_json_tag="proposal",
-        build_prompt=lambda: PROPOSE_USER_PROMPT.format(
-            context=render_context(gen, context),
-            sketch=render_decision_sketch(sketch),
-            feedback=(
-                "# Prior Binding/Audit Failure\n"
-                f"{feedback}\nCorrect only this demonstrated defect; keep the decision unchanged.\n\n"
-                if feedback else ""
-            ),
-            max_required_steps=gen.config.max_required_steps,
+    prompt = PROPOSE_USER_PROMPT.format(
+        context=render_context(gen, context),
+        design=render_task_spec(design),
+        feedback=(
+            "# Prior Proposal or Judge Failure\n"
+            f"{feedback}\nCorrect the task, tool_calls or evidence while preserving Design. "
+            "Reject it if the Design spec itself is infeasible.\n\n"
+            if feedback else ""
         ),
+        max_required_steps=gen.config.max_required_steps,
     )
-    return parse_proposal(last_payload(output_json["proposal"]), state=init_state)
-
-
-async def review_contract(gen, context: QueryGenContext, task: Task) -> Task:
-    """Finish Propose by reviewing the task criteria before execution."""
-    turn = context.current_turn
-    active = gen._active_envs(context)
-    turn_idx, step = len(context.turns), task.evolve_step
-    # Review and freeze the authoritative contract before execution evidence can bias it.
-    review_context = GradeGenContext(
-        config=gen.grade_gen.config,
-        id=context.id,
-        run_id=f"{turn_idx}:{step}",
-        query=task.query,
-        design_note=task.design_note,
-        decision_sketch=deepcopy(task.construction["sketch"]),
-        history=gen._render_turns(context.turns),
-        phase_scope=render_ladder(context.current_scenario),
-        initial_state={
-            env: turn.init_state[env]
-            for env in active
-            if env in turn.init_state
-        },
-        evidence_schema=(
-            "# Tools\n"
-            + render_tools(
-                gen.tool_manager.filter_tools(active),
-                mode="compact",
-            )
-            + "\n\n# State Schema\n"
-            + gen.tool_manager.get_config_schema(active, mode="Python")
-        ),
+    trajectory, _, reason, _ = await run_public_tool_loop(
+        gen, context, agent, prompt, sub_id=sub_id,
+        use_mailbox=True, raise_on_error=True,
     )
-    try:
-        review = await gen.grade_gen.review_contract(review_context)
-    except Exception as exc:
-        return gen._reject(
-            task,
-            "unverified",
-            f"Contract review failed: {type(exc).__name__}: {exc}",
+    if reason != "assistant_final":
+        raise ModelOutputValidationError(f"Propose did not finish a valid final reply ({reason}).")
+    final_text = trajectory[-1].get("content", "")
+    payload = parse_structured_output(final_text).get("proposal", final_text)
+    tool_names = {tool["function"]["name"] for tool in context.assistant_tools}
+    proposal = parse_proposal(
+        payload,
+        design=design,
+        tool_names=tool_names,
+        max_steps=gen.config.max_required_steps,
+    )
+    calls = [
+        call["name"]
+        for step in trajectory if step.get("role") == "assistant"
+        for call in step.get("tools", [])
+    ]
+    if "rejection" not in proposal and not tool_names.intersection(calls):
+        raise ModelOutputValidationError(
+            "A proposal needs at least one exploratory public tool call."
         )
-    task.construction["contract_review"] = review
-    if not review["accepted"]:
-        return gen._reject(
-            task,
-            "defect",
-            "Contract review: "
-            + json.dumps(review["feedback"], ensure_ascii=False),
-        )
-
-    return task
+    proposal["exploration"] = {
+        "tool_calls": len(calls), "tools": calls, "log_sub_id": sub_id,
+    }
+    return proposal
 
 
 def proposal_feedback(task: Task, failure: str) -> str:
-    """Give a rebind the rejected contract so it cannot silently weaken the task."""
-    if not task.query or task.design_note is None:
+    """Give Propose its failed task/call/evidence packet for repair."""
+    if not task.query or task.spec is None:
         return failure
     proposal = {
-        "query": task.query,
-        "design_note": asdict(task.design_note),
-        "decision": task.construction.get("decision"),
+        "task": {
+            "request": task.query,
+            "reference_reply": task.construction.get("reference_reply"),
+        },
+        "tool_calls": task.construction.get("tool_calls", []),
+        "evidence": task.construction.get("evidence", {}),
     }
     return (
         f"{failure}\n"
-        "# Rejected bound contract\n"
-        f"{json.dumps(proposal, ensure_ascii=False, indent=2)}\n"
-        "Preserve its authorized outcome and semantic relationships. If the demonstrated "
-        "defect cannot be corrected without weakening them, return a classified rejection."
+        "# Failed proposal\n"
+        f"{json.dumps(proposal, ensure_ascii=False, indent=2)}"
     )

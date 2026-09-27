@@ -6,30 +6,30 @@ import traceback
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Tuple
 from uuid import uuid4
 
 from dotenv import load_dotenv
 from agents import Agent, set_tracing_disabled
 
 from src.gen import Gen, GenConfig, WorldBlocked
-from src.gen.task_contract import DecisionSketch
+from src.gen.task_contract import TaskSpec
 from src.gen.grade_gen import GradeGen, GradeGenConfig
 from src.tools.tool_manager import ToolManager
 from src.utils.decorator import ModelOutputError
 from src.utils.parser import truncate
 from src.gen.query_gen.instructions import (
-    get_judge_agent_instructions,
-    get_solve_agent_instructions,
+    get_backward_judge_agent_instructions,
+    get_propose_agent_instructions,
     get_world_agent_instructions,
 )
+from src.gen.query_gen.review import get_review_agent_instructions
 from src.gen.query_gen.query import (
     AdvanceRecord,
     Phase,
     Scenario,
     Task,
     Turn,
-    Attempt,
     load_scenario,
     render_turns,
     validate_scenario_progress,
@@ -39,13 +39,15 @@ from src.gen.query_gen.prompts import (
     ADVANCE_AGENT_USER_PROMPT,
     PROPOSE_AGENT_PROMPT,
     DESIGN_AGENT_PROMPT,
-    SOLVE_AGENT_PROMPT,
     JUDGE_AGENT_PROMPT,
+    FORWARD_JUDGE_AGENT_PROMPT,
 )
 
-from . import design, propose, execute, contrast, grade
+from src.gen.grade_gen import contrast, evidence
+
+from . import design, execute, propose
 from .execute import _JUDGE_MAX_TOKENS, replay_public_calls
-from .grade import _sha256_json, qualification_evidence_digest
+from src.gen.grade_gen.evidence import _sha256_json, qualification_evidence_digest
 
 
 load_dotenv()
@@ -55,9 +57,11 @@ set_tracing_disabled(True)
 @dataclass
 class QueryGenConfig(GenConfig):
     # Model configuration
-    evolve_model: str = "deepseek"
-    solve_model: str = "deepseek"
-    judge_model: str = "deepseek"
+    design_model: str = "deepseek"
+    propose_model: str = "deepseek"
+    review_model: str = "deepseek"
+    backward_judge_model: str = "deepseek"
+    forward_judge_model: str = "deepseek"
     advance_model: str = "deepseek"
 
     # Pipeline configuration
@@ -65,15 +69,17 @@ class QueryGenConfig(GenConfig):
 
     # Execution and trajectory hygiene
     max_tool_response_len: int = 1024
-    max_interaction_steps: int = 50 # Tool rounds per Solve, Judge, or Advance run
+    max_interaction_steps: int = 50 # Tool rounds per Propose, Judge, Contrast, or Advance run
     max_repeated_results: int = 3 # Identical call/result triples tolerated before the futility fuse warns; 2x hard-stops the attempt
     max_required_steps: int = 30
 
-    # Design / Propose; retain legacy config keys for existing callers and checkpoints.
+    # Design / Propose
+    # max_candidates counts every Design failure and Propose attempt.
     max_candidates: int = 3
-    sketch_max_tokens: int = 4096
-    sketch_hides_state: bool = True
-    bind_max_tokens: int = 8192
+    max_repairs: int = 2
+    design_max_tokens: int = 4096
+    design_hides_state: bool = True
+    propose_max_tokens: int = 8192
 
     # File management
     environment_config_path: str = "configs/environment_config.json"
@@ -85,12 +91,14 @@ class QueryGenConfig(GenConfig):
         positive = {
             "max_interaction_steps": self.max_interaction_steps,
             "max_candidates": self.max_candidates,
-            "sketch_max_tokens": self.sketch_max_tokens,
-            "bind_max_tokens": self.bind_max_tokens,
+            "design_max_tokens": self.design_max_tokens,
+            "propose_max_tokens": self.propose_max_tokens,
         }
         for name, value in positive.items():
             if value < 1:
                 raise ValueError(f"{name} must be positive.")
+        if self.max_repairs < 0:
+            raise ValueError("max_repairs must be non-negative.")
         if self.max_repeated_results < 1:
             raise ValueError("max_repeated_results must be positive.")
         if not (
@@ -123,15 +131,12 @@ class QueryGenContext:
     planning_envs: List[str] = field(default_factory=list)
     envs: List[str] = field(default_factory=list)
     assistant_tools: List[dict] = field(default_factory=list)
-    assistant_prompt: str = ""
-    judge_prompt: str = ""
+    propose_prompt: str = ""
+    backward_judge_prompt: str = ""
     world_prompt: str = "" # System prompt of the agent authoring the world (Seed or Advance), with its tools
 
     # In-progress turn; committed turns belong to their Scenario.
     current_turn: Optional[Turn] = None
-
-    # Memory
-    assistant_memory: List = field(default_factory=list)
 
     @property
     def current_scenario(self) -> Optional[Scenario]:
@@ -180,10 +185,10 @@ class QueryGenContext:
         """Commit the selected task and its state to the current scenario."""
         turn = self.current_turn
         assert turn is not None, "No current Turn to commit."
-        assert turn.best_task and turn.best_task.witness, (
-            "A committed Turn requires a selected Task and witness."
+        assert turn.best_task and turn.best_task.reference, (
+            "A committed Turn requires a selected Task and reference."
         )
-        turn.final_state = deepcopy(turn.best_task.witness.final_state)
+        turn.final_state = deepcopy(turn.best_task.reference.final_state)
         if not turn.next_state:
             turn.next_state = deepcopy(turn.final_state)
         if not turn.end_time:
@@ -210,45 +215,54 @@ class QueryGen(Gen):
 
     def load_models(self):
         """Load models and settings through litellm interface."""
-        self.evolve_model = self._load_model(self.config.evolve_model, replay_reasoning=False)
-        self.solve_model = self._load_model(self.config.solve_model)
-        self.judge_model = self._load_model(self.config.judge_model)
-        self.advance_model = self._load_model(self.config.advance_model, replay_reasoning=False)
-        # Verdicts are short (p99 under 10k tokens); the cap bounds a degenerate completion
+        self.design_model = self._load_model(self.config.design_model, replay_reasoning=False)
+        self.propose_model = self._load_model(self.config.propose_model, replay_reasoning=False)
+        self.review_model = self._load_model(self.config.review_model, replay_reasoning=False)
+        self.backward_judge_model = self._load_model(self.config.backward_judge_model)
+        self.forward_judge_model = self._load_model(self.config.forward_judge_model)
+        self.advance_model = self._load_model(
+            self.config.advance_model, replay_reasoning=False,
+        )
         self.judge_model_settings = self._load_model_setting(max_tokens=min(self.config.max_tokens, _JUDGE_MAX_TOKENS))
-        # Sketch and binding are compact serializations; their ceilings are separate from the solver budget
+        # Design and Propose are structured outputs with independent token ceilings.
         self.design_model_settings = self._load_model_setting(
-            max_tokens=min(self.config.max_tokens, self.config.sketch_max_tokens)
+            max_tokens=min(self.config.max_tokens, self.config.design_max_tokens)
         )
         self.propose_model_settings = self._load_model_setting(
-            max_tokens=min(self.config.max_tokens, self.config.bind_max_tokens)
+            max_tokens=min(self.config.max_tokens, self.config.propose_max_tokens)
         )
 
     def load_agents(self):
         """Load and initialize agents using OpenAI Agent SDK."""
         self.design_agent = Agent(
             name="DesignAgent",
-            model=self.evolve_model,
+            model=self.design_model,
             model_settings=self.design_model_settings,
             instructions=DESIGN_AGENT_PROMPT,
         )
         self.propose_agent = Agent(
             name="ProposeAgent",
-            model=self.evolve_model,
+            model=self.propose_model,
             model_settings=self.propose_model_settings,
-            instructions=PROPOSE_AGENT_PROMPT,
+            instructions=get_propose_agent_instructions,
         )
-        self.solve_agent = Agent(
-            name="SolveAgent",
-            model=self.solve_model,
-            model_settings=self.model_settings,
-            instructions=get_solve_agent_instructions,
-        )
-        self.judge_agent = Agent(
-            name="JudgeAgent",
-            model=self.judge_model,
+        self.review_agent = Agent(
+            name="ReviewAgent",
+            model=self.review_model,
             model_settings=self.judge_model_settings,
-            instructions=get_judge_agent_instructions,
+            instructions=get_review_agent_instructions,
+        )
+        self.backward_judge_agent = Agent(
+            name="BackwardJudgeAgent",
+            model=self.backward_judge_model,
+            model_settings=self.judge_model_settings,
+            instructions=get_backward_judge_agent_instructions,
+        )
+        self.forward_judge_agent = Agent(
+            name="ForwardJudgeAgent",
+            model=self.forward_judge_model,
+            model_settings=self.judge_model_settings,
+            instructions=FORWARD_JUDGE_AGENT_PROMPT,
         )
         self.advance_agent = Agent(
             name="AdvanceAgent",
@@ -272,194 +286,172 @@ class QueryGen(Gen):
         """Get assistant tools and system prompt from the currently unlocked environments."""
         tools = self.tool_manager.filter_tools(self._active_envs(context))
         context.assistant_tools = tools
-        context.assistant_prompt = self.template.build_system(SOLVE_AGENT_PROMPT, tools)
-        context.judge_prompt = self.template.build_system(JUDGE_AGENT_PROMPT, tools)
-
-    def _render_turns(self, turns: List[Turn]) -> str:
-        return render_turns(turns)
-
-    def _render_evidence_history(self, turns: List[Turn]) -> str:
-        """Render full committed trajectories for agents that verify process evidence."""
-        blocks = [
-            f"## Turn {i+1}\n- [user] {turn.best_task.query}\n"
-            f"{execute.format_trajectory(self, turn.best_task.witness.trajectory)}"
-            for i, turn in enumerate(turns)
-            if turn.best_task and turn.best_task.witness
-        ]
-        return "\n\n".join(blocks) if blocks else "No previous conversation."
-
-    async def design(
-        self,
-        context: QueryGenContext,
-        rejected: Sequence[Tuple[DecisionSketch, str]] = (),
-    ) -> DecisionSketch:
-        """Design a sketch using the shared generator runtime."""
-        return await design.design(self, context, rejected)
-
-    async def _build_reference_task(
-        self,
-        context: QueryGenContext,
-        sketch: DecisionSketch,
-        *,
-        feedback: str = "",
-    ) -> Task:
-        """Coordinate Propose and the reference part of Execute on one frozen opening.
-
-        Every call consumes one candidate slot and appends a Task. A grounded task carries its
-        query, design note, author-proposed decision, and a replayable reference that passed the
-        validity audit. A rejected one carries `construction["rejection"]` with the classified
-        reason instead. The opening is never edited to rescue a candidate; the fresh witness
-        remains the commit gate, and the decision's contrast is verified downstream, not here.
-        """
-        turn = context.start_turn()
-        pending = context.current_scenario.pending_phases
-        assert pending, "ground requires a pending phase."
-        self._prepare_context(context)
-        turn_idx, step = len(context.turns), len(turn.tasks)
-        task = Task(
-            evolve_step=step, covered=[pending[0].id],
-            construction={"sketch": asdict(sketch)},
-        )
-        turn.tasks.append(task)
-
-        try:
-            proposal = await propose.propose(self, context,
-                sketch,
-                sub_id=f"{self.propose_agent.name}:{turn_idx}:{step}",
-                feedback=feedback,
-            )
-        except ModelOutputError as exc:
-            return self._reject(task, "unverified", f"Binding produced no valid proposal: {exc}")
-        if "rejection" in proposal:
-            return self._reject(task, proposal["rejection"]["reason"], proposal["rejection"]["evidence"])
-        task.query, task.design_note = proposal["query"], proposal["design_note"]
-        task.construction["decision"] = proposal["decision"]
-
-        task = await propose.review_contract(self, context, task)
-        if task.construction.get("rejection"):
-            return task
-        await execute.execute_reference(self, context, task)
-        return await execute.audit_reference(self, context, task)
-
-    async def rollout(
-        self,
-        context: QueryGenContext,
-        task: Task,
-        *,
-        mode: str,
-        case_id: str = "",
-        provenance: str = "",
-        instruction: str = "",
-        contrast_against: Sequence[dict] = (),
-        repair_attempt: int = 0,
-        repair_feedback: str = "",
-    ) -> Attempt:
-        """Run one role without advancing the pipeline or auditing its result."""
-        return await execute.rollout(
-            self, context, task, mode=mode, case_id=case_id, provenance=provenance,
-            instruction=instruction, contrast_against=contrast_against,
-            repair_attempt=repair_attempt, repair_feedback=repair_feedback,
-        )
+        context.propose_prompt = self.template.build_system(PROPOSE_AGENT_PROMPT, tools)
+        context.backward_judge_prompt = self.template.build_system(JUDGE_AGENT_PROMPT, tools)
 
     def _reject(self, task: Task, reason: str, evidence: str) -> Task:
-        """Record a Stage 2 rejection: a model reason blocks the sketch; `defect`/`unverified` are audit outcomes."""
+        """Record a classified proposal or verification rejection."""
         task.construction["rejection"] = {"reason": reason, "evidence": evidence}
-        task.validity_status = "defect" if reason == "defect" else "unverified"
+        task.validity_status = "unverified" if reason == "unverified" else "defect"
         task.validity_evidence = f"{reason}: {evidence}"
-        self.logger.logger.info("🚫 Rejected | candidate %d | %s", task.evolve_step, task.validity_evidence)
+        self.logger.logger.info(
+            "🚫 Rejected | candidate %d | %s",
+            task.candidate_index,
+            task.validity_evidence,
+        )
         return task
 
-    async def construct(self, context: QueryGenContext) -> None:
-        """Run Design → Propose → Execute → Contrast within the original candidate budget.
-
-        Reference execution is coordinated by _build_reference_task; execute_witness() completes
-        Execute. Qualification failures preserve the verified task for SFT.
-        """
+    async def construct(self, context: QueryGenContext) -> Optional[Task]:
+        """Run Design -> Propose -> reference -> Review and two Judges with repair."""
         turn = context.start_turn()
-        rejected: List[Tuple[DecisionSketch, str]] = []
-        current_design: Optional[DecisionSketch] = None
-        proposal_feedback = ""
-        proposal_repairs = 0
+        rejected: List[Tuple[TaskSpec, str]] = []
+        design_spec: Optional[TaskSpec] = None
+        feedback = ""
+        repairs = 0
+
         while len(turn.tasks) < self.config.max_candidates:
-            if current_design is None:
+            if design_spec is None:
                 try:
-                    current_design = await self.design(context, rejected)
-                    proposal_repairs = 0
+                    design_spec = await design.design(self, context, rejected)
+                    repairs = 0
                 except ModelOutputError as exc:
                     pending = context.current_scenario.pending_phases
                     task = Task(
-                        evolve_step=len(turn.tasks),
+                        candidate_index=len(turn.tasks),
                         covered=[pending[0].id],
-                        validity_status="unverified",
-                        validity_evidence=str(exc),
-                        construction={
-                            "rejection": {"reason": "unverified", "evidence": str(exc)},
-                        },
                     )
                     turn.tasks.append(task)
+                    self._reject(task, "unverified", str(exc))
                     continue
 
-            # Both execution roles start from the same frozen turn state.
-            task = await self._build_reference_task(context, current_design, feedback=proposal_feedback)
-            rejection = task.construction.get("rejection")
-            if rejection:
-                reason, evidence = rejection["reason"], rejection["evidence"]
-            elif not await execute.execute_witness(self, context):
-                reason, evidence = task.validity_status, task.validity_evidence
-            else:
-                reason = None
-            if reason is not None:
-                failure = f"{reason}: {evidence}"
-                if reason in {"defect", "unverified"} and proposal_repairs < 1:
-                    proposal_feedback = propose.proposal_feedback(task, failure)
-                    proposal_repairs += 1
-                else:
-                    rejected.append((current_design, failure))
-                    current_design = None
-                    proposal_feedback = ""
-                    proposal_repairs = 0
+            pending = context.current_scenario.pending_phases
+            task = Task(
+                candidate_index=len(turn.tasks),
+                covered=[pending[0].id],
+                spec=design_spec,
+            )
+            turn.tasks.append(task)
+            try:
+                proposal = await propose.propose(
+                    self,
+                    context,
+                    design_spec,
+                    sub_id=(
+                        f"{self.propose_agent.name}:"
+                        f"{len(context.turns)}:{task.candidate_index}"
+                    ),
+                    feedback=feedback,
+                )
+            except ModelOutputError as exc:
+                proposal = None
+                failure = f"Propose produced no valid packet: {exc}"
+                self._reject(task, "unverified", failure)
+
+            if proposal and "rejection" in proposal:
+                rejection = proposal["rejection"]
+                failure = f"{rejection['reason']}: {rejection['evidence']}"
+                self._reject(
+                    task,
+                    rejection["reason"],
+                    rejection["evidence"],
+                )
+                rejected.append((design_spec, failure))
+                design_spec = None
+                feedback = ""
+                repairs = 0
                 continue
 
-            try:
-                await self._grade_for_commit(context, task)
-                # Qualification failures do not invalidate a publicly solved task.
-                # Commit it for SFT; RL still requires a verified grade function.
-                await self._commit_turn(context, len(context.turns))
-            except (KeyboardInterrupt, asyncio.CancelledError):
-                # The witness is already verified; interruption cannot invalidate its work.
-                if context.current_turn is turn:
-                    turn.best_task = task
-                    if task.grade_status != "successful":
-                        task.grade_status = "failed"
-                        task.grade_trustworthy = False
-                        task.grade_error = "Qualification interrupted."
-                        task.construction["qualification"] = {
-                            "status": "failed", "error": task.grade_error,
-                        }
-                    await self._persist_selected_turn(
-                        context, len(context.turns),
-                        final_state=task.witness.final_state,
-                        next_state=deepcopy(task.witness.final_state),
-                        advance=None,
+            if proposal is not None:
+                task.query = proposal["task"]["request"]
+                task.construction.update({
+                    "tool_calls": proposal["tool_calls"],
+                    "evidence": proposal["evidence"],
+                    "reference_reply": proposal["task"]["reference_reply"],
+                    "exploration": proposal["exploration"],
+                })
+                task.reference = execute.execute_plan(self, context, task)
+                if task.reference.termination_reason != "assistant_final":
+                    failure = (
+                        "Plan execution: "
+                        + task.construction["execution"]["error"]
                     )
-                    context.current_scenario.block_pending("ladder_blocked:interrupted")
-                raise
-            return
+                    self._reject(task, "unverified", failure)
+                else:
+                    try:
+                        review_result = await execute.judge_candidate(
+                            self,
+                            context,
+                            task,
+                        )
+                    except Exception as exc:
+                        review_result = {
+                            "accepted": False, "route": "infrastructure",
+                            "reason": "unverified",
+                            "feedback": [{
+                                "judge": "pipeline", "owner": "infrastructure",
+                                "check_id": "", "evidence": f"{type(exc).__name__}: {exc}",
+                            }],
+                        }
+                    if review_result["accepted"]:
+                        task.validity_status = "valid"
+                        task.validity_evidence = (
+                            "Review, Backward Judge, and Forward Judge accepted "
+                            "the executed proposal."
+                        )
+                        turn.best_task = task
+                        await self._grade_for_commit(context, task)
+                        await self._commit_turn(context, len(context.turns))
+                        return task
+                    failure = json.dumps(review_result["feedback"], ensure_ascii=False)
+                    self._reject(task, review_result["reason"], failure)
+                    if review_result["route"] == "design":
+                        design_feedback = [
+                            item for item in review_result["feedback"]
+                            if item["owner"] == "design"
+                        ]
+                        rejected.append((
+                            design_spec,
+                            json.dumps(design_feedback, ensure_ascii=False),
+                        ))
+                        design_spec = None
+                        feedback = ""
+                        repairs = 0
+                        continue
+                    if review_result["route"] == "infrastructure":
+                        self._discard_turn(
+                            context, task, "judge_infrastructure_failure", failure,
+                        )
+                        return None
+
+            if repairs < self.config.max_repairs:
+                feedback = propose.proposal_feedback(task, failure)
+                repairs += 1
+                continue
+
+            rejected.append((design_spec, failure))
+            design_spec = None
+            feedback = ""
+            repairs = 0
 
         current = turn.current_task
         self._discard_turn(
             context,
             current,
             "construction_budget_exhausted",
-            evidence=current.validity_evidence if current else "No candidate produced a valid witness.",
+            evidence=(
+                current.validity_evidence
+                if current
+                else "No candidate passed Review and both Judges."
+            ),
         )
+        return None
 
     async def _grade_for_commit(
         self,
         context: QueryGenContext,
         task: Task,
     ) -> None:
-        """Grade a solvable task and select it for commit regardless of grade trust."""
+        """Qualify the judged reference and select it for commit regardless of grade trust."""
         task.grade_status = "failed"
         task.grade_error = ""
         task.grade_trustworthy = False
@@ -467,7 +459,7 @@ class QueryGen(Gen):
         try:
             await contrast.build_contrast_cases(self, context, task)
             stage = "grade"
-            await grade.generate_grader(self, context, task)
+            await evidence.generate_grader(self, context, task)
         except Exception as e:
             task.grade_error = f"{type(e).__name__}: {e}"
             task.construction["qualification"] = {
@@ -483,7 +475,7 @@ class QueryGen(Gen):
                 task.construction["qualification"] = {
                     "status": "qualified",
                     "input_sha256": task.construction["input_identity"]["digest"],
-                    "contract_sha256": _sha256_json(asdict(task.design_note)),
+                    "contract_sha256": _sha256_json(asdict(task.spec)),
                     "evidence_sha256": qualification_evidence_digest(task),
                     "grade_spec_sha256": _sha256_json(task.grade_spec),
                     "grade_fcn_sha256": hashlib.sha256(task.grade_fcn.encode("utf-8")).hexdigest(),
@@ -494,7 +486,6 @@ class QueryGen(Gen):
                     "status": "failed",
                     "error": task.grade_error,
                 }
-        context.current_turn.best_task = task
 
     async def _advance_after(
         self,
@@ -534,7 +525,7 @@ class QueryGen(Gen):
             effective_at=effective_at,
             scenario=context.current_scenario.narrative,
             persona=context.persona,
-            history=self._render_turns(context.turns + [context.current_turn]),
+            history=render_turns(context.turns + [context.current_turn]),
             existing_envs=json.dumps(existing_envs, ensure_ascii=False),
             seeded_envs=json.dumps(new_envs, ensure_ascii=False),
             schema=(
@@ -576,27 +567,21 @@ class QueryGen(Gen):
             },
         )
 
-    async def _persist_selected_turn(
+    def _persist_selected_turn(
         self,
         context: QueryGenContext,
-        turn_idx: int,
         *,
         final_state: dict,
         next_state: dict,
         advance: Optional[AdvanceRecord],
     ) -> None:
-        """Persist the valid witness and its optional next-phase boundary."""
+        """Persist the judged reference and its optional next-phase boundary."""
         turn = context.current_turn
         turn.final_state = final_state
         turn.next_state = next_state
         turn.advance = advance
         turn.end_time = advance.effective_at if advance is not None else turn.start_time
 
-        gold_task = turn.best_task
-        gold_sub_id = f"{self.solve_agent.name}:{turn_idx}:{gold_task.evolve_step}:witness"
-        gold_session = self.context_manager.get_session(id=context.id, sub_id=gold_sub_id)
-        context.assistant_memory = await gold_session.get_items()
-        turn.assistant_memory = deepcopy(context.assistant_memory)
         context.commit_turn()
         sample = self._save_sample(
             context, name=f"in_progress/{context.id}.json",
@@ -607,7 +592,7 @@ class QueryGen(Gen):
         self.context_manager.close_session(context.id)
 
     async def _commit_turn(self, context: QueryGenContext, turn_idx: int) -> None:
-        """Commit the valid witness, then attach the next Phase's entry Event when possible."""
+        """Commit the judged reference, then attach the next Phase's entry Event."""
         turn = context.current_turn
         scenario = context.current_scenario
         phase = scenario.pending_phases[0] if scenario.pending_phases else None
@@ -618,7 +603,7 @@ class QueryGen(Gen):
                 "phase_scope_mismatch",
             )
             return
-        agent_state = deepcopy(turn.best_task.witness.final_state)
+        agent_state = deepcopy(turn.best_task.reference.final_state)
         phase_index = scenario.phases.index(phase)
         next_phase = (
             scenario.phases[phase_index + 1]
@@ -632,9 +617,8 @@ class QueryGen(Gen):
             next_state = advance = None
 
             async def block_ladder(exc: Exception, reason: str) -> None:
-                await self._persist_selected_turn(
+                self._persist_selected_turn(
                     context,
-                    turn_idx,
                     final_state=agent_state,
                     next_state=deepcopy(agent_state),
                     advance=None,
@@ -674,9 +658,8 @@ class QueryGen(Gen):
             turn.best_task.grade_status,
             turn.best_task.grade_trustworthy,
         )
-        await self._persist_selected_turn(
+        self._persist_selected_turn(
             context,
-            turn_idx,
             final_state=agent_state,
             next_state=next_state,
             advance=advance,
@@ -721,20 +704,19 @@ class QueryGen(Gen):
             task = turn.best_task
             if (
                 task is None or not task.solvable
-                or task.witness.judge.validity != "valid"
-                or execute.gate_reason(self, task.witness)
+                or execute.gate_reason(self, task.reference)
             ):
-                raise ValueError(f"Turn {index} requires a valid completed witness.")
-            if turn.final_state != task.witness.final_state:
-                raise ValueError(f"Turn {index} final_state differs from its witness.")
+                raise ValueError(f"Turn {index} requires a valid completed reference.")
+            if turn.final_state != task.reference.final_state:
+                raise ValueError(f"Turn {index} final_state differs from its reference.")
             active = list(scenario.phases[index].envs)
             divergence = replay_public_calls(
                 self.tool_manager, turn.init_state, active,
-                f"checkpoint-{uuid4().hex}:{index}", task.witness.trajectory,
+                f"checkpoint-{uuid4().hex}:{index}", task.reference.trajectory,
                 turn.final_state, self.config.max_repeated_results,
             )
             if divergence:
-                raise ValueError(f"Turn {index} witness replay diverged: {divergence}")
+                raise ValueError(f"Turn {index} reference replay diverged: {divergence}")
             if turn.advance is None:
                 expected_state = deepcopy(turn.final_state)
             else:
@@ -799,7 +781,7 @@ class QueryGen(Gen):
         are skipped as ladder_blocked and the chain terminates via _route.
         """
         evidence = evidence or (
-            task.witness.judge.evidence if task and task.witness else ""
+            task.reference.judge.evidence if task and task.reference else ""
         )
         blocked = context.current_scenario.block_pending(
             f"ladder_blocked:{reason}: {truncate(str(evidence), self.config.max_tool_response_len)}",
@@ -833,10 +815,6 @@ class QueryGen(Gen):
             "diagnostic_only": sum(
                 task.grade_trustworthy is not True for task in committed_tasks
             ),
-            "difficulty": {
-                level: sum(task.difficulty == level for task in committed_tasks)
-                for level in ("easy", "medium", "high")
-            },
         }
         sample = {
             "id": context.id,
@@ -848,8 +826,12 @@ class QueryGen(Gen):
             "envs": context.envs,
             "persona": context.persona,
             "scenarios": [asdict(scenario) for scenario in context.scenarios],
+            "current_turn": asdict(context.current_turn) if context.current_turn else None,
             "metrics": metrics,
-            "judge_config": {"system_prompt": JUDGE_AGENT_PROMPT},
+            "judge_config": {
+                "system_prompt": JUDGE_AGENT_PROMPT,
+                "forward_system_prompt": FORWARD_JUDGE_AGENT_PROMPT,
+            },
         }
         save_path = self.config.save_folder / name
         save_path.parent.mkdir(parents=True, exist_ok=True)
@@ -872,11 +854,11 @@ class QueryGen(Gen):
     ) -> None:
         """Persist final artifacts, dump the run log, and close sessions."""
         # Dump the log first so the sample below shares its filename
-        name = await self.dump_log(context.id, f"evo_{self.config.evolve_model}", f"sol_{self.config.solve_model}")
-        # ContractReview runs before GradeGen and may leave a task-local log.
-        # Never flush other concurrently running lifecycle ids here.
-        await self.grade_gen.dump_log(context.id, "contract_reviews")
-
+        name = await self.dump_log(
+            context.id,
+            f"design_{self.config.design_model}",
+            f"propose_{self.config.propose_model}",
+        )
         all_done = bool(context.phases) and all(
             phase.status == "done" for phase in context.phases
         )
@@ -888,7 +870,6 @@ class QueryGen(Gen):
             outcome = "blocked"
         else:
             outcome = "incomplete"
-        completed = outcome == "succeeded"
         context.outcome = outcome
 
         sample = self._save_sample(context, name=name, status="finalized", outcome=outcome, error=error)
@@ -932,13 +913,6 @@ class QueryGen(Gen):
                 ]
                 for scenario in context.scenarios[:-1]:
                     self._validate_checkpoint_replay(scenario)
-                if context.turns and context.current_scenario.pending_phases:
-                    persisted_memory = context.turns[-1].assistant_memory
-                    if not persisted_memory:
-                        raise ValueError(
-                            "Cannot resume a partially completed lifecycle without committed assistant memory."
-                        )
-                    context.assistant_memory = deepcopy(persisted_memory)
                 self.logger.logger.info("📌 Resumed from checkpoint %s | envs: %s", ckpt_path, ", ".join(context.envs))
             if not finalize:
                 if not context.phases:
@@ -953,7 +927,7 @@ class QueryGen(Gen):
                 self._prepare_context(context)
                 while context.current_scenario.pending_phases:
                     self.logger.logger.info(
-                        "🔄 Phase %s | decision-first construction",
+                        "🔄 Phase %s | TaskSpec construction",
                         context.current_scenario.pending_phases[0].id,
                     )
                     await self.construct(context)

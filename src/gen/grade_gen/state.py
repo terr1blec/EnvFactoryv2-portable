@@ -3,18 +3,17 @@
 from __future__ import annotations
 
 import json
-import math
 from typing import TYPE_CHECKING, List, Optional
 
 from src.gen.grade_gen.grade import (
     GradeFCN,
     GradeReport,
-    normalize_trajectory,
 )
 from src.gen.grade_gen.prompts import GRADE_AUDIT_TAG
+from src.gen.evidence import FINAL_REPLY, final_reply_text, last_payload, normalize_trajectory
 from src.utils.parser import strip_code_fences
 from src.utils.tool_result import is_tool_error
-from src.gen.task_contract import parse_design_note
+from src.gen.task_contract import parse_task_spec, parse_tool_calls, validate_evidence
 
 if TYPE_CHECKING:
     from src.gen.grade_gen import GradeGenContext
@@ -27,20 +26,12 @@ IMPLEMENTATION_FINDING_KINDS = {
     "noop_mismatch",
 }
 
-CONTRAST_PROVENANCE = {
-    "witness", "reference", "near_miss", "alternative", "synthetic",
-}
-
+CONTRAST_PROVENANCE = {"reference", "near_miss", "alternative"}
 
 
 def render_json(value: object) -> str:
     """Serialize a value for prompt display."""
     return json.dumps(value, ensure_ascii=False, indent=2)
-
-
-def last_payload(value: object) -> object:
-    """Return the final payload when a tag was emitted multiple times."""
-    return value[-1] if isinstance(value, list) and value else value
 
 
 def trial_key(trial: dict, index: int) -> str:
@@ -96,19 +87,17 @@ def _parse_json_object(value: object, label: str) -> dict:
 
 def parse_audit(
     value: object,
-    tag: str,
     *,
     check_ids: Optional[List[str]] = None,
 ) -> dict:
-    """Parse and validate an audit verdict payload."""
+    """Parse and validate a GradeAudit verdict payload."""
+    tag = GRADE_AUDIT_TAG
     payload = _parse_json_object(value, f"<{tag}>")
     assert isinstance(payload.get("accepted"), bool), f"Your <{tag}>.accepted must be boolean."
     feedback = payload.get("feedback")
     assert isinstance(feedback, list), f"Your <{tag}>.feedback must be a list."
 
-    required = {"check_id", "problem", "suggestion"}
-    if tag == GRADE_AUDIT_TAG:
-        required.add("evidence")
+    required = {"check_id", "problem", "suggestion", "evidence"}
     for index, item in enumerate(feedback):
         assert isinstance(item, dict) and all(
             isinstance(item.get(key), str) for key in required
@@ -159,19 +148,6 @@ def truncate_state_diff(state_diff: object) -> object:
     return truncate_value(state_diff)
 
 
-def render_state_diff(initial_state: dict, final_state: dict) -> str:
-    """Render a deterministic per-environment state diff."""
-    blocks = []
-    for env in sorted(final_state):
-        changes = GradeFCN.state_diff(
-            initial_state.get(env, {}),
-            final_state[env],
-        )
-        if changes:
-            blocks.append(f"## {env}\n" + "\n".join(changes))
-    return "\n\n".join(blocks) if blocks else "No environment state changed."
-
-
 def render_attempts(context: "GradeGenContext") -> str:
     """Keep complete reported answers; truncate oversized tool values for display."""
     rendered = []
@@ -185,7 +161,7 @@ def render_attempts(context: "GradeGenContext") -> str:
                         **event,
                         "arguments": truncate_value(event.get("arguments")),
                         "result": (
-                            event.get("result") if event.get("name") == "final_reply"
+                            event.get("result") if event.get("name") == FINAL_REPLY
                             else truncate_value(event.get("result"))
                         ),
                     }
@@ -237,11 +213,7 @@ def render_mismatch_rationales(context: "GradeGenContext") -> str:
             if item.get("id") in relevant_ids
         }
         problems = "\n".join(dict.fromkeys(item["problem"] for item in findings))
-        final_reply = next(
-            (event.get("result", "") for event in reversed(trial.get("trajectory", []))
-             if event.get("name") == "final_reply"),
-            "(no final reply)",
-        )
+        final_reply = final_reply_text(trial.get("trajectory", []), "(no final reply)")
         blocks.append(
             f"## {key}\n"
             f"Judge verdict: {'correct' if trial.get('judge_decision') else 'incorrect'}\n"
@@ -287,7 +259,7 @@ def render_outcomes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
 
 
 def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
-    """Score noop and calibration trials, deriving deterministic findings and metrics."""
+    """Score noop and calibration trials, deriving deterministic findings."""
     context.grade_reports = {
         "noop": grade_fcn.evaluate([], context.initial_state, context.initial_state)
     }
@@ -354,23 +326,21 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
         ))
     context.validation_findings = findings
 
-    correct_rewards = [
-        context.grade_reports[trial_key(context.trials[index], index)].reward
-        for index in context.calibration_indices
-        if context.trials[index].get("judge_decision")
+
+def separation(context: "GradeGenContext") -> Optional[float]:
+    """Mean reward gap between judged-correct and judged-incorrect trials, over every scored trial."""
+    labeled = [
+        (bool(trial.get("judge_decision")), context.grade_reports[key].reward)
+        for index, trial in enumerate(context.trials)
+        if (key := trial_key(trial, index)) in context.grade_reports
     ]
-    incorrect_rewards = [
-        context.grade_reports[trial_key(context.trials[index], index)].reward
-        for index in context.calibration_indices
-        if not context.trials[index].get("judge_decision")
-    ]
-    if not incorrect_rewards:
-        incorrect_rewards = [noop.reward]
-    context.separation = (
-        sum(correct_rewards) / len(correct_rewards) - sum(incorrect_rewards) / len(incorrect_rewards)
-        if correct_rewards and incorrect_rewards
-        else math.nan
-    )
+    correct = [reward for passed, reward in labeled if passed]
+    incorrect = [reward for passed, reward in labeled if not passed]
+    if not incorrect and "noop" in context.grade_reports:
+        incorrect = [context.grade_reports["noop"].reward]
+    if not correct or not incorrect:
+        return None
+    return sum(correct) / len(correct) - sum(incorrect) / len(incorrect)
 
 
 def evaluate_heldout(context: "GradeGenContext", grade_fcn: GradeFCN) -> List[dict]:
@@ -436,14 +406,10 @@ def implementation_feedback(findings: List[dict]) -> dict:
 def validate_audit_scope(
     context: "GradeGenContext",
     review: dict,
-    *,
-    tag: str = GRADE_AUDIT_TAG,
 ) -> None:
     """Reject audit feedback aimed at checks outside the frozen outcome contract."""
-    known_checks = {
-        check.id
-        for check in context.design_note.checks
-    }
+    tag = GRADE_AUDIT_TAG
+    known_checks = {check.id for check in context.spec.checks}
     for index, item in enumerate(review.get("feedback", [])):
         assert item.get("check_id") in known_checks, (
             f"Your <{tag}>.feedback[{index}].check_id must be one contract "
@@ -488,6 +454,8 @@ def validate_contrast_labels(trial: dict, check_ids: set[str]) -> None:
 
 def validate_context(context: "GradeGenContext") -> None:
     """Validate the task inputs and trial partition before any agent runs."""
+    if context.review.get("accepted") is not True:
+        raise ValueError("GradeGen requires an accepted QueryGen Review verdict")
     if not context.query.strip():
         raise ValueError("GradeGen requires a non-empty query")
     if not context.trials:
@@ -519,26 +487,33 @@ def validate_context(context: "GradeGenContext") -> None:
     }
     if True not in outcomes:
         raise ValueError(
-            "GradeGen calibration requires at least one judged-correct trial or witness"
+            "GradeGen calibration requires a judged-correct reference trial"
         )
-    if not context.design_note:
-        raise ValueError("Contrast qualification requires a design note.")
+    if not context.spec:
+        raise ValueError("Contrast qualification requires a task spec.")
     from dataclasses import asdict
 
-    parse_design_note(asdict(context.design_note), query=context.query, state=context.initial_state)
-    witnesses = [
+    parse_task_spec(asdict(context.spec))
+    context.tool_calls = parse_tool_calls(
+        context.tool_calls,
+        tool_names={step["tool"] for step in context.tool_calls
+                    if isinstance(step, dict) and isinstance(step.get("tool"), str)},
+        max_steps=len(context.tool_calls),
+    )
+    validate_evidence(context.evidence, context.spec, context.query, context.tool_calls)
+    references = [
         context.trials[index] for index in calibration
-        if context.trials[index].get("provenance") == "witness"
+        if context.trials[index].get("provenance") == "reference"
         and context.trials[index]["judge_decision"]
     ]
-    if not witnesses:
-        raise ValueError("Design-note grading requires a successful witness in calibration.")
-    for check in context.design_note.checks:
-        if not any(trial.get("check_results", {}).get(check.id) is True for trial in witnesses):
-            raise ValueError(f"Witness must pass {check.id}.")
-    if len(context.trials) > 9:
-        raise ValueError("Contrast qualification stores at most nine cases.")
-    check_ids = {check.id for check in context.design_note.checks}
+    if not references:
+        raise ValueError("Task-spec grading requires a successful reference in calibration.")
+    for check in context.spec.checks:
+        if not any(trial.get("check_results", {}).get(check.id) is True for trial in references):
+            raise ValueError(f"Reference must pass {check.id}.")
+    if len(context.trials) > 8:
+        raise ValueError("Contrast qualification stores at most eight cases.")
+    check_ids = {check.id for check in context.spec.checks}
     if set(context.noop_check_results) != check_ids:
         raise ValueError("Contrast qualification requires one no-op label for every design check.")
     if any(type(value) is not bool for value in context.noop_check_results.values()):
@@ -556,7 +531,6 @@ def validate_context(context: "GradeGenContext") -> None:
     hidden = [context.trials[index] for index in sorted(heldout)]
     required = (
         ("reference", True, development),
-        ("witness", True, development),
         ("near_miss", False, development),
         ("alternative", True, hidden),
     )
@@ -573,7 +547,7 @@ def validate_context(context: "GradeGenContext") -> None:
             )
     heldout_negatives = [
         trial for trial in hidden
-        if trial.get("provenance") in {"near_miss", "synthetic"}
+        if trial.get("provenance") in {"near_miss"}
         and trial["judge_decision"] is False
     ]
     if not heldout_negatives:

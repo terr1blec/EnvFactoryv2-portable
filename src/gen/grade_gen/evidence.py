@@ -9,14 +9,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional
 
 from src.gen.grade_gen import GradeGenContext
-from src.gen.grade_gen.grade import normalize_trajectory
-from src.gen.grade_gen.state import render_state_diff, select_evidence_envs
+from src.gen.evidence import normalize_trajectory, render_state_diff
+from src.gen.grade_gen.state import select_evidence_envs
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
-from src.gen.query_gen.query import Task, Attempt, render_ladder
+from src.gen.query_gen.query import Task, Attempt, render_ladder, render_turns
 
 if TYPE_CHECKING:
-    from .run import QueryGenContext
+    from src.gen.query_gen.run import QueryGenContext
 
 
 def _sha256_json(value: object) -> str:
@@ -46,11 +46,11 @@ def qualification_evidence_digest(task: Task | dict) -> str:
         }
 
     return _sha256_json({
-        "contract_review": construction.get("contract_review"),
+        "evidence": construction.get("evidence"),
+        "tool_calls": construction.get("tool_calls"),
+        "judges": construction.get("judges"),
         "reference": attempt_payload(value.get("reference")),
-        "witness": attempt_payload(value.get("witness")),
         "cases": construction.get("cases"),
-        "challenges": construction.get("grade_challenges"),
         "noop_check_results": construction.get("noop_check_results"),
         "calibration_indices": value.get("grade_calibration_indices"),
         "heldout_indices": value.get("grade_heldout_indices"),
@@ -62,7 +62,9 @@ def candidate_input_identity(
     *,
     opening: dict,
     query: str,
-    design_note,
+    spec,
+    evidence: dict,
+    tool_calls: list,
     history: str,
     opening_time: str,
     active_envs: List[str],
@@ -79,7 +81,9 @@ def candidate_input_identity(
     components = {
         "opening": opening,
         "query": query,
-        "design_note": asdict(design_note) if is_dataclass(design_note) else design_note,
+        "spec": asdict(spec) if is_dataclass(spec) else spec,
+        "evidence": evidence,
+        "tool_calls": tool_calls,
         "history": history,
         "opening_time": opening_time,
         "tools": tool_manager.filter_tools(active_envs),
@@ -101,8 +105,10 @@ def input_identity(gen, context: QueryGenContext, task: Task) -> dict:
         gen.tool_manager,
         opening=context.current_turn.init_state,
         query=task.query,
-        design_note=task.design_note,
-        history=gen._render_turns(context.turns),
+        spec=task.spec,
+        evidence=task.construction.get("evidence") or {},
+        tool_calls=task.construction.get("tool_calls") or [],
+        history=render_turns(context.turns),
         opening_time=context.current_time,
         active_envs=active,
     )
@@ -116,7 +122,7 @@ def trial(
     label_source: str = "judge",
     target_check_ids: Optional[List[str]] = None,
 ) -> dict:
-    trial = {
+    return {
         "id": trial_id,
         "provenance": provenance,
         "trajectory": normalize_trajectory(attempt.trajectory),
@@ -129,36 +135,33 @@ def trial(
         "label_source": label_source,
         "target_check_ids": list(target_check_ids or []),
     }
-    return trial
 
 
-def positive_trials(gen, task: Task) -> List[dict]:
-    """Convert verified Reference and Witness to fresh grading cases in that order."""
-    return [
-        trial(attempt,
-            name,
-            name,
-            label_source="contract_audit",
-            target_check_ids=list(attempt.judge.check_results),
-        )
-        for name, attempt in (("reference", task.reference), ("witness", task.witness))
-    ]
+def positive_trials(task: Task) -> List[dict]:
+    """Convert the judged Reference to a grading case."""
+    attempt = task.reference
+    if attempt is None:
+        raise ValueError("A judged reference is required for grading.")
+    return [trial(
+        attempt, "reference", "reference", label_source="contract_audit",
+        target_check_ids=list(attempt.judge.check_results),
+    )]
 
 
 async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = None) -> None:
     """Adapt a task (default: the current one) to GradeGen and persist accepted artifacts."""
     task = task or context.current_turn.current_task
-    if task.witness is None or task.validity_status != "valid":
-        raise ValueError("Contrast grading requires a verified witness.")
+    if task.reference is None or task.validity_status != "valid":
+        raise ValueError("Contrast grading requires a verified reference.")
     if task.construction.get("failed_case"):
         raise ValueError("Contrast grading requires a complete packet without a failed case.")
     if input_identity(gen, context, task) != task.construction.get("input_identity"):
         raise ValueError("Task inputs changed after contrast evidence was constructed.")
     trials = [
-        *positive_trials(gen, task),
+        *positive_trials(task),
         *deepcopy(task.construction.get("cases") or []),
     ]
-    trials[0]["split"] = trials[1]["split"] = "development"
+    trials[0]["split"] = "development"
     calibration = [
         index for index, trial in enumerate(trials)
         if trial.get("split") == "development"
@@ -181,10 +184,6 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
             else []
         )
     ]
-    if task.design_note:
-        required_envs.extend(
-            fact["path"][0] for check in task.design_note.checks for fact in check.facts
-        )
     task_envs = select_evidence_envs(
         context.envs,
         required_envs,
@@ -213,17 +212,19 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
     grade_context = GradeGenContext(
         config=gen.grade_gen.config,
         id=context.id,
-        run_id=f"{len(context.turns)}:{task.evolve_step}",
+        run_id=f"{len(context.turns)}:{task.candidate_index}",
         query=task.query,
-        design_note=task.design_note,
-        history=gen._render_turns(context.turns),
+        spec=task.spec,
+        evidence=deepcopy(task.construction.get("evidence") or {}),
+        tool_calls=deepcopy(task.construction.get("tool_calls") or []),
+        history=render_turns(context.turns),
         phase_scope=render_ladder(context.current_scenario),
         initial_state=initial_state,
         evidence_schema=(
             "# Tools\n"
             + render_tools(
                 gen.tool_manager.filter_tools(task_envs),
-                mode="compact",
+                mode="md",
             )
             + "\n\n# State Schema\n"
             + gen.tool_manager.get_config_schema(
@@ -236,7 +237,9 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         heldout_indices=heldout,
         noop_check_results=deepcopy(task.construction["noop_check_results"]),
         input_identity=deepcopy(task.construction["input_identity"]),
-        contract_review=deepcopy(task.construction.get("contract_review") or {}),
+        review=deepcopy(
+            (task.construction.get("judges") or {}).get("review") or {}
+        ),
     )
 
     try:
@@ -245,22 +248,19 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         task.grade_fcn = grade_context.grade_fcn
         task.grade_spec = asdict(grade_context.grade_spec) if grade_context.grade_spec else {}
         task.grade_trustworthy = grade_context.trustworthy
+        task.construction["grade_separation"] = grade_context.separation
         task.construction["grade_reports"] = {
             case_id: report.to_dict()
             for case_id, report in grade_context.grade_reports.items()
         }
-        task.construction["grade_challenges"] = deepcopy(
-            grade_context.challenge_reports
-        )
-        witness_report = grade_context.grade_reports.get("witness")
-        if witness_report is not None and task.witness is not None:
-            task.witness.grade_score = witness_report.reward
-            task.witness.grade_success = witness_report.success
-            task.witness.grade_report = witness_report.to_dict()
+        reference_report = grade_context.grade_reports.get("reference")
+        if reference_report is not None and task.reference is not None:
+            task.reference.grade_score = reference_report.reward
+            task.reference.grade_success = reference_report.success
+            task.reference.grade_report = reference_report.to_dict()
         gen.grade_gen.context_manager.close_session(context.id)
 
     gen.logger.logger.info(
-        "🧮 Grade qualification %s | difficulty %s",
+        "🧮 Grade qualification %s",
         "passed" if task.grade_trustworthy else "failed",
-        task.difficulty or "unrated",
     )
