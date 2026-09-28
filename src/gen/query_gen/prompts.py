@@ -170,7 +170,7 @@ DESIGN_USER_PROMPT = """# Scenario
 {rejected}
 
 Design one user-valued TaskSpec for the CURRENT phase.
-The reference solution may contain at most {max_required_steps} public tool calls; there is no minimum.
+The reference solution may contain at most {max_plan_calls} public tool calls; there is no minimum.
 """
 
 DESIGN_STATE_USER_PROMPT = """
@@ -274,7 +274,7 @@ PROPOSE_USER_PROMPT = """{context}
 
 {feedback}
 Inspect the public tools, then realize or reject this design.
-The reference solution may contain at most {max_required_steps} public tool calls; there is no minimum.
+The reference solution may contain at most {max_plan_calls} public tool calls; there is no minimum.
 """
 
 WORLD_AGENT_PROMPT = """# Role

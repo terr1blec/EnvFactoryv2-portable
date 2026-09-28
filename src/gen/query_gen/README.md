@@ -14,9 +14,11 @@ The construction contracts share the same Design check IDs:
 
 The host requires every Design check to appear in Propose evidence and Backward Judge results, with the Backward decision equal to the conjunction of those results. Review and both Judges must accept before GradeGen begins. The task request remains authoritative: neither Design nor evidence mapping can add a hidden requirement, and a successful final state does not erase an explicit ordering violation.
 
+An output that breaks its contract is retried by `@retry`. Producers (Design, Propose, GradeImplement) keep their session, so the rejected output and its error stay in their context; a Propose retry is also told its disposable world was reset. A Contrast case whose judged labels miss its target is repaired once the same way. Judges and auditors (Review, both Judges, GradeAudit) restart in a fresh session with the error and the full task, so a verdict is formed again rather than anchored on the rejected one.
+
 After acceptance, GradeGen constructs independent positive and negative cases and audits a grader. QueryGen commits the judged reference's final state whether grading qualifies or fails, recording any grading failure as diagnostic evidence. Advance then materializes the next phase's external event. The reference is also the gold tool trajectory used by data export; there is no separate Solve stage.
 
-`execute.execute_plan()` and `execute.replay_public_calls()` are the deterministic public-tool boundary. `scripts/gen/run_rollout.py` can replay saved reference calls without changing the lifecycle. Contrast case generation, evidence shaping, grader implementation, and grader audit live under `src/gen/grade_gen/`.
+`execute.execute_plan()` and `execute.replay_public_calls()` are the deterministic public-tool boundary. `scripts/gen/run_rollout.py` can replay saved reference calls without changing the lifecycle. Contrast case generation, evidence shaping, grader implementation, and grader audit live under `src/gen/grade_gen/`. Contrast runs one near-miss per Design check, each counting as negative coverage only for the check it targets, plus a heldout alternative and negative; cases run concurrently.
 
 ```text
 query_gen/

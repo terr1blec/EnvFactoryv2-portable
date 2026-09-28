@@ -46,7 +46,7 @@ from src.gen.query_gen.prompts import (
 from src.gen.grade_gen import contrast, evidence
 
 from . import design, execute, propose
-from .execute import _JUDGE_MAX_TOKENS, replay_public_calls
+from .execute import replay_public_calls
 from src.gen.grade_gen.evidence import _sha256_json, qualification_evidence_digest
 
 
@@ -64,22 +64,21 @@ class QueryGenConfig(GenConfig):
     forward_judge_model: str = "deepseek"
     advance_model: str = "deepseek"
 
-    # Pipeline configuration
-    max_retries: int = 3
+    # Per-agent completion caps; other agents use max_tokens
+    design_max_tokens: int = 65536
+    propose_max_tokens: int = 131072
+    judge_max_tokens: int = 32768 # Review and both Judges: verdicts are short, the cap bounds a degenerate completion
 
     # Execution and trajectory hygiene
-    max_tool_response_len: int = 1024
-    max_interaction_steps: int = 50 # Tool rounds per Propose, Judge, Contrast, or Advance run
+    max_tool_response_len: int = 2048 # Tool result shown per call in judge and review evidence
+    max_interaction_steps: int = 32 # Tool rounds per Propose, Judge, Contrast, or Advance run
     max_repeated_results: int = 3 # Identical call/result triples tolerated before the futility fuse warns; 2x hard-stops the attempt
-    max_required_steps: int = 30
+    max_plan_calls: int = 20 # Public calls allowed in a Propose reference plan
 
-    # Design / Propose
-    # max_candidates counts every Design failure and Propose attempt.
-    max_candidates: int = 3
-    max_repairs: int = 2
-    design_max_tokens: int = 4096
+    # Construction budget
+    max_candidates: int = 4 # Every Design failure and Propose attempt, including repairs
+    max_repairs: int = 2 # Propose repairs per Design before it is redesigned
     design_hides_state: bool = True
-    propose_max_tokens: int = 8192
 
     # File management
     environment_config_path: str = "configs/environment_config.json"
@@ -93,6 +92,7 @@ class QueryGenConfig(GenConfig):
             "max_candidates": self.max_candidates,
             "design_max_tokens": self.design_max_tokens,
             "propose_max_tokens": self.propose_max_tokens,
+            "judge_max_tokens": self.judge_max_tokens,
         }
         for name, value in positive.items():
             if value < 1:
@@ -101,13 +101,8 @@ class QueryGenConfig(GenConfig):
             raise ValueError("max_repairs must be non-negative.")
         if self.max_repeated_results < 1:
             raise ValueError("max_repeated_results must be positive.")
-        if not (
-            1 <= self.max_required_steps <= self.max_interaction_steps
-        ):
-            raise ValueError(
-                "Step budgets must satisfy "
-                "1 <= max_required_steps <= max_interaction_steps."
-            )
+        if not 1 <= self.max_plan_calls <= self.max_interaction_steps:
+            raise ValueError("Step budgets must satisfy 1 <= max_plan_calls <= max_interaction_steps.")
         self.environment_config_path = Path(self.environment_config_path)
         self.save_folder = Path(self.save_folder)
         self.save_folder.mkdir(parents=True, exist_ok=True)
@@ -223,14 +218,9 @@ class QueryGen(Gen):
         self.advance_model = self._load_model(
             self.config.advance_model, replay_reasoning=False,
         )
-        self.judge_model_settings = self._load_model_setting(max_tokens=min(self.config.max_tokens, _JUDGE_MAX_TOKENS))
-        # Design and Propose are structured outputs with independent token ceilings.
-        self.design_model_settings = self._load_model_setting(
-            max_tokens=min(self.config.max_tokens, self.config.design_max_tokens)
-        )
-        self.propose_model_settings = self._load_model_setting(
-            max_tokens=min(self.config.max_tokens, self.config.propose_max_tokens)
-        )
+        self.judge_model_settings = self._load_model_setting(max_tokens=self.config.judge_max_tokens)
+        self.design_model_settings = self._load_model_setting(max_tokens=self.config.design_max_tokens)
+        self.propose_model_settings = self._load_model_setting(max_tokens=self.config.propose_max_tokens)
 
     def load_agents(self):
         """Load and initialize agents using OpenAI Agent SDK."""
@@ -312,7 +302,10 @@ class QueryGen(Gen):
         while len(turn.tasks) < self.config.max_candidates:
             if design_spec is None:
                 try:
-                    design_spec = await design.design(self, context, rejected)
+                    design_spec = await design.design(
+                        self, context, rejected,
+                        sub_id=f"{self.design_agent.name}:{len(context.turns)}:{len(turn.tasks)}",
+                    )
                     repairs = 0
                 except ModelOutputError as exc:
                     pending = context.current_scenario.pending_phases
@@ -815,6 +808,13 @@ class QueryGen(Gen):
             "diagnostic_only": sum(
                 task.grade_trustworthy is not True for task in committed_tasks
             ),
+            "difficulty": {
+                level: sum(
+                    (task.construction.get("difficulty") or {}).get("level", "unrated") == level
+                    for task in committed_tasks
+                )
+                for level in (*execute.DIFFICULTY_LEVELS, "unrated")
+            },
         }
         sample = {
             "id": context.id,

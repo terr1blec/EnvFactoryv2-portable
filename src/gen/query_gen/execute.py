@@ -33,7 +33,10 @@ if TYPE_CHECKING:
     from .run import QueryGenContext
 
 
-_JUDGE_MAX_TOKENS = 32768 # Verdicts are short; the cap bounds a degenerate completion
+WORLD_RESET_NOTE = (
+    "The disposable world was reset to the opening state for this retry: changes made by your "
+    "earlier tool calls no longer exist. Re-read anything you rely on."
+)
 
 
 def _parse_judge_verdict(output: dict) -> Tuple[bool, str]:
@@ -348,8 +351,11 @@ async def run_public_tool_loop(
 ) -> Tuple[List[dict], Dict[str, dict], str, dict]:
     """Run an agent on disposable public-tool clients of the frozen opening."""
     if use_mailbox:
-        prompt = gen.context_manager.get_prompt(context.id, sub_id) or prompt
         gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
+        retry_prompt = gen.context_manager.get_prompt(context.id, sub_id)
+        if retry_prompt is not None:
+            # The session survives a retry but every run opens fresh world clients
+            prompt = f"{WORLD_RESET_NOTE}\n\n{retry_prompt}"
     session = gen.context_manager.get_session(id=context.id, sub_id=sub_id)
     init_state = context.current_turn.init_state
     trajectory = [{"role": "user", "content": shown or prompt}]
@@ -422,7 +428,7 @@ async def run_public_tool_loop(
     return trajectory, final_state, termination_reason, output_json
 
 
-@retry("backward_judge_agent")
+@retry("backward_judge_agent", fresh_session=True)
 async def judge_backward(
     gen, context: QueryGenContext, *, sub_id: str, task: Task, attempt: Attempt,
     route_owner: bool = False,
@@ -557,7 +563,7 @@ async def judge_backward(
         attempt.judge.owner = owner if not decision else ""
 
 
-@retry("forward_judge_agent")
+@retry("forward_judge_agent", fresh_session=True)
 async def judge_forward(
     gen,
     context: QueryGenContext,

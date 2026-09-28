@@ -118,7 +118,7 @@ def executed_calls(task: Task, max_len: int) -> list[dict]:
     ]
 
 
-@retry("review_agent")
+@retry("review_agent", fresh_session=True)
 async def review(gen, context, task: Task, *, sub_id: str) -> dict:
     """Inspect the frozen task contract and route any defect to its owner."""
     active = gen._active_envs(context)

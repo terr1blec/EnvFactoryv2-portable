@@ -44,7 +44,7 @@ class EcosystemGen(Gen):
             self.config.environment_config_path, self.config.sketch_folder, env_names=envs,
         )
 
-    @retry("match_agent", fresh_session_on_retry=True)
+    @retry("match_agent", fresh_session=True)
     async def match(self, context, env, registry):
         output = await self._run_stage(
             self.match_agent, id=context.id, sub_id=self.match_agent.name, tags=("match",),
@@ -75,7 +75,7 @@ class EcosystemGen(Gen):
             specs.append(spec)
         return {"matches": specs, "reason": decision["reason"]}
 
-    @retry("batch_agent", fresh_session_on_retry=True)
+    @retry("batch_agent", fresh_session=True)
     async def plan_batch(self, context, pending, registry, available):
         output = await self._run_stage(
             self.batch_agent, id=context.id, sub_id=self.batch_agent.name,

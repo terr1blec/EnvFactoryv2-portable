@@ -70,7 +70,6 @@ class ScenGenConfig(GenConfig):
 
     # Pipeline configuration
     seed: Optional[int] = None
-    max_retries: int = 3
     num_lifecycles: int = 10
     max_lifecycle_envs: int = 8 # Distinct-env cap across one lifecycle ladder
     max_ecosystem_envs: int = 16

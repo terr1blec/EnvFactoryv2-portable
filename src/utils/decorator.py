@@ -1,6 +1,8 @@
-import traceback
+import logging
 from functools import wraps
 from typing import Callable
+
+logger = logging.getLogger(__name__)
 
 
 class ModelOutputError(RuntimeError):
@@ -22,78 +24,67 @@ def tool(func: Callable) -> Callable:
     return func
 
 
-def retry(
-    agent_name: str,
-    *,
-    max_retries: int | None = None,
-    fresh_session_on_retry: bool = False,
-):
-    """Retry model-correctable output failures only after a full task was sent.
+def _retry_prompt(error: BaseException, contract: str, *, fresh_session: bool, out_of_turns: bool) -> str:
+    """The next prompt after a rejected output.
 
-        Args:
-            agent_name: Name of the agent to retry.
-            fresh_session_on_retry: Close the current agent session before a
-                model-output retry while preserving the retry mailbox and
-                original prompt contract.
+    A kept session already holds the task and the rejected output, so it needs only the correction;
+    a fresh session holds neither, so it gets the failure and the full task.
+    """
+    if fresh_session:
+        failure = "it ran out of turns before finishing" if out_of_turns else str(error)
+        return f"A previous attempt at this task was rejected: {failure}\nAvoid that failure.\n\n{contract}"
+    if out_of_turns:
+        return "⚠️ Maximum turns reached. Stop and finalize your output now."
+    return f"{error}\n\nCorrect the issue above. The task and its output format are unchanged."
+
+
+def retry(agent_name: str, *, max_retries: int | None = None, fresh_session: bool = False):
+    """Retry an agent stage whose output failed its contract.
+
+    Only failures raised after the stage recorded its prompt contract are retried; earlier ones are
+    construction bugs and propagate. `fresh_session` sets what a retry remembers: False keeps the
+    session, so the rejected output stays part of the agent's experience (producers such as Design,
+    Propose and GradeImplement); True restarts it, so a verdict is formed again without anchoring
+    on the rejected one (judges and auditors). `max_retries` defaults to `config.max_retries`.
 
     Example:
-        @retry('search_agent')
-        async def search(self, context) -> EnvGenState:
-            result = await Runner.run(self.search_agent, context.prompt)
-            return EnvGenState.Coding
+        @retry("judge_agent", fresh_session=True)
+        async def judge(self, context, *, sub_id): ...
     """
     # Imported here, not at module scope: every tool module imports `tool` from
     # this file, and the sandbox image carries the tools without the agents SDK
     # that only `retry` needs.
     from agents.exceptions import MaxTurnsExceeded
 
+    retryable = (AssertionError, ModelOutputValidationError, MaxTurnsExceeded)
+
     def decorator(func):
         @wraps(func)
         async def wrapper(self, *args, **kwargs):
-            retry_limit = (
-                self.config.max_retries
-                if max_retries is None
-                else max_retries
-            )
+            limit = self.config.max_retries if max_retries is None else max_retries
             agent = getattr(self, agent_name)
-            keyed = args[0] if args else kwargs["context"]
+            run_id = (args[0] if args else kwargs["context"]).id
             sub_id = kwargs.get("sub_id", agent.name)
-
+            manager = self.context_manager
             try:
-                for attempt in range(retry_limit + 1):
+                for attempt in range(limit + 1):
                     try:
                         return await func(self, *args, **kwargs)
-                    except (AssertionError, ModelOutputValidationError, MaxTurnsExceeded) as e:
-                        get_contract = getattr(self.context_manager, "get_prompt_contract", None)
-                        original = get_contract(keyed.id, sub_id) if get_contract else None
-                        # No task was sent: this is a construction failure, not bad model output.
-                        if not original:
-                            raise
-                        traceback.print_exc()
-
-                        if attempt == retry_limit:
-                            raise ModelOutputError(f"Max output retries reached for {agent.name}: {e}") from e
-
-                        if isinstance(e, MaxTurnsExceeded):
-                            retry_msg = ("⚠️ Maximum turns reached. Stop and finalize your output now.")
-                        else:
-                            retry_msg = f"{e}\n"
-                        retry_msg += (
-                            "\nCorrect the issue above while preserving the full task "
-                            "contract below.\n\n" + original
-                        )
-                        if fresh_session_on_retry:
-                            reset_session = getattr(
-                                self.context_manager, "reset_session", None
-                            )
-                            if reset_session:
-                                reset_session(keyed.id, sub_id)
-                        self.context_manager.set_prompt(keyed.id, sub_id, retry_msg)
+                    except retryable as exc:
+                        contract = manager.get_prompt_contract(run_id, sub_id)
+                        if not contract:
+                            raise # No task was sent: a construction failure, not a model output
+                        if attempt == limit:
+                            raise ModelOutputError(f"Max output retries reached for {agent.name}: {exc}") from exc
+                        logger.warning("🔁 %s output rejected (retry %d/%d): %s", agent.name, attempt + 1, limit, exc)
+                        if fresh_session:
+                            manager.reset_session(run_id, sub_id)
+                        manager.set_prompt(run_id, sub_id, _retry_prompt(
+                            exc, contract, fresh_session=fresh_session,
+                            out_of_turns=isinstance(exc, MaxTurnsExceeded),
+                        ))
             finally:
-                context_manager = getattr(self, "context_manager", None)
-                clear_contract = getattr(context_manager, "clear_prompt_contract", None)
-                if clear_contract:
-                    clear_contract(keyed.id, sub_id)
+                manager.clear_prompt_contract(run_id, sub_id)
 
         return wrapper
     return decorator

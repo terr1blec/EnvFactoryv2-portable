@@ -15,6 +15,7 @@ import src.gen.query_gen.execute as execute_stage
 import src.gen.query_gen.propose as propose_stage
 import src.gen.query_gen.review as review_stage
 from src.data.process_data import _gold_tool_calls
+from src.gen import GenContextManager
 from src.gen.grade_gen import GradeGen, GradeGenContext
 from src.gen.grade_gen.grade import grade_spec_from_contract
 from src.gen.grade_gen.state import validate_context
@@ -176,7 +177,8 @@ def test_propose_parses_the_final_reply_after_forced_finalization(monkeypatch):
     )
     gen = SimpleNamespace(
         propose_agent=SimpleNamespace(name="ProposeAgent"),
-        config=SimpleNamespace(max_required_steps=3),
+        config=SimpleNamespace(max_plan_calls=3),
+        context_manager=GenContextManager(),
     )
     result = asyncio.run(propose_stage.propose(gen, context, _design(), sub_id="proposal"))
     assert result["task"] == packet["task"]
@@ -440,6 +442,7 @@ def test_construct_redesigns_only_for_design_owned_failures(monkeypatch):
         gen = SimpleNamespace(
             config=SimpleNamespace(max_candidates=3, max_repairs=2),
             logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
+            design_agent=SimpleNamespace(name="DesignAgent"),
             propose_agent=SimpleNamespace(name="ProposeAgent"),
             _discard_turn=lambda *args: pytest.fail("Accepted candidate was discarded"),
             _grade_for_commit=AsyncMock(),
@@ -752,3 +755,159 @@ def test_separation_uses_every_scored_trial_including_heldout():
     assert separation(context) == pytest.approx(0.75)
     del context.grade_reports["heldout_negative"]
     assert separation(context) == pytest.approx(1.0)
+
+
+def test_propose_retry_keeps_its_session_and_is_told_the_world_was_reset():
+    manager = GenContextManager()
+    inputs, sessions = [], []
+
+    async def run_agent(_agent, *, input, session, **_kwargs):
+        inputs.append(input)
+        sessions.append(session)
+        return SimpleNamespace(final_output="done")
+
+    async def log(*args, **kwargs):
+        return {"reasoning_content": ""}
+
+    def handle(trajectory, output, reasoning, call_tool):
+        trajectory.append({"role": "assistant", "content": output, "tools": []})
+        return None, "assistant_final"
+
+    gen = SimpleNamespace(
+        tool_manager=None,
+        config=SimpleNamespace(max_interaction_steps=3, max_repeated_results=3, max_agent_turns=3),
+        context_manager=manager,
+        logger=SimpleNamespace(
+            reset_run=lambda *args: None, flush_run=lambda *args: None,
+            logger=logging.getLogger("query-gen-test"),
+        ),
+        _active_envs=lambda context: ["Env"],
+        _run_agent=run_agent, log=log, _handle_agent_output=handle,
+    )
+    context = SimpleNamespace(id="test", current_turn=SimpleNamespace(init_state={"Env": {}}))
+    agent = SimpleNamespace(name="ProposeAgent")
+
+    def loop():
+        return asyncio.run(run_public_tool_loop(
+            gen, context, agent, "full contract", sub_id="proposal", use_mailbox=True,
+        ))
+
+    loop()
+    manager.set_prompt("test", "proposal", "evidence.finish quote is not a span")
+    loop()
+
+    assert inputs[0] == "full contract"
+    assert inputs[1].startswith(execute_stage.WORLD_RESET_NOTE)
+    assert "not a span" in inputs[1] and "full contract" not in inputs[1]
+    assert sessions[0] is sessions[1]
+    assert manager.get_prompt_contract("test", "proposal") == "full contract"
+
+
+def test_contrast_calibrates_every_check_with_its_own_targeted_near_miss(monkeypatch):
+    import src.gen.grade_gen.contrast as contrast_stage
+    import src.gen.grade_gen.evidence as evidence_stage
+
+    spec = parse_task_spec({
+        "goal": "Finish Alice and log it without touching Bob",
+        "decision": {"rationale": "Match the subject first"},
+        "checks": [
+            {"id": "finish", "kind": "subgoal", "intent": "Alice is finished",
+             "depends_on": [], "evidence_kind": "state"},
+            {"id": "log", "kind": "subgoal", "intent": "The change is logged",
+             "depends_on": ["finish"], "evidence_kind": "state"},
+            {"id": "keep_bob", "kind": "constraint", "intent": "Bob stays open",
+             "depends_on": [], "evidence_kind": "preservation"},
+        ],
+        "required_evidence": [{"fact": "record identity", "source": "public lookup"}],
+        "plausible_mistake": "Finish the wrong record",
+    })
+    task = Task(query="Finish Alice, log it, leave Bob.", spec=spec, construction={"evidence": {
+        check.id: {"task_description": check.id, "tool_calls_proof": []} for check in spec.checks
+    }})
+    task.reference = Attempt(
+        trajectory=[], termination_reason="assistant_final",
+        judge=Judge(decision=True, check_results={check.id: True for check in spec.checks}),
+    )
+    calls = []
+
+    async def fake_case(gen, context, task, *, case_id, provenance, instruction, target_check_ids,
+                        contrast_against=(), repair_attempt=0, repair_feedback=""):
+        calls.append((case_id, repair_attempt, bool(repair_feedback)))
+        positive = provenance == "alternative"
+        if case_id == "near_miss":
+            labels = {check.id: False for check in spec.checks} # A broad miss fails every check
+        elif case_id == "near_miss_log" and repair_attempt == 0:
+            labels = {check.id: True for check in spec.checks} # Misses its target: repaired once
+        else:
+            labels = {check.id: positive or check.id not in target_check_ids for check in spec.checks}
+        return {
+            "id": case_id, "provenance": provenance, "final_state": {}, "state_diff": case_id,
+            "trajectory": [{"call_id": 0, "name": "Env_x", "arguments": {}, "result": case_id}],
+            "judge_decision": all(labels.values()), "judge_evidence": "", "check_results": labels,
+            "label_source": "contract_audit", "target_check_ids": list(target_check_ids),
+        }
+
+    async def fake_judge(gen, context, *, sub_id, task, attempt):
+        attempt.judge.check_results = {check.id: check.kind == "constraint" for check in spec.checks}
+
+    monkeypatch.setattr(contrast_stage, "execute_contrast_case", fake_case)
+    monkeypatch.setattr(contrast_stage.execute, "judge_backward", fake_judge)
+    monkeypatch.setattr(evidence_stage, "input_identity", lambda *args: {"digest": "x"})
+    gen = SimpleNamespace(backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"))
+    context = SimpleNamespace(turns=[], current_turn=SimpleNamespace(init_state={}))
+
+    asyncio.run(contrast_stage.build_contrast_cases(gen, context, task))
+
+    cases = task.construction["cases"]
+    assert [case["id"] for case in cases] == [
+        "near_miss", "near_miss_log", "near_miss_keep_bob", "heldout_alternative", "heldout_negative",
+    ]
+    negatives = [case for case in cases if case["judge_decision"] is False]
+    assert {tuple(case["target_check_ids"]) for case in negatives} == {
+        ("finish",), ("log",), ("keep_bob",),
+    }
+    assert ("near_miss_log", 1, True) in calls and len(task.construction["contrast_repairs"]) == 1
+    assert task.construction["noop_check_results"] == {"finish": False, "log": False, "keep_bob": True}
+    assert "failed_case" not in task.construction
+
+
+def test_contrast_failure_raises_the_case_error_and_keeps_admitted_cases(monkeypatch):
+    import src.gen.grade_gen.contrast as contrast_stage
+    import src.gen.grade_gen.evidence as evidence_stage
+
+    task = Task(query="Mark Alice done.", spec=_design(), construction={"evidence": {
+        "finish": {"task_description": "Mark Alice done", "tool_calls_proof": []},
+    }})
+    task.reference = Attempt(
+        trajectory=[], termination_reason="assistant_final",
+        judge=Judge(decision=True, check_results={"finish": True}),
+    )
+
+    async def fake_case(gen, context, task, *, case_id, provenance, target_check_ids, **kwargs):
+        if case_id == "heldout_alternative":
+            await asyncio.sleep(0) # Let the near-miss finish first
+            raise contrast_stage.ContrastCaseError(
+                "ValueError: no final reply", {"id": case_id, "judge_decision": None},
+            )
+        return {
+            "id": case_id, "provenance": provenance, "final_state": {}, "state_diff": "",
+            "trajectory": [{"call_id": 0, "name": "Env_x", "arguments": {}, "result": case_id}],
+            "judge_decision": False, "judge_evidence": "",
+            "check_results": {"finish": False}, "label_source": "contract_audit",
+            "target_check_ids": list(target_check_ids),
+        }
+
+    async def fake_judge(gen, context, *, sub_id, task, attempt):
+        attempt.judge.check_results = {"finish": False}
+
+    monkeypatch.setattr(contrast_stage, "execute_contrast_case", fake_case)
+    monkeypatch.setattr(contrast_stage.execute, "judge_backward", fake_judge)
+    monkeypatch.setattr(evidence_stage, "input_identity", lambda *args: {"digest": "x"})
+    gen = SimpleNamespace(backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"))
+    context = SimpleNamespace(turns=[], current_turn=SimpleNamespace(init_state={}))
+
+    with pytest.raises(contrast_stage.ContrastCaseError, match="no final reply"):
+        asyncio.run(contrast_stage.build_contrast_cases(gen, context, task))
+    assert task.construction["failed_case"]["id"] == "heldout_alternative"
+    admitted = [case["id"] for case in task.construction["cases"]]
+    assert admitted[0] == "near_miss" and "heldout_alternative" not in admitted

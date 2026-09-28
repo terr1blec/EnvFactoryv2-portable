@@ -57,14 +57,12 @@ class GradeGenConfig(GenConfig):
     contrast_model: str = "deepseek"
 
     # Pipeline configuration
-    max_retries: int = 2
     max_repairs: int = 2
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        repair_limits = (self.max_retries, self.max_repairs)
-        if any(limit < 0 for limit in repair_limits):
-            raise ValueError("GradeGen retry and repair limits must be non-negative")
+        if self.max_repairs < 0:
+            raise ValueError("max_repairs must be non-negative.")
 
 
 @dataclass
@@ -176,7 +174,7 @@ class GradeGen(Gen):
                 f"Your <{GRADE_FUNCTION_TAG}> module must be valid Python: {exc}."
             ) from exc
 
-    @retry("grade_audit_agent")
+    @retry("grade_audit_agent", fresh_session=True)
     async def _audit_grade(
         self,
         context: GradeGenContext,

@@ -29,7 +29,7 @@ def render_context(gen, context: QueryGenContext) -> str:
     )
 
 
-@retry("propose_agent", max_retries=1, fresh_session_on_retry=True)
+@retry("propose_agent", max_retries=1)
 async def propose(
     gen,
     context: QueryGenContext,
@@ -49,7 +49,7 @@ async def propose(
             "Reject it if the Design spec itself is infeasible.\n\n"
             if feedback else ""
         ),
-        max_required_steps=gen.config.max_required_steps,
+        max_plan_calls=gen.config.max_plan_calls,
     )
     trajectory, _, reason, _ = await run_public_tool_loop(
         gen, context, agent, prompt, sub_id=sub_id,
@@ -64,7 +64,7 @@ async def propose(
         payload,
         design=design,
         tool_names=tool_names,
-        max_steps=gen.config.max_required_steps,
+        max_steps=gen.config.max_plan_calls,
     )
     calls = [
         call["name"]

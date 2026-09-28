@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from typing import TYPE_CHECKING, List, Optional
 
 from src.gen.grade_gen.grade import (
@@ -13,7 +14,7 @@ from src.gen.grade_gen.prompts import GRADE_AUDIT_TAG
 from src.gen.evidence import FINAL_REPLY, final_reply_text, last_payload, normalize_trajectory
 from src.utils.parser import strip_code_fences
 from src.utils.tool_result import is_tool_error
-from src.gen.task_contract import parse_task_spec, parse_tool_calls, validate_evidence
+from src.gen.task_contract import MAX_CHECKS, parse_task_spec, parse_tool_calls, validate_evidence
 
 if TYPE_CHECKING:
     from src.gen.grade_gen import GradeGenContext
@@ -491,8 +492,6 @@ def validate_context(context: "GradeGenContext") -> None:
         )
     if not context.spec:
         raise ValueError("Contrast qualification requires a task spec.")
-    from dataclasses import asdict
-
     parse_task_spec(asdict(context.spec))
     context.tool_calls = parse_tool_calls(
         context.tool_calls,
@@ -511,8 +510,9 @@ def validate_context(context: "GradeGenContext") -> None:
     for check in context.spec.checks:
         if not any(trial.get("check_results", {}).get(check.id) is True for trial in references):
             raise ValueError(f"Reference must pass {check.id}.")
-    if len(context.trials) > 8:
-        raise ValueError("Contrast qualification stores at most eight cases.")
+    # Reference, one targeted near-miss per check, and the two heldout cases
+    if len(context.trials) > MAX_CHECKS + 3:
+        raise ValueError(f"Contrast qualification stores at most {MAX_CHECKS + 3} cases.")
     check_ids = {check.id for check in context.spec.checks}
     if set(context.noop_check_results) != check_ids:
         raise ValueError("Contrast qualification requires one no-op label for every design check.")

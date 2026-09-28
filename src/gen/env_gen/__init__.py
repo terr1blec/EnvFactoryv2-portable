@@ -99,7 +99,6 @@ class EnvGenConfig(GenConfig):
     judge_max_tokens: int = 65536
 
     # Pipeline Configuration
-    max_retries: int = 3
     max_iterations: int = 20
     mode: EnvGenMode = EnvGenMode.Real
 
@@ -401,7 +400,7 @@ class EnvGen(Gen):
         context.research_report = output_json["research_report"]
         return EnvGenState.Drafting
 
-    @retry("draft_agent", fresh_session_on_retry=True)
+    @retry("draft_agent", fresh_session=True)
     async def draft(self, context: EnvGenContext) -> EnvGenState:
         """Generate a sketch from the research report."""
         research_report = context.research_report

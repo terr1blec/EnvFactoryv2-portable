@@ -58,6 +58,8 @@ async def design(
     gen,
     context: QueryGenContext,
     rejected: Sequence[Tuple[TaskSpec, str]] = (),
+    *,
+    sub_id: str,
 ) -> TaskSpec:
     """Create the state-independent TaskSpec for the current phase."""
     turn = context.start_turn()
@@ -89,14 +91,13 @@ async def design(
                 f"- {reason}\n{render_task_spec(item)}"
                 for item, reason in rejected
             ) or "None",
-            max_required_steps=gen.config.max_required_steps,
+            max_plan_calls=gen.config.max_plan_calls,
         )
 
     output_json = await gen._run_stage(
         agent,
         id=context.id,
-        sub_id=f"{agent.name}:{len(context.turns)}:{len(turn.tasks)}",
-        mailbox_sub_id=agent.name,
+        sub_id=sub_id,
         context=context,
         tags=("spec",),
         bare_json_tag="spec",

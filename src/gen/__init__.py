@@ -377,6 +377,10 @@ class GenConfig:
     connection_max_retries: int = 5
     max_agent_turns: int = 15
     can_disable_thinking: bool = True
+
+    # Output-contract retries per agent stage (see utils.decorator.retry)
+    max_retries: int = 3
+
     # Log configuration
     log_folder: str = "log"
 
@@ -384,6 +388,8 @@ class GenConfig:
     model_family: str = "Qwen3"
 
     def __post_init__(self):
+        if self.max_retries < 0:
+            raise ValueError("max_retries must be non-negative.")
         self.log_folder = Path(self.log_folder)
 
 
@@ -610,25 +616,18 @@ class Gen(ABC):
         context,
         build_prompt: Callable[[], str],
         tags: Tuple[str, ...] = (),
-        mailbox_sub_id: Optional[str] = None,
         bare_json_tag: Optional[str] = None,
     ) -> dict:
-        """Run one contract-bound agent turn: mailbox or built prompt, run, log, tag checks.
+        """Run one contract-bound agent turn: retry prompt or built prompt, run, log, tag checks.
 
-        `mailbox_sub_id` overrides the retry-mailbox key when it differs from the
-        session `sub_id` (the retry decorator deposits under its own `sub_id` kwarg
-        or the agent name).
+        `sub_id` keys the session and the retry mailbox; `@retry` deposits under the same key.
         """
         session = self.context_manager.get_session(id=id, sub_id=sub_id)
-        prompt_key = mailbox_sub_id or sub_id
-        prompt = self.context_manager.get_prompt(id=id, sub_id=prompt_key)
+        prompt = self.context_manager.get_prompt(id=id, sub_id=sub_id)
         if prompt is None:
             prompt = build_prompt()
-        # The mailbox is deliberately consumed for each run. Keep its initial
-        # contract separately so every validator retry can retain the context.
-        remember_contract = getattr(self.context_manager, "remember_prompt_contract", None)
-        if remember_contract:
-            remember_contract(id, prompt_key, prompt)
+        # The stage's first prompt (built or pre-seeded) is the contract a fresh-session retry resends
+        self.context_manager.remember_prompt_contract(id, sub_id, prompt)
 
         output = await self._run_agent(
             agent, input=prompt, session=session, context=context,
