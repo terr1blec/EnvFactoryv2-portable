@@ -284,8 +284,9 @@ def parse_proposal(value, *, design: TaskSpec, tool_names: set[str], max_steps: 
         if set(raw) != {"rejection"}:
             raise ModelOutputValidationError("A rejection contains only rejection.")
         rejection = raw["rejection"]
-        if not isinstance(rejection, dict) or set(rejection) != {"reason", "evidence"}:
-            raise ModelOutputValidationError("rejection needs exactly reason and evidence.")
+        # Only reason and evidence are kept; a rejection is routing, not data
+        if not isinstance(rejection, dict) or not {"reason", "evidence"} <= set(rejection):
+            raise ModelOutputValidationError("rejection needs reason and evidence.")
         if rejection["reason"] not in REJECTION_REASONS:
             raise ModelOutputValidationError(
                 f"rejection.reason must be one of {list(REJECTION_REASONS)}."

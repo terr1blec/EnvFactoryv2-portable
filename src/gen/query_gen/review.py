@@ -136,7 +136,7 @@ async def review(gen, context, task: Task, *, sub_id: str) -> dict:
                        if env in context.current_turn.init_state},
         evidence_schema=(
             "# Tools\n" + render_tools(gen.tool_manager.filter_tools(active), mode="md")
-            + "\n\n# State Schema\n" + gen.tool_manager.get_config_schema(active, mode="Python")
+            + "\n\n# State Schema\n" + gen.tool_manager.get_config_schema(active)
         ),
     )
     result = await gen._run_stage(

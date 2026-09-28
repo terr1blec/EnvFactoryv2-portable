@@ -37,7 +37,7 @@ from src.tools.world_author import (
     materialize_seed_states,
     validate_authoring_compatibility,
 )
-from src.utils.decorator import ModelOutputError, ModelOutputValidationError, retry
+from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.agent_tools import search, extract
 from src.utils.parser import parse_iso_time
 from src.utils.sketch import load_sketches_from_config
@@ -308,6 +308,7 @@ class ScenGen(Gen):
         ))
         self._commit_phases(chain, phases)
 
+    @retry("seed_agent")
     async def _seed_environment_states(
         self,
         chain: QueryGenContext,
@@ -315,73 +316,36 @@ class ScenGen(Gen):
         phase: Phase,
         effective_at: str,
         existing_state: Optional[dict] = None,
+        *,
+        sub_id: str,
     ) -> tuple[dict, dict]:
         """Generate and validate complete states for newly introduced environments."""
         scenario = chain.current_scenario
         assert scenario is not None, "Seed requires a planned Scenario."
         assert envs, "Seed requires at least one new environment."
-        prompt = SEED_AGENT_USER_PROMPT.format(
-            scenario=scenario.narrative, persona=chain.persona,
-            time=effective_at,
-            opening_event=phase.event.description,
-            envs=json.dumps(envs, ensure_ascii=False),
-            existing_state=json.dumps(existing_state or {}, ensure_ascii=False, indent=2),
-            schema=self.tool_manager.get_config_schema(envs, mode="JSON"),
-            public_tools=json.dumps(
-                self.tool_manager.filter_tools(envs),
-                ensure_ascii=False,
-                indent=2,
+        chain.world_prompt = SEED_AGENT_PROMPT
+        output = await self._run_stage(
+            self.seed_agent, id=chain.id, sub_id=sub_id, context=chain,
+            build_prompt=lambda: SEED_AGENT_USER_PROMPT.format(
+                scenario=scenario.narrative, persona=chain.persona,
+                time=effective_at,
+                opening_event=phase.event.description,
+                envs=json.dumps(envs, ensure_ascii=False),
+                existing_state=json.dumps(existing_state or {}, ensure_ascii=False, indent=2),
+                schema=self.tool_manager.get_config_schema(envs),
+                public_tools=json.dumps(self.tool_manager.filter_tools(envs), ensure_ascii=False, indent=2),
             ),
         )
-        chain.world_prompt = SEED_AGENT_PROMPT
-        candidate_prompt = prompt
-        for attempt in range(2):
-            candidate_sub_id = f"{self.seed_agent.name}:{uuid4().hex[:8]}"
-            try:
-                output = await self._run_stage(
-                    self.seed_agent,
-                    id=chain.id,
-                    sub_id=candidate_sub_id,
-                    context=chain,
-                    build_prompt=lambda: candidate_prompt,
-                )
-                if "seed" not in output:
-                    raise ModelOutputValidationError(
-                        "Your final output must include exactly one <seed></seed> block"
-                    )
-                proposal = _seed_proposal(output["seed"])
-                try:
-                    state, receipt = materialize_seed_states(
-                        self.tool_manager,
-                        proposal,
-                        envs,
-                        effective_at,
-                    )
-                except (ValueError, KeyError, TypeError, IndexError) as exc:
-                    raise ModelOutputValidationError(
-                        f"Complete Seed state is invalid: {exc}"
-                    ) from exc
-            except ModelOutputValidationError as exc:
-                if attempt:
-                    raise ModelOutputError(
-                        f"Max output retries reached for {self.seed_agent.name}: {exc}"
-                    ) from exc
-                self.logger.logger.warning(
-                    "⚠️ Seed state rejected; regenerating once from deterministic errors: %s",
-                    exc,
-                )
-                candidate_prompt = (
-                    prompt
-                    + "\n\n# Deterministic validation error\n"
-                    + str(exc)
-                    + "\n\nRegenerate the complete states for the same environments. "
-                    "Do not emit patches, summaries, tool calls, or a blocked response."
-                )
-                continue
-            finally:
-                self.context_manager.clear_prompt_contract(chain.id, candidate_sub_id)
-            break
-        return state, receipt
+        if "seed" not in output:
+            raise ModelOutputValidationError("Your final output must include exactly one <seed></seed> block")
+        proposal = _seed_proposal(output["seed"])
+        try:
+            return materialize_seed_states(self.tool_manager, proposal, envs, effective_at)
+        except (ValueError, KeyError, TypeError, IndexError) as exc:
+            raise ModelOutputValidationError(
+                f"Complete Seed state is invalid: {exc}. Emit the complete corrected states for "
+                "the same environments, not a patch."
+            ) from exc
 
     async def seed(self, chain: QueryGenContext) -> None:
         """Generate complete opening states for the first phase."""
@@ -393,6 +357,7 @@ class ScenGen(Gen):
             envs,
             scenario.phases[0],
             scenario.start_time,
+            sub_id=f"{self.seed_agent.name}:{scenario.phases[0].id}",
         )
         receipt["state_sha256"] = hashlib.sha256(
             json.dumps(

@@ -227,10 +227,7 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
                 mode="md",
             )
             + "\n\n# State Schema\n"
-            + gen.tool_manager.get_config_schema(
-                task_envs,
-                mode="Python",
-            )
+            + gen.tool_manager.get_config_schema(task_envs)
         ),
         trials=trials,
         calibration_indices=calibration,

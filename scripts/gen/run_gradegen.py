@@ -173,7 +173,7 @@ def _build_context(
         "# Tools\n"
         + render_tools(tool_manager.filter_tools(envs), mode="compact")
         + "\n\n# State Schema\n"
-        + tool_manager.get_config_schema(envs, mode="Python")
+        + tool_manager.get_config_schema(envs)
     )
     debug_id = f"{checkpoint.get('id', 'checkpoint')}-grade-debug-{uuid4().hex[:8]}"
     return GradeGenContext(

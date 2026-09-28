@@ -37,7 +37,7 @@ from src.gen.query_gen.run import QueryGen, QueryGenContext
 from src.gen.task_contract import (
     load_task_spec, parse_proposal, parse_task_spec, validate_check_results,
 )
-from src.utils.decorator import ModelOutputValidationError
+from src.utils.decorator import ModelOutputError, ModelOutputValidationError
 
 
 def _design():
@@ -180,8 +180,46 @@ def test_propose_parses_the_final_reply_after_forced_finalization(monkeypatch):
         config=SimpleNamespace(max_plan_calls=3),
         context_manager=GenContextManager(),
     )
-    result = asyncio.run(propose_stage.propose(gen, context, _design(), sub_id="proposal"))
+    task = Task(spec=_design())
+    result = asyncio.run(propose_stage.propose(gen, context, task, sub_id="proposal"))
     assert result["task"] == packet["task"]
+    assert task.construction["exploration"]["tools"] == ["Env_mark"]
+
+
+def test_propose_retry_keeps_the_exploration_of_its_earlier_run(monkeypatch):
+    context = QueryGenContext(
+        config=None, id="test",
+        scenarios=[Scenario(
+            start_time="2026-01-01T00:00:00",
+            phases=[Phase(id="phase", event=Event(description="Start"))],
+        )],
+        assistant_tools=[{"function": {"name": "Env_mark"}}],
+    )
+    context.start_turn()
+    explored = [{"role": "assistant", "content": "", "tools": [{"name": "Env_mark"}]},
+                {"role": "assistant", "content": "<proposal>{}</proposal>"}]
+    corrected = [{"role": "assistant", "content": f"<proposal>{json.dumps(_proposal())}</proposal>"}]
+    runs = iter([explored, corrected])
+
+    async def loop(gen, context, agent, prompt, *, sub_id, **_kwargs):
+        gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
+        return next(runs), {}, "assistant_final", {}
+
+    monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
+    gen = SimpleNamespace(
+        propose_agent=SimpleNamespace(name="ProposeAgent"),
+        config=SimpleNamespace(max_plan_calls=3, max_retries=1),
+        context_manager=GenContextManager(),
+    )
+    task = Task(spec=_design())
+    result = asyncio.run(propose_stage.propose(gen, context, task, sub_id="proposal"))
+    assert result["task"] == _proposal()["task"]
+    assert task.construction["exploration"]["tool_calls"] == 1
+
+    # Neither run explored, so the retry cannot skip exploration
+    runs = iter([corrected, corrected])
+    with pytest.raises(ModelOutputError, match="exploratory"):
+        asyncio.run(propose_stage.propose(gen, context, Task(spec=_design()), sub_id="proposal"))
 
 
 def test_design_evidence_and_judge_share_the_same_goal_ids():
@@ -290,7 +328,7 @@ def test_agent_ownership_is_split_between_querygen_and_gradegen(monkeypatch):
 
     grade = SimpleNamespace(
         contrast_model=model, grade_implement_model=model, grade_audit_model=model,
-        model_settings=model, non_think_model_settings=model,
+        model_settings=model, non_think_model_settings=model, contrast_model_settings=model,
     )
     GradeGen.load_agents(grade)
     assert [grade.contrast_agent.name, grade.grade_implement_agent.name,
@@ -384,6 +422,8 @@ def test_three_judge_feedback_routes_to_the_owning_stage(monkeypatch):
     monkeypatch.setattr(review_stage, "review", review_contract)
     monkeypatch.setattr(execute_stage, "judge_backward", judge_backward)
     monkeypatch.setattr(execute_stage, "judge_forward", judge_forward)
+    judge_noop = AsyncMock(return_value={"finish": False})
+    monkeypatch.setattr(execute_stage, "judge_noop", judge_noop)
     context = SimpleNamespace(turns=[])
     result = asyncio.run(judge_candidate(gen, context, task))
     assert result["route"] == "design"
@@ -398,6 +438,16 @@ def test_three_judge_feedback_routes_to_the_owning_stage(monkeypatch):
     task.reference.judge.decision = True
     task.reference.judge.check_results = {"finish": True}
     judge_forward.return_value = {"decision": True, "evidence": "Publicly derivable"}
+    review_contract.return_value = {"accepted": True, "feedback": []}
+    result = asyncio.run(judge_candidate(gen, context, task))
+    assert result["accepted"] and task.construction["noop_check_results"] == {"finish": False}
+
+    # A subgoal the opening state already satisfies tests no work
+    judge_noop.return_value = {"finish": True}
+    result = asyncio.run(judge_candidate(gen, context, task))
+    assert result["route"] == "design" and [item["judge"] for item in result["feedback"]] == ["noop"]
+
+    judge_noop.return_value = {"finish": False}
     review_contract.side_effect = RuntimeError("provider unavailable")
     result = asyncio.run(judge_candidate(gen, context, task))
     assert result["route"] == "infrastructure"
@@ -867,7 +917,6 @@ def test_contrast_calibrates_every_check_with_its_own_targeted_near_miss(monkeyp
         ("finish",), ("log",), ("keep_bob",),
     }
     assert ("near_miss_log", 1, True) in calls and len(task.construction["contrast_repairs"]) == 1
-    assert task.construction["noop_check_results"] == {"finish": False, "log": False, "keep_bob": True}
     assert "failed_case" not in task.construction
 
 
@@ -883,11 +932,14 @@ def test_contrast_failure_raises_the_case_error_and_keeps_admitted_cases(monkeyp
         judge=Judge(decision=True, check_results={"finish": True}),
     )
 
+    runs = []
+
     async def fake_case(gen, context, task, *, case_id, provenance, target_check_ids, **kwargs):
+        runs.append(case_id)
         if case_id == "heldout_alternative":
             await asyncio.sleep(0) # Let the near-miss finish first
             raise contrast_stage.ContrastCaseError(
-                "ValueError: no final reply", {"id": case_id, "judge_decision": None},
+                "ValueError: no final reply", {"id": case_id, "judge_decision": None}, repairable=True,
             )
         return {
             "id": case_id, "provenance": provenance, "final_state": {}, "state_diff": "",
@@ -909,5 +961,7 @@ def test_contrast_failure_raises_the_case_error_and_keeps_admitted_cases(monkeyp
     with pytest.raises(contrast_stage.ContrastCaseError, match="no final reply"):
         asyncio.run(contrast_stage.build_contrast_cases(gen, context, task))
     assert task.construction["failed_case"]["id"] == "heldout_alternative"
+    # An unfinished rollout is repaired once before the packet fails
+    assert runs.count("heldout_alternative") == 2
     admitted = [case["id"] for case in task.construction["cases"]]
     assert admitted[0] == "near_miss" and "heldout_alternative" not in admitted

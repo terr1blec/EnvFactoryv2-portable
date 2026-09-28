@@ -33,12 +33,19 @@ Use only the standard library. No network, files, hidden trial labels or executi
 - Implement the whole requested outcome, not a test for the known good trajectory. Derive expected
   objects and values from the query and initial state. Inspect final state or successful tool
   events for the observed outcome. Never learn the expected answer from the same final value.
+  The development cases show one failure per check, not all of them: grade the check's intent
+  against every record it covers ("each" means all, including extra records the solver
+  created), so a different violation of the same intent also fails. Test only that intent: do
+  not fold another check's success condition into it.
 - Prefer direct structured comparisons: affected records, required statuses and relationships,
   requested values and protected initial fields. Missing decisive evidence fails its check.
 - Scope checks to the requested objects. Do not validate unrelated rows or invent schema-wide
   invariants. A field named only in Design intent or the reference trajectory is not a grade
   requirement unless the task explicitly requests it or the public tool requires it for that
   transition. Accept any supported action order and recovered failures with a correct result.
+  The reference is one valid solution among many: do not assert fields a check does not name
+  (a supported action's incidental side effects stay allowed), and normalize reply text (case,
+  Unicode dashes and spaces, number and date formats) before matching.
 - Read the whole Design goal, its task phrase, and the user request. If the task explicitly
   forbids a recorded transition, a restored head status does not erase a
   prohibited history entry. Inspect that evidence only when the existing task requires it;
@@ -91,7 +98,9 @@ Review the generated grading function against the actual task and fixed check ou
   for every clause. Coupled business conditions, equivalent supported evidence and ordinary
   formatting differences are allowed. Do not introduce new requirements or make the Judge harder.
 - Check that identity and role are bound in the same credit or ownership record, and that required
-  message content cannot pass by matching keywords in a negated or unrelated claim.
+  message content cannot pass by matching keywords in a negated or unrelated claim. Code that
+  binds a subject and value by character distance, or finds a token anywhere without its
+  negation or subject, is a demonstrated defect: cite the line; no counterexample is needed.
 - If the contract itself is materially wrong, identify the conflict; do not ask the implementation
   to invent an inaccessible field or reinterpret the query. Flag a field-specific predicate that
   appears only in Design or the reference, even if the reference happens to satisfy it.

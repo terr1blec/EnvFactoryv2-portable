@@ -1720,8 +1720,7 @@ class PowerSectorEmissionsComplianceDesk:
         plan = self._current_plan(facility_id, unit_id)
         if plan is None:
             return {"error": "plan_not_found"}
-        plan.required_by_date = self._required_by(facility_id, unit_id)
-        return plan.model_dump()
+        return {**plan.model_dump(), "required_by_date": self._required_by(facility_id, unit_id)}
 
     @tool
     def update_monitoring_plan(self, facility_id: int, unit_id: str, update_reason: str,

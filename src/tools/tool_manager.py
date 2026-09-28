@@ -167,12 +167,11 @@ class ToolManager:
     # Client lifecycle
     # ------------------------------------------------------------------
 
-    def get_config_schema(self, servers: str | List[str], mode: str = "Python") -> str:
-        """Get the config schema(s) for one or more servers as a combined, labeled string.
+    def get_config_schema(self, servers: str | List[str]) -> str:
+        """Render the database models of one or more servers as labeled Python source.
 
-        Each server's schema is rendered as Python source code (``mode="Python"``) or JSON
-        schema (``mode="JSON"``) and prefixed with a ``## <server>`` header so multiple
-        environments stay distinguishable.
+        Source keeps defaults, default factories and validators that a JSON schema drops; each
+        server is prefixed with a ``## <server>`` header, followed by its reference constants.
         """
         if isinstance(servers, str):
             servers = [servers]
@@ -180,18 +179,13 @@ class ToolManager:
         blocks = []
         for server_name in servers:
             database_schema = self._servers[server_name]["database_schema"]
-            if mode == "Python":
-                body = "\n\n".join(inspect.getsource(model) for model in database_schema)
-                domains = self._value_domains(server_name)
-                if domains:
-                    body += (
-                        "\n\n# Module constants (reference values; enforcement depends"
-                        " on field declarations or explicit tool contracts)\n" + domains
-                    )
-            elif mode == "JSON":
-                body = json.dumps(database_schema[-1].model_json_schema(), ensure_ascii=False, indent=2)
-            else:
-                raise ValueError(f"Unknown mode '{mode}'. Use 'Python' or 'JSON'.")
+            body = "\n\n".join(inspect.getsource(model) for model in database_schema)
+            domains = self._value_domains(server_name)
+            if domains:
+                body += (
+                    "\n\n# Module constants (reference values; enforcement depends"
+                    " on field declarations or explicit tool contracts)\n" + domains
+                )
             blocks.append(f"## {server_name}\n{body}")
         return "\n\n".join(blocks)
 

@@ -589,8 +589,10 @@ class Gen(ABC):
                 APIConnectionError,
                 ConnectionError,
                 litellm.APIConnectionError,
+                litellm.APIError, # Unparseable or empty provider responses; request errors are not subclasses
                 litellm.InternalServerError,
                 litellm.RateLimitError,
+                litellm.ServiceUnavailableError,
                 litellm.Timeout,
             ) as e:
                 if attempt == self.config.connection_max_retries:
@@ -797,7 +799,13 @@ class Gen(ABC):
                     continue
                 if "blocked" in output_json:
                     raise WorldBlocked(str(output_json["blocked"]).strip() or "no reason given")
-                author.validate()
+                try:
+                    author.validate()
+                except ValueError as exc:
+                    # The session and the applied edits stay: repair what validation rejected
+                    prompt = f"The authored world failed validation: {exc}\nApply corrective edits, then finish."
+                    trajectory.append({"role": "user", "content": prompt})
+                    continue
                 break
             else:
                 raise WorldAuthoringExhausted(f"{agent.name} exhausted {max_steps} authoring rounds")

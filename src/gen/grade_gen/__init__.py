@@ -57,12 +57,15 @@ class GradeGenConfig(GenConfig):
     contrast_model: str = "deepseek"
 
     # Pipeline configuration
-    max_repairs: int = 2
+    max_repairs: int = 3
+    contrast_max_tokens: int = 32768 # Per step; a case step is one tool call, the cap bounds a degenerate completion
 
     def __post_init__(self) -> None:
         super().__post_init__()
         if self.max_repairs < 0:
             raise ValueError("max_repairs must be non-negative.")
+        if self.contrast_max_tokens < 1:
+            raise ValueError("contrast_max_tokens must be positive.")
 
 
 @dataclass
@@ -114,13 +117,14 @@ class GradeGen(Gen):
         self.grade_implement_model = self._load_model(self.config.grade_implement_model, replay_reasoning=False)
         self.grade_audit_model = self._load_model(self.config.grade_audit_model, replay_reasoning=False)
         self.contrast_model = self._load_model(self.config.contrast_model)
+        self.contrast_model_settings = self._load_model_setting(max_tokens=self.config.contrast_max_tokens)
 
     def load_agents(self) -> None:
         """Load and initialize agents using OpenAI Agent SDK."""
         self.contrast_agent = Agent(
             name="ContrastAgent",
             model=self.contrast_model,
-            model_settings=self.model_settings,
+            model_settings=self.contrast_model_settings,
             instructions=CONTRAST_AGENT_PROMPT,
         )
         self.grade_implement_agent = Agent(

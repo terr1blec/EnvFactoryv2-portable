@@ -112,8 +112,13 @@ def _collection_ids(rows, key: str, label: str) -> list[str]:
         if not isinstance(row, dict) or key not in row:
             raise ValueError(f"{label} row is missing key {key}")
         ids.append(str(row[key]))
-    if len(ids) != len(set(ids)) or (isinstance(rows, dict) and set(rows) != set(ids)):
-        raise ValueError(f"Inconsistent row keys at {label}")
+    if len(ids) != len(set(ids)):
+        raise ValueError(f"Duplicate {key} values at {label}")
+    for name, row_id in zip(rows if isinstance(rows, dict) else (), ids):
+        if row_id != name:
+            raise ValueError(
+                f"Inconsistent row keys at {label}: row {name!r} must be stored under its {key} {row_id!r}"
+            )
     return ids
 
 
@@ -208,6 +213,16 @@ def _pointer(path: tuple[str, ...]) -> str:
         str(part).replace("~", "~0").replace("/", "~1")
         for part in path
     )
+
+
+def _lookup(value, path):
+    """Read a segment path, or _MISSING when any segment is absent."""
+    for key in path:
+        try:
+            value = value[int(key)] if isinstance(value, list) else value[key]
+        except (KeyError, IndexError, TypeError, ValueError):
+            return _MISSING
+    return value
 
 
 def _same_json_value(left, right) -> bool:
@@ -314,14 +329,18 @@ def materialize_seed_states(
         if not isinstance(authored, dict):
             raise ValueError(f"Seed state for {env} must be an object")
         canonical = manager.canonicalize_config(env, deepcopy(authored))
-        if not _same_json_value(canonical, authored):
-            mismatches = sorted(_pointer(path) for path in changes(authored, canonical))
+        # Filled defaults and numeric widening are harmless; dropped or rewritten values are not
+        mismatches = sorted(
+            _pointer(path) for path in changes(authored, canonical)
+            if (value := _lookup(authored, path)) is not _MISSING and value != _lookup(canonical, path)
+        )
+        if mismatches:
             detail = ", ".join(mismatches[:12])
             if len(mismatches) > 12:
                 detail += f", +{len(mismatches) - 12} more"
             raise ValueError(
-                f"{env} is not a complete canonical database state. "
-                f"Changed paths: {detail}"
+                f"{env} is not a canonical database state; canonicalization dropped or "
+                f"changed: {detail}"
             )
 
         candidate = manager.advance_state(env, canonical, effective_at)
@@ -333,9 +352,14 @@ def materialize_seed_states(
             if not counter:
                 continue
             floor = _counter_floor(ids, spec)
-            previous = read(candidate, counter)
+            # An unauthored counter starts at the floor rather than failing on its missing key
+            *parent, leaf = parts(counter)
+            counters = _lookup(candidate, parent)
+            if not isinstance(counters, dict):
+                raise ValueError(f"{env} counter {counter} has no parent object")
+            previous = counters.get(leaf, 0)
             adjusted = max(previous, floor)
-            replace(candidate, counter, adjusted)
+            counters[leaf] = adjusted
             if adjusted != previous:
                 automatic_changes[f"{env}{counter}"] = {
                     "before": previous,

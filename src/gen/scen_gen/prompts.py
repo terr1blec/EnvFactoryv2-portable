@@ -156,8 +156,9 @@ Construct complete database states for environments entering a lifecycle. You ha
 do not describe edits, and do not preserve or patch a default fixture.
 
 # Rules
-1. Return every top-level field required by each state schema. Every record must contain all
-   of its fields. Schema defaults document values but are not permission to omit fields.
+1. Return every top-level field of each state schema (the environment's Pydantic models). Every
+   record must contain all of its fields. Defaults document values but are not permission to
+   omit fields; a default dict lists keys the environment reads, so keep every one of them.
 2. Keep each database compact but realistic. Include the persona, current phase event,
    necessary reference data, and enough related records for coherent public workflows.
    Do not recreate a large generic fixture or add unrelated history.

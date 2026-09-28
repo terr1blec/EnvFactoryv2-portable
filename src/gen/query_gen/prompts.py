@@ -129,6 +129,9 @@ not current work, and a tool's existence does not grant the user another actor's
   express that condition in a constraint or in the relevant check intent and dependencies.
   Distinguish private preparation and reservation from each public publication action.
 - Use prior rejection evidence to change only the unsupported part, not discard supported work.
+- Each phase should demand more reasoning than the last. When earlier tasks were rated, make
+  this one harder than the latest rating, using what its reason says would raise it where the
+  phase genuinely supports it: real record sets, derivations and conditions, never artificial traps.
 
 # Output
 Return one complete Design TaskSpec, optionally enclosed in <spec>...</spec>:
@@ -165,6 +168,9 @@ DESIGN_USER_PROMPT = """# Scenario
 
 # Conversation History
 {history}
+
+# Difficulty of Earlier Tasks
+{difficulty}
 {state}
 # Rejected Designs (revise the relevant design defect)
 {rejected}
@@ -189,6 +195,7 @@ Design fields are immutable. If they are infeasible, reject with concrete eviden
 # Verify before writing
 - Resolve the actual unfinished work and the full affected set. Select a supported outcome with
   public evidence. If no useful supported work remains, reject with concrete state evidence.
+  A subgoal the opening state already satisfies is not work: reject it as no_eligible_option.
 - A new report, reconciliation or handoff request may follow already-correct event updates.
   It needs a useful outcome the user has not yet received, not proof that the database is broken.
 - The decision need not separate two competing options. For a reconciliation or multi-object
@@ -214,7 +221,8 @@ Design fields are immutable. If they are infeasible, reject with concrete eviden
   {"$from": {"call": "call_id", "path": ["result_key"]}}. Use an empty path for the
   entire result. Other arguments must be derivable from
   the task, history, public tool schema, or earlier public results; Forward Judge checks this.
-- Exploration calls are disposable. The host executes tool_calls afresh from the frozen opening.
+- Exploration calls are disposable. The host executes tool_calls afresh from the frozen opening,
+  so carry over every argument that made an exploratory call succeed.
 - Honor temporal language in the request across every public action. If coordination must happen
   before publication, place it before publishing a CVE as well as before publishing an advisory;
   private preparation or reservation does not itself count as publication.
@@ -241,7 +249,7 @@ Return one <proposal> containing exactly one of these shapes:
    "tool_calls_proof": ["call_id"]}}}
 
 2. Final rejection:
-{"rejection": {"reason": "...", "evidence": "..."}}
+{"rejection": {"reason": "exactly one of the reason codes above", "evidence": "..."}}
 
 Enclose the object in <proposal>...</proposal> or return it directly.
 

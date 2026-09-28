@@ -328,7 +328,7 @@ class QueryGen(Gen):
                 proposal = await propose.propose(
                     self,
                     context,
-                    design_spec,
+                    task,
                     sub_id=(
                         f"{self.propose_agent.name}:"
                         f"{len(context.turns)}:{task.candidate_index}"
@@ -360,7 +360,6 @@ class QueryGen(Gen):
                     "tool_calls": proposal["tool_calls"],
                     "evidence": proposal["evidence"],
                     "reference_reply": proposal["task"]["reference_reply"],
-                    "exploration": proposal["exploration"],
                 })
                 task.reference = execute.execute_plan(self, context, task)
                 if task.reference.termination_reason != "assistant_final":
@@ -509,6 +508,7 @@ class QueryGen(Gen):
                 next_phase,
                 effective_at,
                 existing_state=base,
+                sub_id=f"SeedAgent:{next_phase.id}:{attempt}",
             )
             base.update(deepcopy(seeded_states))
 
@@ -522,7 +522,7 @@ class QueryGen(Gen):
             existing_envs=json.dumps(existing_envs, ensure_ascii=False),
             seeded_envs=json.dumps(new_envs, ensure_ascii=False),
             schema=(
-                self.tool_manager.get_config_schema(existing_envs, mode="Python")
+                self.tool_manager.get_config_schema(existing_envs)
                 if existing_envs else "(none)"
             ),
         )

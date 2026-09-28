@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
-from src.gen.task_contract import TaskSpec, parse_proposal, render_task_spec
+from src.gen.task_contract import parse_proposal, render_task_spec
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.parser import parse_structured_output
 from src.gen.query_gen.query import Task, render_ladder, render_turns
@@ -33,16 +33,16 @@ def render_context(gen, context: QueryGenContext) -> str:
 async def propose(
     gen,
     context: QueryGenContext,
-    design: TaskSpec,
+    task: Task,
     *,
     sub_id: str,
     feedback: str = "",
 ) -> dict:
-    """Realize the Design spec after exploring public tools on a disposable world."""
+    """Realize the task's Design spec after exploring public tools on a disposable world."""
     agent = gen.propose_agent
     prompt = PROPOSE_USER_PROMPT.format(
         context=render_context(gen, context),
-        design=render_task_spec(design),
+        design=render_task_spec(task.spec),
         feedback=(
             "# Prior Proposal or Judge Failure\n"
             f"{feedback}\nCorrect the task, tool_calls or evidence while preserving Design. "
@@ -55,6 +55,14 @@ async def propose(
         gen, context, agent, prompt, sub_id=sub_id,
         use_mailbox=True, raise_on_error=True,
     )
+    # Recorded on the task so a kept-session retry keeps the exploration of its earlier run
+    exploration = task.construction.setdefault("exploration", {"tools": [], "log_sub_id": sub_id})
+    exploration["tools"] += [
+        call["name"]
+        for step in trajectory if step.get("role") == "assistant"
+        for call in step.get("tools", [])
+    ]
+    exploration["tool_calls"] = len(exploration["tools"])
     if reason != "assistant_final":
         raise ModelOutputValidationError(f"Propose did not finish a valid final reply ({reason}).")
     final_text = trajectory[-1].get("content", "")
@@ -62,22 +70,14 @@ async def propose(
     tool_names = {tool["function"]["name"] for tool in context.assistant_tools}
     proposal = parse_proposal(
         payload,
-        design=design,
+        design=task.spec,
         tool_names=tool_names,
         max_steps=gen.config.max_plan_calls,
     )
-    calls = [
-        call["name"]
-        for step in trajectory if step.get("role") == "assistant"
-        for call in step.get("tools", [])
-    ]
-    if "rejection" not in proposal and not tool_names.intersection(calls):
+    if "rejection" not in proposal and not tool_names.intersection(exploration["tools"]):
         raise ModelOutputValidationError(
             "A proposal needs at least one exploratory public tool call."
         )
-    proposal["exploration"] = {
-        "tool_calls": len(calls), "tools": calls, "log_sub_id": sub_id,
-    }
     return proposal
 
 

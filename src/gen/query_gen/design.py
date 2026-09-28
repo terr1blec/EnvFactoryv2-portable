@@ -53,7 +53,7 @@ def render_state(state: dict) -> str:
     return json.dumps(_compact_state(state), ensure_ascii=False, indent=2)
 
 
-@retry("design_agent", max_retries=1)
+@retry("design_agent")
 async def design(
     gen,
     context: QueryGenContext,
@@ -86,6 +86,11 @@ async def design(
             event=pending[0].event.description,
             tools=render_tools(context.assistant_tools, mode="md"),
             history=render_turns(context.turns),
+            difficulty="\n".join(
+                f"- Turn {index + 1}: {rating['level']}. {rating['reason']}"
+                for index, past in enumerate(context.turns)
+                if past.best_task and (rating := past.best_task.construction.get("difficulty"))
+            ) or "None rated yet.",
             state=state,
             rejected="\n".join(
                 f"- {reason}\n{render_task_spec(item)}"

@@ -20,15 +20,16 @@ if TYPE_CHECKING:
     from src.gen.query_gen.run import QueryGenContext
 
 
-MAX_CASE_REPAIRS = 1 # A case whose judged labels miss its target is re-run once with that outcome
+MAX_CASE_REPAIRS = 1 # A case that misses its target or never finishes is re-run once with that outcome
 
 
 class ContrastCaseError(ValueError):
     """A case that was not admitted, carrying the trial it produced for diagnosis."""
 
-    def __init__(self, message: str, case: dict):
+    def __init__(self, message: str, case: dict, repairable: bool = False):
         super().__init__(message)
         self.case = case
+        self.repairable = repairable
 
 
 def _case_brief(case: dict) -> dict:
@@ -95,8 +96,9 @@ async def execute_contrast_case(
         instruction=instruction, contrast_against=contrast_against,
         repair_feedback=repair_feedback,
     )
+    unfinished = attempt.termination_reason != "assistant_final"
     try:
-        if attempt.termination_reason != "assistant_final":
+        if unfinished:
             raise ValueError(f"{case_id} produced no final reply ({attempt.termination_reason}).")
         divergence = execute.replay_attempt(gen, context, attempt, prefix)
         if divergence:
@@ -108,13 +110,13 @@ async def execute_contrast_case(
         if attempt.judge.termination_reason in {"error", "missing_verdict"}:
             raise ValueError(f"{case_id} has no valid Judge verdict.")
     except Exception as exc:
-        # Without a verdict the labels are unverified, so the case cannot be repaired
+        # Without a verdict the labels are unverified; only a rollout that never finished is repairable
         unverified = evidence.trial(
             attempt, case_id, provenance, label_source="unverified",
             target_check_ids=target_check_ids,
         )
         raise ContrastCaseError(
-            f"{type(exc).__name__}: {exc}", {**unverified, "judge_decision": None},
+            f"{type(exc).__name__}: {exc}", {**unverified, "judge_decision": None}, repairable=unfinished,
         ) from exc
     return evidence.trial(
         attempt, case_id, provenance, label_source="contract_audit",
@@ -123,14 +125,14 @@ async def execute_contrast_case(
 
 
 async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> None:
-    """Build the contrast packet: one targeted near-miss per check, two heldout cases, no-op labels.
+    """Build the contrast packet: one targeted near-miss per check and two heldout cases.
 
     A negative counts as coverage only for the check it targets, so every check is calibrated by a
     case aimed at it. Cases run concurrently on their own sessions and worlds; the heldout negative
     waits only for the development case it is contrasted with.
     """
     task.construction["input_identity"] = evidence.input_identity(gen, context, task)
-    for key in ("cases", "failed_case", "noop_check_results", "contrast_repairs"):
+    for key in ("cases", "failed_case", "contrast_repairs"):
         task.construction.pop(key, None)
     checks = {check.id: check for check in task.spec.checks}
     check_ids = set(checks)
@@ -168,11 +170,12 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
                 produced = exc.case if isinstance(exc, ContrastCaseError) else case or {}
                 failed = {**produced, "id": case_id, "split": split, "error": f"{type(exc).__name__}: {exc}"}
                 labels = failed.get("check_results")
-                retryable = (
-                    repair_attempt < MAX_CASE_REPAIRS
-                    and isinstance(failed.get("judge_decision"), bool)
+                judged = (
+                    isinstance(failed.get("judge_decision"), bool)
                     and isinstance(labels, dict) and set(labels) == check_ids
                 )
+                repairable = judged or (isinstance(exc, ContrastCaseError) and exc.repairable)
+                retryable = repair_attempt < MAX_CASE_REPAIRS and repairable
                 if not retryable:
                     task.construction.setdefault("failed_case", failed)
                     raise
@@ -196,9 +199,10 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
         else:
             case_id = f"near_miss_{check_id}"
             instruction = (
-                f"Complete every goal except {check_id}. Fail its intended outcome while "
-                f"keeping the other goals correct: {checks[check_id].intent}. "
-                f"The task phrase is: {phrase(check_id)}"
+                f"Complete every goal except {check_id}. Fail its intended outcome: "
+                f"{checks[check_id].intent}. Keep the other goals correct unless failing this one "
+                "requires breaking a goal it is coupled with; a reported fact fails by being wrong "
+                f"or omitted. The task phrase is: {phrase(check_id)}"
             )
         return add_case(
             expected=False, split="development", case_id=case_id, provenance="near_miss",
@@ -219,24 +223,6 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
             contrast_against=[await counterpart],
         )
 
-    async def noop_labels() -> dict:
-        noop = Attempt(
-            trajectory=[
-                {"role": "user", "content": task.query},
-                {"role": "assistant", "content": "I did not perform the requested work.", "tools": []},
-            ],
-            final_state=deepcopy(context.current_turn.init_state),
-            termination_reason="assistant_final",
-        )
-        await execute.judge_backward(
-            gen, context,
-            sub_id=f"{gen.backward_judge_agent.name}:{len(context.turns)}:{task.candidate_index}:case:noop",
-            task=task, attempt=noop,
-        )
-        if set(noop.judge.check_results) != check_ids:
-            raise ValueError("No-op audit lacks complete check-level labels.")
-        return dict(noop.judge.check_results)
-
     near_misses = [asyncio.ensure_future(near_miss(check_id)) for check_id in order]
     alternative = asyncio.ensure_future(add_case(
         expected=True, split="heldout", case_id="heldout_alternative", provenance="alternative",
@@ -250,15 +236,14 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
         contrast_against=[reference_case],
     ))
     negative = asyncio.ensure_future(heldout_negative(near_misses[order.index(heldout_target)]))
-    noop = asyncio.ensure_future(noop_labels())
     jobs = [*near_misses, alternative, negative]
     try:
-        await asyncio.gather(*jobs, noop)
+        await asyncio.gather(*jobs)
     except BaseException:
         # The first failure decides the packet; stop the rest before surfacing it
-        for job in (*jobs, noop):
+        for job in jobs:
             job.cancel()
-        await asyncio.gather(*jobs, noop, return_exceptions=True)
+        await asyncio.gather(*jobs, return_exceptions=True)
         raise
     finally:
         # Admitted cases stay visible for diagnosis even when the packet is incomplete
@@ -266,4 +251,3 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
             job.result() for job in jobs
             if job.done() and not job.cancelled() and job.exception() is None
         ]
-    task.construction["noop_check_results"] = noop.result()

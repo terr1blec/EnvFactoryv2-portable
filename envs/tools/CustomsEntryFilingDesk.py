@@ -985,7 +985,6 @@ AUTHORING_POLICY = {
                          "counter_base": 10, "counter_offset": 1},
         "/entries": {"key": "entry_number", "counter": "/entry_serial_counter",
                      "counter_pattern": r"^ABC(\d{7})-\d$", "counter_base": 10, "counter_offset": 1},
-        "/entry_lines": {"key": "line_item_identifier"},
         "/pscs": {"key": "psc_id", "counter": "/psc_counter",
                   "counter_pattern": r"^PSC-\d{4}-(\d{6})$", "counter_base": 10, "counter_offset": 1},
         "/liquidations": {"key": "liquidation_id", "counter": "/liquidation_counter",

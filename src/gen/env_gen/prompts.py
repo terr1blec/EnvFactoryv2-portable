@@ -394,7 +394,9 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
   `protected` contains immutable prefixes. `*` matches one path segment in a policy. All other
   paths are read-only; never grant the empty root. Seed can rebind designated fixture identity
   and supporting history; Advance can write external effects, not user outcomes or identity.
-  `collections` maps collection pointers to dictionaries with `key` (row ID field) and optional
+  `collections` maps collection pointers to dictionaries with `key` (row ID field; for a dict
+  collection every row is stored under exactly this field's value, so a composite-keyed dict is
+  not a collection) and optional
   `counter` (exact JSON pointer to its numeric ID counter). The host assumes a base-10 numeric suffix
   and stores the next ID by default. Declare `counter_prefix` when only IDs with one exact prefix
   participate in that allocator. If the environment differs, declare `counter_base` (2-36) and
@@ -408,7 +410,8 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
   generic transition frameworks. Missing policy means author inspection only, not unrestricted edits.
   The host WorldAuthor owns path permissions, protected fields, clock ownership, and automatic
   counter maintenance; this hook owns only domain invariants. Do not reject the host's permitted
-  counter increment as a protected edit.
+  counter increment as a protected edit. Its authors cannot call tools, so each error names the
+  offending record and field and the values that would be accepted.
 
 ## 2. Environment class
 - Name it exactly the sketch's `name`; `def __init__(self, config: dict)` builds `self.config = MainModel(**config)`.
@@ -428,12 +431,15 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
 - Inbound discovery must include non-default rows authored after initialization. Implement the
   sketch's list/search or related-record navigation over current state, never hardcoded seed ids.
 - Input semantics: every meaningful parameter affects behavior. Validate the complete request before the first write; malformed nested inputs must return a controlled refusal rather than crash or be silently ignored.
+- Read tools (get, list, search, check and similar) never write state, not even a recomputed
+  derived field on a live `self.config` object: compute it into the returned copy.
 - Outcome semantics: a completed negative business outcome returns the resulting domain object and counts as success. Reserve error/refusal responses for requests that are not accepted; they and caught exceptions leave the complete state unchanged. Repeating a commit-style call must not duplicate its effect.
 - Closure: every field and reachable status is produced, observable when needed, and consumed by a workflow. Remove dead declarations; implement time-driven transitions only as explicit successful tool effects.
 
 # Determinism
 The same tool calls on the same state must always yield the same result and state.
 - No `random`, `secrets`, `uuid`, or `numpy.random`: derive IDs and any varying value deterministically from state (e.g. an incrementing counter in `self.config`). If you need RNG, seed it from state (`random.Random(self.config.<seed>)`), never the bare or global RNG.
+- An ID allocator must never return an ID already present anywhere in state, including rows nested in lists: Seed authors records without advancing counters, so skip taken IDs.
 - No builtin `hash()`, and no output ordered by iterating a `set` or string-keyed `dict`: all are salted per process (PYTHONHASHSEED) and vary across replays — sort explicitly instead.
 - No `Set[...]`/`FrozenSet[...]` fields anywhere in `self.config` (the Pydantic state model), even if you never rely on their iteration order: JSON round-tripping (`model_dump()` then reloading) can itself reorder the set depending on the process's hash seed, so `TOOL_CLASS(config.model_dump()) != TOOL_CLASS(config)` intermittently. Use `List[...]` (dedup on insert) instead.
 - No real clock (`datetime.now()`, `time.time()`): time is the `current_time` string in state, advancing only when a tool updates it.
@@ -529,6 +535,8 @@ Each [L*] PASS must be grounded in relevant calls and observations from this att
 [L5] Input Validation: Invalid constrained inputs must be rejected consistently without crashes, silent coercion, ignored parameters, or partial writes.
     - Probe at least one high-risk typed, enum-like, or constrained parameter with an invalid value.
     - For meaningful option parameters, confirm representative legal values produce observably different behavior.
+    - Set each optional argument of a mutating tool alone, without the other optional arguments, and
+      confirm a follow-up read shows its effect; an argument honoured only in combination is ignored.
     - For nested request payloads, probe malformed elements in each distinct mutation branch identified from source.
 [L6] Identifier Discoverability: Every opaque identifier required by a downstream call must be obtainable from an earlier tool result.
     - Demonstrate the discovery chain without using IDs copied from source or raw state.

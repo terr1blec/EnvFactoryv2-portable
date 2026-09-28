@@ -473,7 +473,8 @@ async def judge_backward(
             ),
             trajectory=json.dumps(normalized_trajectory, ensure_ascii=False, indent=2),
             final_reply=final_reply or "(missing)",
-            verification_contract=BACKWARD_AUDIT_PROMPT if route_owner else CHECK_RESULTS_PROMPT,
+            verification_contract=(BACKWARD_AUDIT_PROMPT if route_owner else CHECK_RESULTS_PROMPT)
+            + f"The check_results keys are exactly: {json.dumps([check.id for check in task.spec.checks])}\n",
             tool_calls=attempt.tool_calls,
             subgoals=len(task.spec.checks),
         )
@@ -596,12 +597,29 @@ async def judge_forward(
     return {"decision": decision, "evidence": evidence, **_parse_difficulty(output_json)}
 
 
+async def judge_noop(gen, context: QueryGenContext, task: Task, *, sub_id: str) -> Dict[str, bool]:
+    """Label every check on an attempt that does nothing; the grader must reproduce these labels."""
+    noop = Attempt(
+        trajectory=[
+            {"role": "user", "content": task.query},
+            {"role": "assistant", "content": "I did not perform the requested work.", "tools": []},
+        ],
+        final_state=deepcopy(context.current_turn.init_state),
+        termination_reason="assistant_final",
+    )
+    await judge_backward(gen, context, sub_id=sub_id, task=task, attempt=noop)
+    return dict(noop.judge.check_results)
+
+
 async def judge_candidate(
     gen,
     context: QueryGenContext,
     task: Task,
 ) -> dict:
-    """Run Review, Backward Judge, and Forward Judge in parallel."""
+    """Run Review, both Judges and the no-op labelling in parallel.
+
+    A subgoal that doing nothing already satisfies rewards no work, so it is routed back to Design.
+    """
     from .review import review
 
     assert task.reference is not None and task.spec is not None
@@ -626,13 +644,15 @@ async def judge_candidate(
         task,
         sub_id=f"{gen.forward_judge_agent.name}:{prefix}",
     )
-    review_result, backward_error, forward = await asyncio.gather(
+    noop_job = judge_noop(gen, context, task, sub_id=f"{gen.backward_judge_agent.name}:{prefix}:noop")
+    review_result, backward_error, forward, noop = await asyncio.gather(
         review_job,
         backward_job,
         forward_job,
+        noop_job,
         return_exceptions=True,
     )
-    for result in (review_result, backward_error, forward):
+    for result in (review_result, backward_error, forward, noop):
         if isinstance(result, BaseException) and not isinstance(result, Exception):
             raise result
 
@@ -713,6 +733,23 @@ async def judge_candidate(
             "judge": "forward", "owner": "propose", "check_id": "tool_calls",
             "evidence": forward["evidence"],
         })
+    if isinstance(noop, Exception):
+        findings.append({
+            "judge": "noop", "owner": "infrastructure", "check_id": "",
+            "evidence": f"{type(noop).__name__}: {noop}",
+        })
+    else:
+        task.construction["noop_check_results"] = noop
+        idle = sorted(check.id for check in task.spec.checks if check.kind == "subgoal" and noop[check.id])
+        if idle:
+            findings.append({
+                "judge": "noop", "owner": "design", "check_id": ",".join(idle),
+                "evidence": (
+                    "Doing nothing already satisfies these subgoals, so they reward no work. Make a "
+                    "condition that must merely stay true a constraint, or replace it with an "
+                    "outcome the user still needs."
+                ),
+            })
     owners = {item["owner"] for item in findings}
     route = "design" if "design" in owners else (
         "propose" if "propose" in owners else "infrastructure" if findings else ""
