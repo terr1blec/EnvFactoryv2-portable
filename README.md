@@ -136,6 +136,26 @@ export training data. `audited: false` marks this distinction. Exit 0 means an
 assistant final reply was produced, not that the task passed. The normal pipeline
 continues to apply its existing role-specific audits and qualification gates.
 
+## Independent evaluation
+
+Run independent solver attempts, judge their executed evidence, and aggregate planned-sample
+success rates over the final exported RL JSONL dataset. See [EnvEval](Evalsystem/README.md)
+for terminal input/trajectory visualization, offline replay, resumable runs, separate judging and server-side Qwen/SGLang configuration.
+
+```bash
+python -m Evalsystem --input data_v5/rl/your_latest_slime_rl.jsonl
+# Existing local model service (QWEN_CHECKPOINT and QWEN_ENDPOINT must be set):
+python -m Evalsystem --input data_v5/rl/your_latest_slime_rl.jsonl --backend sglang
+```
+
+An async pipeline can call the same runner after exporting RL data:
+
+```python
+from Evalsystem import evaluate
+result = await evaluate(exported_rl_path, backend="api", samples=4)
+# result contains run_dir, complete, per-judge reports, and comparison.
+```
+
 ## Prepare Data
 
 ```bash

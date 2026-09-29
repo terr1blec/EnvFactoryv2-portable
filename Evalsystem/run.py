@@ -1,0 +1,343 @@
+"""RL evaluation CLI: prepare, run, inspect, replay and summarize."""
+import argparse
+import asyncio
+import copy
+import re
+import shutil
+import subprocess
+from datetime import datetime
+from functools import partial
+from rich.text import Text
+from pathlib import Path
+
+import yaml
+from dotenv import load_dotenv
+
+from .core.config import ROOT, expand, load
+from .evaluation.judge import judge, reparse_errors
+from .evaluation.metrics import summarize
+from .evaluation.grade import grade_judge
+from .evaluation.compare import compare_judges
+from .evaluation.prompts import JUDGE_PROMPT
+from .runtime.rollout import rollout
+from .core.storage import archive, now, read, write, evidence_dir, write_run_readme
+from .core.tasks import freeze_tasks, load_tasks, make_manager
+from .ui.terminal import Terminal
+
+
+def key(task, model, sample):
+    return f'{task["id"]}__{model["name"]}__{sample:03d}'
+
+
+def prepare(config_path, run_dir, **overrides):
+    cfg = load(config_path, **overrides)
+    existing = evidence_dir(run_dir)
+    if (existing / 'manifest.json').exists():
+        if read(existing / 'manifest.json')['config'] != cfg:
+            raise ValueError('Run settings are frozen; use a new run directory for changed settings')
+        return
+    if run_dir.exists() and any(run_dir.iterdir()):
+        raise ValueError('New runs need an empty directory')
+    output_dir = run_dir
+    run_dir = output_dir / 'details'
+    run_dir.mkdir(parents=True, exist_ok=True)
+    tasks = freeze_tasks(load_tasks(cfg['tasks']), run_dir)
+    revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    # Save the implementation used, including uncommitted/new EnvEval files; no hashes needed.
+    for folder in ('Evalsystem',):
+        shutil.copytree(ROOT / folder, run_dir / 'implementation' / folder,
+                        ignore=shutil.ignore_patterns('__pycache__', 'output'))
+    for source in ('src/tools/tool_manager.py', 'src/tools/tool_parser.py', 'src/data/process_data.py',
+                   'src/gen/query_gen/prompts.py', 'src/gen/grade_gen/grade.py', 'src/gen/evidence.py',
+                   'src/utils/code.py'):
+        target = run_dir / 'implementation' / source
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / source, target)
+    manifest = {'version': 2, 'created_at': now(), 'git_revision': revision,
+                                    'config': cfg, 'task_count': len(tasks),
+                                    'planned_attempts': len(tasks) * sum(m['n_samples'] for m in cfg['solvers'])}
+    write(run_dir / 'manifest.json', manifest)
+    write_run_readme(output_dir, manifest, tasks)
+
+
+def failed_runs(path, session_id=None):
+    paths = list((path.parent / 'history' / path.stem).glob('*.json'))
+    if path.exists():
+        paths.append(path)
+    records = [read(p) for p in paths]
+    return sum(r.get('status') == 'error' and (session_id is None or r.get('attempt_session_id') == session_id) for r in records)
+
+
+async def run_rollouts(run_dir, manifest, tasks, display=None):
+    cfg = manifest['config']
+    managers = {t['id']: make_manager(t, run_dir) for t in tasks}
+    async def run_model(model):
+        semaphore = asyncio.Semaphore(model['concurrency'])
+        async def one(task, sample):
+            path = run_dir / 'attempts' / (key(task, model, sample) + '.json')
+            label = key(task, model, sample)
+            async with semaphore:
+                if path.exists() and read(path)['status'] == 'complete':
+                    if display:
+                        display.emit('skip', label, reason='已有完整 rollout，跳过')
+                    return
+                allowance = cfg.get('retries', {}).get('attempts', 0)
+                if failed_runs(path) > allowance and display:
+                    display.emit('skip', label, reason='故障重试次数已用完；保留失败记录')
+                while failed_runs(path) <= allowance:
+                    archive(path)
+                    kwargs = {'on_event': partial(display.emit, label=label)} if display else {}
+                    result = await rollout(task, model, cfg['runtime'], managers[task['id']], sample, path, **kwargs)
+                    if result['status'] != 'complete' and failed_runs(path) <= allowance and display:
+                        display.emit('retry', label)
+                    if result['status'] == 'complete':
+                        break
+        await asyncio.gather(*(one(task, sample) for task in tasks for sample in range(model['n_samples'])))
+    try:
+        await asyncio.gather(*(run_model(model) for model in cfg['solvers']))
+    finally:
+        for manager in managers.values():
+            manager.shutdown()
+
+
+async def run_judges(run_dir, manifest, tasks, judge_id, judge_config=None, display=None, mode='llm'):
+    cfg = manifest['config']
+    private = read(run_dir / 'private.json') if (run_dir / 'private.json').exists() else {}
+    if mode == 'grade':
+        config = {'backend': 'grade', 'execution_timeout_seconds': 10, 'concurrency': 1,
+                  'trajectory_contract': 'executed_calls_raw_results_and_current_final_reply_v1'}
+    else:
+        config = copy.deepcopy(judge_config or cfg['judge'])
+        if config.get('backend', 'api') != 'api':
+            raise ValueError('LLM Judge uses an OpenAI-compatible API endpoint')
+        if 'api_key' in config:
+            raise ValueError('Use api_key_env')
+        if 'prompt' not in config:
+            config['prompt'] = Path(config['prompt_path']).read_text() if config.get('prompt_path') else JUDGE_PROMPT
+    settings_path = run_dir / 'judgments' / judge_id / 'settings.json'
+    if settings_path.exists() and read(settings_path) != config:
+        raise ValueError('Judge settings changed; choose a different --judge-id')
+    if not settings_path.exists():
+        # Rejudging can use newer code than the rollout's original implementation snapshot.
+        for source in ('Evalsystem/evaluation/judge.py', 'Evalsystem/evaluation/prompts.py',
+                       'Evalsystem/evaluation/grade.py', 'Evalsystem/runtime/backends.py',
+                       'src/gen/grade_gen/grade.py', 'src/gen/evidence.py', 'src/utils/code.py'):
+            target = settings_path.parent / 'implementation' / source
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / source, target)
+    write(settings_path, config)
+    semaphore = asyncio.Semaphore(config['concurrency'])
+    async def one(task, model, sample):
+        basename = key(task, model, sample) + '.json'
+        attempt_path = run_dir / 'attempts' / basename
+        path = settings_path.parent / basename
+        label = f'{key(task, model, sample)} / {"Grade function" if mode == "grade" else "LLM Judge"}'
+        async with semaphore:
+            if not attempt_path.exists():
+                if display:
+                    display.emit('skip', label, reason='rollout 尚未运行')
+                return
+            attempt = read(attempt_path)
+            if attempt['status'] != 'complete':
+                if display:
+                    display.emit('skip', label, reason='rollout 未完成；不进行判分')
+                return
+            if path.exists():
+                existing = read(path)
+                if existing.get('attempt_session_id') != attempt['session_id']:
+                    archive(path)
+                elif existing['status'] == 'complete':
+                    if display:
+                        display.emit('skip', label, reason='已有当前轨迹的完整判分')
+                    return
+            allowance = 0 if mode == 'grade' else cfg.get('retries', {}).get('judgments', 1)
+            if failed_runs(path, attempt['session_id']) > allowance and display:
+                display.emit('skip', label, reason='Judge 重试次数已用完；保留失败记录')
+            while failed_runs(path, attempt['session_id']) <= allowance:
+                archive(path)
+                kwargs = {'on_event': partial(display.emit, label=label)} if display else {}
+                evaluator = grade_judge if mode == 'grade' else judge
+                result = await evaluator(task, attempt, config, path, private=private.get(task['id'], {}), **kwargs)
+                if result['status'] != 'complete' and failed_runs(path, attempt['session_id']) <= allowance and display:
+                    display.emit('retry', label)
+                if result['status'] == 'complete':
+                    break
+    await asyncio.gather(*(one(task, model, sample) for task in tasks for model in cfg['solvers']
+                           for sample in range(model['n_samples'])))
+
+
+def replay(run_dir, manifest, tasks, display, task_id=None, solver=None, sample=0, judge_id='primary'):
+    """Render one saved attempt and judgment without loading a backend or environment."""
+    selected = next((t for t in tasks if t['id'] == (task_id or tasks[0]['id'])), None)
+    if selected is None:
+        raise ValueError(f'Unknown task: {task_id}')
+    model = next((m for m in manifest['config']['solvers'] if m['name'] == (solver or manifest['config']['solvers'][0]['name'])), None)
+    if model is None:
+        raise ValueError(f'Unknown solver: {solver}')
+    path = run_dir / 'attempts' / (key(selected, model, sample) + '.json')
+    if not path.exists():
+        raise ValueError(f'No saved attempt: {path}')
+    display.task(selected)
+    display.note('REPLAY · 历史轨迹回放，不发送模型请求、不执行环境动作', 'bold yellow')
+    attempt = read(path)
+    label = path.stem
+    for step in attempt.get('steps', []):
+        display.emit('response', label, step=step)
+        display.emit('observation', label, step=step)
+        if step.get('execution_skipped'):
+            display.note(f'工具未执行：{step["execution_skipped"]}', 'yellow')
+    display.emit('finish', label, record=attempt)
+    judgment_path = run_dir / 'judgments' / judge_id / path.name
+    if judgment_path.exists():
+        judgment = read(judgment_path)
+        if judgment.get('attempt_session_id') == attempt['session_id']:
+            display.emit('finish', label + ' / Judge', record=judgment)
+        else:
+            display.note('现有 Judge 对应旧轨迹，未作为本次判分展示。', 'yellow')
+
+
+async def execute(run_dir, *, command='run', judge_mode=None, judge_id='primary',
+                  judge_config_path=None, display=None, task_id=None, solver=None, sample=0):
+    """Execute a prepared run; return structured reports without exiting the caller."""
+    run_dir = Path(run_dir).resolve()
+    display = display or Terminal('quiet')
+    records_dir = evidence_dir(run_dir)
+    if not (records_dir / 'manifest.json').exists():
+        raise ValueError('New runs need input or config')
+    manifest, tasks = read(records_dir / 'manifest.json'), read(records_dir / 'tasks.json')
+    modes = (['llm', 'grade'] if judge_mode == 'both' else [judge_mode]) if judge_mode else manifest['config'].get('judge_modes', ['llm'])
+    judge_ids = {mode: (judge_id if mode == 'llm' else ('grade' if judge_id == 'primary' else judge_id + '_grade')) for mode in modes}
+    with display.record_to(run_dir / 'console.log', command, enabled=command not in ('inspect', 'replay')):
+        if command == 'replay':
+            replay(records_dir, manifest, tasks, display, task_id, solver, sample, judge_id)
+            return {'run_dir': str(run_dir), 'complete': True, 'exit_code': 0, 'reports': {}}
+        if command not in ('summarize', 'reparse'):
+            display.overview(manifest, tasks, run_dir, command, records_dir)
+        if command in ('prepare', 'inspect'):
+            display.print(f'已冻结 {len(tasks)} 道任务 / {manifest["planned_attempts"]} 次计划采样；未调用模型。')
+            display.print(f'运行目录  {run_dir}')
+            return {'run_dir': str(run_dir), 'complete': True, 'exit_code': 0, 'reports': {}}
+        if command == 'reparse':
+            display.note(f'Reparsed {reparse_errors(records_dir, judge_id)} saved format failures; no API calls')
+        if command in ('run', 'rollout'):
+            with display.progress('ROLLOUT', manifest['planned_attempts']):
+                await run_rollouts(records_dir, manifest, tasks, display)
+        if command in ('run', 'judge'):
+            judge_config = expand(yaml.safe_load(Path(judge_config_path).read_text())) if judge_config_path else None
+            for mode in modes:
+                with display.progress('GRADE FUNCTION' if mode == 'grade' else 'LLM JUDGE', manifest['planned_attempts']):
+                    await run_judges(records_dir, manifest, tasks, judge_ids[mode], judge_config, display, mode)
+        reports = {}
+        comparison = None
+        for mode in modes:
+            report = summarize(records_dir, judge_ids[mode], report_dir=run_dir)
+            reports[mode] = report
+            display.note(f'判分方式：{mode} · {judge_ids[mode]}', 'bold cyan')
+            display.summary(report, run_dir)
+        if set(modes) == {'llm', 'grade'}:
+            comparison = compare_judges(records_dir, run_dir, judge_ids['llm'], judge_ids['grade'])
+            display.print(f'两种 Judge：{comparison["paired_valid"]}/{comparison["planned"]} 条可对照，{comparison["disagreements"]} 条分歧。')
+        complete = (all(g['rollouts_complete'] == g['planned'] for g in next(iter(reports.values()))['groups'])
+                    if command == 'rollout' else all(r['complete'] for r in reports.values()))
+        return {'run_dir': str(run_dir), 'complete': complete, 'exit_code': 0 if complete else 2,
+                'reports': reports, 'comparison': comparison}
+
+
+def preset(backend):
+    if backend not in ('api', 'sglang'):
+        raise ValueError('backend must be api or sglang')
+    return ROOT / 'Evalsystem/configs' / f'rl_{backend}.yaml'
+
+
+async def evaluate(input_path=None, *, backend='api', config=None, run_dir=None,
+                   samples=None, row=None, judge_mode=None, display='quiet'):
+    """Evaluate exported RL JSONL, or resume run_dir; no downloads or process exit.
+
+    Existing async pipelines: result = await evaluate(export_path, samples=4).
+    Synchronous callers: result = asyncio.run(evaluate(export_path, samples=4)).
+    A False complete means unresolved infrastructure/judging/task issues, not failure on the tasks.
+    """
+    if samples is not None and (type(samples) is not int or samples < 1):
+        raise ValueError('samples must be positive')
+    if row is not None and (input_path is None or type(row) is not int or row < 0):
+        raise ValueError('row requires input_path and must be nonnegative')
+    if judge_mode not in (None, 'llm', 'grade', 'both'):
+        raise ValueError('judge_mode must be llm, grade or both')
+    if input_path is None and config is None and (run_dir is None or samples is not None):
+        raise ValueError('Provide input_path/config for a new run, or run_dir to resume')
+    load_dotenv(ROOT / '.env')
+    run_dir = Path(run_dir).resolve() if run_dir else ROOT / 'Evalsystem/output/runs' / datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+    if input_path is not None or config is not None:
+        prepare(Path(config).resolve() if config else preset(backend), run_dir,
+                input_path=Path(input_path).resolve() if input_path is not None else None,
+                row=row, samples=samples,
+                judge_modes=(['llm', 'grade'] if judge_mode == 'both' else [judge_mode]) if judge_mode else None)
+    return await execute(run_dir, judge_mode=judge_mode, display=Terminal(display))
+
+
+async def main(argv=None):
+    parser = argparse.ArgumentParser(description='EnvEval · RL 环境难度评测与终端轨迹')
+    parser.add_argument('command', nargs='?', default='run',
+                        choices=['prepare', 'run', 'rollout', 'judge', 'summarize', 'reparse', 'inspect', 'replay'])
+    parser.add_argument('--input', type=Path, help='RL JSONL；默认使用 DeepSeek API 配置')
+    parser.add_argument('--row', type=int, help='仅选择指定的零基非空记录，须与 --input 一起使用')
+    parser.add_argument('--samples', type=int, help='新运行的每模型独立采样次数；默认 8')
+    parser.add_argument('--config', type=Path, help='自定义评测 YAML')
+    parser.add_argument('--backend', choices=['api', 'sglang'], help='新运行预设；默认 api；sglang 使用已有本地模型服务')
+    parser.add_argument('--run-dir', type=Path, help='运行目录；新输入省略时自动创建时间戳目录')
+    parser.add_argument('--display', choices=['normal', 'full', 'quiet'], default='normal',
+                        help='normal: 固定仪表盘与步骤摘要，P暂停/方向键回看；full: 完整交互；quiet: 仅汇总')
+    parser.add_argument('--judge-mode', choices=['llm', 'grade', 'both'], help='两种判分共用相同 rollout；新 RL 配置默认 both')
+    parser.add_argument('--judge-id', default='primary')
+    parser.add_argument('--judge-config', type=Path, help='独立重判使用的 Judge YAML')
+    parser.add_argument('--task', help='回放的任务 ID；默认第一个')
+    parser.add_argument('--solver', help='回放的模型名称；默认第一个')
+    parser.add_argument('--sample', type=int, default=0, help='回放的零基采样编号；默认 0')
+    args = parser.parse_args(argv)
+    if not re.fullmatch(r'[a-zA-Z0-9_-]+', args.judge_id):
+        parser.error('judge-id must be a simple name')
+    if args.backend and (args.config or not args.input):
+        parser.error('--backend 仅与 --input 使用；自定义 --config 已指定 backend')
+    if args.row is not None and (args.input is None or args.row < 0):
+        parser.error('--row 需要 --input，且必须非负')
+    if args.samples is not None and (args.samples < 1 or not (args.input or args.config)):
+        parser.error('--samples 必须为正数，且需要 --input 或 --config')
+    if args.sample < 0:
+        parser.error('--sample 必须非负')
+    if args.command in ('inspect', 'replay', 'summarize', 'reparse', 'judge') and (args.input or args.config or args.samples):
+        parser.error('此命令读取已有运行，请只指定 --run-dir（新输入先用 prepare）')
+    import os
+    run_dir = args.run_dir.resolve() if args.run_dir else None
+    if run_dir is None:
+        if args.input or args.config:
+            run_dir = ROOT / 'Evalsystem/output/runs' / datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+        else:
+            parser.error('请提供 --input 新建评测，或 --run-dir 续跑 / 查看')
+    config_path = args.config.resolve() if args.config else (preset(args.backend or 'api') if args.input else None)
+    input_path = args.input.resolve() if args.input else None
+    judge_path = args.judge_config.resolve() if args.judge_config else None
+    os.chdir(ROOT)
+    load_dotenv(ROOT / '.env')
+    display = Terminal(args.display)
+    if config_path:
+        display.note('正在读取 RL 数据、冻结环境并检查初态…', 'cyan')
+        prepare(config_path, run_dir, input_path=input_path, row=args.row, samples=args.samples, judge_modes=([args.judge_mode] if args.judge_mode != 'both' else ['llm', 'grade']) if args.judge_mode else None)
+    result = await execute(run_dir, command=args.command, judge_mode=args.judge_mode,
+                           judge_id=args.judge_id, judge_config_path=judge_path, display=display,
+                           task_id=args.task, solver=args.solver, sample=args.sample)
+    return result['exit_code']
+
+
+def entrypoint():
+    try:
+        raise SystemExit(asyncio.run(main()))
+    except KeyboardInterrupt:
+        Terminal().console.print('已中断；当前证据已保存。使用相同 --run-dir 续跑。', style='yellow')
+        raise SystemExit(130)
+    except Exception as exc:
+        Terminal().console.print(Text(f'EnvEval error · {type(exc).__name__}: {exc}', style='red'))
+        raise SystemExit(1)
+
+
+if __name__ == '__main__':
+    entrypoint()
