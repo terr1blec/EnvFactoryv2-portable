@@ -5,6 +5,7 @@ from typing import Optional
 
 import litellm
 from agents.extensions.models.litellm_model import LitellmModel
+from agents.models.openai_responses import OpenAIResponsesModel
 
 
 _DEGEN_MIN_SCAN_LEN = 5000
@@ -52,12 +53,8 @@ def _fix_degenerate_items(items: list, apply: bool) -> bool:
     return found
 
 
-class DegenGuardLitellmModel(LitellmModel):
-    """LitellmModel that resamples on degenerate repetition and truncates as a last resort.
-
-    Tracks every response the provider bills us for, including the resampled ones the
-    caller never sees, so discarded spend can be reconciled against what runs logged.
-    """
+class _DegenGuard:
+    """Resample degenerate responses and track billed usage, including retries."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -102,3 +99,11 @@ class DegenGuardLitellmModel(LitellmModel):
             "🌀 Degenerate repetition persisted after %d retries; truncated in place", _DEGEN_MAX_RETRIES,
         )
         return response
+
+
+class DegenGuardLitellmModel(_DegenGuard, LitellmModel):
+    pass
+
+
+class DegenGuardResponsesModel(_DegenGuard, OpenAIResponsesModel):
+    pass

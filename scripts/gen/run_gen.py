@@ -22,6 +22,11 @@ CKPT_PATHS = []
 MAX_CONCURRENT_QUERYGEN_RUNS = 1
 
 
+def _family_override() -> dict:
+    family = os.getenv("GEN_MODEL_FAMILY")
+    return {"model_family": family} if family else {}
+
+
 async def run_scengen() -> None:
     """Produce isolated lifecycles from existing ecosystem capabilities."""
     scen_overrides = {}
@@ -39,12 +44,13 @@ async def run_scengen() -> None:
     if environment_config := os.getenv("ENVIRONMENT_CONFIG_PATH"):
         shared_overrides["environment_config_path"] = environment_config
         scen_overrides.update(shared_overrides)
+    family = _family_override()
     scen_gen = ScenGen(
-        Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml", **scen_overrides),
+        Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml", **scen_overrides, **family),
         query_gen_config=Gen.load_config(
-            QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml", **shared_overrides
+            QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml", **shared_overrides, **family
         ),
-        grade_gen_config=Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml"),
+        grade_gen_config=Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml", **family),
     )
 
     failures = []

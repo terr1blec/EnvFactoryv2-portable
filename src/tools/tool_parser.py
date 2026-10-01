@@ -180,6 +180,119 @@ class Qwen3ToolParser(ToolParser):
         )
 
 
+class NativeToolCall(ToolCall):
+    call_id: str
+
+
+RESPONSES_TOOL_FORMATS = (
+    "responses", "gpt6", "gpt-6", "gpt6_luna", "gpt-6-luna", "gpt6_sol", "gpt-6-sol",
+)
+
+
+class ResponsesToolParser(ToolParser):
+    """Read native function calls; SDK sessions retain the original Responses items."""
+
+    tool_call_start_token = ""
+    tool_call_end_token = ""
+    tool_response_start_token = ""
+    tool_response_end_token = ""
+
+    @staticmethod
+    def items(output) -> list:
+        if isinstance(output, str) or output is None:
+            return []
+        items = getattr(output, "new_items", getattr(output, "output", output))
+        if not isinstance(items, list):
+            raise TypeError("Expected structured Responses output items")
+        return [
+            raw if isinstance(raw, dict) else raw.model_dump()
+            for item in items
+            for raw in [getattr(item, "raw_item", item)]
+        ]
+
+    def extract_tool_calls(self, output, tools=None) -> list:
+        return [
+            NativeToolCall.model_validate(item)
+            for item in self.items(output)
+            if item.get("type") == "function_call"
+        ]
+
+    def format_tool_responses(self, responses: list) -> list:
+        return [
+            {
+                "type": "function_call_output",
+                "call_id": response["call_id"],
+                "output": response["result"] if isinstance(response["result"], str)
+                else json.dumps(response["result"], ensure_ascii=False, allow_nan=False),
+            }
+            for response in responses
+        ]
+
+    def count_tool_call_attempts(self, output) -> int:
+        return sum(item.get("type") == "function_call" for item in self.items(output))
+
+    def is_tool_call_attempt(self, output) -> bool:
+        return bool(self.count_tool_call_attempts(output))
+
+    def reconstruct_trajectory(self, output, tools=None) -> list:
+        if isinstance(output, str):
+            raise TypeError("Expected structured Responses output items, not a text transcript")
+        trajectory = []
+        pending = {}
+        seen = set()
+
+        def assistant_step():
+            if not trajectory or trajectory[-1]["role"] != "assistant":
+                trajectory.append({"role": "assistant", "content": "", "reasoning_content": "", "tools": []})
+            return trajectory[-1]
+
+        for item in self.items(output):
+            kind = item.get("type")
+            if kind == "function_call":
+                call = NativeToolCall.model_validate(item).model_dump()
+                if call["call_id"] in seen:
+                    raise ValueError(f"Duplicate native tool call id: {call['call_id']}")
+                seen.add(call["call_id"])
+                pending[call["call_id"]] = call["name"]
+                assistant_step()["tools"].append(call)
+            elif kind == "function_call_output":
+                if item["call_id"] not in pending:
+                    raise ValueError(f"Unmatched native tool result: {item['call_id']}")
+                if not trajectory or trajectory[-1]["role"] != "tool":
+                    trajectory.append({"role": "tool", "content": "", "tools": []})
+                trajectory[-1]["tools"].append({
+                    "name": pending.pop(item["call_id"]),
+                    "call_id": item["call_id"], "result": item["output"],
+                })
+            elif kind == "message" and item.get("role") == "assistant":
+                content = "\n".join(
+                    part["text"] for part in item.get("content", [])
+                    if part.get("type") == "output_text"
+                )
+                step = assistant_step()
+                step["content"] = "\n".join(text for text in (step["content"], content) if text)
+            elif kind == "reasoning":
+                summary = "\n".join(part["text"] for part in item.get("summary", []) if part.get("type") == "summary_text")
+                if summary:
+                    step = assistant_step()
+                    step["reasoning_content"] = "\n".join(text for text in (step["reasoning_content"], summary) if text)
+        if pending:
+            raise ValueError("Native trajectory has tool calls without results")
+        # Host replay pairs results positionally, so restore call order.
+        for index, step in enumerate(trajectory):
+            if step["role"] != "tool":
+                continue
+            calls = trajectory[index - 1]["tools"]
+            results = {result["call_id"]: result for result in step["tools"]}
+            if set(results) != {call["call_id"] for call in calls}:
+                raise ValueError("Native trajectory has an incomplete tool batch")
+            step["tools"] = [results[call["call_id"]] for call in calls]
+        return trajectory
+
+
+GPT6Parser = ResponsesToolParser
+
+
 class DeepSeek_V4ToolParser(ToolParser):
     """Tool call support for DeepSeek-V4.
     Adapted from https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash/blob/main/encoding/README.md
@@ -612,8 +725,11 @@ TOOL_PARSERS_MAPPING: dict[str, type[ToolParser]] = {
     "hermes": Qwen3ToolParser,
     "qwen35": Qwen35ToolParser,
     "qwen3_coder": Qwen35ToolParser,
+    "mimo": Qwen35ToolParser,
+    "mimo_v26": Qwen35ToolParser,
     "deepseek_v4": DeepSeek_V4ToolParser,
     "glm53": GLM53ToolParser,
+    **dict.fromkeys(RESPONSES_TOOL_FORMATS, ResponsesToolParser),
 }
 
 

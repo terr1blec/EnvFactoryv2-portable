@@ -384,12 +384,16 @@ async def run_public_tool_loop(
         while interaction_step < gen.config.max_interaction_steps:
             output = await gen._run_agent(
                 agent, input=prompt, session=session, context=context, max_turns=gen.config.max_agent_turns,
+                tool_schemas=getattr(context, "assistant_tools", []), call_tool=call_tool,
             )
             output_json = await gen.log(
                 id=context.id, sub_id=sub_id, agent=agent, output=output, aggregate=True,
             )
             reasoning_content = output_json["reasoning_content"]
-            prompt, reason = gen._handle_agent_output(trajectory, output.final_output, reasoning_content, call_tool)
+            prompt, reason = gen._handle_agent_output(
+                trajectory, output if getattr(getattr(gen, "template", None), "native_tool_calls", False) else output.final_output,
+                reasoning_content, call_tool,
+            )
             interaction_step += 1
             if prompt is None:
                 termination_reason = reason
@@ -505,12 +509,16 @@ async def judge_backward(
         while judge_step < gen.config.max_interaction_steps:
             output = await gen._run_agent(
                 agent, input=prompt, session=session, context=context, max_turns=gen.config.max_agent_turns,
+                tool_schemas=getattr(context, "assistant_tools", []), call_tool=call_tool,
             )
             output_json = await gen.log(
                 id=context.id, sub_id=sub_id, agent=agent, output=output, aggregate=True,
             )
             reasoning_content = output_json["reasoning_content"]
-            prompt, reason = gen._handle_agent_output(trajectory, output.final_output, reasoning_content, call_tool)
+            prompt, reason = gen._handle_agent_output(
+                trajectory, output if getattr(getattr(gen, "template", None), "native_tool_calls", False) else output.final_output,
+                reasoning_content, call_tool,
+            )
             judge_step += 1
             if prompt is None:
                 if ("decision" not in output_json) or ("evidence" not in output_json):

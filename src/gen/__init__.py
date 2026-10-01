@@ -15,7 +15,8 @@ import aiofiles
 import litellm
 import yaml
 from dotenv import load_dotenv
-from openai import APIConnectionError
+from openai import APIConnectionError, AsyncOpenAI, InternalServerError, RateLimitError
+from openai.types.shared import Reasoning
 
 from agents import Agent, ModelSettings, Runner, SQLiteSession, set_tracing_disabled
 from agents.extensions.models.litellm_model import LitellmModel
@@ -24,11 +25,11 @@ from agents.items import (
 )
 from agents.result import RunResult
 
-from src.gen.prompts import FINALIZING_PROMPT, TOOL_PARSE_ERROR
+from src.gen.prompts import EMPTY_REPLY_PROMPT, FINALIZING_PROMPT, TOOL_PARSE_ERROR
 from src.tools.tool_manager import AUTHOR_ENV, CLOCK_ENV
 from src.tools.world_author import WorldAuthor, changed_record_paths, parts
 from src.tools.tool_template import get_template
-from src.utils.litellm import DegenGuardLitellmModel
+from src.utils.litellm import DegenGuardLitellmModel, DegenGuardResponsesModel
 from src.utils.mapping import PROVIDER_MAPPING
 from src.utils.parser import parse_structured_output
 from src.utils.pricing import estimate_cost
@@ -377,6 +378,7 @@ class GenConfig:
     connection_max_retries: int = 5
     max_agent_turns: int = 15
     can_disable_thinking: bool = True
+    reasoning_effort: str = "medium"
 
     # Output-contract retries per agent stage (see utils.decorator.retry)
     max_retries: int = 3
@@ -501,8 +503,8 @@ class Gen(ABC):
         self.load_models()
         self.load_agents()
 
-    def _load_model(self, model_name: str, replay_reasoning: bool = True) -> LitellmModel:
-        """Load model through litellm entrypoint; `replay_reasoning=False` stops resending prior reasoning content."""
+    def _load_model(self, model_name: str, replay_reasoning: bool = True) -> LitellmModel | DegenGuardResponsesModel:
+        """Load the configured transport; LiteLLM can omit prior reasoning on replay."""
         if model_name in PROVIDER_MAPPING:
             MODEL_KEY, API_KEY, URL_KEY = PROVIDER_MAPPING[model_name]
             model = os.environ.get(MODEL_KEY)
@@ -513,17 +515,35 @@ class Gen(ABC):
             api_key = os.environ.get("BASE_API")
             base_url = os.environ.get("BASE_URL")
 
-        loaded = DegenGuardLitellmModel(
-            model = model,
-            api_key = api_key,
-            base_url = base_url,
-            should_replay_reasoning_content = None if replay_reasoning else (lambda ctx: False),
-        )
+        if getattr(getattr(self, "template", None), "native_tool_calls", False):
+            if not model:
+                raise ValueError("Native GPT-6 requires a configured model identifier")
+            loaded = DegenGuardResponsesModel(
+                model=model.removeprefix("openai/"),
+                openai_client=AsyncOpenAI(api_key=api_key, base_url=base_url, max_retries=0),
+            )
+        else:
+            loaded = DegenGuardLitellmModel(
+                model = model,
+                api_key = api_key,
+                base_url = base_url,
+                should_replay_reasoning_content = None if replay_reasoning else (lambda ctx: False),
+            )
         self.logger.track_model(loaded)
         return loaded
 
     def _load_model_setting(self, enable_thinking: bool = True, max_tokens: Optional[int] = None) -> ModelSettings:
-        """Load model setting through litellm entrypoint; thinking is on unless explicitly disabled."""
+        """Build settings for the selected transport and reasoning mode."""
+        if getattr(getattr(self, "template", None), "native_tool_calls", False):
+            effort = self.config.reasoning_effort if enable_thinking else "none"
+            if effort not in {"none", "low", "medium", "high", "xhigh", "max"}:
+                raise ValueError(f"Unsupported GPT-6 reasoning effort: {effort}")
+            return ModelSettings(
+                reasoning=Reasoning(effort=effort), parallel_tool_calls=False,
+                max_tokens=self.config.max_tokens if max_tokens is None else max_tokens,
+                store=False, response_include=["reasoning.encrypted_content"],
+                extra_args={"timeout": self.config.request_timeout},
+            )
         extra_body = {"enable_thinking": enable_thinking}
         if not enable_thinking:
             extra_body["thinking"] = {"type": "disabled"}
@@ -572,8 +592,13 @@ class Gen(ABC):
         """Main generation pipeline."""
         raise NotImplementedError
 
-    async def _run_agent(self, agent: Agent, **kwargs) -> RunResult:
+    async def _run_agent(self, agent: Agent, *, tool_schemas=None, call_tool=None, **kwargs) -> RunResult:
         """Runner.run with retries on connection errors; a session run resumes from its persisted turns instead of resending the input."""
+        if getattr(getattr(self, "template", None), "native_tool_calls", False) and tool_schemas is not None:
+            agent = agent.clone(
+                tools=self.template.build_tools(tool_schemas, call_tool),
+                tool_use_behavior=self.template.pause_after_tools,
+            )
         session = kwargs.get("session")
         baseline = len(await session.get_items()) if session else None
         with self.logger.run_in_flight():
@@ -587,6 +612,8 @@ class Gen(ABC):
                 return await Runner.run(agent, **kwargs)
             except (
                 APIConnectionError,
+                InternalServerError,
+                RateLimitError,
                 ConnectionError,
                 litellm.APIConnectionError,
                 litellm.APIError, # Unparseable or empty provider responses; request errors are not subclasses
@@ -677,20 +704,29 @@ class Gen(ABC):
                     "tool_call": {
                         "name": item.raw_item.name,
                         "arguments": item.raw_item.arguments,
+                        "call_id": item.raw_item.call_id,
                     }
                 })
             elif isinstance(item, ToolCallOutputItem):
                 messages.append({
-                    "tool_response": item.raw_item.get("output", "")
+                    "tool_response": item.raw_item.get("output", ""),
+                    "call_id": item.raw_item.get("call_id"),
                 })
 
         return messages
 
     def _handle_agent_output(
-        self, trajectory: list, output: str, reasoning_content: str, call_tool: Callable[..., str]
-    ) -> Tuple[Optional[str], Optional[str]]:
+        self, trajectory: list, output: str | RunResult, reasoning_content: str, call_tool: Callable[..., str]
+    ) -> Tuple[Optional[str | list], Optional[str]]:
         """Process an agent output with tool manager."""
         parser = self.template.tool_parser
+
+        if getattr(getattr(self, "template", None), "native_tool_calls", False):
+            if parser.extract_tool_calls(output):
+                trajectory.extend(parser.reconstruct_trajectory(output))
+                # Runner already executed the calls and persisted their native results.
+                return [], None
+            output = output.final_output if isinstance(output, RunResult) else output
 
         # Malformed tool calls: reasoning trap
         if not output:
@@ -719,6 +755,10 @@ class Gen(ABC):
         if parser.is_tool_call_attempt(output) or (not output and parser.is_tool_call_attempt(reasoning_content)):
             trajectory.append({"role": "user", "content": TOOL_PARSE_ERROR})
             return TOOL_PARSE_ERROR, None
+        # An empty message (e.g. reasoning cut by the token cap) is not a final reply
+        if not (output or "").strip():
+            trajectory.append({"role": "user", "content": EMPTY_REPLY_PROMPT})
+            return EMPTY_REPLY_PROMPT, None
 
         return None, "assistant_final"
 
@@ -755,9 +795,8 @@ class Gen(ABC):
         # A replan is a new construction, never a continuation of an abandoned candidate.
         sub_id = f"{sub_id}:{uuid4().hex[:8]}"
         contract = prompt + f"\n\n# Authoring mode\n{mode}\n\n# Runtime authoring policy\n" + json.dumps(author.policies, ensure_ascii=False)
-        context.world_prompt = self.template.build_system(
-            system_prompt, self.tool_manager.filter_tools([AUTHOR_ENV]),
-        )
+        tools = self.tool_manager.filter_tools([AUTHOR_ENV])
+        context.world_prompt = self.template.build_system(system_prompt, tools)
         session = self.context_manager.get_session(id=id, sub_id=sub_id)
         trajectory = [{"role": "user", "content": contract}]
         calls = []
@@ -790,10 +829,12 @@ class Gen(ABC):
             for _ in range(max_steps):
                 output = await self._run_agent(
                     agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
+                    tool_schemas=tools, call_tool=call_tool,
                 )
                 output_json = await self.log(id=id, sub_id=sub_id, agent=agent, output=output, aggregate=True)
                 prompt, _ = self._handle_agent_output(
-                    trajectory, output.final_output, output_json["reasoning_content"], call_tool,
+                    trajectory, output if getattr(getattr(self, "template", None), "native_tool_calls", False) else output.final_output,
+                    output_json["reasoning_content"], call_tool,
                 )
                 if prompt is not None:
                     continue
@@ -839,13 +880,14 @@ class Gen(ABC):
                     session=session,
                     context=context,
                     max_turns=self.config.max_agent_turns,
+                    tool_schemas=tools, call_tool=call_tool,
                 )
                 result = await self.log(
                     id=id, sub_id=sub_id, agent=agent, output=output, aggregate=True,
                 )
                 current_prompt, _ = self._handle_agent_output(
                     trajectory,
-                    output.final_output,
+                    output if getattr(getattr(self, "template", None), "native_tool_calls", False) else output.final_output,
                     result["reasoning_content"],
                     call_tool,
                 )
@@ -1120,7 +1162,7 @@ class Gen(ABC):
             system_prompt = f"Unable to get system prompt for instruction type: {type(agent.instructions)}."
 
         # Get user input
-        if isinstance(output.input, list):
+        if isinstance(output.input, list) and output.input:
             user_input = output.input[-1].get("content", output.input)
         else:
             user_input = output.input

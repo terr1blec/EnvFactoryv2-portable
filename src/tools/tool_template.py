@@ -1,9 +1,13 @@
 import json
+from inspect import isawaitable
 from typing import Any, Dict, List, Optional
 
 from .tool_parser import (
     DeepSeek_V4ToolParser,
     GLM53ToolParser,
+    NativeToolCall,
+    RESPONSES_TOOL_FORMATS,
+    ResponsesToolParser,
     Qwen3ToolParser,
     Qwen35ToolParser,
 )
@@ -166,6 +170,7 @@ class ToolTemplate:
     """Base tool template for rendering system prompt."""
     tool_template: str = ""
     tool_parser: Any = None
+    native_tool_calls: bool = False
 
     @classmethod
     def build_system(
@@ -184,6 +189,56 @@ class ToolTemplate:
 class Qwen3_Template(ToolTemplate):
     tool_template = QWEN3_TOOL_TEMPLATE
     tool_parser = Qwen3ToolParser()
+
+
+class ResponsesToolTemplate(ToolTemplate):
+    """Adapt environment function schemas to native SDK tools."""
+
+    native_tool_calls = True
+    tool_parser = ResponsesToolParser()
+
+    @classmethod
+    def build_system(cls, instruction="", tools=None) -> str:
+        return instruction.strip()
+
+    @staticmethod
+    def build_tools(tools: list, call_tool) -> list:
+        from agents import FunctionTool
+
+        def handler(name):
+            async def invoke(context, arguments):
+                try:
+                    if not isinstance(json.loads(arguments), dict):
+                        raise ValueError("Tool arguments must be a JSON object")
+                except (TypeError, ValueError) as exc:
+                    return json.dumps({"error": str(exc)})
+                result = call_tool(NativeToolCall(
+                    name=name, arguments=arguments, call_id=context.tool_call_id,
+                ))
+                return await result if isawaitable(result) else result
+            return invoke
+
+        functions = []
+        for tool in tools:
+            if tool.get("type", "function") != "function":
+                raise ValueError("Responses tool adapter requires function schemas")
+            fn = tool.get("function", tool)
+            functions.append(FunctionTool(
+                name=fn["name"], description=fn.get("description", ""),
+                params_json_schema=fn.get("parameters", {"type": "object", "properties": {}}),
+                on_invoke_tool=handler(fn["name"]), strict_json_schema=fn.get("strict", False),
+            ))
+        return functions
+
+    @staticmethod
+    def pause_after_tools(context, results):
+        from agents.agent import ToolsToFinalOutputResult
+
+        # Return control to the host after each tool batch.
+        return ToolsToFinalOutputResult(is_final_output=True, final_output="")
+
+
+GPT6Template = ResponsesToolTemplate
 
 
 class Qwen35_Template(ToolTemplate):
@@ -221,5 +276,9 @@ def get_template(model_family: str = "Qwen3"):
         return DeepSeek_V4_Template
     elif model_family in ("GLM-5.3-Flash", "GLM5.3-Flash"):
         return GLM53Flash_Template
+    elif model_family in ("MiMo", "MiMo-v2.6", "mimo", "mimo-v2.6"):
+        return Qwen35_Template
+    elif model_family.lower() in RESPONSES_TOOL_FORMATS:
+        return ResponsesToolTemplate
     else:
         raise NotImplementedError(f"Unknown model family: {model_family}")

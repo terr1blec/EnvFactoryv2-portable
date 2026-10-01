@@ -6,6 +6,8 @@ from typing import Optional
 MODEL_PRICING = {
     "deepseek-v4-flash": (0.003, 0.15, 0.6),
     "glm-5.3-flash": (0.03, 0.15, 0.50),
+    "mimo-v2.6-flash": (0.0028, 0.14, 0.28),
+    "gpt-6-luna": (0.01, 0.10, 0.50), # Standard short-context rates; excludes cache writes
 }
 
 
