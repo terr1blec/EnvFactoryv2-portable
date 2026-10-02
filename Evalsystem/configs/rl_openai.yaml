@@ -1,0 +1,58 @@
+# Luna Responses relay from .env; use --input and --samples 1 for a smoke run.
+# Request settings follow GenConfig / QueryGen role caps; summaries remain visible.
+tasks:
+- rl_jsonl: ${EVAL_RL_DATA}
+sampling:
+  n_samples: 8
+solvers:
+- name: openai
+  backend: api
+  api_mode: responses
+  model: ${OPENAI_MODEL}
+  endpoint: ${OPENAI_BASE_URL}
+  api_key_env: OPENAI_API_KEY
+  concurrency: 2
+  timeout_seconds: 1800
+  max_request_retries: 5
+  request_retry_delay_seconds: 10
+  generation:
+    max_tokens: 131072
+    parallel_tool_calls: false
+    reasoning:
+      effort: medium
+      summary: auto
+runtime:
+  max_interaction_turns: 64
+  max_tool_response_length: 0
+  rollout_max_response_len: 131072
+  rollout_max_context_len: 262144
+judge:
+  max_context_tokens: 262144
+  backend: api
+  api_mode: responses
+  model: ${OPENAI_MODEL}
+  endpoint: ${OPENAI_BASE_URL}
+  api_key_env: OPENAI_API_KEY
+  concurrency: 2
+  timeout_seconds: 1800
+  max_request_retries: 5
+  request_retry_delay_seconds: 10
+  max_turns: 8
+  max_tokens: 32768
+  max_total_tokens: 32768
+  generation:
+    parallel_tool_calls: false
+    reasoning:
+      effort: medium
+      summary: auto
+retries:
+  attempts: 0
+  judgments: 1
+metrics:
+  pass_k:
+  - 1
+  - 4
+  - 8
+judge_modes:
+- llm
+- grade

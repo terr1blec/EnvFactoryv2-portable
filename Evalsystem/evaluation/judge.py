@@ -136,7 +136,9 @@ async def judge(task, attempt, config, path, on_event=None, private=None):
     try:
         client = APIBackend(config)
         client.on_retry = lambda **data: emit('request_retry', **data)
-        reference_state = (private or {}).get('training_metadata', {}).get('final_state')
+        private = private or {}
+        reference_state = (private.get('training_metadata', {}).get('final_state')
+                           or (private.get('reference') or {}).get('final_state'))
         if isinstance(reference_state, str):
             reference_state = json.loads(reference_state)
         states = {'initial': task['initial_state'], 'final': attempt['final_state']}
@@ -183,9 +185,12 @@ async def judge(task, attempt, config, path, on_event=None, private=None):
             write(path, record)
             if choice['finish_reason'] == 'length':
                 raise ValueError('Judge response truncated')
+            if choice['finish_reason'] not in ('stop', 'tool_calls'):
+                raise ValueError(f'Judge API did not complete: {choice["finish_reason"]}')
             if (raw.get('usage') or {}).get('prompt_tokens', 0) > config.get('max_context_tokens', 131072):
                 raise ValueError('Judge context budget exceeded')
-            messages.append({k: v for k, v in message.items() if k in ('role', 'content', 'reasoning_content', 'tool_calls')})
+            messages.append({k: v for k, v in message.items()
+                             if k in ('role', 'content', 'reasoning_content', 'reasoning_summary', 'response_id', 'tool_calls')})
             if not message.get('tool_calls'):
                 verdict = parse_verdict(message.get('content') or '', attempt['termination_reason'])
                 record.update(status='complete', verdict=verdict, actual_model=raw.get('model'))
@@ -208,6 +213,8 @@ async def judge(task, attempt, config, path, on_event=None, private=None):
     finally:
         if client:
             record['request_retries'] = client.retry_events
+            if hasattr(client, 'reasoning_usage'):
+                record['reasoning_usage'] = copy.deepcopy(client.reasoning_usage)
             await client.close()
         record['finished_at'] = now()
         record['elapsed_seconds'] = round(time.monotonic() - started, 3)

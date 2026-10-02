@@ -53,12 +53,17 @@ class APIBackend:
         self.client = AsyncOpenAI(base_url=config['endpoint'], api_key=key,
                                   timeout=config.get('timeout_seconds', 180), max_retries=0)
         self.retry_events = []
+        self.api_mode = config.get('api_mode', 'chat_completions')
+        self.response_outputs = {}
+        self.reasoning_usage = {'reported_tokens': 0, 'reported_turns': 0, 'missing_turns': 0}
         self.last_response = None
         self.on_retry = None
         self.parser = get_tool_parser(config.get('tool_format', 'deepseek_v4'))
         self.messages = []
         self.usage = {'prompt_tokens': 0, 'completion_tokens': 0}
         self.accounting = 'API completion_tokens (includes provider-counted reasoning); context checked using reported prompt usage after each response'
+        if self.api_mode == 'responses':
+            self.accounting = 'Responses input/output tokens mapped to prompt/completion_tokens; output includes reasoning, whose reported totals are saved separately'
 
     async def close(self):
         await self.client.close()
@@ -67,30 +72,109 @@ class APIBackend:
         self.messages = api_messages(messages)
         self.tools, self.runtime = tools, runtime
 
+    def responses_input(self, messages):
+        """Replay native output intact, including encrypted reasoning and assistant phase."""
+        result = []
+        for message in messages:
+            if message.get('response_id'):
+                result.extend(copy.deepcopy(self.response_outputs[message['response_id']]))
+            elif message['role'] == 'tool':
+                result.append({'type': 'function_call_output', 'call_id': message['tool_call_id'],
+                               'output': message['content']})
+            elif message['role'] == 'assistant':
+                if message.get('content'):
+                    result.append({'role': 'assistant', 'content': message['content']})
+                for call in message.get('tool_calls', []):
+                    result.append({'type': 'function_call', 'call_id': call['id'],
+                                   'name': call['function']['name'], 'arguments': call['function']['arguments']})
+            else:
+                result.append({'role': message['role'], 'content': message['content']})
+        return result
+
+    def responses_output(self, raw):
+        """Expose summaries separately from CoT while keeping existing rollout/Judge fields."""
+        output = raw.get('output') or []
+        self.response_outputs[raw['id']] = copy.deepcopy(output)
+        message = {'role': 'assistant', 'content': '', 'response_id': raw['id']}
+        texts, summaries, calls = [], [], []
+        for item in output:
+            if item['type'] == 'reasoning':
+                summaries.extend(part['text'] for part in item.get('summary', []) if part.get('text'))
+            elif item['type'] == 'message':
+                for part in item.get('content', []):
+                    if part['type'] == 'output_text':
+                        texts.append(part['text'])
+                    elif part['type'] == 'refusal':
+                        texts.append(part['refusal'])
+            elif item['type'] == 'function_call':
+                calls.append({'id': item['call_id'], 'type': 'function',
+                              'function': {'name': item['name'], 'arguments': item['arguments']}})
+        message['content'] = '\n'.join(texts)
+        if summaries:
+            message['reasoning_summary'] = '\n\n'.join(summaries)
+        if calls:
+            message['tool_calls'] = calls
+        usage = {}
+        for source, target in (('input_tokens', 'prompt_tokens'), ('output_tokens', 'completion_tokens'),
+                               ('input_tokens_details', 'prompt_tokens_details'),
+                               ('output_tokens_details', 'completion_tokens_details'), ('total_tokens', 'total_tokens')):
+            if source in (raw.get('usage') or {}):
+                usage[target] = raw['usage'][source]
+        finish = 'tool_calls' if calls else 'stop'
+        if raw.get('status') != 'completed':
+            finish = ('length' if (raw.get('incomplete_details') or {}).get('reason') == 'max_output_tokens'
+                      else 'error')
+        return {'id': raw['id'], 'model': raw.get('model'), 'api_mode': 'responses',
+                'choices': [{'index': 0, 'message': message, 'finish_reason': finish}],
+                'usage': usage, 'responses_response': raw}
+
     async def request(self, messages, tools, max_tokens, generation=None):
         settings = copy.deepcopy(generation if generation is not None else self.config.get('generation', {}))
         extra = settings.pop('extra_body', {})
         extra.update(settings.pop('provider_options', {}))
         settings.pop('max_tokens', None)
         settings.pop('max_new_tokens', None)
-        kwargs = dict(model=self.config['model'], messages=messages, max_tokens=max_tokens, **settings)
-        if tools:
-            kwargs['tools'] = tools
+        # The openai/ prefix selects a provider in .env; the API receives its model ID.
+        model = self.config['model'].removeprefix('openai/')
+        if self.api_mode == 'responses':
+            kwargs = dict(model=model, input=self.responses_input(messages), max_output_tokens=max_tokens, **settings)
+            kwargs.setdefault('store', False)
+            kwargs.setdefault('include', ['reasoning.encrypted_content'])
+            if tools:
+                # Preserve optional arguments in the existing public schemas.
+                kwargs['tools'] = [{'type': 'function', **t['function'], 'strict': False} for t in tools]
+        else:
+            kwargs = dict(model=model, messages=messages, max_tokens=max_tokens, **settings)
+            if tools:
+                kwargs['tools'] = tools
         if extra:
             kwargs['extra_body'] = extra
         for retry in range(self.config.get('max_request_retries', 2) + 1):
             try:
-                response = await self.client.chat.completions.create(**kwargs)
-                return response.model_dump(exclude_none=True)
+                create = (self.client.responses.create if self.api_mode == 'responses'
+                          else self.client.chat.completions.create)
+                response = await create(**kwargs)
+                raw = response.model_dump(exclude_none=True)
+                if self.api_mode == 'responses':
+                    raw = self.responses_output(raw)
+                reasoning_tokens = ((raw.get('usage') or {}).get('completion_tokens_details') or {}).get('reasoning_tokens')
+                if reasoning_tokens is None:
+                    self.reasoning_usage['missing_turns'] += 1
+                else:
+                    self.reasoning_usage['reported_turns'] += 1
+                    self.reasoning_usage['reported_tokens'] += reasoning_tokens
+                return raw
             except (APIConnectionError, APITimeoutError, APIStatusError) as exc:
                 status = getattr(exc, 'status_code', None)
                 retryable = status is None or status in (408, 409, 429) or status >= 500
                 self.retry_events.append({'retry': retry, 'error_type': type(exc).__name__, 'status': status})
                 if not retryable or retry == self.config.get('max_request_retries', 2):
                     raise
+                base_delay = self.config.get('request_retry_delay_seconds')
+                delay = min(2 ** retry, 8) if base_delay is None else base_delay * 2 ** retry
                 if self.on_retry:
-                    self.on_retry(retry=retry + 1, error=type(exc).__name__, status=status, delay=min(2 ** retry, 8))
-                await asyncio.sleep(min(2 ** retry, 8))
+                    self.on_retry(retry=retry + 1, error=type(exc).__name__, status=status, delay=delay)
+                await asyncio.sleep(delay)
 
     async def generate(self, remaining):
         maximum = min(remaining, self.config.get('generation', {}).get('max_tokens', remaining))
@@ -107,7 +191,8 @@ class APIBackend:
         calls = [ToolCall(name=c['function']['name'], arguments=c['function']['arguments']) for c in message.get('tool_calls', [])]
         malformed = not calls and (choice['finish_reason'] == 'tool_calls' or self.parser.is_tool_call_attempt(content))
         # Native function calling is the API contract; text-only pseudo-calls are format errors.
-        self.messages.append({k: v for k, v in message.items() if k in ('role', 'content', 'reasoning_content', 'tool_calls')})
+        self.messages.append({k: v for k, v in message.items()
+                              if k in ('role', 'content', 'reasoning_content', 'reasoning_summary', 'response_id', 'tool_calls')})
         reason = None
         if choice['finish_reason'] == 'length':
             reason = ('generation_budget' if self.usage['completion_tokens'] >= self.runtime['rollout_max_response_len']

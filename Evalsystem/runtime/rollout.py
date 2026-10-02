@@ -117,6 +117,8 @@ async def rollout(task, model, runtime, manager, sample_index, path, model_backe
             result.update(status='error', termination_reason='environment_error', cleanup_errors=cleanup_errors)
         if client:
             result['usage'] = copy.deepcopy(client.usage)
+            if hasattr(client, 'reasoning_usage'):
+                result['reasoning_usage'] = copy.deepcopy(client.reasoning_usage)
             result['request_retries'] = copy.deepcopy(client.retry_events)
             result['messages'] = copy.deepcopy(client.messages)
             try:

@@ -15,12 +15,16 @@ def summarize(run_dir, judge_id='primary', report_dir=None):
     report_dir = report_dir or run_dir
     manifest = read(run_dir / 'manifest.json')
     tasks = read(run_dir / 'tasks.json')
+    private_path = run_dir / 'private.json'
+    private = read(private_path) if private_path.exists() else {}
     cfg = manifest['config']
     groups = []
     for model in cfg['solvers']:
         for task in tasks:
             group = {'task_id': task['id'], 'solver': model['name'], 'planned': model['n_samples'],
+                     'construction_difficulty': private.get(task['id'], {}).get('construction_difficulty'),
                      'valid_judgments': 0, 'successes': 0, 'task_issue_samples': 0,
+                     'valid_grade_rewards': 0, 'grade_reward_sum': 0.0,
                      'rollouts_complete': 0, 'num_tool_calls': 0, 'elapsed_seconds': 0,
                      'prompt_tokens': 0, 'completion_tokens': 0,
                      'rollout_error_records': 0, 'judge_error_records': 0, 'request_failures': 0,
@@ -58,10 +62,20 @@ def summarize(run_dir, judge_id='primary', report_dir=None):
                     group['exceptions'][reason] += 1
                     continue
                 group['rollouts_complete'] += 1
-                if not judgment_path.exists():
+                judgment = read(judgment_path) if judgment_path.exists() else None
+                grade_path = run_dir / 'judgments' / 'grade' / f'{key}.json'
+                grade = judgment if judge_id == 'grade' else read(grade_path) if grade_path.exists() else None
+                if (grade and grade.get('attempt_session_id') == attempt['session_id']
+                        and grade.get('status') == 'complete'
+                        and not grade.get('verdict', {}).get('task_issues')
+                        and not grade.get('grade_report', {}).get('error')):
+                    reward = grade.get('grade_report', {}).get('reward')
+                    if isinstance(reward, (int, float)):
+                        group['valid_grade_rewards'] += 1
+                        group['grade_reward_sum'] += reward
+                if judgment is None:
                     group['exceptions']['missing_judgment'] += 1
                     continue
-                judgment = read(judgment_path)
                 if judgment.get('attempt_session_id') != attempt['session_id']:
                     group['exceptions']['stale_judgment'] += 1
                 elif judgment['status'] != 'complete':
@@ -76,6 +90,8 @@ def summarize(run_dir, judge_id='primary', report_dir=None):
             group['complete'] = group['valid_judgments'] == n
             group['unresolved'] = n - group['valid_judgments']
             group['success_rate'] = c / n if group['complete'] else None
+            group['mean_grade_reward'] = (group['grade_reward_sum'] / n
+                                          if group['valid_grade_rewards'] == n else None)
             group['pass_at_k'] = {str(k): pass_at_k(n, c, k) for k in cfg.get('metrics', {}).get('pass_k', [1, 4, 8])
                                   if 1 <= k <= n} if group['complete'] else {}
             groups.append(group)
@@ -91,6 +107,9 @@ def summarize(run_dir, judge_id='primary', report_dir=None):
             'success_rate': (sum(g['successes'] for g in own) / sum(g['planned'] for g in own)
                              if len(complete) == len(own) else None),
             'valid_judgments': sum(g['valid_judgments'] for g in own),
+            'valid_grade_rewards': sum(g['valid_grade_rewards'] for g in own),
+            'mean_grade_reward': (sum(g['grade_reward_sum'] for g in own) / sum(g['planned'] for g in own)
+                                  if all(g['valid_grade_rewards'] == g['planned'] for g in own) else None),
             'unresolved': sum(g['unresolved'] for g in own),
             'coverage': len(complete) / len(own),
             'mean_success_rate_complete_tasks': sum(g['success_rate'] for g in complete) / len(complete) if complete else None,
@@ -103,19 +122,31 @@ def summarize(run_dir, judge_id='primary', report_dir=None):
             'request_failures': sum(g['request_failures'] for g in own)}
     report = {'judge_id': judge_id, 'complete': all(g['complete'] for g in groups),
               'common_complete_task_ids': common, 'models': models, 'groups': groups,
-              'note': 'Incomplete groups retain planned denominators and have no success rate/pass@k. Task issues require review. Model comparisons use common_complete_task_ids.'}
+              'note': 'Incomplete groups retain planned denominators and have no success rate/pass@k. Mean Grade reward uses all planned attempts and is unavailable when Grade coverage is incomplete. Task issues require review. Model comparisons use common_complete_task_ids.'}
     write(run_dir / f'summary_{judge_id}.json', report)
-    lines = ['# 评测结果', '', '通过率 = 通过次数 / 计划采样次数。例如8次通过3次，就是3/8 = 37.5%。判分不完整时暂不计算通过率。', '',
-             '| 任务 | 模型 | 通过 / 总次数 | 通过率 | 状态 |',
-             '| --- | --- | ---: | ---: | --- |']
+    lines = ['# 评测结果', '', '通过率 = 通过次数 / 计划采样次数。例如8次通过3次，就是3/8 = 37.5%。判分不完整时暂不计算通过率。',
+             f'通过率使用本表 Judge：{judge_id}；Grade 平均 reward 为所有计划采样的原始 grade_report.reward 均值（0–1），不含训练 penalty 或 success bonus。Grade 未完整判分时显示 —。',
+             '构题难度来自 QueryGen Forward Judge 的推导复杂度判断；未标注时不推断，也不等于实测通过率。', '',
+             '| 任务 | 模型 | 构题难度 | 通过 / 总次数 | 通过率 | Grade 平均 reward | 状态 |',
+             '| --- | --- | --- | ---: | ---: | ---: | --- |']
     for g in groups:
         rate = f'{g["success_rate"]:.1%}' if g['complete'] else '—'
-        lines.append(f'| {g["task_id"]} | {g["solver"]} | {g["successes"]}/{g["planned"]} | {rate} | {"完成" if g["complete"] else dict(g["exceptions"])} |')
-    lines.extend(['', '## 总体通过率', '', '| 模型 | 通过 / 总次数 | 通过率 | 待解决 |',
-                  '| --- | ---: | ---: | ---: |'])
+        difficulty = (g['construction_difficulty'] or {}).get('level') or '未标注'
+        reward = f'{g["mean_grade_reward"]:.3f}' if g['mean_grade_reward'] is not None else '—'
+        lines.append(f'| {g["task_id"]} | {g["solver"]} | {difficulty} | {g["successes"]}/{g["planned"]} | {rate} | {reward} | {"完成" if g["complete"] else dict(g["exceptions"])} |')
+    reasons = [(task['id'], (private.get(task['id'], {}).get('construction_difficulty') or {}).get('reason'))
+               for task in tasks]
+    if any(isinstance(reason, str) and reason.strip() for _, reason in reasons):
+        lines.extend(['', '## 构题难度依据', ''])
+        for task_id, reason in reasons:
+            if isinstance(reason, str) and reason.strip():
+                lines.append(f'- {task_id}：{" ".join(reason.split())}')
+    lines.extend(['', '## 总体结果', '', '| 模型 | 通过 / 总次数 | 通过率 | Grade 平均 reward | 待解决 |',
+                  '| --- | ---: | ---: | ---: | ---: |'])
     for name, model in models.items():
         rate = f'{model["success_rate"]:.1%}' if model['success_rate'] is not None else '—'
-        lines.append(f'| {name} | {model["successes"]}/{model["planned_attempts"]} | {rate} | {model["unresolved"]} |')
+        reward = f'{model["mean_grade_reward"]:.3f}' if model['mean_grade_reward'] is not None else '—'
+        lines.append(f'| {name} | {model["successes"]}/{model["planned_attempts"]} | {rate} | {reward} | {model["unresolved"]} |')
     prefix = 'details/' if report_dir != run_dir else ''
     lines.extend(['', '## 详细记录', '',
                   f'- [机器可读统计]({prefix}summary_{judge_id}.json)',

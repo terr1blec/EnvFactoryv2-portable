@@ -111,9 +111,11 @@ class Terminal:
             self.task(task)
 
     def task(self, task):
-        if self.display == 'normal':
+        if self.display in ('normal', 'quiet'):
             if self.transcript:
                 self.transcript.task(task)
+            if self.display == 'quiet':
+                return
             self.panel(f'{task["id"]} · {", ".join(task["envs"])}', Group(
                 Text(line(task['query'], 210)),
                 Text(f'{len(task["messages"])} 条公开消息 · {len(task["tools"])} 个工具 · 历史和完整 query 见日志', style='dim')))
@@ -184,12 +186,11 @@ class Terminal:
         self.note(f'{phase} · ' + ' · '.join(f'{k} {v}' for k, v in self.counts.items()))
 
     def emit(self, event, label, **data):
-        if self.display == 'normal':
+        if self.display in ('normal', 'quiet'):
             if self.transcript:
                 self.transcript.emit(event, label, **data)
-            self.compact_event(event, label, **data)
-            return
-        if self.display == 'quiet':
+            if self.display == 'normal':
+                self.compact_event(event, label, **data)
             return
         if event == 'start':
             self.active[label] = {'start': time.monotonic(), 'status': '准备输入'}
@@ -205,6 +206,9 @@ class Terminal:
             body = [Text(f'返回模型  {step.get("actual_model") or "未报告"}  ·  usage {step.get("usage", {})}', style='dim')]
             if message.get('reasoning_content'):
                 body += [Text('Reasoning', style='dim'), preview(message['reasoning_content'], None if self.full else 600)]
+            if message.get('reasoning_summary'):
+                body += [Text('Reasoning summary · API 返回的摘要', style='dim'),
+                         preview(message['reasoning_summary'], None if self.full else 600)]
             if message.get('content'):
                 body += [Text('Assistant', style='bold'), preview(message['content'])]
             if step.get('malformed'):
@@ -387,19 +391,24 @@ class Terminal:
             self.activity_event(label, '按配置重试，旧记录已保留', style='yellow')
 
     def summary(self, report, run_dir):
-        table = Table('任务 / 模型', '通过 / 总次数', '通过率', '待解决', box=box.SIMPLE, expand=True)
+        table = Table('任务 / 模型', '构题难度', '通过 / 总次数', '通过率', 'Grade 平均 reward', '待解决', box=box.SIMPLE, expand=True)
         for group in report['groups']:
             n = group['planned']
-            table.add_row(Text(group['task_id'] + '\n' + group['solver']), f'{group["successes"]}/{n}',
+            difficulty = (group.get('construction_difficulty') or {}).get('level') or '未标注'
+            table.add_row(Text(group['task_id'] + '\n' + group['solver']), difficulty, f'{group["successes"]}/{n}',
                           f'{group["success_rate"]:.1%}' if group['complete'] else '—',
+                          f'{group["mean_grade_reward"]:.3f}' if group.get('mean_grade_reward') is not None else '—',
                           str(group['unresolved']))
         # Quiet suppresses the transcript but keeps the result and its location.
         rates = [Text(f'{name} 总计：{m["successes"]}/{m["planned_attempts"]} · 通过率 ' +
-                      (f'{m["success_rate"]:.1%}' if m['success_rate'] is not None else '待判分完整'))
+                      (f'{m["success_rate"]:.1%}' if m['success_rate'] is not None else '待判分完整')
+                      + ' · Grade 平均 reward '
+                      + (f'{m["mean_grade_reward"]:.3f}' if m.get('mean_grade_reward') is not None else '—'))
                  for name, m in report['models'].items()]
-        self.print(Panel(Group(table, *rates), title='EnvEval · 结果',
+        self.print(Panel(Group(table, *rates), title=f'EnvEval · 结果 · {report["judge_id"]}',
                                  border_style='green' if report['complete'] else 'yellow'))
         self.print(Text(f'结果  {run_dir / ("summary_" + report["judge_id"] + ".md")}'), soft_wrap=True)
+        self.print(Text('Grade 平均 reward：所有计划采样的原始评分均值（0–1）；缺失时显示 —，不含训练 penalty / bonus。', style='dim'))
         for group in report['groups']:
             if group.get('exceptions'):
                 self.print(Text(f'{group["task_id"]} / {group["solver"]} · {dict(group["exceptions"])}', style='yellow'))

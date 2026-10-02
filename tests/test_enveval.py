@@ -211,6 +211,53 @@ class EnvEvalTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('prior answer', public)
         self.assertEqual(result['initial_state']['Test']['value'], 1)
 
+    def test_query_json_uses_committed_openings_without_grade_function(self):
+        from src.gen.query_gen.prompts import REFERENCE_ASSISTANT_PROMPT
+        from Evalsystem.runtime.prompts import SOLVER_INSTRUCTION
+        self.assertEqual(SOLVER_INSTRUCTION, REFERENCE_ASSISTANT_PROMPT)
+        first = {'query': 'first', 'covered': ['p'], 'validity_status': 'valid',
+                 'construction': {'difficulty': {'level': 'medium', 'reason': 'lookup'}},
+                 'reference': {'trajectory': [{'role': 'assistant', 'content': 'prior answer'}]}}
+        second = {'query': 'second', 'covered': ['p'], 'validity_status': 'valid',
+                  'construction': {'difficulty': {'level': 'high', 'reason': 'several conditions'}},
+                  'reference': {'trajectory': [{'role': 'assistant', 'content': 'current answer'}]}}
+        turns = [{'init_state': {'Test': {'value': i}}, 'best_task': value}
+                 for i, value in enumerate((first, second))]
+        source = self.directory / 'query.json'
+        write(source, {'environment_config_path': 'registry.json', 'scenarios': [
+            {'phases': [{'id': 'p', 'envs': ['Test']}], 'turns': turns}],
+            'current_turn': {'init_state': {'Test': {'value': 2}}, 'tasks': [
+                {'query': 'unfinished', 'covered': ['p']}]}})
+        selected = load_tasks([{'checkpoint': str(source), 'committed_only': True}])
+        self.assertEqual([item['query'] for item in selected], ['first', 'second'])
+        self.assertIn('prior answer', json.dumps(selected[1]['messages']))
+        self.assertNotIn('current answer', json.dumps(selected[1]['messages']))
+        self.assertEqual(selected[1]['private']['construction_difficulty']['level'], 'high')
+        self.assertNotIn('grade_fcn', selected[1]['private'])
+        config = ROOT / 'Evalsystem/configs/query_json.yaml'
+        with patch.dict('os.environ', {'EVAL_QUERY_JSON': '', 'DEEPSEEK_OFFICIAL_BASE_URL': 'https://example.invalid'}):
+            cfg = load(config, query_json_path=source, samples=1)
+            self.assertEqual(cfg['judge_modes'], ['llm'])
+            self.assertEqual(cfg['tasks'], [{'checkpoint': str(source), 'committed_only': True}])
+            with self.assertRaisesRegex(ValueError, 'qualified grade_fcn'):
+                prepare(config, self.directory / 'invalid_grade', query_json_path=source, judge_modes=['grade'])
+
+            def freeze(items, records):
+                write(records / 'private.json', {item['id']: item.pop('private') for item in items})
+                for item in items:
+                    item['registry'], item['tools'] = {}, []
+                write(records / 'tasks.json', items)
+                return items
+
+            with patch('Evalsystem.run.freeze_tasks', side_effect=freeze):
+                prepare(config, self.directory / 'query_run', query_json_path=source, samples=1)
+        run = self.directory / 'query_run'
+        self.assertEqual(read(run / 'details/manifest.json')['planned_attempts'], 2)
+        self.assertEqual(read(run / 'details/private.json')['task-0001']['construction_difficulty']['reason'],
+                         'several conditions')
+        self.assertNotIn('construction_difficulty', read(run / 'details/tasks.json')[1])
+        self.assertNotIn('summary_grade.md', (run / 'README.md').read_text())
+
     def test_native_history_ids_and_argument_shape(self):
         trajectory = [{'role': 'assistant', 'content': '', 'tools': [{'name': 'test_add', 'arguments': '{"amount":2}'}]},
                       {'role': 'tool', 'content': [{'name': 'test_add', 'result': 'ok'}]}]
@@ -240,6 +287,7 @@ class EnvEvalTests(unittest.IsolatedAsyncioTestCase):
         client.request = AsyncMock(return_value=raw)
         client.close = AsyncMock()
         client.retry_events = []
+        client.reasoning_usage = {'reported_tokens': 0, 'reported_turns': 0, 'missing_turns': 1}
         attempt = {'solver': 'fake', 'sample_index': 0, 'session_id': 's', 'final_reply': 'done',
                    'final_state': task()['initial_state'], 'termination_reason': 'assistant_final',
                    'steps': [{'turn': 0, 'tool_calls': [{'name': 'test_add', 'arguments': '{}'}],
@@ -254,6 +302,32 @@ class EnvEvalTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('private deliberation', prompt)
         self.assertEqual(json.loads(prompt)['current_query'], 'Add one')
         self.assertIn('state_catalog', json.loads(prompt))
+
+    async def test_query_json_judge_can_inspect_saved_reference_state(self):
+        from Evalsystem.evaluation.judge import judge
+        from unittest.mock import AsyncMock, MagicMock
+        verdict = {'success': False, 'reason': 'unchanged', 'requirements': [
+            {'requirement': 'add one', 'met': False, 'evidence': 'value unchanged'}], 'task_issues': []}
+        responses = [
+            {'model': 'fake', 'choices': [{'finish_reason': 'tool_calls', 'message': {
+                'role': 'assistant', 'content': '', 'tool_calls': [{'id': 'inspect-1', 'type': 'function',
+                'function': {'name': 'inspect_state', 'arguments': json.dumps({
+                    'state': 'reference', 'path': ['Test', 'value']})}}]}}]},
+            {'model': 'fake', 'choices': [{'finish_reason': 'stop', 'message': {
+                'role': 'assistant', 'content': json.dumps(verdict)}}]},
+        ]
+        client = MagicMock()
+        client.request = AsyncMock(side_effect=responses)
+        client.close = AsyncMock()
+        client.retry_events = []
+        client.reasoning_usage = {'reported_tokens': 0, 'reported_turns': 0, 'missing_turns': 2}
+        attempt = {'solver': 'fake', 'sample_index': 0, 'session_id': 's', 'final_reply': 'done',
+                   'final_state': task()['initial_state'], 'termination_reason': 'assistant_final', 'steps': []}
+        with patch('Evalsystem.evaluation.judge.APIBackend', return_value=client):
+            result = await judge(task(), attempt, {'model': 'fake'}, self.directory / 'query_judge.json',
+                                 private={'reference': {'final_state': {'Test': {'value': 99}}}})
+        self.assertEqual(result['status'], 'complete')
+        self.assertEqual(result['steps'][0]['inspections'][0]['result']['json_text'], '99')
 
     def test_judge_prose_wrapped_json_and_offline_reparse(self):
         verdict = {'success': False, 'reason': 'missing action', 'requirements': [
@@ -290,6 +364,8 @@ class EnvEvalTests(unittest.IsolatedAsyncioTestCase):
     def test_eight_attempts_report_three_of_eight_success_rate(self):
         write(self.directory / 'manifest.json', {'config': {'solvers': [dict(self.model, n_samples=8)]}})
         write(self.directory / 'tasks.json', [task()])
+        write(self.directory / 'private.json', {'task-0000': {'construction_difficulty': {
+            'level': 'high', 'reason': 'multiple conditions', 'source': 'QueryGen Forward Judge'}}})
         for sample in range(8):
             name = f'task-0000__fake__{sample:03d}.json'
             write(self.directory / 'attempts' / name, {'session_id': str(sample), 'status': 'complete', 'termination_reason': 'assistant_final'})
@@ -297,13 +373,67 @@ class EnvEvalTests(unittest.IsolatedAsyncioTestCase):
                   'verdict': {'success': sample < 3, 'task_issues': []}})
         report = summarize(self.directory)
         self.assertEqual(report['groups'][0]['success_rate'], 3 / 8)
+        self.assertEqual(report['groups'][0]['construction_difficulty']['level'], 'high')
         self.assertEqual(report['models']['fake']['success_rate'], 3 / 8)
         output = io.StringIO()
         Terminal(console=Console(file=output, width=120)).summary(report, self.directory)
         for rendered in [output.getvalue(), (self.directory / 'summary_primary.md').read_text()]:
             self.assertIn('3/8', rendered)
             self.assertIn('37.5%', rendered)
+            self.assertIn('high', rendered)
             self.assertNotIn('pass@', rendered)
+        self.assertIn('multiple conditions', (self.directory / 'summary_primary.md').read_text())
+
+    def test_grade_reward_mean_is_separate_from_judge_success_rate(self):
+        write(self.directory / 'manifest.json', {'config': {'solvers': [self.model]}})
+        write(self.directory / 'tasks.json', [task()])
+        for sample, reward in enumerate([1.0, 0.5, 0.0]):
+            name = f'task-0000__fake__{sample:03d}.json'
+            write(self.directory / 'attempts' / name, {'session_id': str(sample), 'status': 'complete',
+                  'termination_reason': 'assistant_final'})
+            write(self.directory / 'judgments/primary' / name, {'attempt_session_id': str(sample),
+                  'status': 'complete', 'verdict': {'success': True, 'task_issues': []}})
+            write(self.directory / 'judgments/grade' / name, {'attempt_session_id': str(sample),
+                  'status': 'complete', 'verdict': {'success': reward == 1.0, 'task_issues': []},
+                  'grade_report': {'reward': reward, 'error': ''}})
+        report = summarize(self.directory)
+        self.assertEqual(report['groups'][0]['success_rate'], 1.0)
+        self.assertEqual(report['groups'][0]['mean_grade_reward'], 0.5)
+        self.assertEqual(report['models']['fake']['mean_grade_reward'], 0.5)
+        self.assertEqual(report['groups'][0]['valid_grade_rewards'], 3)
+        grade = summarize(self.directory, 'grade')
+        self.assertEqual(grade['groups'][0]['success_rate'], 1 / 3)
+        self.assertEqual(grade['groups'][0]['mean_grade_reward'], 0.5)
+        output = io.StringIO()
+        Terminal(console=Console(file=output, width=150)).summary(report, self.directory)
+        for rendered in [output.getvalue(), (self.directory / 'summary_primary.md').read_text()]:
+            self.assertIn('Grade 平均 reward', rendered)
+            self.assertIn('0.500', rendered)
+
+    def test_incomplete_grade_rewards_do_not_shrink_denominator(self):
+        write(self.directory / 'manifest.json', {'config': {'solvers': [self.model]}})
+        write(self.directory / 'tasks.json', [task()])
+        for sample in range(3):
+            name = f'task-0000__fake__{sample:03d}.json'
+            write(self.directory / 'attempts' / name, {'session_id': str(sample), 'status': 'complete',
+                  'termination_reason': 'assistant_final'})
+            write(self.directory / 'judgments/primary' / name, {'attempt_session_id': str(sample),
+                  'status': 'complete', 'verdict': {'success': True, 'task_issues': []}})
+        name = 'task-0000__fake__000.json'
+        write(self.directory / 'judgments/grade' / name, {'attempt_session_id': '0', 'status': 'complete',
+              'verdict': {'success': True, 'task_issues': []}, 'grade_report': {'reward': 1.0, 'error': ''}})
+        name = 'task-0000__fake__001.json'
+        for invalid in [{'attempt_session_id': 'old', 'status': 'complete'},
+                        {'attempt_session_id': '1', 'status': 'error'}]:
+            with self.subTest(invalid=invalid):
+                write(self.directory / 'judgments/grade' / name, {**invalid,
+                      'verdict': {'success': True, 'task_issues': []},
+                      'grade_report': {'reward': 1.0, 'error': ''}})
+                report = summarize(self.directory)
+                self.assertEqual(report['groups'][0]['valid_grade_rewards'], 1)
+                self.assertIsNone(report['groups'][0]['mean_grade_reward'])
+                self.assertIsNone(report['models']['fake']['mean_grade_reward'])
+                self.assertEqual(report['models']['fake']['success_rate'], 1.0)
 
     async def test_scheduler_counts_resume_and_retry_ceiling(self):
         manifest = {'config': {'solvers': [self.model], 'runtime': self.runtime, 'retries': {'attempts': 1}}}
@@ -384,7 +514,7 @@ class EnvEvalTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json={'id': 'mock', 'object': 'chat.completion', 'created': 1, 'model': 'actual-model',
                 'choices': [{'index': 0, 'message': message, 'finish_reason': 'tool_calls' if len(requests) == 1 else 'stop'}],
                 'usage': {'prompt_tokens': 10, 'completion_tokens': 2, 'total_tokens': 12}})
-        model = {**self.model, 'backend': 'api', 'endpoint': 'http://mock/v1', 'api_key_env': 'TEST_ENVEVAL_KEY'}
+        model = {**self.model, 'model': 'openai/fake', 'backend': 'api', 'endpoint': 'http://mock/v1', 'api_key_env': 'TEST_ENVEVAL_KEY'}
         with patch.dict(os.environ, {'TEST_ENVEVAL_KEY': 'fake'}):
             client = APIBackend(model)
         await client.close()
@@ -392,9 +522,217 @@ class EnvEvalTests(unittest.IsolatedAsyncioTestCase):
         result = await rollout(task(), model, self.runtime, Manager(), 0, self.directory / 'api.json', client)
         self.assertEqual(result['termination_reason'], 'assistant_final')
         self.assertEqual(result['usage']['completion_tokens'], 4)
+        self.assertEqual([request['model'] for request in requests], ['fake', 'fake'])
         self.assertEqual(requests[1]['messages'][-2]['reasoning_content'], 'reasoning')
         self.assertEqual(requests[1]['messages'][-1]['tool_call_id'], 'call_1')
         self.assertEqual(requests[1]['max_tokens'], 14)
+
+    async def responses_client(self, serve):
+        import httpx, os
+        from openai import AsyncOpenAI
+        model = {**self.model, 'model': 'openai/fake', 'backend': 'api', 'api_mode': 'responses',
+                 'endpoint': 'http://mock/v1', 'api_key_env': 'TEST_ENVEVAL_KEY',
+                 'generation': {'max_tokens': 12, 'parallel_tool_calls': False,
+                                'reasoning': {'effort': 'medium', 'summary': 'auto'}}}
+        with patch.dict(os.environ, {'TEST_ENVEVAL_KEY': 'fake'}):
+            client = APIBackend(model)
+        await client.close()
+        client.client = AsyncOpenAI(base_url='http://mock/v1', api_key='fake',
+                                   max_retries=0,
+                                   http_client=httpx.AsyncClient(transport=httpx.MockTransport(serve)))
+        return model, client
+
+    def test_luna_request_settings_follow_gen_role_defaults(self):
+        import os
+        from types import SimpleNamespace
+        from src.gen import Gen
+        from src.gen.query_gen.run import QueryGenConfig
+        teacher = QueryGenConfig(save_folder=self.directory / 'queries')
+        gen = SimpleNamespace(config=teacher, template=SimpleNamespace(native_tool_calls=True))
+        with patch.dict(os.environ, {'OPENAI_MODEL': 'openai/fake', 'OPENAI_BASE_URL': 'http://mock/v1'}):
+            config = load(ROOT / 'Evalsystem/configs/rl_openai.yaml', input_path='fake.jsonl')
+        for model, cap in ((config['solvers'][0], teacher.propose_max_tokens),
+                           (config['judge'], teacher.judge_max_tokens)):
+            with self.subTest(role=model.get('name', 'judge')):
+                settings = Gen._load_model_setting(gen, max_tokens=cap)
+                self.assertEqual(model['api_mode'], 'responses')
+                self.assertEqual(model['generation']['reasoning']['effort'], settings.reasoning.effort)
+                self.assertEqual(model['generation']['parallel_tool_calls'], settings.parallel_tool_calls)
+                self.assertEqual(model['generation']['reasoning']['summary'], 'auto')
+                self.assertEqual(model['generation'].get('max_tokens', model.get('max_tokens')), settings.max_tokens)
+                self.assertEqual(model['timeout_seconds'], settings.extra_args['timeout'])
+                self.assertEqual(model['max_request_retries'], teacher.connection_max_retries)
+                self.assertEqual(model['request_retry_delay_seconds'], teacher.connection_retry_delay)
+
+    async def test_api_retry_delay_uses_gen_backoff_only_when_configured(self):
+        import httpx
+        from unittest.mock import AsyncMock
+        for base_delay, expected in ((None, [1, 2]), (10, [10, 20])):
+            with self.subTest(base_delay=base_delay):
+                requests, events = [], []
+                def serve(request):
+                    requests.append(json.loads(request.content))
+                    if len(requests) < 3:
+                        return httpx.Response(503, json={'error': {'message': 'temporarily unavailable'}})
+                    return httpx.Response(200, json={'id': 'retry_ok', 'object': 'response', 'created_at': 1,
+                        'model': 'fake', 'status': 'completed', 'output': [],
+                        'usage': {'input_tokens': 10, 'output_tokens': 2, 'total_tokens': 12}})
+                model, client = await self.responses_client(serve)
+                if base_delay is not None:
+                    model['request_retry_delay_seconds'] = base_delay
+                client.on_retry = lambda **event: events.append(event)
+                try:
+                    with patch('Evalsystem.runtime.backends.asyncio.sleep', new_callable=AsyncMock) as sleep:
+                        raw = await client.request(task()['messages'], [], 12)
+                    self.assertEqual(raw['choices'][0]['finish_reason'], 'stop')
+                    self.assertEqual([call.args[0] for call in sleep.await_args_list], expected)
+                    self.assertEqual([event['delay'] for event in events], expected)
+                    self.assertEqual([event['status'] for event in client.retry_events], [503, 503])
+                    self.assertEqual(len(requests), 3)
+                    self.assertTrue(all(request == requests[0] for request in requests))
+                finally:
+                    await client.close()
+
+    async def test_responses_rollout_preserves_reasoning_phase_history_and_usage(self):
+        import httpx
+        requests, urls = [], []
+        native = [
+            {'type': 'reasoning', 'id': 'rs_1', 'summary': [{'type': 'summary_text', 'text': 'Inspect then act.'}],
+             'encrypted_content': 'opaque-reasoning-state'},
+            {'type': 'message', 'id': 'msg_1', 'role': 'assistant', 'phase': 'commentary', 'status': 'completed',
+             'content': [{'type': 'output_text', 'text': 'Adding one.', 'annotations': []}]},
+            {'type': 'function_call', 'id': 'fc_1', 'call_id': 'call_1', 'name': 'test_add',
+             'arguments': '{}', 'status': 'completed'},
+        ]
+        def serve(request):
+            urls.append(request.url.path)
+            requests.append(json.loads(request.content))
+            output = native if len(requests) == 1 else [
+                {'type': 'message', 'id': 'msg_2', 'role': 'assistant', 'phase': 'final_answer',
+                 'status': 'completed', 'content': [{'type': 'output_text', 'text': 'done', 'annotations': []}]}]
+            return httpx.Response(200, json={'id': f'resp_{len(requests)}', 'object': 'response',
+                'created_at': 1, 'model': 'actual-model', 'status': 'completed', 'output': output,
+                'usage': {'input_tokens': 10, 'output_tokens': 2, 'total_tokens': 12,
+                          'output_tokens_details': {'reasoning_tokens': 1}}})
+        model, client = await self.responses_client(serve)
+        public = task()
+        public['messages'] = [
+            {'role': 'system', 'content': 'Use tools.'}, {'role': 'user', 'content': 'Earlier task.'},
+            {'role': 'assistant', 'content': 'Earlier call.', 'tool_calls': [
+                {'type': 'function', 'function': {'name': 'test_add', 'arguments': {'amount': 2}}}]},
+            {'role': 'tool', 'content': 'Earlier result.'}, {'role': 'user', 'content': 'Add one.'},
+        ]
+        result = await rollout(public, model, self.runtime, Manager(), 0, self.directory / 'responses.json', client)
+        self.assertEqual(result['termination_reason'], 'assistant_final')
+        self.assertEqual(result['final_state']['Test']['value'], 1)  # historical call is not executed
+        self.assertEqual(result['usage']['completion_tokens'], 4)
+        self.assertEqual(result['reasoning_usage'], {'reported_tokens': 2, 'reported_turns': 2, 'missing_turns': 0})
+        self.assertEqual(urls, ['/v1/responses', '/v1/responses'])
+        self.assertEqual(requests[0]['model'], 'fake')
+        self.assertEqual(requests[0]['max_output_tokens'], 12)
+        self.assertFalse(requests[0]['store'])
+        self.assertFalse(requests[0]['parallel_tool_calls'])
+        self.assertFalse(requests[0]['tools'][0]['strict'])
+        self.assertEqual(requests[0]['reasoning'], {'effort': 'medium', 'summary': 'auto'})
+        self.assertEqual(requests[0]['include'], ['reasoning.encrypted_content'])
+        history = requests[0]['input']
+        self.assertEqual(history[3]['type'], 'function_call')
+        self.assertEqual(history[3]['arguments'], '{"amount": 2}')
+        self.assertEqual(history[4]['call_id'], history[3]['call_id'])
+        replayed = requests[1]['input'][len(history):-1]
+        self.assertEqual(replayed, result['steps'][0]['raw_model_output']['responses_response']['output'])
+        self.assertEqual(replayed[0]['encrypted_content'], 'opaque-reasoning-state')
+        self.assertEqual(replayed[1]['phase'], 'commentary')
+        self.assertEqual(requests[1]['input'][-1]['call_id'], 'call_1')
+        self.assertEqual(result['steps'][0]['assistant_message']['reasoning_summary'], 'Inspect then act.')
+        self.assertNotIn('reasoning_content', result['steps'][0]['assistant_message'])
+        self.assertEqual(read(self.directory / 'responses.json')['reasoning_usage'], result['reasoning_usage'])
+
+    async def test_responses_judge_replays_reasoning_and_tool_inspection(self):
+        import httpx
+        from Evalsystem.evaluation.judge import judge
+        requests = []
+        verdict = {'success': True, 'reason': 'Value increased.', 'requirements': [
+            {'requirement': 'Add one.', 'met': True, 'evidence': 'Final value is 1.'}], 'task_issues': []}
+        def serve(request):
+            requests.append(json.loads(request.content))
+            output = [
+                {'type': 'reasoning', 'id': 'rs_1', 'summary': [{'type': 'summary_text', 'text': 'Check final value.'}],
+                 'encrypted_content': 'judge-opaque'},
+                {'type': 'function_call', 'id': 'fc_1', 'call_id': 'inspect_1', 'name': 'inspect_state',
+                 'arguments': '{"state":"final","path":["Test","value"]}', 'status': 'completed'},
+            ] if len(requests) == 1 else [
+                {'type': 'message', 'id': 'msg_2', 'role': 'assistant', 'status': 'completed',
+                 'content': [{'type': 'output_text', 'text': json.dumps(verdict), 'annotations': []}]}]
+            return httpx.Response(200, json={'id': f'judge_{len(requests)}', 'object': 'response',
+                'created_at': 1, 'model': 'actual-model', 'status': 'completed', 'output': output,
+                'usage': {'input_tokens': 10, 'output_tokens': 2, 'total_tokens': 12,
+                          'output_tokens_details': {'reasoning_tokens': 1}}})
+        model, client = await self.responses_client(serve)
+        attempt = {'solver': 'fake', 'sample_index': 0, 'session_id': 's1', 'steps': [], 'final_reply': 'done',
+                   'termination_reason': 'assistant_final', 'final_state': {'Test': {'value': 1}}}
+        with patch('Evalsystem.evaluation.judge.APIBackend', return_value=client):
+            result = await judge(task(), attempt, {**model, 'max_turns': 2}, self.directory / 'judge-responses.json')
+        self.assertEqual(result['status'], 'complete')
+        self.assertTrue(result['verdict']['success'])
+        self.assertEqual(result['reasoning_usage']['reported_tokens'], 2)
+        self.assertEqual(requests[1]['input'][2]['encrypted_content'], 'judge-opaque')
+        self.assertEqual(requests[1]['input'][4]['call_id'], 'inspect_1')
+        self.assertEqual(requests[1]['tool_choice'], 'none')
+
+    async def test_responses_truncated_calls_are_saved_but_not_executed(self):
+        import httpx
+        def serve(request):
+            return httpx.Response(200, json={'id': 'incomplete_1', 'object': 'response', 'created_at': 1,
+                'model': 'actual-model', 'status': 'incomplete', 'incomplete_details': {'reason': 'max_output_tokens'},
+                'output': [{'type': 'function_call', 'id': 'fc_1', 'call_id': 'call_1', 'name': 'test_add',
+                            'arguments': '{}', 'status': 'incomplete'}],
+                'usage': {'input_tokens': 10, 'output_tokens': 2, 'total_tokens': 12}})
+        model, client = await self.responses_client(serve)
+        result = await rollout(task(), model, self.runtime, Manager(), 0, self.directory / 'incomplete.json', client)
+        self.assertEqual(result['termination_reason'], 'response_truncated')
+        self.assertEqual(result['num_tool_calls'], 0)
+        self.assertEqual(result['final_state'], task()['initial_state'])
+        self.assertEqual(result['reasoning_usage']['missing_turns'], 1)
+        self.assertEqual(result['steps'][0]['raw_model_output']['responses_response']['status'], 'incomplete')
+
+    async def test_failed_responses_judge_cannot_accept_partial_verdict(self):
+        import httpx
+        from Evalsystem.evaluation.judge import judge
+        verdict = {'success': True, 'reason': 'Done.', 'requirements': [
+            {'requirement': 'Add one.', 'met': True, 'evidence': 'Value is 1.'}], 'task_issues': []}
+        def serve(request):
+            return httpx.Response(200, json={'id': 'failed_judge', 'object': 'response', 'created_at': 1,
+                'model': 'actual-model', 'status': 'failed', 'output': [
+                    {'type': 'message', 'id': 'msg_1', 'role': 'assistant', 'status': 'incomplete',
+                     'content': [{'type': 'output_text', 'text': json.dumps(verdict), 'annotations': []}]}],
+                'usage': {'input_tokens': 10, 'output_tokens': 2, 'total_tokens': 12}})
+        model, client = await self.responses_client(serve)
+        attempt = {'solver': 'fake', 'sample_index': 0, 'session_id': 's1', 'steps': [], 'final_reply': 'done',
+                   'termination_reason': 'assistant_final', 'final_state': {'Test': {'value': 1}}}
+        with patch('Evalsystem.evaluation.judge.APIBackend', return_value=client):
+            result = await judge(task(), attempt, model, self.directory / 'failed-judge.json')
+        self.assertEqual(result['status'], 'error')
+        self.assertNotIn('verdict', result)
+        self.assertIn('Judge API did not complete', result['error'])
+
+    def test_responses_summary_is_visible_in_log_without_encrypted_state(self):
+        step = {'turn': 0, 'assistant_message': {'content': 'Reading state.', 'reasoning_summary': 'Check scope before acting.'},
+                'tool_calls': [], 'raw_model_output': {'responses_response': {'encrypted_content': 'OPAQUE_SECRET_STATE'}}}
+        for mode in ('normal', 'quiet'):
+            with self.subTest(display=mode):
+                output = io.StringIO()
+                terminal = Terminal(mode, console=Console(file=output, width=100, force_terminal=False))
+                log = self.directory / f'summary-{mode}.log'
+                with terminal.record_to(log, 'run'):
+                    terminal.task({**task(), 'query': 'Add one'})
+                    terminal.emit('response', 'task-0000__fake__000', step=step)
+                self.assertIn('Add one', log.read_text())
+                self.assertIn('Reasoning summary', log.read_text())
+                self.assertIn('Check scope before acting.', log.read_text())
+                self.assertNotIn('OPAQUE_SECRET_STATE', log.read_text())
+                if mode == 'quiet':
+                    self.assertEqual(output.getvalue(), '')
 
 
     def test_rl_row_preserves_exact_public_input_and_private_separation(self):

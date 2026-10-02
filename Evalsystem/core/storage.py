@@ -41,16 +41,19 @@ def evidence_dir(run_dir):
 
 def write_run_readme(run_dir, manifest, tasks):
     """One human entry point; evidence files remain lossless and independently usable."""
+    modes = manifest['config'].get('judge_modes', ['llm'])
     lines = ['# 本次评测', '',
              f'创建时间：{manifest["created_at"]}。{len(tasks)} 道任务，计划 {manifest["planned_attempts"]} 次独立采样。', '',
              '先看 **summary_primary.md** 了解结果，再看 **console.log** 了解运行过程。准备后尚未执行时没有结果汇总。', '',
              '| 入口 | 内容 |', '| --- | --- |',
-             '| [结果汇总](summary_primary.md) | 通过数/总次数、通过率、异常；每次汇总更新 |',
-             '| [规则评分](summary_grade.md) | 启用 grade 时生成；直接执行导出的评分函数 |',
-             '| [两种 Judge 对照](comparison_primary_grade.md) | 启用两种判分时逐采样比较 |',
+             '| [结果汇总](summary_primary.md) | 通过数/总次数、通过率、Grade 平均 reward、异常；每次汇总更新 |',
              '| [终端记录](console.log) | 按运行顺序追加；包含命令与时间，不含动态刷新控制码 |',
-             '| [原始记录](details/) | 输入、环境与代码快照、逐次执行和判分；排查问题时再打开 |', '',
-             '## 模型与任务', '']
+             '| [原始记录](details/) | 输入、环境与代码快照、逐次执行和判分；排查问题时再打开 |']
+    if 'grade' in modes:
+        lines.append('| [规则评分](summary_grade.md) | 直接执行导出的评分函数 |')
+    if set(modes) == {'llm', 'grade'}:
+        lines.append('| [两种 Judge 对照](comparison_primary_grade.md) | 逐采样比较两种判分 |')
+    lines.extend(['', '## 模型与任务', ''])
     for model in manifest['config']['solvers']:
         lines.append(f'- {model["name"]}：`{model["model"]}`，每题 {model["n_samples"]} 次。')
     lines.append(f'- LLM Judge：`{manifest["config"]["judge"]["model"]}`。判分模式：{manifest["config"].get("judge_modes", ["llm"])}。')

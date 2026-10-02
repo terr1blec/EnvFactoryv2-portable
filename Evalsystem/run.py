@@ -16,7 +16,6 @@ from dotenv import load_dotenv
 from .core.config import ROOT, expand, load
 from .evaluation.judge import judge, reparse_errors
 from .evaluation.metrics import summarize
-from .evaluation.grade import grade_judge
 from .evaluation.compare import compare_judges
 from .evaluation.prompts import JUDGE_PROMPT
 from .runtime.rollout import rollout
@@ -38,17 +37,24 @@ def prepare(config_path, run_dir, **overrides):
         return
     if run_dir.exists() and any(run_dir.iterdir()):
         raise ValueError('New runs need an empty directory')
+    selected = load_tasks(cfg['tasks'])
+    if 'grade' in cfg.get('judge_modes', ['llm']):
+        for task in selected:
+            private = task['private']
+            code = private.get('training_metadata', {}).get('grade_fcn') or private.get('grade_fcn')
+            if not code or ('checkpoint' in task['source'] and private.get('grade_qualified') is not True):
+                raise ValueError(f'{task["id"]} has no qualified grade_fcn; use judge_modes: [llm]')
     output_dir = run_dir
     run_dir = output_dir / 'details'
     run_dir.mkdir(parents=True, exist_ok=True)
-    tasks = freeze_tasks(load_tasks(cfg['tasks']), run_dir)
+    tasks = freeze_tasks(selected, run_dir)
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     # Save the implementation used, including uncommitted/new EnvEval files; no hashes needed.
     for folder in ('Evalsystem',):
         shutil.copytree(ROOT / folder, run_dir / 'implementation' / folder,
                         ignore=shutil.ignore_patterns('__pycache__', 'output'))
     for source in ('src/tools/tool_manager.py', 'src/tools/tool_parser.py', 'src/data/process_data.py',
-                   'src/gen/query_gen/prompts.py', 'src/gen/grade_gen/grade.py', 'src/gen/evidence.py',
+                   'src/gen/grade_gen/grade.py', 'src/gen/evidence.py',
                    'src/utils/code.py'):
         target = run_dir / 'implementation' / source
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -104,6 +110,7 @@ async def run_judges(run_dir, manifest, tasks, judge_id, judge_config=None, disp
     cfg = manifest['config']
     private = read(run_dir / 'private.json') if (run_dir / 'private.json').exists() else {}
     if mode == 'grade':
+        from .evaluation.grade import grade_judge
         config = {'backend': 'grade', 'execution_timeout_seconds': 10, 'concurrency': 1,
                   'trajectory_contract': 'executed_calls_raw_results_and_current_final_reply_v1'}
     else:
@@ -249,9 +256,9 @@ def preset(backend):
     return ROOT / 'Evalsystem/configs' / f'rl_{backend}.yaml'
 
 
-async def evaluate(input_path=None, *, backend='api', config=None, run_dir=None,
+async def evaluate(input_path=None, *, query_json=None, backend='api', config=None, run_dir=None,
                    samples=None, row=None, judge_mode=None, display='quiet'):
-    """Evaluate exported RL JSONL, or resume run_dir; no downloads or process exit.
+    """Evaluate RL JSONL or a QueryGen JSON checkpoint, or resume run_dir.
 
     Existing async pipelines: result = await evaluate(export_path, samples=4).
     Synchronous callers: result = asyncio.run(evaluate(export_path, samples=4)).
@@ -259,17 +266,23 @@ async def evaluate(input_path=None, *, backend='api', config=None, run_dir=None,
     """
     if samples is not None and (type(samples) is not int or samples < 1):
         raise ValueError('samples must be positive')
+    if input_path is not None and query_json is not None:
+        raise ValueError('Choose one input: RL JSONL or QueryGen JSON')
+    if query_json is not None and config is None and backend != 'api':
+        raise ValueError('QueryGen JSON defaults to API; select another backend with a custom config')
     if row is not None and (input_path is None or type(row) is not int or row < 0):
         raise ValueError('row requires input_path and must be nonnegative')
     if judge_mode not in (None, 'llm', 'grade', 'both'):
         raise ValueError('judge_mode must be llm, grade or both')
-    if input_path is None and config is None and (run_dir is None or samples is not None):
-        raise ValueError('Provide input_path/config for a new run, or run_dir to resume')
+    if input_path is None and query_json is None and config is None and (run_dir is None or samples is not None):
+        raise ValueError('Provide input_path/query_json/config for a new run, or run_dir to resume')
     load_dotenv(ROOT / '.env')
     run_dir = Path(run_dir).resolve() if run_dir else ROOT / 'Evalsystem/output/runs' / datetime.now().strftime('%Y%m%d_%H%M%S_%f')
-    if input_path is not None or config is not None:
-        prepare(Path(config).resolve() if config else preset(backend), run_dir,
+    if input_path is not None or query_json is not None or config is not None:
+        selected_config = Path(config).resolve() if config else (ROOT / 'Evalsystem/configs/query_json.yaml' if query_json is not None else preset(backend))
+        prepare(selected_config, run_dir,
                 input_path=Path(input_path).resolve() if input_path is not None else None,
+                query_json_path=Path(query_json).resolve() if query_json is not None else None,
                 row=row, samples=samples,
                 judge_modes=(['llm', 'grade'] if judge_mode == 'both' else [judge_mode]) if judge_mode else None)
     return await execute(run_dir, judge_mode=judge_mode, display=Terminal(display))
@@ -280,8 +293,9 @@ async def main(argv=None):
     parser.add_argument('command', nargs='?', default='run',
                         choices=['prepare', 'run', 'rollout', 'judge', 'summarize', 'reparse', 'inspect', 'replay'])
     parser.add_argument('--input', type=Path, help='RL JSONL；默认使用 DeepSeek API 配置')
+    parser.add_argument('--query-json', type=Path, help='QueryGen 原始 JSON；默认只取已提交的 best task，使用 LLM Judge')
     parser.add_argument('--row', type=int, help='仅选择指定的零基非空记录，须与 --input 一起使用')
-    parser.add_argument('--samples', type=int, help='新运行的每模型独立采样次数；默认 8')
+    parser.add_argument('--samples', type=int, help='新运行的每模型独立采样次数；RL 默认 8，QueryGen JSON 默认 4')
     parser.add_argument('--config', type=Path, help='自定义评测 YAML')
     parser.add_argument('--backend', choices=['api', 'sglang'], help='新运行预设；默认 api；sglang 使用已有本地模型服务')
     parser.add_argument('--run-dir', type=Path, help='运行目录；新输入省略时自动创建时间戳目录')
@@ -294,34 +308,39 @@ async def main(argv=None):
     parser.add_argument('--solver', help='回放的模型名称；默认第一个')
     parser.add_argument('--sample', type=int, default=0, help='回放的零基采样编号；默认 0')
     args = parser.parse_args(argv)
+    if args.input and args.query_json:
+        parser.error('--input 与 --query-json 只能选择一个')
     if not re.fullmatch(r'[a-zA-Z0-9_-]+', args.judge_id):
         parser.error('judge-id must be a simple name')
     if args.backend and (args.config or not args.input):
         parser.error('--backend 仅与 --input 使用；自定义 --config 已指定 backend')
     if args.row is not None and (args.input is None or args.row < 0):
         parser.error('--row 需要 --input，且必须非负')
-    if args.samples is not None and (args.samples < 1 or not (args.input or args.config)):
-        parser.error('--samples 必须为正数，且需要 --input 或 --config')
+    if args.samples is not None and (args.samples < 1 or not (args.input or args.query_json or args.config)):
+        parser.error('--samples 必须为正数，且需要 --input、--query-json 或 --config')
     if args.sample < 0:
         parser.error('--sample 必须非负')
-    if args.command in ('inspect', 'replay', 'summarize', 'reparse', 'judge') and (args.input or args.config or args.samples):
+    if args.command in ('inspect', 'replay', 'summarize', 'reparse', 'judge') and (args.input or args.query_json or args.config or args.samples):
         parser.error('此命令读取已有运行，请只指定 --run-dir（新输入先用 prepare）')
     import os
     run_dir = args.run_dir.resolve() if args.run_dir else None
     if run_dir is None:
-        if args.input or args.config:
+        if args.input or args.query_json or args.config:
             run_dir = ROOT / 'Evalsystem/output/runs' / datetime.now().strftime('%Y%m%d_%H%M%S_%f')
         else:
-            parser.error('请提供 --input 新建评测，或 --run-dir 续跑 / 查看')
-    config_path = args.config.resolve() if args.config else (preset(args.backend or 'api') if args.input else None)
+            parser.error('请提供 --input、--query-json 新建评测，或 --run-dir 续跑 / 查看')
+    config_path = args.config.resolve() if args.config else (ROOT / 'Evalsystem/configs/query_json.yaml' if args.query_json else preset(args.backend or 'api') if args.input else None)
     input_path = args.input.resolve() if args.input else None
+    query_json_path = args.query_json.resolve() if args.query_json else None
     judge_path = args.judge_config.resolve() if args.judge_config else None
     os.chdir(ROOT)
     load_dotenv(ROOT / '.env')
     display = Terminal(args.display)
     if config_path:
-        display.note('正在读取 RL 数据、冻结环境并检查初态…', 'cyan')
-        prepare(config_path, run_dir, input_path=input_path, row=args.row, samples=args.samples, judge_modes=([args.judge_mode] if args.judge_mode != 'both' else ['llm', 'grade']) if args.judge_mode else None)
+        display.note('正在读取评测输入、冻结环境并检查初态…', 'cyan')
+        prepare(config_path, run_dir, input_path=input_path, query_json_path=query_json_path,
+                row=args.row, samples=args.samples,
+                judge_modes=([args.judge_mode] if args.judge_mode != 'both' else ['llm', 'grade']) if args.judge_mode else None)
     result = await execute(run_dir, command=args.command, judge_mode=args.judge_mode,
                            judge_id=args.judge_id, judge_config_path=judge_path, display=display,
                            task_id=args.task, solver=args.solver, sample=args.sample)

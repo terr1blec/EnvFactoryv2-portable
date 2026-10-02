@@ -24,11 +24,15 @@ def expand(value):
     return re.sub(r'\$\{([^}]+)\}', replace, value)
 
 
-def load(path, *, input_path=None, row=None, samples=None, judge_modes=None):
+def load(path, *, input_path=None, query_json_path=None, row=None, samples=None, judge_modes=None):
     load_dotenv(ROOT / '.env')
     raw = yaml.safe_load(Path(path).read_text())
+    if input_path is not None and query_json_path is not None:
+        raise ValueError('Choose one input: RL JSONL or QueryGen JSON')
     if input_path is not None:
         raw['tasks'] = [{'rl_jsonl': str(input_path), **({'row': row} if row is not None else {})}]
+    elif query_json_path is not None:
+        raw['tasks'] = [{'checkpoint': str(query_json_path), 'committed_only': True}]
     if judge_modes is not None:
         raw['judge_modes'] = judge_modes
     cfg = expand(raw)
@@ -73,6 +77,10 @@ def load(path, *, input_path=None, row=None, samples=None, judge_modes=None):
         model.setdefault('concurrency', 1)
         model.setdefault('max_request_retries', 2)
         model.setdefault('timeout_seconds', 180)
+        if model.get('backend', 'api') == 'api':
+            model.setdefault('api_mode', 'chat_completions')
+            if model['api_mode'] not in ('chat_completions', 'responses'):
+                raise ValueError('api_mode must be chat_completions or responses')
     from ..evaluation.prompts import JUDGE_PROMPT
     judge = cfg['judge']
     judge['prompt'] = (ROOT / judge['prompt_path']).read_text() if judge.get('prompt_path') else JUDGE_PROMPT

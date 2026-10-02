@@ -5,9 +5,9 @@ import json
 import shutil
 from pathlib import Path
 
-from src.gen.query_gen.prompts import REFERENCE_ASSISTANT_PROMPT as INSTRUCTION
 from ..runtime.common import _trajectory_to_messages, public_messages
 from ..runtime.manager import EvaluationToolManager
+from ..runtime.prompts import SOLVER_INSTRUCTION
 from .storage import read, write
 from .config import ROOT
 
@@ -65,6 +65,10 @@ def _load_rl_tasks(selection):
                               'envs': copy.deepcopy(envs), 'initial_state': copy.deepcopy(state),
                               'opening_time': meta.get('start_time'), 'registry_source': registry,
                               'private': {'label': row.get('label'), 'reward_model': row.get('reward_model'),
+                                          'construction_difficulty': {
+                                              'level': (meta.get('metrics') or {}).get('difficulty'),
+                                              'source': 'QueryGen Forward Judge',
+                                          } if (meta.get('metrics') or {}).get('difficulty') else None,
                                           'training_metadata': {k: v for k, v in meta.items() if k not in
                                               ('initial_state', 'envs', 'environment_config_path')}}})
                 matched = True
@@ -110,7 +114,7 @@ def _load_query_tasks(selections):
             history = []
             for si, scenario in enumerate(sample['scenarios']):
                 turns = list(scenario.get('turns', []))
-                if si == len(sample['scenarios']) - 1 and sample.get('current_turn'):
+                if not selection.get('committed_only') and si == len(sample['scenarios']) - 1 and sample.get('current_turn'):
                     turns.append(sample['current_turn'])
                 for ti, turn in enumerate(turns):
                     chosen = ('scenario' not in selection or selection['scenario'] == si) and (
@@ -118,7 +122,7 @@ def _load_query_tasks(selections):
                     if chosen:
                         index = selection.get('task', 'best')
                         candidates = turn.get('tasks') or []
-                        task = (turn.get('best_task') or (candidates[-1] if candidates else None)) if index == 'best' else candidates[index]
+                        task = (turn.get('best_task') or (candidates[-1] if candidates and not selection.get('committed_only') else None)) if index == 'best' else candidates[index]
                         if task and task.get('query', '').strip():
                             source = {'checkpoint': str(Path(path).resolve()), 'scenario': si, 'turn': ti, 'task': index}
                             identity = (source['checkpoint'], si, ti, str(index))
@@ -135,11 +139,20 @@ def _load_query_tasks(selections):
                             registry = selection.get('environment_config') or sample.get('environment_config_path')
                             if not registry:
                                 raise ValueError(f'Missing environment registry: {source}')
+                            difficulty = (task.get('construction') or {}).get('difficulty') or None
                             tasks.append({'id': f'task-{len(tasks):04d}', 'source': source,
-                                'query': task['query'], 'messages': public_messages(INSTRUCTION, history, task['query']),
+                                'query': task['query'], 'messages': public_messages(SOLVER_INSTRUCTION, history, task['query']),
                                 'envs': envs, 'initial_state': copy.deepcopy(state),
                                 'opening_time': turn.get('start_time'), 'registry_source': registry,
-                                'private': {k: task[k] for k in ('spec', 'design_note', 'reference', 'witness', 'grade_status', 'validity_status') if k in task}})
+                                'private': {**{k: task[k] for k in ('spec', 'design_note', 'reference', 'witness',
+                                                                    'grade_status', 'grade_trustworthy',
+                                                                    'grade_fcn', 'validity_status') if k in task},
+                                            'grade_qualified': (task.get('grade_status') == 'successful'
+                                                                and task.get('grade_trustworthy') is True
+                                                                and ((task.get('construction') or {}).get('qualification') or {}).get('status') == 'qualified'),
+                                            'construction_difficulty': {
+                                                **copy.deepcopy(difficulty), 'source': 'QueryGen Forward Judge'
+                                            } if isinstance(difficulty, dict) and difficulty.get('level') else None}})
                     best = turn.get('best_task') or {}
                     # Identical to the current RL exporter: reference public trajectory only.
                     trajectory = (best.get('reference') or {}).get('trajectory') or []
