@@ -73,8 +73,8 @@ def grade_spec_from_contract(contract: TaskSpec, evidence: dict) -> GradeSpec:
                 f"Evidence kind: {check.evidence_kind}\n"
                 f"Depends on: {json.dumps(check.depends_on, ensure_ascii=False)}\n"
                 f"Reference proof calls: {json.dumps(entry['tool_calls_proof'], ensure_ascii=False)}\n"
-                f"Design rationale: {contract.decision['rationale']}\n"
-                f"Plausible mistake: {contract.plausible_mistake}"
+                f"Design rationale: {contract.rationale}\n"
+                f"Plausible mistake: {check.mistake}"
             ),
         )
         (constraints if check.kind == "constraint" else subgoals).append(spec)
@@ -110,6 +110,19 @@ class GradeReport:
 
 
 MAX_SUBGOALS = 8 # Success is an AND over every subgoal; each extra one is another false-negative surface
+
+
+def normalize_report_text(text: str) -> str:
+    """Normalize presentation while preserving negation and line boundaries."""
+    import re
+    import unicodedata
+
+    text = unicodedata.normalize("NFKC", text).translate(str.maketrans({
+        "–": "-", "—": "-", "−": "-", "’": "'", "“": '"', "”": '"',
+    }))
+    text = re.sub(r"(\*\*|__|`)(.*?)\1", r"\2", text, flags=re.DOTALL)
+    text = re.sub(r"(?m)^[ \t]*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)", "", text)
+    return "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines()).casefold()
 
 
 def validate_grade_spec(spec: GradeSpec) -> None:
@@ -251,7 +264,7 @@ def bind_grade_spec(spec: GradeSpec, code: str) -> str:
     """Replace model-authored definitions with canonical frozen-spec definitions."""
     validate_grade_spec(spec)
     tree = ast.parse(code)
-    definition_names = {"CONSTRAINTS", "SUBGOALS"}
+    definition_names = {"CONSTRAINTS", "SUBGOALS", "normalize_report_text"}
 
     def assigns_definition(node: ast.stmt) -> bool:
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
@@ -262,7 +275,9 @@ def bind_grade_spec(spec: GradeSpec, code: str) -> str:
             )
         return False
 
-    tree.body = [node for node in tree.body if not assigns_definition(node)]
+    tree.body = [node for node in tree.body if not assigns_definition(node)
+                 and not (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                          and node.name == "normalize_report_text")]
     constraints = [
         {"id": check.id, "description": check.description}
         for check in spec.constraints
@@ -275,7 +290,7 @@ def bind_grade_spec(spec: GradeSpec, code: str) -> str:
         f"CONSTRAINTS = {constraints!r}\n"
         f"SUBGOALS = {subgoals!r}"
     )
-    definition_nodes = ast.parse(definitions).body
+    definition_nodes = ast.parse(definitions + "\n" + inspect.getsource(normalize_report_text)).body
     insertion_index = 0
     if (
         tree.body

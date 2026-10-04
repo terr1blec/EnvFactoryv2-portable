@@ -12,23 +12,26 @@ advance_model: deepseek
 max_retries: 3
 max_agent_turns: 15
 
-# Per-agent completion caps
-design_max_tokens: 65536
-propose_max_tokens: 131072
-judge_max_tokens: 32768
+# Per-agent reasoning effort (none|low|high|max) and completion cap; unlisted agents use the defaults
+reasoning_effort: high
+max_tokens: 65536
+agent_settings:
+  design: {effort: max, max_tokens: 98304}        # Hardest: task spec, checks, difficulty levers
+  backward_judge: {effort: high, max_tokens: 49152} # Labels every Contrast case; fidelity depends on it
+  forward_judge: {effort: low, max_tokens: 32768}   # Solvability verdict and difficulty rating
+  contrast: {effort: low, max_tokens: 16384}        # One tool call per step in near-miss rollouts
+  solver: {effort: low, max_tokens: 16384}          # Difficulty probe: an ordinary assistant on the request alone
 
 # Propose / Judge / Contrast / Advance execution
 max_tool_response_len: 2048
 max_interaction_steps: 32
 max_plan_calls: 20
 
-# Construction budget: max_candidates counts Design failures and Propose attempts, including repairs
-max_candidates: 4
+# Construction budget: Design drafts per phase; each draft gets one Propose plus max_repairs repairs
+max_designs: 3
 max_repairs: 2
-design_hides_state: true
 
 # Model settings
-can_disable_thinking: false
 temperature: 1.0
 top_p: 1.0
 presence_penalty: 0.1

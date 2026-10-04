@@ -45,6 +45,12 @@ def truncate(text: str, max_len: int) -> str:
     return text[:head] + marker + text[len(text) - tail:]
 
 
+def json_error_context(text: str, error: json.JSONDecodeError, width: int = 160) -> str:
+    """Quote the text around a JSON syntax error so a model can locate it."""
+    start = max(0, error.pos - width)
+    return f"...{text[start:error.pos]}<<HERE>>{text[error.pos:error.pos + 40]}..."
+
+
 def to_bool(text) -> bool:
     if isinstance(text, bool):
         return text

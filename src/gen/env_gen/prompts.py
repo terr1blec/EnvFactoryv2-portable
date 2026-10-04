@@ -393,7 +393,8 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
   `advance` contain writable JSON-pointer prefixes (e.g. `/profile/first_name`, `/messages`);
   `protected` contains immutable prefixes. `*` matches one path segment in a policy. All other
   paths are read-only; never grant the empty root. Seed can rebind designated fixture identity
-  and supporting history; Advance can write external effects, not user outcomes or identity.
+  and supporting history; Advance can write external effects, not user outcomes or identity
+  (a record a public tool creates from the operator's action is a user outcome).
   `collections` maps collection pointers to dictionaries with `key` (row ID field; for a dict
   collection every row is stored under exactly this field's value, so a composite-keyed dict is
   not a collection) and optional

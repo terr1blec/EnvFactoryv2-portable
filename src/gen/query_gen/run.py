@@ -15,8 +15,9 @@ from agents import Agent, set_tracing_disabled
 from src.gen import Gen, GenConfig, WorldBlocked
 from src.gen.task_contract import TaskSpec
 from src.gen.grade_gen import GradeGen, GradeGenConfig
+from src.gen.grade_gen.prompts import CONTRAST_AGENT_PROMPT
 from src.tools.tool_manager import ToolManager
-from src.utils.decorator import ModelOutputError
+from src.utils.decorator import ModelOutputError, provider_failure_kind
 from src.utils.parser import truncate
 from src.gen.query_gen.instructions import (
     get_backward_judge_agent_instructions,
@@ -64,11 +65,6 @@ class QueryGenConfig(GenConfig):
     forward_judge_model: str = "deepseek"
     advance_model: str = "deepseek"
 
-    # Per-agent completion caps; other agents use max_tokens
-    design_max_tokens: int = 65536
-    propose_max_tokens: int = 131072
-    judge_max_tokens: int = 32768 # Review and both Judges: verdicts are short, the cap bounds a degenerate completion
-
     # Execution and trajectory hygiene
     max_tool_response_len: int = 2048 # Tool result shown per call in judge and review evidence
     max_interaction_steps: int = 32 # Tool rounds per Propose, Judge, Contrast, or Advance run
@@ -76,9 +72,8 @@ class QueryGenConfig(GenConfig):
     max_plan_calls: int = 20 # Public calls allowed in a Propose reference plan
 
     # Construction budget
-    max_candidates: int = 4 # Every Design failure and Propose attempt, including repairs
+    max_designs: int = 3 # Design drafts per phase; each gets one Propose plus max_repairs repairs
     max_repairs: int = 2 # Propose repairs per Design before it is redesigned
-    design_hides_state: bool = True
 
     # File management
     environment_config_path: str = "configs/environment_config.json"
@@ -89,10 +84,7 @@ class QueryGenConfig(GenConfig):
 
         positive = {
             "max_interaction_steps": self.max_interaction_steps,
-            "max_candidates": self.max_candidates,
-            "design_max_tokens": self.design_max_tokens,
-            "propose_max_tokens": self.propose_max_tokens,
-            "judge_max_tokens": self.judge_max_tokens,
+            "max_designs": self.max_designs,
         }
         for name, value in positive.items():
             if value < 1:
@@ -202,11 +194,13 @@ class QueryGen(Gen):
         tool_manager: Optional[ToolManager] = None,
     ):
         self.tool_manager = tool_manager or ToolManager(str(config.environment_config_path))
+        self.grade_gen_config = grade_gen_config
         super().__init__(config)
         # Lazy import avoids query_gen package initialization cycling through runtime.
         from src.gen.lifecycle import LifecycleRuntime
         self.lifecycle_runtime = LifecycleRuntime(self.tool_manager)
         self.grade_gen = GradeGen(grade_gen_config)
+        self.grade_gen._request_gate = self._request_gate # One gate bounds QueryGen and its GradeGen together
 
     def load_models(self):
         """Load models and settings through litellm interface."""
@@ -218,47 +212,52 @@ class QueryGen(Gen):
         self.advance_model = self._load_model(
             self.config.advance_model, replay_reasoning=False,
         )
-        self.judge_model_settings = self._load_model_setting(max_tokens=self.config.judge_max_tokens)
-        self.design_model_settings = self._load_model_setting(max_tokens=self.config.design_max_tokens)
-        self.propose_model_settings = self._load_model_setting(max_tokens=self.config.propose_max_tokens)
+        # Contrast runs in this gen's public-tool loop, so its spend is logged and reconciled here
+        self.contrast_model = self._load_model(self.grade_gen_config.contrast_model)
 
     def load_agents(self):
         """Load and initialize agents using OpenAI Agent SDK."""
         self.design_agent = Agent(
             name="DesignAgent",
             model=self.design_model,
-            model_settings=self.design_model_settings,
+            model_settings=self.agent_model_settings("design"),
             instructions=DESIGN_AGENT_PROMPT,
         )
         self.propose_agent = Agent(
             name="ProposeAgent",
             model=self.propose_model,
-            model_settings=self.propose_model_settings,
+            model_settings=self.agent_model_settings("propose"),
             instructions=get_propose_agent_instructions,
         )
         self.review_agent = Agent(
             name="ReviewAgent",
             model=self.review_model,
-            model_settings=self.judge_model_settings,
+            model_settings=self.agent_model_settings("review"),
             instructions=get_review_agent_instructions,
         )
         self.backward_judge_agent = Agent(
             name="BackwardJudgeAgent",
             model=self.backward_judge_model,
-            model_settings=self.judge_model_settings,
+            model_settings=self.agent_model_settings("backward_judge"),
             instructions=get_backward_judge_agent_instructions,
         )
         self.forward_judge_agent = Agent(
             name="ForwardJudgeAgent",
             model=self.forward_judge_model,
-            model_settings=self.judge_model_settings,
+            model_settings=self.agent_model_settings("forward_judge"),
             instructions=FORWARD_JUDGE_AGENT_PROMPT,
         )
         self.advance_agent = Agent(
             name="AdvanceAgent",
             model=self.advance_model,
-            model_settings=self.model_settings,
+            model_settings=self.agent_model_settings("advance"),
             instructions=get_world_agent_instructions,
+        )
+        self.contrast_agent = Agent(
+            name="ContrastAgent",
+            model=self.contrast_model,
+            model_settings=self.agent_model_settings("contrast"),
+            instructions=CONTRAST_AGENT_PROMPT,
         )
 
     def _active_envs(self, context: QueryGenContext) -> List[str]:
@@ -298,9 +297,12 @@ class QueryGen(Gen):
         design_spec: Optional[TaskSpec] = None
         feedback = ""
         repairs = 0
+        designs = 0
 
-        while len(turn.tasks) < self.config.max_candidates:
+        # Propose repairs stay within their Design draft, so mechanical failures cannot starve redesign
+        while design_spec is not None or designs < self.config.max_designs:
             if design_spec is None:
+                designs += 1
                 try:
                     design_spec = await design.design(
                         self, context, rejected,
@@ -369,21 +371,8 @@ class QueryGen(Gen):
                     )
                     self._reject(task, "unverified", failure)
                 else:
-                    try:
-                        review_result = await execute.judge_candidate(
-                            self,
-                            context,
-                            task,
-                        )
-                    except Exception as exc:
-                        review_result = {
-                            "accepted": False, "route": "infrastructure",
-                            "reason": "unverified",
-                            "feedback": [{
-                                "judge": "pipeline", "owner": "infrastructure",
-                                "check_id": "", "evidence": f"{type(exc).__name__}: {exc}",
-                            }],
-                        }
+                    # Provider failures come back as an infrastructure route, never as an exception
+                    review_result = await execute.judge_candidate(self, context, task)
                     if review_result["accepted"]:
                         task.validity_status = "valid"
                         task.validity_evidence = (
@@ -391,7 +380,8 @@ class QueryGen(Gen):
                             "the executed proposal."
                         )
                         turn.best_task = task
-                        await self._grade_for_commit(context, task)
+                        # The solver probe measures difficulty independently of grading
+                        await asyncio.gather(self._grade_for_commit(context, task), execute.solver_probe(self, context, task))
                         await self._commit_turn(context, len(context.turns))
                         return task
                     failure = json.dumps(review_result["feedback"], ensure_ascii=False)
@@ -453,9 +443,13 @@ class QueryGen(Gen):
             stage = "grade"
             await evidence.generate_grader(self, context, task)
         except Exception as e:
+            infrastructure = provider_failure_kind(e)
+            if infrastructure:
+                task.grade_status = "infra_error"
             task.grade_error = f"{type(e).__name__}: {e}"
             task.construction["qualification"] = {
-                "status": "failed",
+                "status": task.grade_status,
+                **({"failure_kind": infrastructure} if infrastructure else {}),
                 "error": task.grade_error,
                 "stage": stage,
                 "case_id": task.construction.get("failed_case", {}).get("id"),
@@ -515,6 +509,7 @@ class QueryGen(Gen):
         agent = self.advance_agent
         prompt = ADVANCE_AGENT_USER_PROMPT.format(
             event_description=next_phase.event.description,
+            situation=next_phase.event.situation,
             effective_at=effective_at,
             scenario=context.current_scenario.narrative,
             persona=context.persona,
@@ -527,14 +522,14 @@ class QueryGen(Gen):
             ),
         )
         if existing_envs:
-            _, next_state, calls = await self._advance_world(
+            summary, next_state, calls = await self._advance_world(
                 agent, id=context.id, sub_id=f"{agent.name}:{turn_idx}" + (f":retry{attempt}" if attempt else ""),
                 context=context, system_prompt=ADVANCE_AGENT_PROMPT, prompt=prompt,
                 state=base,
                 envs=existing_envs, max_steps=self.config.max_interaction_steps,
             )
         else:
-            next_state, calls = base, []
+            summary, next_state, calls = "", base, []
         # The record must rebuild the same world from the checkpoint without the agent
         from src.gen.lifecycle.runtime import replay_author_calls
         replayed = self.lifecycle_runtime.advance_clocks(final_state, effective_at)
@@ -554,6 +549,7 @@ class QueryGen(Gen):
             calls=calls,
             envs=existing_envs,
             seeded_envs=new_envs,
+            summary=summary,
             seeded_state_sha256={
                 env: _sha256_json(state)
                 for env, state in seeded_states.items()

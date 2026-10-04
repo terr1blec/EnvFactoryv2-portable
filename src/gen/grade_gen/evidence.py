@@ -5,6 +5,7 @@ import hashlib
 import json
 from copy import deepcopy
 from dataclasses import asdict, is_dataclass
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional
 
@@ -51,7 +52,9 @@ def qualification_evidence_digest(task: Task | dict) -> str:
         "judges": construction.get("judges"),
         "reference": attempt_payload(value.get("reference")),
         "cases": construction.get("cases"),
+        **({"audit_cases": construction["audit_cases"]} if "audit_cases" in construction else {}),
         "noop_check_results": construction.get("noop_check_results"),
+        **({"noop_evidence": construction["noop_evidence"]} if "noop_evidence" in construction else {}),
         "calibration_indices": value.get("grade_calibration_indices"),
         "heldout_indices": value.get("grade_heldout_indices"),
     })
@@ -148,6 +151,59 @@ def positive_trials(task: Task) -> List[dict]:
     )]
 
 
+def narrow_evidence(trials: List[dict], init_state: dict, envs: List[str]) -> dict:
+    """Scope the opening state and every trial to the evidence envs; return the opening state."""
+    initial_state = {env: init_state[env] for env in envs if env in init_state}
+    for trial in trials:
+        trial["final_state"] = {
+            env: trial["final_state"][env] for env in envs if env in trial["final_state"]
+        }
+        trial["state_diff"] = render_state_diff(initial_state, trial["final_state"])
+    return initial_state
+
+
+def evidence_schema(tool_manager, envs: List[str]) -> str:
+    """Tool and state schemas shown to the grading agents."""
+    return (
+        "# Tools\n" + render_tools(tool_manager.filter_tools(envs), mode="md")
+        + "\n\n# State Schema\n" + tool_manager.get_config_schema(envs)
+    )
+
+
+async def run_audit_case(gen, context, task, grade_context, challenge: dict, case_id: str) -> dict:
+    """Reuse Contrast's public rollout, replay and independent outcome labels."""
+    from src.gen.grade_gen.contrast import execute_contrast_case
+
+    passing = challenge["expect"] == "pass"
+    edit = None
+    if "reply" in challenge: # parse_audit admits reply-only challenges for report checks only
+        edit = {"tool_calls": task.construction["tool_calls"], "reply": challenge["reply"]}
+    # A fresh heldout case is executed independently; an Audit challenge varies the verified baseline
+    independent = challenge.get("independent", False)
+    case = await execute_contrast_case(
+        gen, context, task, case_id=case_id,
+        provenance="alternative" if passing else "near_miss",
+        instruction=challenge["instruction"] + (
+            "" if independent else
+            "\nThis is an equivalent correct solution: complete every obligation correctly "
+            "and differ from the baseline only as instructed."
+            if passing else
+            "\nFail only the assigned check, allowing unavoidable dependent outcomes, and keep "
+            "other obligations correct."
+        ),
+        target_check_ids=[challenge["check_id"]],
+        baseline=None if independent else grade_context.trials[0],
+        contrast_against=[grade_context.trials[0], *grade_context.audit_trials],
+        expected=passing,
+        edit=edit,
+    )
+    # Use the same environment scope as the fixed GradeGen inputs.
+    initial = grade_context.initial_state
+    case["final_state"] = {env: value for env, value in case["final_state"].items() if env in initial}
+    case["state_diff"] = render_state_diff(initial, case["final_state"])
+    return case
+
+
 async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = None) -> None:
     """Adapt a task (default: the current one) to GradeGen and persist accepted artifacts."""
     task = task or context.current_turn.current_task
@@ -190,25 +246,7 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         [trial["trajectory"] for trial in trials],
         builtin_envs=gen.tool_manager.builtin_servers,
     )
-    initial_state = {
-        env: context.current_turn.init_state[env]
-        for env in task_envs
-        if env in context.current_turn.init_state
-    }
-    # Narrowed to the evidence envs, so the diff omits environments the task never touched
-    for trial in trials:
-        trial["final_state"] = {
-            env: trial["final_state"][env]
-            for env in task_envs
-            if env in trial["final_state"]
-        }
-        trial["state_diff"] = render_state_diff(
-            initial_state,
-            trial["final_state"],
-        )
-    task.grade_calibration_indices = calibration
-    task.grade_heldout_indices = heldout
-
+    initial_state = narrow_evidence(trials, context.current_turn.init_state, task_envs)
     grade_context = GradeGenContext(
         config=gen.grade_gen.config,
         id=context.id,
@@ -220,24 +258,18 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         history=render_turns(context.turns),
         phase_scope=render_ladder(context.current_scenario),
         initial_state=initial_state,
-        evidence_schema=(
-            "# Tools\n"
-            + render_tools(
-                gen.tool_manager.filter_tools(task_envs),
-                mode="md",
-            )
-            + "\n\n# State Schema\n"
-            + gen.tool_manager.get_config_schema(task_envs)
-        ),
+        evidence_schema=evidence_schema(gen.tool_manager, task_envs),
         trials=trials,
         calibration_indices=calibration,
         heldout_indices=heldout,
         noop_check_results=deepcopy(task.construction["noop_check_results"]),
+        noop_evidence=task.construction.get("noop_evidence", ""),
         input_identity=deepcopy(task.construction["input_identity"]),
         review=deepcopy(
             (task.construction.get("judges") or {}).get("review") or {}
         ),
     )
+    grade_context.audit_case_runner = partial(run_audit_case, gen, context, task, grade_context)
 
     try:
         await gen.grade_gen.gen(grade_context)
@@ -246,6 +278,14 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         task.grade_spec = asdict(grade_context.grade_spec) if grade_context.grade_spec else {}
         task.grade_trustworthy = grade_context.trustworthy
         task.construction["grade_separation"] = grade_context.separation
+        task.construction["audit_cases"] = deepcopy(grade_context.audit_trials)
+        task.construction["audit_rejections"] = deepcopy(grade_context.audit_rejections)
+        task.construction["cases"] = deepcopy(grade_context.trials[1:])
+        # The heldout refresh moves revealed cases into calibration, so persist the final split
+        task.grade_calibration_indices = list(grade_context.calibration_indices)
+        task.grade_heldout_indices = list(grade_context.heldout_indices)
+        task.construction["grade_feedback"] = deepcopy(grade_context.grade_feedback)
+        task.construction["grade_validation_findings"] = deepcopy(grade_context.validation_findings)
         task.construction["grade_reports"] = {
             case_id: report.to_dict()
             for case_id, report in grade_context.grade_reports.items()

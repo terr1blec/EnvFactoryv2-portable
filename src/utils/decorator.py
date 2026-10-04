@@ -13,6 +13,25 @@ class ModelOutputValidationError(ValueError):
     """A parsed model response violates the stage's output contract."""
 
 
+def provider_failure_kind(error: BaseException) -> str:
+    """Keep provider failures separate from generated-code and output-contract defects."""
+    import litellm
+    from openai import APIError, APIConnectionError
+
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, (APIError, APIConnectionError, litellm.APIError)):
+            status = getattr(error, "status_code", None)
+            if status == 402 or "insufficient balance" in str(error).lower():
+                return "balance"
+            if status == 429:
+                return "rate_limit"
+            return "provider"
+        error = error.__cause__ or error.__context__
+    return ""
+
+
 def tool(func: Callable) -> Callable:
     """Mark a decorated method as an agent tool.
     
@@ -44,7 +63,7 @@ def retry(agent_name: str, *, max_retries: int | None = None, fresh_session: boo
     Only failures raised after the stage recorded its prompt contract are retried; earlier ones are
     construction bugs and propagate. `fresh_session` sets what a retry remembers: False keeps the
     session, so the rejected output stays part of the agent's experience (producers such as Design,
-    Propose and GradeImplement); True restarts it, so a verdict is formed again without anchoring
+    Propose and Grade); True restarts it, so a verdict is formed again without anchoring
     on the rejected one (judges and auditors). `max_retries` defaults to `config.max_retries`.
 
     Example:

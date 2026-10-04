@@ -39,7 +39,7 @@ from src.tools.world_author import (
 )
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.agent_tools import search, extract
-from src.utils.parser import parse_iso_time
+from src.utils.parser import parse_iso_time, truncate
 from src.utils.sketch import load_sketches_from_config
 
 load_dotenv()
@@ -156,15 +156,16 @@ class ScenGen(Gen):
         phases = []
         for index, item in enumerate(raw_items):
             assert isinstance(item, dict), "Every phase must be a JSON object."
-            assert set(item) == {"at", "event", "envs"}, (
-                "Every phase must contain exactly at, event, and envs."
+            assert set(item) == {"at", "event", "situation", "envs"}, (
+                "Every phase must contain exactly at, event, situation, and envs."
             )
             assert isinstance(item["at"], str) and item["at"].strip(), (
                 "Phase at must be a non-empty ISO timestamp."
             )
-            assert isinstance(item["event"], str) and item["event"].strip(), (
-                "Phase event must be a non-empty string."
-            )
+            for name in ("event", "situation"):
+                assert isinstance(item[name], str) and item[name].strip(), (
+                    f"Phase {name} must be a non-empty string."
+                )
             envs = item.get("envs", [])
             assert isinstance(envs, list) and all(isinstance(env, str) and env.strip() for env in envs), "Phase envs must be an array of environment names."
             assert len(envs) == len(set(envs)), "Phase envs must not contain duplicates."
@@ -173,6 +174,7 @@ class ScenGen(Gen):
                 event=Event(
                     description=item["event"].strip(),
                     scheduled_at=item["at"].strip(),
+                    situation=item["situation"].strip(),
                 ),
                 envs=list(envs),
             ))
@@ -258,6 +260,17 @@ class ScenGen(Gen):
         brief = render_ecosystem(getattr(self, "ecosystem", {}))
         return f"{brief}\n\n{catalog}" if brief else catalog
 
+    def _tool_capabilities(self, env_names: Optional[List[str]]) -> str:
+        """One line per public tool (its first sentence), so situations rest on enforced behavior."""
+        if not env_names:
+            return "See the environment capability above."
+        lines = []
+        for tool in self.tool_manager.filter_tools(env_names):
+            fn = tool.get("function", tool)
+            summary = " ".join((fn.get("description") or "").split()).split(". ")[0]
+            lines.append(f"- {fn.get('name', '')}: {truncate(summary, 200)}")
+        return "\n".join(lines) or "No public tools."
+
     @retry("plan_agent")
     async def _plan_scenario(self, chain: QueryGenContext, *, context: ScenGenContext) -> None:
         """Plan the persona, background, and cumulative phase events."""
@@ -267,6 +280,7 @@ class ScenGen(Gen):
             prompt = PLAN_AGENT_USER_PROMPT.format(
                 persona=chain.persona,
                 sketches=self._planning_catalog(chain),
+                capabilities=self._tool_capabilities(chain.planning_envs),
             )
             target = self._target_envs.get(chain.id)
             if target:
@@ -330,6 +344,7 @@ class ScenGen(Gen):
                 scenario=scenario.narrative, persona=chain.persona,
                 time=effective_at,
                 opening_event=phase.event.description,
+                situation=phase.event.situation,
                 envs=json.dumps(envs, ensure_ascii=False),
                 existing_state=json.dumps(existing_state or {}, ensure_ascii=False, indent=2),
                 schema=self.tool_manager.get_config_schema(envs),

@@ -7,8 +7,8 @@ prefix cache can serve it across both grading agents within one task.
 from agents import Agent, RunContextWrapper
 
 from src.gen.grade_gen.prompts import (
-    GRADE_AUDIT_AGENT_PROMPT,
-    GRADE_IMPLEMENT_AGENT_PROMPT,
+    AUDIT_AGENT_PROMPT,
+    GRADE_AGENT_PROMPT,
     TRAJECTORY_CONTRACT,
 )
 from src.gen.grade_gen.state import render_json
@@ -47,32 +47,34 @@ def query_block(ctx) -> str:
         + render_json(ctx.noop_check_results)
     )
     block += f"\n\n{OUTCOME_CONTRACT}"
+    if ctx.noop_evidence:
+        block += f"\n\n# Untouched-State Judge Rationale\n{ctx.noop_evidence}"
     return block
 
 
-def get_grade_implement_agent_instructions(
+def get_grade_agent_instructions(
     context: RunContextWrapper,
     agent: Agent,
 ) -> str:
-    """Build contract-scoped instructions for GradeImplementAgent."""
+    """Build contract-scoped instructions for GradeAgent."""
     del agent
     ctx = context.context
     return f"""{shared_task_context(ctx)}
 
 {query_block(ctx)}
 
-{GRADE_IMPLEMENT_AGENT_PROMPT}"""
+{GRADE_AGENT_PROMPT}"""
 
 
-def get_grade_audit_agent_instructions(
+def get_audit_agent_instructions(
     context: RunContextWrapper,
     agent: Agent,
 ) -> str:
-    """Build contract-scoped instructions for GradeAuditAgent."""
+    """Build contract-scoped instructions for AuditAgent."""
     del agent
     ctx = context.context
     return f"""{shared_task_context(ctx)}
 
 {query_block(ctx)}
 
-{GRADE_AUDIT_AGENT_PROMPT}"""
+{AUDIT_AGENT_PROMPT}"""

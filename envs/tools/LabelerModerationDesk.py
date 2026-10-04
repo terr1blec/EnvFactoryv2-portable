@@ -1660,7 +1660,6 @@ class LabelerModerationDesk:
             avg_handling_time_sec=avg,
             last_updated=self._now(),
         )
-        queue.stats = stats
         view: Dict[str, object] = {
             "pendingCount": stats.pending_count,
             "actionedCount": stats.actioned_count,

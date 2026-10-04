@@ -5,7 +5,7 @@ import os
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, field, fields, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple, Type, TypeVar
@@ -31,7 +31,7 @@ from src.tools.world_author import WorldAuthor, changed_record_paths, parts
 from src.tools.tool_template import get_template
 from src.utils.litellm import DegenGuardLitellmModel, DegenGuardResponsesModel
 from src.utils.mapping import PROVIDER_MAPPING
-from src.utils.parser import parse_structured_output
+from src.utils.parser import json_error_context, parse_structured_output
 from src.utils.pricing import estimate_cost
 
 load_dotenv()
@@ -373,12 +373,14 @@ class GenConfig:
     presence_penalty: float = 0.0
     frequency_penalty: float = 0.3
     max_tokens: int = 131072
-    request_timeout: float = 1800.0
+    request_timeout: float = 900.0
     connection_retry_delay: float = 10.0
     connection_max_retries: int = 5
+    max_concurrent_requests: int = 4
     max_agent_turns: int = 15
-    can_disable_thinking: bool = True
-    reasoning_effort: str = "medium"
+    reasoning_effort: str = "high" # Default for agents absent from agent_settings; "none" disables thinking
+    # Per agent: {"effort": none|low|high|max, "max_tokens": int}; missing keys use the defaults above
+    agent_settings: Dict[str, Dict[str, object]] = field(default_factory=dict)
 
     # Output-contract retries per agent stage (see utils.decorator.retry)
     max_retries: int = 3
@@ -392,6 +394,11 @@ class GenConfig:
     def __post_init__(self):
         if self.max_retries < 0:
             raise ValueError("max_retries must be non-negative.")
+        if self.max_concurrent_requests < 1:
+            raise ValueError("max_concurrent_requests must be positive.")
+        for name, setting in self.agent_settings.items():
+            if not isinstance(setting, dict) or set(setting) - {"effort", "max_tokens"}:
+                raise ValueError(f"agent_settings.{name} accepts only effort and max_tokens.")
         self.log_folder = Path(self.log_folder)
 
 
@@ -488,17 +495,13 @@ class Gen(ABC):
     def __init__(self, config: GenConfig):
         self.config = config
         self.context_manager = GenContextManager()
+        self._request_gate = asyncio.Semaphore(config.max_concurrent_requests)
         self.logger = GenLogger(
             log_folder = self.config.log_folder,
         )
         self.template = get_template(self.config.model_family)
 
         self.model_settings = self._load_model_setting()
-        self.non_think_model_settings = (
-            self._load_model_setting(enable_thinking=False)
-            if self.config.can_disable_thinking
-            else self.model_settings
-        )
 
         self.load_models()
         self.load_agents()
@@ -532,27 +535,34 @@ class Gen(ABC):
         self.logger.track_model(loaded)
         return loaded
 
-    def _load_model_setting(self, enable_thinking: bool = True, max_tokens: Optional[int] = None) -> ModelSettings:
-        """Build settings for the selected transport and reasoning mode."""
+    def agent_model_settings(self, name: str) -> ModelSettings:
+        """Settings for one agent from config.agent_settings, falling back to the defaults."""
+        setting = self.config.agent_settings.get(name, {})
+        return self._load_model_setting(effort=setting.get("effort"), max_tokens=setting.get("max_tokens"))
+
+    def _load_model_setting(self, effort: Optional[str] = None, max_tokens: Optional[int] = None) -> ModelSettings:
+        """Build settings for the selected transport and reasoning effort ("none" disables thinking)."""
+        effort = effort or self.config.reasoning_effort
+        if effort not in {"none", "low", "medium", "high", "xhigh", "max"}:
+            raise ValueError(f"Unsupported reasoning effort: {effort}")
+        max_tokens = self.config.max_tokens if max_tokens is None else max_tokens
         if getattr(getattr(self, "template", None), "native_tool_calls", False):
-            effort = self.config.reasoning_effort if enable_thinking else "none"
-            if effort not in {"none", "low", "medium", "high", "xhigh", "max"}:
-                raise ValueError(f"Unsupported GPT-6 reasoning effort: {effort}")
             return ModelSettings(
                 reasoning=Reasoning(effort=effort), parallel_tool_calls=False,
-                max_tokens=self.config.max_tokens if max_tokens is None else max_tokens,
+                max_tokens=max_tokens,
                 store=False, response_include=["reasoning.encrypted_content"],
                 extra_args={"timeout": self.config.request_timeout},
             )
-        extra_body = {"enable_thinking": enable_thinking}
-        if not enable_thinking:
-            extra_body["thinking"] = {"type": "disabled"}
+        thinking = effort != "none"
+        extra_body = {"enable_thinking": thinking, "thinking": {"type": "enabled" if thinking else "disabled"}}
+        if thinking:
+            extra_body["reasoning_effort"] = effort
         return ModelSettings(
             temperature = self.config.temperature,
             top_p = self.config.top_p,
             presence_penalty = self.config.presence_penalty,
             frequency_penalty = self.config.frequency_penalty,
-            max_tokens = self.config.max_tokens if max_tokens is None else max_tokens,
+            max_tokens = max_tokens,
             extra_body = extra_body,
             extra_args = {"timeout": self.config.request_timeout},
         )
@@ -609,7 +619,9 @@ class Gen(ABC):
         session = kwargs.get("session")
         for attempt in range(self.config.connection_max_retries + 1):
             try:
-                return await Runner.run(agent, **kwargs)
+                # Bound case/Judge fan-out as well as task concurrency. Release before backoff.
+                async with self._request_gate:
+                    return await Runner.run(agent, **kwargs)
             except (
                 APIConnectionError,
                 InternalServerError,
@@ -670,8 +682,15 @@ class Gen(ABC):
             and bare_json_tag not in output_json
         ):
             try:
-                bare_payload = json.loads(output.final_output.strip())
-            except (AttributeError, json.JSONDecodeError):
+                bare_payload = json.loads(output.final_output.strip(), strict=False)
+            except json.JSONDecodeError as exc:
+                if output.final_output.lstrip().startswith("{"):
+                    raise AssertionError(
+                        f"Your {bare_json_tag} packet must contain valid JSON: {exc.msg} at "
+                        f"{json_error_context(output.final_output.strip(), exc)}. Check brackets and "
+                        "braces there, and escape quotes and line breaks inside strings."
+                    ) from exc
+            except AttributeError:
                 pass
             else:
                 if isinstance(bare_payload, dict):
@@ -788,8 +807,8 @@ class Gen(ABC):
     async def _advance_world(
         self, agent: Agent, *, id: str, sub_id: str, context, system_prompt: str, prompt: str,
         state: Dict[str, dict], envs: list, max_steps: int,
-    ) -> Tuple[list, Dict[str, dict], list]:
-        """Apply one later Event as replayable, deterministically validated edits."""
+    ) -> Tuple[str, Dict[str, dict], list]:
+        """Apply one later Event as replayable edits; return its summary, state and calls."""
         mode = "advance"
         author = WorldAuthor(self.tool_manager, state, envs, mode)
         # A replan is a new construction, never a continuation of an abandoned candidate.
@@ -857,7 +876,7 @@ class Gen(ABC):
         from src.gen.lifecycle.runtime import replay_author_calls
         if replay_author_calls(self.tool_manager, state, calls, mode=mode, envs=envs) != author.state:
             raise ValueError("World authoring replay diverged")
-        return trajectory, author.state, calls
+        return str(output_json.get("summary") or "").strip(), author.state, calls
 
     async def _run_world_audit_pass(
         self, agent: Agent, *, id: str, sub_id: str, context, system_prompt: str,

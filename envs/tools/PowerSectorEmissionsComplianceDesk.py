@@ -1622,11 +1622,9 @@ class PowerSectorEmissionsComplianceDesk:
         """
         if page is None or per_page is None or page < 1 or per_page < 1 or per_page > 500:
             return {"error": "invalid_paging"}
-        bucket = self.config.current_time[:13]
-        used = self.config.api_usage.get(bucket, 0)
-        if used >= self.config.profile.api_rate_limit_per_hour:
+        # A read must not change state: rate limits are refused, not metered into the world
+        if self.config.api_usage.get(self.config.current_time[:13], 0) >= self.config.profile.api_rate_limit_per_hour:
             return {"error": "rate_limit_exceeded"}
-        self.config.api_usage[bucket] = used + 1
 
         rows = sorted(self.config.facilities.values(), key=lambda f: f.facility_id)
         if state_code:
@@ -1692,9 +1690,10 @@ class PowerSectorEmissionsComplianceDesk:
             return {"error": "unit_not_found"}
         today = self._today()
         quarter = (today.month - 1) // 3 + 1
-        unit.operating_hours_this_quarter = self._operating_hours(facility_id, unit_id,
-                                                                  today.year, quarter)
         payload = unit.model_dump()
+        # A read must not change state: derived hours are returned, not stored
+        payload["operating_hours_this_quarter"] = self._operating_hours(facility_id, unit_id,
+                                                                        today.year, quarter)
         payload["qa_operating_quarters"] = self._qa_operating_quarters(facility_id, unit_id)
         plan = self._in_force_plan(facility_id, unit_id)
         payload["next_rata_due_date"] = None

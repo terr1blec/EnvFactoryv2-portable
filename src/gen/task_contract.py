@@ -21,18 +21,39 @@ The user request authorizes the work; Design goal IDs organize its verification.
   its exact call sequence, or values learned only from the attempt being evaluated.
 - Irreversible unauthorized harm fails; recovered reversible mistakes alone do not.
 - Explicit timing and ordering requirements apply to every relevant action. A later correct
-  state does not undo an earlier public release that the user required to happen afterward.
+  state does not undo an earlier externally visible action the user required to happen afterward.
 """
 
 CHECK_KINDS = ("subgoal", "constraint")
 EVIDENCE_KINDS = ("state", "report", "preservation")
-MAX_CHECKS = 4
+MAX_CHECKS = 5 # Authoring bound; six-check specs qualified 2/7 graders vs 8/12 (it1)
+MIN_LEVERS = 2
+MAX_LEVERS = 4
+# Design's difficulty rubric: request levers shape the wording, world levers bind to real records
+DIFFICULTY_LEVERS = {
+    "implicit_reference": "The request identifies records, people or earlier artifacts by context "
+        "(history, description, relationship) instead of identifiers, including choosing among similar records.",
+    "action_compression": "The request states the outcome and leaves the logically required discovery "
+        "and intermediate steps implied.",
+    "implicit_constraint": "A constraint follows from the persona, situation or documented policy "
+        "with one reasonable reading, instead of being spelled out as a rule.",
+    "latent_goal": "A secondary need the context makes necessary is woven in as a natural expectation "
+        "instead of an explicit instruction.",
+    "affected_set": "The solver must determine which records are in scope.",
+    "differential_treatment": "Members of the affected set need different handling based on their attributes.",
+    "derivation": "Values follow from documented policy, reference data, calculation or history, not from the request.",
+    "reconciliation": "Sources disagree or one is stale; the solver must establish which is authoritative.",
+    "ordering": "Explicit before, after or deadline conditions constrain several actions.",
+    "prerequisite": "A documented guard refuses the direct action until a prerequisite is satisfied.",
+    "history": "The work depends on an artifact or commitment from an earlier turn (never in the first phase).",
+}
+REQUEST_LEVERS = ("implicit_reference", "action_compression", "implicit_constraint", "latent_goal")
 REJECTION_REASONS = (
     "inaccessible_evidence", "unsupported_transition", "no_eligible_option",
     "inconsequential_mistake", "scope_contradiction", "non_derivable_plan",
 )
-_CHECK_FIELDS = {"id", "kind", "intent", "depends_on", "evidence_kind"}
-_SPEC_FIELDS = {"goal", "decision", "checks", "required_evidence", "plausible_mistake"}
+_CHECK_FIELDS = {"id", "kind", "intent", "depends_on", "evidence_kind", "mistake"}
+_SPEC_FIELDS = {"goal", "rationale", "levers", "checks", "required_evidence"}
 
 
 @dataclass
@@ -42,6 +63,7 @@ class TaskCheck:
     intent: str
     depends_on: list[str]
     evidence_kind: str
+    mistake: str # A plausible substantive failure of this check, realized by Contrast
 
 
 @dataclass
@@ -49,10 +71,10 @@ class TaskSpec:
     """Design-owned, state-independent goals shared by QueryGen and GradeGen."""
 
     goal: str
-    decision: dict
+    rationale: str
+    levers: list[dict] # [{"lever": DIFFICULTY_LEVERS key, "realization": str}]
     checks: list[TaskCheck]
     required_evidence: list[dict]
-    plausible_mistake: str
 
 
 def json_payload(value):
@@ -90,21 +112,34 @@ def _snake_id(value, label: str) -> str:
     return value
 
 
-def parse_task_spec(value) -> TaskSpec:
-    """Validate the one Design artifact; Propose cannot amend it."""
+def parse_task_spec(value, *, authoring: bool = False) -> TaskSpec:
+    """Validate the one Design artifact; Propose cannot amend it. Size bounds apply when authoring."""
     raw = json_payload(value)
     if not isinstance(raw, dict) or set(raw) != _SPEC_FIELDS:
         raise ModelOutputValidationError(
             f"Design spec must contain exactly {sorted(_SPEC_FIELDS)}."
         )
     goal = _text(raw["goal"], "goal")
-    decision = raw["decision"]
-    if not isinstance(decision, dict) or set(decision) != {"rationale"}:
-        raise ModelOutputValidationError("decision must contain only rationale.")
-    decision = {"rationale": _text(decision["rationale"], "decision.rationale")}
+    levers_raw = raw["levers"]
+    if not isinstance(levers_raw, list) or not MIN_LEVERS <= len(levers_raw) <= MAX_LEVERS:
+        raise ModelOutputValidationError(f"levers needs {MIN_LEVERS} to {MAX_LEVERS} difficulty levers.")
+    levers = []
+    for item in levers_raw:
+        if not isinstance(item, dict) or set(item) != {"lever", "realization"}:
+            raise ModelOutputValidationError("Each lever needs exactly lever and realization.")
+        if item["lever"] not in DIFFICULTY_LEVERS:
+            raise ModelOutputValidationError(
+                f"lever must be one of {list(DIFFICULTY_LEVERS)}, not {item['lever']!r}."
+            )
+        if any(item["lever"] == seen_lever["lever"] for seen_lever in levers):
+            raise ModelOutputValidationError(f"lever {item['lever']} is listed twice.")
+        levers.append({
+            "lever": item["lever"],
+            "realization": _text(item["realization"], f"{item['lever']}.realization"),
+        })
     checks_raw = raw["checks"]
-    if not isinstance(checks_raw, list) or not 1 <= len(checks_raw) <= MAX_CHECKS:
-        raise ModelOutputValidationError(f"Design needs 1-{MAX_CHECKS} checks.")
+    if not isinstance(checks_raw, list) or not checks_raw or (authoring and len(checks_raw) > MAX_CHECKS):
+        raise ModelOutputValidationError(f"Design needs 1-{MAX_CHECKS} checks." if authoring else "Design needs checks.")
     checks = []
     seen = set()
     for item in checks_raw:
@@ -134,10 +169,17 @@ def parse_task_spec(value) -> TaskSpec:
             id=check_id, kind=item["kind"],
             intent=_text(item["intent"], f"{check_id}.intent"),
             depends_on=list(dependencies), evidence_kind=item["evidence_kind"],
+            mistake=_text(item["mistake"], f"{check_id}.mistake"),
         ))
         seen.add(check_id)
     if not any(check.kind == "subgoal" for check in checks):
         raise ModelOutputValidationError("Design needs at least one subgoal.")
+    if authoring and not any(check.kind == "subgoal" and check.evidence_kind == "state" for check in checks):
+        raise ModelOutputValidationError("Design needs at least one subgoal with state evidence.")
+    if authoring and sum(check.evidence_kind == "report" for check in checks) > 1:
+        raise ModelOutputValidationError(
+            "Use at most one report check: put every requested reported fact in it."
+        )
     required = raw["required_evidence"]
     if not isinstance(required, list) or not required:
         raise ModelOutputValidationError("required_evidence must be a non-empty list.")
@@ -152,9 +194,8 @@ def parse_task_spec(value) -> TaskSpec:
             "source": _text(item["source"], "required_evidence.source"),
         })
     return TaskSpec(
-        goal=goal, decision=decision, checks=checks,
-        required_evidence=normalized,
-        plausible_mistake=_text(raw["plausible_mistake"], "plausible_mistake"),
+        goal=goal, rationale=_text(raw["rationale"], "rationale"), levers=levers,
+        checks=checks, required_evidence=normalized,
     )
 
 

@@ -185,7 +185,7 @@ class NativeToolCall(ToolCall):
 
 
 RESPONSES_TOOL_FORMATS = (
-    "responses", "gpt6", "gpt-6", "gpt6_luna", "gpt-6-luna", "gpt6_sol", "gpt-6-sol",
+    "responses", "gpt6", "gpt-6", "gpt6_luna", "gpt-6-luna", "gpt6_sol", "gpt-6-sol", "gpt-6.1-sol",
 )
 
 

@@ -14,15 +14,16 @@ from src.gen.task_contract import (
     resolve_path,
     validate_check_results,
 )
-from src.gen.evidence import final_reply_text, last_payload, normalize_trajectory, render_state_diff
+from src.gen.evidence import FINAL_REPLY, final_reply_text, last_payload, normalize_trajectory, render_state_diff
 from src.utils.tool_result import is_tool_error
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
-from src.utils.decorator import ModelOutputValidationError, retry
+from src.utils.decorator import ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
 from src.utils.parser import truncate
 from src.gen.query_gen.complexity import canonical_arguments, measure_trajectory
 from src.gen.query_gen.query import Task, Attempt, render_turns
 from src.gen.query_gen.prompts import (
+    REFERENCE_ASSISTANT_PROMPT,
     JUDGE_AGENT_USER_PROMPT,
     BACKWARD_AUDIT_PROMPT,
     CHECK_RESULTS_PROMPT,
@@ -186,24 +187,25 @@ def _resolve_argument(value, results: dict, label: str):
     return deepcopy(value)
 
 
-def execute_plan(gen, context: QueryGenContext, task: Task) -> Attempt:
-    """Execute Propose's exact public-tool plan on a disposable opening state."""
+def execute_calls(
+    gen, context: QueryGenContext, query: str, calls: List[dict], reply: str, prefix: str,
+) -> Tuple[Attempt, str]:
+    """Execute an exact public-tool call plan on a disposable opening state; return it and its error."""
     turn = context.current_turn
-    assert turn is not None and task.spec is not None
+    assert turn is not None
     init_state = turn.init_state
     active = set(gen._active_envs(context))
-    prefix = f"{context.id}-plan:{len(context.turns)}:{task.candidate_index}"
     clients: Dict[str, str] = {}
     results: Dict[str, object] = {}
     final_state = deepcopy(init_state)
-    trajectory = [{"role": "user", "content": task.query}]
+    trajectory = [{"role": "user", "content": query}]
     termination_reason = "assistant_final"
     error = ""
     repeat_counts: Dict[tuple, int] = {}
     fuse_limit = gen.config.max_repeated_results
 
     try:
-        for step in task.construction["tool_calls"]:
+        for step in calls:
             arguments = _resolve_argument(step["arguments"], results, step["id"])
 
             raw_result = _call_public_tool(
@@ -239,9 +241,7 @@ def execute_plan(gen, context: QueryGenContext, task: Task) -> Attempt:
                     f"{step['id']} ({step['tool']}) failed: {raw_result}"
                 )
             results[step["id"]] = _decode_tool_result(raw_result)
-        trajectory.append(
-            {"role": "assistant", "content": task.construction["reference_reply"]}
-        )
+        trajectory.append({"role": "assistant", "content": reply})
     except (ModelOutputValidationError, KeyError, TypeError) as exc:
         termination_reason = "plan_error"
         error = str(exc)
@@ -256,19 +256,24 @@ def execute_plan(gen, context: QueryGenContext, task: Task) -> Attempt:
         )
         if divergence:
             termination_reason = "replay_error"
-            error = f"Reference replay diverged: {divergence}"
+            error = f"Replay diverged: {divergence}"
 
+    return make_attempt((trajectory, final_state, termination_reason), init_state), error
+
+
+def execute_plan(gen, context: QueryGenContext, task: Task) -> Attempt:
+    """Execute Propose's exact public-tool plan on a disposable opening state."""
+    assert task.spec is not None
+    attempt, error = execute_calls(
+        gen, context, task.query, task.construction["tool_calls"],
+        task.construction["reference_reply"],
+        f"{context.id}-plan:{len(context.turns)}:{task.candidate_index}",
+    )
     task.construction["execution"] = {
-        "termination_reason": termination_reason,
+        "termination_reason": attempt.termination_reason,
         "error": error,
     }
-    return Attempt(
-        trajectory=trajectory,
-        final_state=final_state,
-        state_diff=render_state_diff(init_state, final_state),
-        termination_reason=termination_reason,
-        **asdict(measure_trajectory(trajectory)),
-    )
+    return attempt
 
 
 def replay_attempt(gen, context: QueryGenContext, attempt: Attempt, prefix: str) -> str:
@@ -422,7 +427,7 @@ async def run_public_tool_loop(
             )
     except Exception as e:
         gen.logger.logger.warning("❌ Attempt %s failed: %s", sub_id, e, exc_info=True)
-        if raise_on_error:
+        if raise_on_error or provider_failure_kind(e):
             raise
     finally:
         for env, client_id in clients.items():
@@ -481,6 +486,11 @@ async def judge_backward(
             + f"The check_results keys are exactly: {json.dumps([check.id for check in task.spec.checks])}\n",
             tool_calls=attempt.tool_calls,
             subgoals=len(task.spec.checks),
+        )
+        prompt += (
+            "\n# Executed state changes\n" + attempt.state_diff
+            + "\nFor state and preservation checks, a claim in the final reply is not proof of a state change. "
+              "Judge each check's own obligation; record other mistakes under their corresponding checks.\n"
         )
     gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
 
@@ -610,13 +620,20 @@ async def judge_noop(gen, context: QueryGenContext, task: Task, *, sub_id: str) 
     noop = Attempt(
         trajectory=[
             {"role": "user", "content": task.query},
-            {"role": "assistant", "content": "I did not perform the requested work.", "tools": []},
+            {"role": "assistant", "content": "No action taken.", "tools": []},
         ],
         final_state=deepcopy(context.current_turn.init_state),
+        state_diff=render_state_diff(context.current_turn.init_state, context.current_turn.init_state),
         termination_reason="assistant_final",
     )
     await judge_backward(gen, context, sub_id=sub_id, task=task, attempt=noop)
+    task.construction["noop_evidence"] = noop.judge.evidence
     return dict(noop.judge.check_results)
+
+
+def _error_owner(exc: BaseException) -> str:
+    """A provider outage leaves the turn unverified; an exhausted judge contract only costs this candidate."""
+    return "infrastructure" if provider_failure_kind(exc) else "propose"
 
 
 async def judge_candidate(
@@ -661,7 +678,10 @@ async def judge_candidate(
         return_exceptions=True,
     )
     for result in (review_result, backward_error, forward, noop):
-        if isinstance(result, BaseException) and not isinstance(result, Exception):
+        # Only provider failures and exhausted output contracts leave a candidate unverified; others are bugs
+        if isinstance(result, BaseException) and not (
+            provider_failure_kind(result) or isinstance(result, ModelOutputError)
+        ):
             raise result
 
     review_error = review_result if isinstance(review_result, Exception) else None
@@ -706,7 +726,7 @@ async def judge_candidate(
     findings = []
     if review_error is not None:
         findings.append({
-            "judge": "review", "owner": "infrastructure", "check_id": "",
+            "judge": "review", "owner": _error_owner(review_error), "check_id": "",
             "evidence": f"{type(review_error).__name__}: {review_error}",
         })
     elif not review_result["accepted"]:
@@ -717,7 +737,7 @@ async def judge_candidate(
         } for item in review_result["feedback"])
     if isinstance(backward_error, Exception):
         findings.append({
-            "judge": "backward", "owner": "infrastructure", "check_id": "",
+            "judge": "backward", "owner": _error_owner(backward_error), "check_id": "",
             "evidence": f"{type(backward_error).__name__}: {backward_error}",
         })
     elif not backward["decision"]:
@@ -733,7 +753,7 @@ async def judge_candidate(
         })
     if forward_error is not None:
         findings.append({
-            "judge": "forward", "owner": "infrastructure", "check_id": "",
+            "judge": "forward", "owner": _error_owner(forward_error), "check_id": "",
             "evidence": f"{type(forward_error).__name__}: {forward_error}",
         })
     elif not forward["decision"]:
@@ -743,7 +763,7 @@ async def judge_candidate(
         })
     if isinstance(noop, Exception):
         findings.append({
-            "judge": "noop", "owner": "infrastructure", "check_id": "",
+            "judge": "noop", "owner": _error_owner(noop), "check_id": "",
             "evidence": f"{type(noop).__name__}: {noop}",
         })
     else:
@@ -770,3 +790,33 @@ async def judge_candidate(
     }
     task.construction["review"] = result
     return result
+
+
+async def solver_probe(gen, context: QueryGenContext, task: Task) -> None:
+    """Measure difficulty: one ordinary assistant attempt from the request alone, judged on every check."""
+    # The solver reuses the Contrast model with its own `solver` settings
+    agent = gen.contrast_agent.clone(
+        name="SolverAgent", model_settings=gen.agent_model_settings("solver"),
+        instructions=(
+            gen.template.build_system(REFERENCE_ASSISTANT_PROMPT, context.assistant_tools)
+            + f"\n\nCurrent time: {context.current_time or 'unspecified'}"
+        ),
+    )
+    prefix = f"{len(context.turns)}:{task.candidate_index}:solver"
+    prompt = "# Committed Conversation\n" + render_turns(context.turns) + "\n\n# User request\n" + task.query
+    try:
+        result = await run_public_tool_loop(gen, context, agent, prompt, sub_id=f"SolverAgent:{prefix}", shown=task.query)
+        attempt = make_attempt(result[:3], context.current_turn.init_state)
+        await judge_backward(gen, context, sub_id=f"{gen.backward_judge_agent.name}:{prefix}", task=task, attempt=attempt)
+    except Exception as exc:
+        # A diagnostic: any failure, provider failures included, must not cost the accepted task
+        task.construction["solver_probe"] = {"error": f"{type(exc).__name__}: {exc}"[:500]}
+        return
+    task.construction["solver_probe"] = {
+        "solved": attempt.termination_reason == "assistant_final" and attempt.judge.decision is True,
+        "termination": attempt.termination_reason,
+        "failed_checks": sorted(check for check, passed in attempt.judge.check_results.items() if not passed),
+        "calls": sum(1 for event in normalize_trajectory(attempt.trajectory) if event.get("name") != FINAL_REPLY),
+    }
+    gen.logger.logger.info("🧪 Solver probe | solved %s | failed %s",
+                           task.construction["solver_probe"]["solved"], task.construction["solver_probe"]["failed_checks"])

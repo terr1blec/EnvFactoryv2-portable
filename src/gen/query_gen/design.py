@@ -1,6 +1,7 @@
-"""Design a state-independent task specification for the current phase."""
+"""Design record-independent goals using a bounded opening-world inventory."""
 from __future__ import annotations
 
+from collections import Counter
 import json
 from typing import TYPE_CHECKING, Sequence, Tuple
 
@@ -12,45 +13,77 @@ from src.gen.task_contract import (
 from src.gen.evidence import last_payload
 from src.tools.tool_template import render_tools
 from src.utils.decorator import retry
-from src.utils.parser import truncate
 from src.gen.query_gen.query import render_ladder, render_turns
-from src.gen.query_gen.prompts import DESIGN_STATE_USER_PROMPT, DESIGN_USER_PROMPT
+from src.gen.query_gen.prompts import DESIGN_USER_PROMPT
 
 if TYPE_CHECKING:
     from .run import QueryGenContext
 
 
-_STATE_MAX_STR = 120 # Longest string body shown in the optional Design state
-_STATE_MAX_ROWS = 30 # Rows shown per table; the rest are listed by key
-_STATE_MAX_NESTED = 200 # Longest inline JSON for a nested field value
+_INVENTORY_MAX_COLLECTIONS_PER_ENV = 20
+_INVENTORY_MAX_FACETS = 5
+_OUTCOME_FIELDS = ("status", "state", "stage", "decision", "outcome")
 
 
-def _compact_state(value, depth: int = 0):
-    """Prune a state for prompts: long strings and nested field values truncated, big tables cut to their first rows."""
-    if isinstance(value, str):
-        return truncate(value, _STATE_MAX_STR)
-    if depth >= 4 and isinstance(value, (dict, list)):
-        text = json.dumps(value, ensure_ascii=False)
-        return truncate(text, _STATE_MAX_NESTED) if len(text) > _STATE_MAX_NESTED else value
-    if isinstance(value, dict):
-        items = list(value.items())
-        pruned = {key: _compact_state(item, depth + 1) for key, item in items[:_STATE_MAX_ROWS]}
-        if len(items) > _STATE_MAX_ROWS:
-            pruned["..."] = f"{len(items) - _STATE_MAX_ROWS} more rows: " + ", ".join(
-                str(key) for key, _ in items[_STATE_MAX_ROWS:]
-            )
-        return pruned
-    if isinstance(value, list):
-        pruned = [_compact_state(item, depth + 1) for item in value[:_STATE_MAX_ROWS]]
-        if len(value) > _STATE_MAX_ROWS:
-            pruned.append(f"... {len(value) - _STATE_MAX_ROWS} more items")
-        return pruned
-    return value
+def _is_outcome(field: str) -> bool:
+    return field in _OUTCOME_FIELDS or field.endswith(tuple(f"_{name}" for name in _OUTCOME_FIELDS))
 
 
-def render_state(state: dict) -> str:
-    """Render a compact optional state view for Design."""
-    return json.dumps(_compact_state(state), ensure_ascii=False, indent=2)
+def render_opening_inventory(state: dict) -> str:
+    """Show Design bounded collection counts and outcome flags, without record identities."""
+    inventory = {}
+    for env, world in state.items():
+        if not isinstance(world, dict):
+            continue
+        collections = {}
+        eligible = 0
+        for name, value in world.items():
+            if isinstance(value, dict) and all(isinstance(row, dict) for row in value.values()):
+                rows = list(value.values())
+            elif isinstance(value, list) and all(isinstance(row, dict) for row in value):
+                rows = value
+            else:
+                continue
+            eligible += 1
+            if len(collections) >= _INVENTORY_MAX_COLLECTIONS_PER_ENV:
+                continue
+            entry = {"rows": len(rows)}
+            facets = {}
+            fields = sorted({field for row in rows for field in row}, key=lambda field: (not _is_outcome(field), field))
+            for field in fields:
+                if len(facets) >= _INVENTORY_MAX_FACETS:
+                    break
+                values = [row.get(field) for row in rows if row.get(field) is not None]
+                if not values:
+                    continue
+                if all(type(item) is bool for item in values):
+                    if field.startswith(("is_", "has_")) or field in {"active", "enabled"}:
+                        facets[field] = {"true": sum(values), "observed": len(values)}
+                elif _is_outcome(field):
+                    if all(isinstance(item, str) and len(item) <= 40 for item in values):
+                        counts = Counter(values)
+                        # Two-letter upper-case values are region codes (e.g. a `state` field), not outcomes
+                        if len(counts) <= 4 and not all(len(item) == 2 and item.isupper() for item in counts):
+                            facets[field] = dict(sorted(counts.items()))
+            if facets:
+                entry["facets"] = facets
+            collections[name] = entry
+        inventory[env] = {
+            "collections": collections,
+            "omitted_collections": eligible - len(collections),
+        }
+    return json.dumps(inventory, ensure_ascii=False, indent=2)
+
+
+def _render_probe(probe: dict | None) -> str:
+    """The measured outcome of one ordinary solver attempt on an earlier task."""
+    if not probe or "solved" not in probe:
+        return "solver probe unavailable"
+    if probe["solved"]:
+        return "an ordinary solver completed it on the first try"
+    if probe.get("termination", "assistant_final") != "assistant_final":
+        return f"an ordinary solver stopped before finishing ({probe['termination']}), which is inconclusive"
+    return f"an ordinary solver failed {', '.join(probe['failed_checks']) or 'to finish'}"
 
 
 @retry("design_agent")
@@ -61,7 +94,7 @@ async def design(
     *,
     sub_id: str,
 ) -> TaskSpec:
-    """Create the state-independent TaskSpec for the current phase."""
+    """Create the record-independent TaskSpec for the current phase."""
     turn = context.start_turn()
     pending = context.current_scenario.pending_phases
     assert pending, "Design requires a pending phase."
@@ -71,12 +104,15 @@ async def design(
     agent = gen.design_agent
 
     def build_prompt() -> str:
-        state = ""
-        if not gen.config.design_hides_state:
-            state = DESIGN_STATE_USER_PROMPT.format(
-                init_state=render_state({
-                    env: turn.init_state[env] for env in active if env in turn.init_state
-                }),
+        opening_state = {
+            env: turn.init_state[env] for env in active if env in turn.init_state
+        }
+        situation = pending[0].event.situation
+        advance = context.turns[-1].advance if context.turns else None
+        if advance and advance.summary:
+            situation += (
+                "\n\nBoundary author's note on what was actually materialized (authoritative "
+                f"where it differs from the situation):\n{advance.summary}"
             )
         return DESIGN_USER_PROMPT.format(
             scenario=context.current_scenario.narrative,
@@ -84,14 +120,17 @@ async def design(
             ladder=render_ladder(context.current_scenario),
             clock=context.current_time or "unspecified",
             event=pending[0].event.description,
+            situation=situation,
             tools=render_tools(context.assistant_tools, mode="md"),
             history=render_turns(context.turns),
             difficulty="\n".join(
-                f"- Turn {index + 1}: {rating['level']}. {rating['reason']}"
+                f"- Turn {index + 1}: rated {rating['level']} | levers: "
+                f"{', '.join(item['lever'] for item in past.best_task.spec.levers)} | "
+                f"{_render_probe(past.best_task.construction.get('solver_probe'))}. {rating['reason']}"
                 for index, past in enumerate(context.turns)
                 if past.best_task and (rating := past.best_task.construction.get("difficulty"))
             ) or "None rated yet.",
-            state=state,
+            inventory=render_opening_inventory(opening_state),
             rejected="\n".join(
                 f"- {reason}\n{render_task_spec(item)}"
                 for item, reason in rejected
@@ -108,6 +147,6 @@ async def design(
         bare_json_tag="spec",
         build_prompt=build_prompt,
     )
-    spec = parse_task_spec(last_payload(output_json["spec"]))
+    spec = parse_task_spec(last_payload(output_json["spec"]), authoring=True)
     gen.logger.logger.info("✏️ Design | %s", spec.goal)
     return spec

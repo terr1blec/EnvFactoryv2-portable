@@ -18,7 +18,7 @@ from src.data.process_data import _gold_tool_calls
 from src.gen import GenContextManager
 from src.gen.grade_gen import GradeGen, GradeGenContext
 from src.gen.grade_gen.grade import grade_spec_from_contract
-from src.gen.grade_gen.state import validate_context
+from src.gen.grade_gen.state import parse_edits, validate_context
 from src.data.process_data import _task_and_attempts
 from src.gen.query_gen.review import parse_review
 from src.gen.query_gen.execute import execute_plan, judge_candidate, run_public_tool_loop
@@ -35,21 +35,27 @@ from src.gen.query_gen.query import (
 )
 from src.gen.query_gen.run import QueryGen, QueryGenContext
 from src.gen.task_contract import (
-    load_task_spec, parse_proposal, parse_task_spec, validate_check_results,
+    load_task_spec, parse_proposal, parse_task_spec, render_task_spec, validate_check_results,
 )
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError
+
+
+_LEVERS = [
+    {"lever": "implicit_reference", "realization": "The user names Alice, not her record id"},
+    {"lever": "affected_set", "realization": "The solver must find which record is Alice's"},
+]
 
 
 def _design():
     return parse_task_spec({
         "goal": "Finish Alice's request",
-        "decision": {"rationale": "Confirm the matching record and act on it"},
+        "rationale": "Confirm the matching record and act on it",
+        "levers": _LEVERS,
         "checks": [{
             "id": "finish", "kind": "subgoal", "intent": "Correct record is finished",
-            "depends_on": [], "evidence_kind": "state",
+            "depends_on": [], "evidence_kind": "state", "mistake": "Act on the wrong record",
         }],
         "required_evidence": [{"fact": "record identity", "source": "public lookup"}],
-        "plausible_mistake": "Mark a different record complete",
     })
 
 
@@ -63,6 +69,48 @@ def _proposal():
             "task_description": "Mark Alice done", "tool_calls_proof": ["mark"],
         }},
     }
+
+
+def test_design_requires_known_distinct_levers_and_a_mistake_per_check():
+    raw = json.loads(render_task_spec(_design()))
+    assert raw["checks"][0]["mistake"] and len(raw["levers"]) == 2
+    for levers, message in (
+        (raw["levers"][:1], "2 to 4"),
+        ([{"lever": "call_count", "realization": "Many calls"}, *raw["levers"]], "must be one of"),
+        ([raw["levers"][0], raw["levers"][0]], "listed twice"),
+    ):
+        with pytest.raises(ModelOutputValidationError, match=message):
+            parse_task_spec({**raw, "levers": levers})
+    del raw["checks"][0]["mistake"]
+    with pytest.raises(ModelOutputValidationError, match="exactly"):
+        parse_task_spec(raw)
+
+
+def test_design_inventory_exposes_progress_without_record_identities():
+    state = {"Desk": {
+        "records": {
+            "secret-1": {"id": "secret-1", "status": "pending", "is_returned": False,
+                         "facility_state": "TN"},
+            "secret-2": {"id": "secret-2", "status": "done", "is_returned": True,
+                         "facility_state": "TN"},
+        },
+        "empty_queue": {},
+        "counters": {"records": 3},
+    }}
+    inventory = json.loads(design_stage.render_opening_inventory(state))
+    assert inventory["Desk"]["collections"] == {
+        "records": {"rows": 2, "facets": {
+            "is_returned": {"true": 1, "observed": 2},
+            "status": {"done": 1, "pending": 1},
+        }},
+        "empty_queue": {"rows": 0},
+    }
+    assert "secret-1" not in json.dumps(inventory)
+    assert "facility_state" not in json.dumps(inventory)
+    crowded = {"Desk": {f"queue_{index}": {} for index in range(25)}}
+    bounded = json.loads(design_stage.render_opening_inventory(crowded))["Desk"]
+    assert len(bounded["collections"]) == 20
+    assert bounded["omitted_collections"] == 5
 
 
 def test_propose_maps_every_design_goal_to_task_and_calls():
@@ -225,15 +273,15 @@ def test_propose_retry_keeps_the_exploration_of_its_earlier_run(monkeypatch):
 def test_design_evidence_and_judge_share_the_same_goal_ids():
     design = parse_task_spec({
         "goal": "Finish Alice's request without closing Bob's",
-        "decision": {"rationale": "Match the subject before changing status"},
+        "rationale": "Match the subject before changing status",
+        "levers": _LEVERS,
         "checks": [
             {"id": "finish", "kind": "subgoal", "intent": "Alice is finished",
-             "depends_on": [], "evidence_kind": "state"},
+             "depends_on": [], "evidence_kind": "state", "mistake": "Act on the wrong record"},
             {"id": "preserve_bob", "kind": "constraint", "intent": "Bob remains open",
-             "depends_on": ["finish"], "evidence_kind": "preservation"},
+             "depends_on": ["finish"], "evidence_kind": "preservation", "mistake": "Act on the wrong record"},
         ],
         "required_evidence": [{"fact": "record identity", "source": "public lookup"}],
-        "plausible_mistake": "Finish the wrong record",
     })
     packet = _proposal()
     packet["task"]["request"] = "Mark Alice done and leave Bob open."
@@ -314,8 +362,7 @@ def test_agent_ownership_is_split_between_querygen_and_gradegen(monkeypatch):
     query = SimpleNamespace(
         design_model=model, propose_model=model, review_model=model,
         backward_judge_model=model, forward_judge_model=model, advance_model=model,
-        design_model_settings=model, propose_model_settings=model,
-        judge_model_settings=model, model_settings=model,
+        agent_model_settings=lambda name: model, contrast_model=model,
     )
     QueryGen.load_agents(query)
     assert [query.design_agent.name, query.propose_agent.name, query.review_agent.name,
@@ -324,17 +371,15 @@ def test_agent_ownership_is_split_between_querygen_and_gradegen(monkeypatch):
         "ForwardJudgeAgent",
     ]
     assert query.advance_agent.name == "AdvanceAgent"
+    assert query.contrast_agent.name == "ContrastAgent" # Runs and is logged in QueryGen's tool loop
     assert not hasattr(query, "solve_agent")
 
     grade = SimpleNamespace(
-        contrast_model=model, grade_implement_model=model, grade_audit_model=model,
-        model_settings=model, non_think_model_settings=model, contrast_model_settings=model,
+        grade_model=model, audit_model=model,
+        agent_model_settings=lambda name: model,
     )
     GradeGen.load_agents(grade)
-    assert [grade.contrast_agent.name, grade.grade_implement_agent.name,
-            grade.grade_audit_agent.name] == [
-        "ContrastAgent", "GradeImplementAgent", "GradeAuditAgent",
-    ]
+    assert [grade.grade_agent.name, grade.audit_agent.name] == ["GradeAgent", "AuditAgent"]
     assert not hasattr(grade, "review_agent")
 
 
@@ -448,9 +493,14 @@ def test_three_judge_feedback_routes_to_the_owning_stage(monkeypatch):
     assert result["route"] == "design" and [item["judge"] for item in result["feedback"]] == ["noop"]
 
     judge_noop.return_value = {"finish": False}
-    review_contract.side_effect = RuntimeError("provider unavailable")
+    import litellm
+    review_contract.side_effect = litellm.APIConnectionError("provider unavailable", "deepseek", "m")
     result = asyncio.run(judge_candidate(gen, context, task))
     assert result["route"] == "infrastructure"
+
+    review_contract.side_effect = KeyError("bug") # A code defect is not an unverified candidate
+    with pytest.raises(KeyError):
+        asyncio.run(judge_candidate(gen, context, task))
 
 
 def test_judge_cancellation_is_not_converted_to_infrastructure(monkeypatch):
@@ -490,7 +540,7 @@ def test_construct_redesigns_only_for_design_owned_failures(monkeypatch):
         second.goal = "A revised reachable goal"
         proposal = {**_proposal(), "exploration": {"tool_calls": 1}}
         gen = SimpleNamespace(
-            config=SimpleNamespace(max_candidates=3, max_repairs=2),
+            config=SimpleNamespace(max_designs=3, max_repairs=2),
             logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
             design_agent=SimpleNamespace(name="DesignAgent"),
             propose_agent=SimpleNamespace(name="ProposeAgent"),
@@ -517,6 +567,7 @@ def test_construct_redesigns_only_for_design_owned_failures(monkeypatch):
             ),
         )
         monkeypatch.setattr(execute_stage, "judge_candidate", judge_mock)
+        monkeypatch.setattr(execute_stage, "solver_probe", AsyncMock())
         monkeypatch.setattr(
             propose_stage,
             "proposal_feedback",
@@ -716,7 +767,7 @@ def test_reference_plan_must_replay_from_the_frozen_opening():
     )
     attempt = execute_plan(gen, context, task)
     assert attempt.termination_reason == "replay_error"
-    assert "Reference replay diverged" in task.construction["execution"]["error"]
+    assert "Replay diverged" in task.construction["execution"]["error"]
     assert context.current_turn.init_state == {"Env": {"count": 0}}
 
 
@@ -788,6 +839,7 @@ def test_separation_uses_every_scored_trial_including_heldout():
     from src.gen.grade_gen.state import separation
 
     context = SimpleNamespace(
+        audit_trials=[],
         trials=[
             {"id": "reference", "judge_decision": True},
             {"id": "near_miss", "judge_decision": False},
@@ -805,6 +857,9 @@ def test_separation_uses_every_scored_trial_including_heldout():
     assert separation(context) == pytest.approx(0.75)
     del context.grade_reports["heldout_negative"]
     assert separation(context) == pytest.approx(1.0)
+    context.audit_trials = [{"id": "audit_1", "judge_decision": False}]
+    context.grade_reports["audit_1"] = GradeReport(reward=0.5)
+    assert separation(context) == pytest.approx(0.75)
 
 
 def test_propose_retry_keeps_its_session_and_is_told_the_world_was_reset():
@@ -859,19 +914,19 @@ def test_contrast_calibrates_every_check_with_its_own_targeted_near_miss(monkeyp
 
     spec = parse_task_spec({
         "goal": "Finish Alice and log it without touching Bob",
-        "decision": {"rationale": "Match the subject first"},
+        "rationale": "Match the subject first",
+        "levers": _LEVERS,
         "checks": [
             {"id": "finish", "kind": "subgoal", "intent": "Alice is finished",
-             "depends_on": [], "evidence_kind": "state"},
+             "depends_on": [], "evidence_kind": "state", "mistake": "Act on the wrong record"},
             {"id": "log", "kind": "subgoal", "intent": "The change is logged",
-             "depends_on": ["finish"], "evidence_kind": "state"},
+             "depends_on": ["finish"], "evidence_kind": "state", "mistake": "Act on the wrong record"},
             {"id": "keep_bob", "kind": "constraint", "intent": "Bob stays open",
-             "depends_on": [], "evidence_kind": "preservation"},
+             "depends_on": [], "evidence_kind": "preservation", "mistake": "Close Bob's request too"},
         ],
         "required_evidence": [{"fact": "record identity", "source": "public lookup"}],
-        "plausible_mistake": "Finish the wrong record",
     })
-    task = Task(query="Finish Alice, log it, leave Bob.", spec=spec, construction={"evidence": {
+    task = Task(query="Finish Alice, log it, leave Bob.", spec=spec, construction={"tool_calls": [], "evidence": {
         check.id: {"task_description": check.id, "tool_calls_proof": []} for check in spec.checks
     }})
     task.reference = Attempt(
@@ -881,15 +936,22 @@ def test_contrast_calibrates_every_check_with_its_own_targeted_near_miss(monkeyp
     calls = []
 
     async def fake_case(gen, context, task, *, case_id, provenance, instruction, target_check_ids,
-                        contrast_against=(), repair_attempt=0, repair_feedback=""):
-        calls.append((case_id, repair_attempt, bool(repair_feedback)))
+                        contrast_against=(), baseline=None, repair_attempt=0, repair_feedback="",
+                        edit=None, expected=True):
+        calls.append((case_id, repair_attempt, bool(repair_feedback), edit is not None))
+        # Development near-misses follow the reference; heldout cases run independently
+        assert (baseline is not None) == case_id.startswith("near_miss_")
+        if case_id.startswith("near_miss_"):
+            assert spec.checks[[c.id for c in spec.checks].index(target_check_ids[0])].mistake in instruction
         positive = provenance == "alternative"
-        if case_id == "near_miss":
-            labels = {check.id: False for check in spec.checks} # A broad miss fails every check
+        if case_id == "near_miss_finish" and repair_attempt == 0:
+            labels = {check.id: False for check in spec.checks} # Collateral failures are Judge evidence
         elif case_id == "near_miss_log" and repair_attempt == 0:
             labels = {check.id: True for check in spec.checks} # Misses its target: repaired once
         else:
             labels = {check.id: positive or check.id not in target_check_ids for check in spec.checks}
+            if case_id == "near_miss_finish":
+                labels["log"] = False # Declared dependent outcome may also fail
         return {
             "id": case_id, "provenance": provenance, "final_state": {}, "state_diff": case_id,
             "trajectory": [{"call_id": 0, "name": "Env_x", "arguments": {}, "result": case_id}],
@@ -900,23 +962,38 @@ def test_contrast_calibrates_every_check_with_its_own_targeted_near_miss(monkeyp
     async def fake_judge(gen, context, *, sub_id, task, attempt):
         attempt.judge.check_results = {check.id: check.kind == "constraint" for check in spec.checks}
 
+    async def fake_edits(gen, context, task, reference_case, *, sub_id):
+        edit = {"tool_calls": [], "reply": "Closed Bob too."}
+        return {"near_misses": {"keep_bob": edit, "log": edit}, "rejected": {},
+                "paraphrase": {"tool_calls": [], "reply": "Alice is done."}}
+
     monkeypatch.setattr(contrast_stage, "execute_contrast_case", fake_case)
+    monkeypatch.setattr(contrast_stage, "plan_edits", fake_edits)
     monkeypatch.setattr(contrast_stage.execute, "judge_backward", fake_judge)
     monkeypatch.setattr(evidence_stage, "input_identity", lambda *args: {"digest": "x"})
-    gen = SimpleNamespace(backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"))
+    gen = SimpleNamespace(
+        backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
+        contrast_agent=SimpleNamespace(name="ContrastAgent"),
+    )
     context = SimpleNamespace(turns=[], current_turn=SimpleNamespace(init_state={}))
 
     asyncio.run(contrast_stage.build_contrast_cases(gen, context, task))
 
     cases = task.construction["cases"]
     assert [case["id"] for case in cases] == [
-        "near_miss", "near_miss_log", "near_miss_keep_bob", "heldout_alternative", "heldout_negative",
+        "near_miss_finish", "near_miss_log", "near_miss_keep_bob", "paraphrase",
+        "heldout_alternative", "heldout_negative",
     ]
     negatives = [case for case in cases if case["judge_decision"] is False]
     assert {tuple(case["target_check_ids"]) for case in negatives} == {
         ("finish",), ("log",), ("keep_bob",),
     }
-    assert ("near_miss_log", 1, True) in calls and len(task.construction["contrast_repairs"]) == 1
+    # An admitted edit needs no rollout; a rejected edit falls back to a rollout with its own repair
+    assert [call for call in calls if call[0] == "near_miss_keep_bob"] == [("near_miss_keep_bob", 0, False, True)]
+    assert ("near_miss_log", 0, False, True) in calls and ("near_miss_log", 1, True, False) in calls
+    assert ("near_miss_finish", 1, True, False) not in calls
+    assert ("paraphrase", 0, False, True) in calls
+    assert len(task.construction["contrast_repairs"]) == 2
     assert "failed_case" not in task.construction
 
 
@@ -936,7 +1013,7 @@ def test_contrast_failure_raises_the_case_error_and_keeps_admitted_cases(monkeyp
 
     async def fake_case(gen, context, task, *, case_id, provenance, target_check_ids, **kwargs):
         runs.append(case_id)
-        if case_id == "heldout_alternative":
+        if case_id.startswith("heldout_alternative"):
             await asyncio.sleep(0) # Let the near-miss finish first
             raise contrast_stage.ContrastCaseError(
                 "ValueError: no final reply", {"id": case_id, "judge_decision": None}, repairable=True,
@@ -952,16 +1029,827 @@ def test_contrast_failure_raises_the_case_error_and_keeps_admitted_cases(monkeyp
     async def fake_judge(gen, context, *, sub_id, task, attempt):
         attempt.judge.check_results = {"finish": False}
 
+    async def no_edits(*args, **kwargs):
+        return contrast_stage.NO_EDITS
+
     monkeypatch.setattr(contrast_stage, "execute_contrast_case", fake_case)
+    monkeypatch.setattr(contrast_stage, "plan_edits", no_edits)
     monkeypatch.setattr(contrast_stage.execute, "judge_backward", fake_judge)
     monkeypatch.setattr(evidence_stage, "input_identity", lambda *args: {"digest": "x"})
-    gen = SimpleNamespace(backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"))
+    gen = SimpleNamespace(
+        backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
+        contrast_agent=SimpleNamespace(name="ContrastAgent"),
+    )
     context = SimpleNamespace(turns=[], current_turn=SimpleNamespace(init_state={}))
 
     with pytest.raises(contrast_stage.ContrastCaseError, match="no final reply"):
         asyncio.run(contrast_stage.build_contrast_cases(gen, context, task))
+    # An unfinished rollout is repaired once; a second failure fails the packet
     assert task.construction["failed_case"]["id"] == "heldout_alternative"
-    # An unfinished rollout is repaired once before the packet fails
     assert runs.count("heldout_alternative") == 2
     admitted = [case["id"] for case in task.construction["cases"]]
-    assert admitted[0] == "near_miss" and "heldout_alternative" not in admitted
+    assert admitted[0] == "near_miss_finish" and not any(i.startswith("heldout_alternative") for i in admitted)
+
+
+def _audit_test_context(reporting=False):
+    spec = _design()
+    if reporting:
+        spec.checks[0].evidence_kind = "report"
+        spec.checks[0].intent = "Report whether Alice is done accurately"
+    else:
+        spec.checks[0].intent = "Publish Alice with the expected version"
+    query = "Report whether Alice is done." if reporting else "Publish Alice with the expected version."
+    opening = {"Env": {"done": False, "version": "2.4.1"}}
+
+    def case(case_id, decision, done, reply, version="2.4.1", provenance="near_miss"):
+        return {
+            "id": case_id, "provenance": provenance,
+            "trajectory": [{"call_id": 0, "name": "final_reply", "arguments": None, "result": reply}],
+            "final_state": {"Env": {"done": done, "version": version}},
+            "state_diff": f"done={done}, version={version}",
+            "judge_decision": decision, "check_results": {"finish": decision},
+            "judge_evidence": "Compare the requested assertion with the observed outcome.",
+            "target_check_ids": ["finish"], "label_source": "contract_audit",
+        }
+
+    context = GradeGenContext(
+        config=None, id="audit-test", query=query, spec=spec,
+        evidence={"finish": {"task_description": query[:-1], "tool_calls_proof": ["mark"]}},
+        tool_calls=[{"id": "mark", "tool": "Env_mark", "arguments": {}}],
+        initial_state=opening, review={"accepted": True},
+        trials=[
+            case("reference", True, True, "Alice is done.", provenance="reference"),
+            case("near_miss", False, False, "No requested report."),
+            case("hidden_positive", True, True, "Alice is done. Verified.", provenance="alternative"),
+            case("hidden_negative", False, False, "No requested report. Still pending."),
+        ],
+        calibration_indices=[0, 1], heldout_indices=[2, 3],
+        noop_check_results={"finish": False},
+        input_identity={"algorithm": "sha256", "digest": "a" * 64},
+    )
+    probe = case("probe", False, True, "Alice is not done." if reporting else "Published.",
+                 version="2.4.1" if reporting else "999.0.0")
+    context.audit_case_runner = AsyncMock(return_value=probe)
+    return context
+
+
+def _test_grade_gen(context):
+    gen = object.__new__(GradeGen)
+    gen.config = SimpleNamespace(max_retries=0, max_repairs=1)
+    gen.context_manager = GenContextManager()
+    gen.logger = SimpleNamespace(logger=logging.getLogger("grade-test"))
+    gen.grade_agent = SimpleNamespace(name="GradeAgent")
+    gen.audit_agent = SimpleNamespace(name="AuditAgent")
+    gen._run_stage = AsyncMock()
+    return gen
+
+
+def _test_grader(context, expression):
+    from src.gen.grade_gen.grade import bind_grade_spec
+
+    return bind_grade_spec(grade_spec_from_contract(context.spec, context.evidence), f'''
+def evaluate(trajectory, initial_state, final_state):
+    text = trajectory[-1]["result"] if trajectory else ""
+    passed = {expression}
+    return {{"constraints": [], "subgoals": [{{"id": "finish", "passed": passed,
+             "evidence": {{"observed": final_state, "reply": text}}}}]}}
+''')
+
+
+@pytest.mark.parametrize("reporting", [False, True])
+def test_executed_audit_catches_semantic_false_pass_then_rechecks_repair(reporting):
+    context = _audit_test_context(reporting)
+    gen = _test_grade_gen(context)
+    weak = '"Alice" in text and "done" in text' if reporting else 'final_state["Env"]["done"]'
+    correct = ('"Alice is done." in text' if reporting else
+               'final_state["Env"]["done"] and final_state["Env"]["version"] == initial_state["Env"]["version"]')
+    gen._implement_grade = AsyncMock(side_effect=[_test_grader(context, weak), _test_grader(context, correct)])
+    prompts = []
+
+    async def audit_stage(*args, **kwargs):
+        prompts.append(kwargs["build_prompt"]())
+        if len(prompts) == 1:
+            return {"audit": {"accepted": True, "feedback": [], "challenges": [
+                {"check_id": "finish", "expect": "fail", "instruction": "Realize another violation of the same requested outcome."},
+            ]}}
+        assert not context.validation_findings # The host repaired the mismatch without an Audit relay.
+        assert context.grade_reports["audit_1"].success is False
+        return {"audit": {"accepted": True, "feedback": [], "challenges": []}}
+
+    gen._run_stage.side_effect = audit_stage
+    asyncio.run(gen._generate(context))
+
+    assert context.trustworthy and gen._implement_grade.await_count == 2
+    assert context.audit_case_runner.await_count == 1 # Probe is retained across repair
+    assert len(prompts) == 2
+    assert '"trial_id": "audit_1"' in gen._implement_grade.await_args.kwargs["feedback"]["feedback"][0]["evidence"]
+    assert context.grade_reports["reference"].success
+    assert context.grade_reports["hidden_positive"].success
+    assert not context.grade_reports["audit_1"].success
+    assert all("hidden_positive" not in prompt and "hidden_negative" not in prompt for prompt in prompts)
+    assert "Alice is not done." in prompts[1] if reporting else "999.0.0" in prompts[1]
+
+
+def test_executed_disagreement_uses_remaining_repair_before_failing():
+    context = _audit_test_context()
+    gen = _test_grade_gen(context)
+    gen._implement_grade = AsyncMock(return_value=_test_grader(context, 'final_state["Env"]["done"]'))
+    gen._run_stage.side_effect = [
+        {"audit": {"accepted": True, "feedback": [], "challenges": [
+            {"check_id": "finish", "expect": "fail", "instruction": "Publish a wrong version."},
+        ]}},
+        {"audit": {"accepted": True, "feedback": [], "challenges": []}},
+    ]
+    with pytest.raises(ValueError, match="repair budget"):
+        asyncio.run(gen._generate(context))
+    assert not context.trustworthy and gen._implement_grade.await_count == 2
+    assert gen._run_stage.await_count == 1 # No repeated Audit for the persistent mismatch.
+    assert "hidden_positive" not in context.grade_reports
+
+
+def test_audit_acceptance_with_new_visible_disagreement_routes_to_repair():
+    from src.gen.grade_gen.grade import compile_grade_fcn
+    from src.gen.grade_gen.state import evaluate_trials
+
+    context = _audit_test_context()
+    gen = _test_grade_gen(context)
+    correct = _test_grader(context, 'final_state["Env"]["done"] and final_state["Env"]["version"] == initial_state["Env"]["version"]')
+    gen._implement_grade = AsyncMock(return_value=correct)
+
+    async def accept(*args, **kwargs):
+        if gen._audit_grade.await_count == 1:
+            probe = deepcopy(context.audit_case_runner.return_value)
+            probe["id"] = "audit_1"
+            context.audit_trials.append(probe)
+            # Simulate an Audit returning acceptance despite a newly exposed disagreement.
+            evaluate_trials(context, compile_grade_fcn(_test_grader(context, 'final_state["Env"]["done"]')))
+        return {"accepted": True, "feedback": [], "challenges": []}
+
+    gen._audit_grade = AsyncMock(side_effect=accept)
+    asyncio.run(gen._generate(context))
+    assert context.trustworthy and gen._implement_grade.await_count == 2
+    assert gen._implement_grade.await_args.kwargs["feedback"]["accepted"] is False
+
+
+@pytest.mark.parametrize("reporting", [False, True])
+def test_reply_challenge_eligibility_is_checked_before_executing_any_case(reporting):
+    from src.gen.grade_gen.grade import compile_grade_fcn
+    from src.gen.grade_gen.state import evaluate_trials
+
+    context = _audit_test_context(reporting)
+    gen = _test_grade_gen(context)
+    gen.config.max_retries = 1
+    grader = compile_grade_fcn(_test_grader(context, 'final_state["Env"]["done"]'))
+    evaluate_trials(context, grader)
+    calls = 0
+
+    async def stage(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        gen.context_manager.remember_prompt_contract(context.id, kwargs["sub_id"], kwargs["build_prompt"]())
+        return {"audit": {"accepted": True, "feedback": [], "challenges": [
+            {"check_id": "finish", "expect": "fail", "instruction": "Publish a wrong version."},
+            {"check_id": "finish", "expect": "fail", "instruction": "Change the report.", "reply": "Alice is not done."},
+        ]}} if calls == 1 else {"audit": {"challenges": [
+            {"check_id": "finish", "expect": "fail", "instruction": "Publish a wrong version."}]}}
+
+    gen._run_stage.side_effect = stage
+    asyncio.run(gen._audit_grade(context, grader, sub_id="audit"))
+    if reporting:
+        # Both executions count, including the duplicate that fails admission.
+        assert context.audit_case_runner.await_count == 2
+        assert len(context.audit_rejections) + len(context.audit_trials) == 2
+    else:
+        # The invalid reply case is corrected before anything executes or is charged
+        assert context.audit_case_runner.await_count == 1 and calls == 2
+        assert len(context.audit_trials) + len(context.audit_rejections) == 1
+
+
+def test_invalid_audit_case_is_recorded_and_review_continues():
+    context = _audit_test_context()
+    context.audit_case_runner.return_value["judge_decision"] = None # No usable Judge verdict
+    gen = _test_grade_gen(context)
+    gen._implement_grade = AsyncMock(return_value=_test_grader(context, 'final_state["Env"]["done"]'))
+    gen._run_stage.side_effect = [
+        {"audit": {"accepted": True, "feedback": [], "challenges": [
+            {"check_id": "finish", "expect": "fail", "instruction": "Publish a wrong version."},
+        ]}},
+        {"audit": {"challenges": [
+            {"check_id": "finish", "expect": "fail", "instruction": "Publish another wrong version."},
+            {"check_id": "finish", "expect": "pass", "instruction": "Publish the right version another way."},
+        ]}},
+    ]
+    asyncio.run(gen._generate(context))
+    assert not context.audit_trials and len(context.audit_rejections) == 3
+    assert context.audit_rejections[0]["kind"] == "audit_case_invalid"
+    assert context.trustworthy and gen._run_stage.await_count == 2
+
+
+def test_audit_cannot_accept_on_rejected_cases_only():
+    context = _audit_test_context()
+    context.audit_case_runner.return_value["judge_decision"] = None
+    gen = _test_grade_gen(context)
+    gen._implement_grade = AsyncMock(return_value=_test_grader(context, 'final_state["Env"]["done"]'))
+    gen._run_stage.side_effect = [
+        {"audit": {"accepted": True, "feedback": [], "challenges": [
+            {"check_id": "finish", "expect": "fail", "instruction": "Publish a wrong version."},
+        ]}},
+        {"audit": {"accepted": True, "feedback": []}},
+    ]
+    with pytest.raises(AssertionError, match="No audit case has been admitted"):
+        asyncio.run(gen._generate(context))
+    assert not context.trustworthy
+
+
+@pytest.mark.parametrize("failure", ["duplicate", "heldout", "no_probe"])
+def test_audit_and_heldout_gates_fail_closed_without_extra_repairs(failure):
+    context = _audit_test_context()
+    gen = _test_grade_gen(context)
+    expression = 'final_state["Env"]["done"] and final_state["Env"]["version"] == initial_state["Env"]["version"]'
+    gen._implement_grade = AsyncMock(return_value=_test_grader(context, expression))
+    first = {"accepted": True, "feedback": [], "challenges": [
+        {"check_id": "finish", "expect": "fail", "instruction": "Publish a wrong version."},
+    ]}
+    if failure == "duplicate":
+        # A duplicate spends the budget without becoming evidence; Audit then rejects
+        context.audit_case_runner.return_value = deepcopy(context.trials[1])
+        gen._run_stage.side_effect = [{"audit": first}] * 3
+        asyncio.run(gen._generate(context))
+        assert "duplicates a development case" in context.audit_rejections[0]["problem"]
+        assert len(context.audit_rejections) == 3 and not context.audit_trials and context.trustworthy
+        return
+    elif failure == "heldout":
+        # The revealed case contradicts its label, so its fresh replacement cannot keep the polarity
+        context.trials[2]["final_state"]["Env"]["version"] = "incorrect"
+        error, message = ValueError, "Fresh heldout case|duplicates a development case"
+    else:
+        first["challenges"] = []
+        error, message = AssertionError, "No audit case has been admitted"
+    gen._run_stage.side_effect = [{"audit": first}, {"audit": {"accepted": True, "feedback": []}}]
+    with pytest.raises(error, match=message):
+        asyncio.run(gen._generate(context))
+    assert not context.trustworthy and gen._implement_grade.await_count == 1
+
+
+def test_grade_adapter_reuses_public_contrast_runner_and_persists_audit_evidence(monkeypatch):
+    import src.gen.grade_gen.contrast as contrast_stage
+    import src.gen.grade_gen.evidence as evidence_stage
+
+    fixture = _audit_test_context()
+    task = Task(query=fixture.query, spec=fixture.spec, validity_status="valid",
+                reference=Attempt(trajectory=fixture.trials[0]["trajectory"], final_state=fixture.trials[0]["final_state"],
+                                  judge=Judge(decision=True, check_results={"finish": True})),
+                construction={"input_identity": fixture.input_identity, "evidence": fixture.evidence,
+                              "tool_calls": fixture.tool_calls, "noop_check_results": fixture.noop_check_results,
+                              "judges": {"review": {"accepted": True}}, "cases": [
+                                  {**case, "split": "development" if index == 0 else "heldout"}
+                                  for index, case in enumerate(fixture.trials[1:])]})
+    monkeypatch.setattr(evidence_stage, "input_identity", lambda *args: fixture.input_identity)
+    runner = AsyncMock(return_value=deepcopy(fixture.audit_case_runner.return_value))
+    monkeypatch.setattr(contrast_stage, "execute_contrast_case", runner)
+    tool_manager = SimpleNamespace(builtin_servers=[], filter_tools=lambda envs: [],
+                                   get_config_schema=lambda envs: "")
+
+    async def generate(grade_context):
+        case = await grade_context.audit_case_runner({"check_id": "finish", "expect": "fail", "instruction": "Wrong version."}, "audit_1")
+        case["id"] = "audit_1"
+        grade_context.audit_trials.append(case)
+
+    grade = SimpleNamespace(config=None, gen=generate, context_manager=GenContextManager())
+    gen = SimpleNamespace(grade_gen=grade, tool_manager=tool_manager,
+                          logger=SimpleNamespace(logger=logging.getLogger("adapter-test")))
+    context = SimpleNamespace(id="adapter-test", turns=[], envs=["Env"], current_scenario=SimpleNamespace(phases=[]),
+                              current_turn=SimpleNamespace(init_state=fixture.initial_state))
+    asyncio.run(evidence_stage.generate_grader(gen, context, task))
+    assert runner.await_args.kwargs["target_check_ids"] == ["finish"]
+    assert runner.await_args.kwargs["baseline"]["provenance"] == "reference"
+    assert task.construction["audit_cases"][0]["id"] == "audit_1"
+    digest = evidence_stage.qualification_evidence_digest(task)
+    task.construction["audit_cases"][0]["judge_evidence"] = "changed"
+    assert evidence_stage.qualification_evidence_digest(task) != digest
+
+
+def test_audit_budget_is_shared_across_reviews_and_challenges_are_scoped():
+    from src.gen.grade_gen.state import parse_audit
+
+    valid = {"check_id": "finish", "expect": "fail", "instruction": "Wrong version."}
+    for challenges in ([valid] * 3, [{**valid, "check_id": "invented"}], [{**valid, "instruction": ""}]):
+        with pytest.raises(AssertionError):
+            parse_audit({"challenges": challenges}, check_ids=["finish"], remaining=2, report_check_ids=set())
+    context = _audit_test_context()
+    gen = _test_grade_gen(context)
+    from src.gen.grade_gen.grade import compile_grade_fcn
+    from src.gen.grade_gen.state import evaluate_trials
+    grader = compile_grade_fcn(_test_grader(context, 'final_state["Env"]["done"]'))
+    context.audit_trials = [{**context.audit_case_runner.return_value, "id": f"audit_{n}"} for n in (1, 2, 3)]
+    evaluate_trials(context, grader)
+    gen._run_stage.return_value = {"audit": {"accepted": True, "feedback": [], "challenges": [valid]}}
+    with pytest.raises(AssertionError, match="at most 0"):
+        asyncio.run(gen._audit_grade(context, grader, sub_id="audit"))
+    context.audit_case_runner.assert_not_awaited()
+
+
+def test_reporting_check_can_pass_on_a_truthful_failed_action():
+    from src.gen.grade_gen.grade import bind_grade_spec, compile_grade_fcn
+    from src.gen.grade_gen.state import evaluate_trials
+    from src.gen.task_contract import TaskCheck
+
+    spec = _design()
+    spec.checks.append(TaskCheck("report", "subgoal", "Report actual status", ["finish"], "report", "Misstate status"))
+    evidence = {"finish": {"task_description": "Mark Alice done", "tool_calls_proof": []},
+                "report": {"task_description": "Report actual status", "tool_calls_proof": []}}
+    implementation = '''
+def evaluate(trajectory, initial_state, final_state):
+    done = final_state["Env"]["done"]
+    text = trajectory[-1]["result"] if trajectory else ""
+    accurate = text == ("Alice done" if done else "Alice pending")
+    return {"constraints": [], "subgoals": [
+        {"id": "finish", "passed": done, "evidence": {}},
+        {"id": "report", "passed": accurate, "evidence": {}}]}
+'''
+    context = GradeGenContext(config=None, id="report-test", spec=spec,
+                              initial_state={"Env": {"done": False}},
+                              noop_check_results={"finish": False, "report": False}, audit_trials=[{
+                                  "id": "audit_1", "judge_decision": False,
+                                  "check_results": {"finish": False, "report": True},
+                                  "final_state": {"Env": {"done": False}}, "trajectory": [
+                                      {"call_id": 0, "name": "final_reply", "arguments": None,
+                                       "result": "Alice pending"}]}])
+    frozen = grade_spec_from_contract(spec, evidence)
+    coupled = compile_grade_fcn(bind_grade_spec(frozen, implementation.replace(
+        '"passed": accurate', '"passed": done and accurate')))
+    evaluate_trials(context, coupled)
+    assert [(finding["kind"], finding["check_id"]) for finding in context.validation_findings] == [
+        ("check_mismatch", "report")]
+    grader = compile_grade_fcn(bind_grade_spec(frozen, implementation))
+    evaluate_trials(context, grader)
+    assert not context.validation_findings
+    report = context.grade_reports["audit_1"]
+    assert report.failed_subgoal_ids == ["finish"] and report.reward == 0.5 and not report.success
+
+
+def test_noop_constraint_disagreement_is_a_dispute_not_a_code_defect():
+    from src.gen.grade_gen.grade import compile_grade_fcn
+    from src.gen.grade_gen.state import evaluate_trials
+
+    context = _audit_test_context()
+    grader = compile_grade_fcn(_test_grader(context, "True"))
+    context.spec.checks[0].kind = "constraint"
+    context.noop_check_results = {"finish": False} # Judge failed a constraint that holds untouched
+    evaluate_trials(context, grader)
+    kinds = {finding["kind"] for finding in context.validation_findings if finding.get("trial_id") == "noop"}
+    assert kinds == {"noop_dispute"}
+
+
+def test_grade_runtime_errors_do_not_create_missing_result_label_disputes():
+    from src.gen.grade_gen.grade import compile_grade_fcn
+    from src.gen.grade_gen.state import evaluate_heldout, evaluate_trials
+    from src.gen.task_contract import TaskCheck
+
+    context = _audit_test_context()
+    context.spec.checks.append(TaskCheck(
+        "preserve", "constraint", "Keep the original version", [], "preservation", "Change version",
+    ))
+    context.evidence["preserve"] = {"task_description": "Keep the original version", "tool_calls_proof": []}
+    context.noop_check_results["preserve"] = True
+    for trial in context.trials:
+        trial["check_results"]["preserve"] = True
+    grader = compile_grade_fcn(_test_grader(context, 'final_state["absent"]'))
+
+    evaluate_trials(context, grader)
+
+    assert {(finding["kind"], finding["trial_id"]) for finding in context.validation_findings} == {
+        ("evaluation_error", "noop"), ("evaluation_error", "reference"),
+        ("evaluation_error", "near_miss"),
+    }
+    assert len(context.validation_findings) == 3
+    assert all("KeyError" in finding["problem"] for finding in context.validation_findings)
+    assert all(context.grade_reports[key].error for key in ("noop", "reference", "near_miss"))
+
+    hidden_findings = evaluate_heldout(context, grader)
+    assert {(finding["kind"], finding["trial_id"]) for finding in hidden_findings} == {
+        ("heldout_error", "hidden_positive"), ("heldout_error", "hidden_negative"),
+    }
+    assert len(hidden_findings) == 2
+
+
+def test_grade_runtime_error_does_not_hide_evaluated_semantic_disagreement():
+    from src.gen.grade_gen.grade import compile_grade_fcn
+    from src.gen.grade_gen.state import evaluate_heldout, evaluate_trials
+
+    context = _audit_test_context()
+    grader = compile_grade_fcn(_test_grader(context,
+        'False if not trajectory else (final_state["absent"] if "Alice is done" in text else True)',
+    ))
+
+    evaluate_trials(context, grader)
+
+    assert {(finding["kind"], finding["trial_id"]) for finding in context.validation_findings} == {
+        ("evaluation_error", "reference"), ("calibration_mismatch", "near_miss"),
+        ("check_mismatch", "near_miss"),
+    }
+    mismatch = next(finding for finding in context.validation_findings if finding["kind"] == "check_mismatch")
+    assert mismatch["check_id"] == "finish" and mismatch["expected"] is False and mismatch["actual"] is True
+
+    hidden_findings = evaluate_heldout(context, grader)
+    assert {(finding["kind"], finding["trial_id"]) for finding in hidden_findings} == {
+        ("heldout_error", "hidden_positive"), ("heldout_mismatch", "hidden_negative"),
+        ("check_mismatch", "hidden_negative"),
+    }
+
+
+def test_contrast_edits_resolve_against_the_reference_plan():
+    plan = [
+        {"id": "find", "tool": "env_find", "arguments": {"name": "Alice"}},
+        {"id": "close", "tool": "env_close", "arguments": {"id": {"$from": {"call": "find", "path": ["id"]}}}},
+    ]
+    kwargs = dict(plan=plan, reference_reply="Closed Alice.", check_ids=["finish", "report"],
+                  tools={"env_find", "env_close"})
+    edits = parse_edits({"near_misses": {
+        "finish": {"tool_calls": ["find"], "reply": "Found Alice; nothing closed."},
+        "report": {"tool_calls": ["find", "close"], "reply": "Closed Bob."},
+    }, "paraphrase": {"tool_calls": ["find", "close"], "reply": "Alice's record is closed."}}, **kwargs)
+    assert edits["near_misses"]["finish"]["tool_calls"] == plan[:1]
+    assert edits["near_misses"]["report"]["tool_calls"] == plan
+    assert edits["paraphrase"] == {"tool_calls": plan, "reply": "Alice's record is closed."}
+    with pytest.raises(AssertionError):
+        parse_edits({"near_misses": {"other": {"tool_calls": [], "reply": "x"}}, "paraphrase": None}, **kwargs)
+    # An unusable edit is dropped, so only its check rolls out
+    edits = parse_edits({"near_misses": {
+        "finish": {"tool_calls": ["find", "close"], "reply": "Closed Alice."},
+        "report": {"tool_calls": [{"id": "x", "tool": "env_hidden", "arguments": {}}], "reply": "x"},
+    }, "paraphrase": None}, **kwargs)
+    assert edits["near_misses"] == {} and set(edits["rejected"]) == {"finish", "report"}
+
+
+def test_report_normalization_is_self_contained_and_preserves_claim_boundaries():
+    from src.gen.grade_gen.grade import bind_grade_spec, compile_grade_fcn, normalize_report_text
+
+    text = "## Appeal\n- The **strike was not subtracted**.\n- Label `!takedown` stays; due 2026–08–06."
+    expected = "appeal\nthe strike was not subtracted.\nlabel !takedown stays; due 2026-08-06."
+    assert normalize_report_text(text) == expected
+    context = _audit_test_context(True)
+    code = bind_grade_spec(grade_spec_from_contract(context.spec, context.evidence), '''
+def normalize_report_text(text):
+    return "wrong model override"
+def evaluate(trajectory, initial_state, final_state):
+    observed = normalize_report_text(trajectory[-1]["result"])
+    return {"constraints": [], "subgoals": [{"id": "finish", "passed": "strike was not subtracted" in observed,
+        "evidence": {"observed": observed}}]}
+''')
+    grader = compile_grade_fcn(code)
+    result = grader.evaluate([{"call_id": 0, "name": "final_reply", "arguments": None, "result": text}], {}, {})
+    assert result.success and result.subgoals[0]["evidence"]["observed"] == expected
+
+
+def test_report_only_edit_executes_reference_actions_and_judges_new_reply(monkeypatch):
+    from src.gen.grade_gen import contrast
+    calls = [{"id": "mark", "tool": "Env_mark", "arguments": {}}]
+    task = Task(query="Mark Alice done", construction={"tool_calls": calls})
+    executed = []
+
+    def execute_calls(gen, context, query, plan, reply, prefix):
+        executed.append((plan, reply))
+        trajectory = [{"role": "user", "content": query},
+                      {"role": "assistant", "content": "", "tools": [{"name": "Env_mark", "arguments": {}}]},
+                      {"role": "tool", "content": "", "tools": [{"name": "Env_mark", "result": {"done": True}}]},
+                      {"role": "assistant", "content": reply}]
+        return execute_stage.make_attempt((trajectory, {"Env": {"done": True}}, "assistant_final"),
+                                          {"Env": {"done": False}}), ""
+
+    async def judge(*args, attempt, **kwargs):
+        attempt.judge = Judge(decision=False, evidence="The report contradicts the actual action.",
+                              termination_reason="assistant_final", check_results={"report": False})
+
+    monkeypatch.setattr(execute_stage, "execute_calls", execute_calls)
+    monkeypatch.setattr(execute_stage, "judge_backward", judge)
+    gen = SimpleNamespace(template=SimpleNamespace(tool_parser=SimpleNamespace(
+        extract_tool_calls=lambda text: [], is_tool_call_attempt=lambda text: "<tool" in text)),
+        backward_judge_agent=SimpleNamespace(name="Judge"))
+    context = SimpleNamespace(id="reply", turns=[], current_turn=SimpleNamespace(init_state={"Env": {"done": False}}))
+    kwargs = dict(case_id="report_probe", provenance="near_miss", instruction="False report",
+                  target_check_ids=["report"], edit={"tool_calls": calls, "reply": "Alice remains pending."})
+    case = asyncio.run(contrast.execute_contrast_case(gen, context, task, **kwargs))
+    assert executed == [(calls, "Alice remains pending.")] and case["executor"] == "edit"
+    assert case["trajectory"][-1]["result"] == "Alice remains pending."
+    kwargs["edit"]["reply"] = "<tool_call>do work</tool_call>"
+    with pytest.raises(ValueError, match="tool-call syntax"):
+        asyncio.run(contrast.execute_contrast_case(gen, context, task, **kwargs))
+
+
+def test_noop_dispute_feedback_retains_judge_rationale():
+    from src.gen.grade_gen.grade import compile_grade_fcn, bind_grade_spec
+    from src.gen.task_contract import TaskCheck
+    from src.gen.grade_gen.state import evaluate_trials, render_mismatch_rationales
+    context = _audit_test_context()
+    context.spec.checks.append(TaskCheck("preserve", "constraint", "Preserve", [], "preservation", "Change"))
+    context.evidence["preserve"] = {"task_description": "Preserve", "tool_calls_proof": []}
+    context.noop_check_results["preserve"] = False
+    context.noop_evidence = "The original Judge incorrectly required a positive write."
+    code = bind_grade_spec(grade_spec_from_contract(context.spec, context.evidence), '''
+def evaluate(trajectory, initial_state, final_state):
+    return {"constraints": [{"id": "preserve", "passed": True, "evidence": {}}],
+            "subgoals": [{"id": "finish", "passed": final_state["Env"]["done"], "evidence": {}}]}
+''')
+    evaluate_trials(context, compile_grade_fcn(code))
+    assert context.noop_evidence in render_mismatch_rationales(context)
+
+
+def test_provider_failure_is_not_a_case_or_grader_defect():
+    import litellm
+    from src.utils.decorator import provider_failure_kind
+    provider = litellm.BadRequestError("Insufficient Balance", model="test", llm_provider="test")
+    wrapped = ValueError("Case could not complete")
+    wrapped.__cause__ = provider
+    assert provider_failure_kind(wrapped) == "balance"
+    assert not provider_failure_kind(IndexError("no such group"))
+
+
+@pytest.mark.parametrize("previously_matching", [True, False])
+def test_repair_regressions_compare_retained_audit_cases(previously_matching):
+    context = _audit_test_context()
+    gen = _test_grade_gen(context)
+    weak = 'final_state["Env"]["done"]'
+    correct = weak + ' and final_state["Env"]["version"] == initial_state["Env"]["version"]'
+    gen._implement_grade = AsyncMock(side_effect=[
+        _test_grader(context, correct if previously_matching else weak), _test_grader(context, weak)])
+    wrong_version = deepcopy(context.audit_case_runner.return_value)
+    # A Judge-failed case the version-only code still passes keeps the repair loop open
+    misreported = deepcopy(wrong_version)
+    misreported["final_state"]["Env"]["version"] = "2.4.1"
+    misreported["trajectory"][-1]["result"] = "Published, but under the wrong account."
+    context.audit_case_runner.side_effect = [wrong_version, misreported]
+    gen._run_stage.return_value = {"audit": {"challenges": [
+        {"check_id": "finish", "expect": "fail", "instruction": "Publish wrong version."},
+        {"check_id": "finish", "expect": "fail", "instruction": "Publish under the wrong account."}]}}
+    with pytest.raises(ValueError, match="repair budget"):
+        asyncio.run(gen._generate(context))
+    assert gen._run_stage.await_count == 1 and context.audit_case_runner.await_count == 2
+    findings = [f for f in context.validation_findings
+                if f.get("trial_id") == "audit_1" and f["kind"] == "check_mismatch"]
+    assert len(findings) == 1 and findings[0].get("regression", False) is previously_matching
+
+
+def test_audit_provider_failure_does_not_spend_counterexample_budget():
+    from litellm import BadRequestError
+    from src.gen.grade_gen.contrast import ContrastCaseError
+    from src.utils.decorator import provider_failure_kind
+    context = _audit_test_context()
+    gen = _test_grade_gen(context)
+    error = ContrastCaseError("Judge failed", {"judge_decision": None})
+    error.__cause__ = BadRequestError(message="Insufficient Balance", model="test", llm_provider="deepseek")
+    context.audit_case_runner.side_effect = error
+    gen._implement_grade = AsyncMock(return_value=_test_grader(context, 'final_state["Env"]["done"]'))
+    gen._run_stage.return_value = {"audit": {"accepted": True, "feedback": [], "challenges": [
+        {"check_id": "finish", "expect": "fail", "instruction": "Publish wrong version."}]}}
+    with pytest.raises(ContrastCaseError) as caught:
+        asyncio.run(gen._generate(context))
+    assert provider_failure_kind(caught.value) == "balance"
+    assert not context.audit_rejections and not context.audit_trials
+
+
+def test_resume_persists_completed_work_and_skips_new_tasks_after_balance_error(monkeypatch, tmp_path):
+    import scripts.gen.resume_gradegen as resume
+    checkpoint = tmp_path / "sample.json"
+    checkpoint.write_text("{}")
+    context = SimpleNamespace(id="test-context")
+    task = Task(query="Test")
+    attempts = []
+
+    async def grade(context, task):
+        report_path = tmp_path / "log_v5/GradeGenResume/test/summary.json"
+        assert json.loads(report_path.read_text())["status"] == {}
+        attempts.append(context.id)
+        task.grade_status = "infra_error"
+        task.grade_error = "Provider balance exhausted"
+        task.construction["qualification"] = {"stage": "contrast", "failure_kind": "balance"}
+
+    gen = SimpleNamespace(_grade_for_commit=grade, dump_log=AsyncMock(),
+                          context_manager=SimpleNamespace(close_session=lambda _id: None))
+    monkeypatch.setattr(resume, "ROOT", tmp_path)
+    monkeypatch.setattr(resume.Gen, "load_config", lambda *args, **kwargs: SimpleNamespace(agent_settings={}))
+    monkeypatch.setattr(resume, "QueryGen", lambda *args: gen)
+    monkeypatch.setattr(resume, "ToolManager", lambda *args: None)
+    monkeypatch.setattr(resume, "_restore", lambda *args: (context, task))
+    monkeypatch.setattr(resume, "_tasks", lambda *args: [(str(checkpoint), 0, t) for t in range(3)])
+    monkeypatch.setattr(resume.sys, "argv", ["resume", str(checkpoint), "--tag", "test", "--concurrency", "1"])
+    asyncio.run(resume.main())
+    report = json.loads((tmp_path / "log_v5/GradeGenResume/test/summary.json").read_text())
+    assert len(attempts) == 1
+    assert report["tasks"] == 3 and report["status"] == {"infra_error": 1, "not_started": 2}
+    assert [s["status"] for s in report["summaries"]] == ["infra_error", "not_started", "not_started"]
+    assert json.loads((tmp_path / "log_v5/GradeGenResume/test/tasks/test-context.json").read_text())["grade_status"] == "infra_error"
+
+
+def test_omitted_empty_audit_feedback_preserves_execution_and_heldout_gates():
+    context = _audit_test_context()
+    gen = _test_grade_gen(context)
+    gen.config.max_repairs = 0
+    gen._implement_grade = AsyncMock(return_value=_test_grader(context,
+        'final_state["Env"]["done"] and final_state["Env"]["version"] == initial_state["Env"]["version"]'))
+    gen._run_stage.side_effect = [
+        {"audit": {"accepted": True, "challenges": [
+            {"check_id": "finish", "expect": "fail", "instruction": "Publish the wrong version."}]}},
+        {"audit": {"accepted": True}},
+    ]
+
+    asyncio.run(gen._generate(context))
+
+    assert context.trustworthy and not context.validation_findings
+    assert gen._implement_grade.await_count == 1 and gen._run_stage.await_count == 1
+    assert context.audit_case_runner.await_count == 1 and len(context.audit_trials) == 1
+    assert context.grade_reports["hidden_positive"].success
+    assert not context.grade_reports["hidden_negative"].success
+
+
+def test_omitted_empty_audit_feedback_cannot_accept_without_admitted_evidence():
+    context = _audit_test_context()
+    gen = _test_grade_gen(context)
+    gen.config.max_repairs = 0
+    gen._implement_grade = AsyncMock(return_value=_test_grader(context,
+        'final_state["Env"]["done"] and final_state["Env"]["version"] == initial_state["Env"]["version"]'))
+    gen._run_stage.return_value = {"audit": {"accepted": True}}
+
+    with pytest.raises(AssertionError, match="No audit case has been admitted"):
+        asyncio.run(gen._generate(context))
+
+    assert not context.trustworthy and not context.audit_trials
+    context.audit_case_runner.assert_not_awaited()
+    assert "hidden_positive" not in context.grade_reports
+
+
+def test_omitted_empty_audit_feedback_cannot_waive_executed_mismatch():
+    context = _audit_test_context()
+    gen = _test_grade_gen(context)
+    gen.config.max_repairs = 0
+    gen._implement_grade = AsyncMock(return_value=_test_grader(context, 'final_state["Env"]["done"]'))
+    gen._run_stage.return_value = {"audit": {"accepted": True, "challenges": [
+        {"check_id": "finish", "expect": "fail", "instruction": "Publish the wrong version."},
+    ]}}
+
+    with pytest.raises(ValueError, match="repair budget"):
+        asyncio.run(gen._generate(context))
+
+    assert not context.trustworthy and context.validation_findings
+    assert gen._run_stage.await_count == 1 and context.audit_case_runner.await_count == 1
+    assert "hidden_positive" not in context.grade_reports
+
+
+def test_runtime_regression_on_previously_evaluated_cases_is_retained():
+    from src.gen.grade_gen.grade import bind_grade_spec
+    context = _audit_test_context()
+    gen = _test_grade_gen(context)
+    correct = _test_grader(context, 'final_state["Env"]["done"] and final_state["Env"]["version"] == initial_state["Env"]["version"]')
+    broken = bind_grade_spec(grade_spec_from_contract(context.spec, context.evidence), '''
+def evaluate(trajectory, initial_state, final_state):
+    raise IndexError("no such group")
+''')
+    gen._implement_grade = AsyncMock(side_effect=[correct, broken])
+    context.audit_case_runner.return_value.update(judge_decision=True, check_results={"finish": True})
+    gen._run_stage.return_value = {"audit": {"challenges": [
+        {"check_id": "finish", "expect": "pass", "instruction": "Publish via another path."}]}}
+    with pytest.raises(ValueError, match="repair budget"):
+        asyncio.run(gen._generate(context))
+    errors = [f for f in context.validation_findings if f["kind"] == "evaluation_error"]
+    assert {f["trial_id"] for f in errors} == {"noop", "reference", "near_miss", "audit_1"}
+    assert all(f.get("regression") and "IndexError" in f["problem"] for f in errors)
+
+
+def test_grader_crash_on_visible_evidence_is_retried_in_session_without_a_repair():
+    context = _audit_test_context()
+    context.grade_spec = grade_spec_from_contract(context.spec, context.evidence)
+    gen = _test_grade_gen(context)
+    gen.config.max_retries = 1
+    crashing = '''
+def evaluate(trajectory, initial_state, final_state):
+    return {"constraints": [], "subgoals": [{"id": "finish", "passed": _missing_helper(final_state), "evidence": {}}]}
+'''
+    fixed = '''
+def evaluate(trajectory, initial_state, final_state):
+    return {"constraints": [], "subgoals": [{"id": "finish", "passed": final_state["Env"]["done"], "evidence": {}}]}
+'''
+    prompts = []
+
+    async def stage(*args, **kwargs):
+        prompts.append(kwargs["build_prompt"]())
+        gen.context_manager.remember_prompt_contract(context.id, kwargs["sub_id"], prompts[-1])
+        return {"grade": crashing if len(prompts) == 1 else fixed}
+
+    gen._run_stage.side_effect = stage
+    code = asyncio.run(gen._implement_grade(context, sub_id="grade"))
+    assert "_missing_helper" not in code and len(prompts) == 2
+
+
+def test_negative_cases_gate_their_targets_and_every_constraint_while_positives_gate_every_check():
+    from src.gen.grade_gen.grade import GradeReport
+    from src.gen.grade_gen.state import _check_mismatches
+
+    report = GradeReport(subgoals=[{"id": "finish", "passed": False}, {"id": "report", "passed": False}])
+    labels = {"finish": False, "report": True}
+    negative = {"judge_decision": False, "check_results": labels, "target_check_ids": ["finish"]}
+    positive = {"judge_decision": True, "check_results": {"finish": True, "report": True}}
+    assert _check_mismatches(negative, report, "near_miss") == []
+    assert {f["check_id"] for f in _check_mismatches(positive, report, "alt")} == {"finish", "report"}
+    wrong_target = GradeReport(subgoals=[{"id": "finish", "passed": True}, {"id": "report", "passed": True}])
+    assert [f["check_id"] for f in _check_mismatches(negative, wrong_target, "near_miss")] == ["finish"]
+    # A constraint the grader fails zeroes the reward, so a negative's non-target constraint label still gates
+    report = GradeReport(constraints=[{"id": "preserve", "passed": False}],
+                         subgoals=[{"id": "finish", "passed": False}, {"id": "report", "passed": False}])
+    negative = {"judge_decision": False, "target_check_ids": ["finish"],
+                "check_results": {"preserve": True, "finish": False, "report": True}}
+    assert [f["check_id"] for f in _check_mismatches(negative, report, "near_miss")] == ["preserve"]
+
+
+def test_authoring_bounds_check_count_and_report_checks_but_stored_specs_load():
+    from src.utils.decorator import ModelOutputValidationError
+
+    raw = asdict(_design())
+    check = raw["checks"][0]
+    raw["checks"] = [{**check, "id": f"c{index}"} for index in range(6)]
+    parse_task_spec(raw) # A stored six-check spec still loads
+    with pytest.raises(ModelOutputValidationError, match="checks"):
+        parse_task_spec(raw, authoring=True)
+    raw["checks"] = [{**check, "id": f"r{index}", "evidence_kind": "report"} for index in range(2)]
+    with pytest.raises(ModelOutputValidationError, match="one report check"):
+        parse_task_spec({**raw, "checks": [*raw["checks"], {**check, "id": "act"}]}, authoring=True)
+    raw["checks"] = raw["checks"][:1]
+    with pytest.raises(ModelOutputValidationError, match="state evidence"):
+        parse_task_spec(raw, authoring=True) # A report alone is not a task
+    raw["checks"].append({**check, "id": "act"})
+    assert [c.evidence_kind for c in parse_task_spec(raw, authoring=True).checks] == ["report", "state"]
+
+
+def test_heldout_failure_is_revealed_repaired_once_and_retested_on_fresh_cases():
+    context = _audit_test_context()
+    gen = _test_grade_gen(context)
+    # The hidden negative publishes a wrong version; the first grader ignores the version
+    context.trials[3]["final_state"]["Env"] = {"done": True, "version": "999.0.0"}
+    # A full packet (checks + 4 cases), so the refresh's extra case must not break a later reload
+    context.trials.insert(2, {**deepcopy(context.trials[0]), "id": "paraphrase", "provenance": "alternative"})
+    context.calibration_indices, context.heldout_indices = [0, 1, 2], [3, 4]
+    weak = 'final_state["Env"]["done"]'
+    correct = 'final_state["Env"]["done"] and final_state["Env"]["version"] == initial_state["Env"]["version"]'
+    gen._implement_grade = AsyncMock(side_effect=[_test_grader(context, weak), _test_grader(context, correct)])
+    gen._run_stage.return_value = {"audit": {"challenges": [
+        {"check_id": "finish", "expect": "fail", "instruction": "Leave Alice pending."}]}}
+    runs = []
+
+    async def runner(challenge, case_id):
+        runs.append(case_id)
+        fresh = case_id.endswith("_fresh")
+        return {
+            "id": case_id, "provenance": "near_miss", "target_check_ids": ["finish"],
+            "trajectory": [{"call_id": 0, "name": "final_reply", "arguments": None, "result": f"Reply {case_id}."}],
+            "final_state": {"Env": {"done": fresh, "version": "1.0.0" if fresh else "2.4.1"}},
+            "state_diff": "", "judge_decision": False, "check_results": {"finish": False},
+            "judge_evidence": "", "label_source": "contract_audit",
+        }
+
+    context.audit_case_runner = runner
+    asyncio.run(gen._generate(context))
+    assert context.trustworthy and gen._implement_grade.await_count == 2
+    assert "hidden_negative_fresh" in runs
+    revealed = context.trials[4]
+    assert revealed["id"] == "hidden_negative" and revealed["split"] == "development"
+    assert 4 in context.calibration_indices
+    assert context.trials[context.heldout_indices[-1]]["id"] == "hidden_negative_fresh"
+    # The refreshed packet still validates, so a resume can reload it
+    from src.gen.grade_gen.state import validate_context
+    validate_context(context)
+
+
+def test_solver_probe_records_the_judged_outcome_and_design_sees_it(monkeypatch):
+    task = Task(query="Mark Alice done.", spec=_design())
+    context = SimpleNamespace(turns=[], current_time="", assistant_tools=[],
+                              current_turn=SimpleNamespace(init_state={"Env": {}}))
+    gen = SimpleNamespace(
+        contrast_agent=SimpleNamespace(clone=lambda **kwargs: SimpleNamespace(**kwargs)),
+        agent_model_settings=lambda name: name,
+        template=SimpleNamespace(build_system=lambda prompt, tools: prompt),
+        backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
+        logger=SimpleNamespace(logger=logging.getLogger("probe-test")),
+    )
+    trajectory = [{"role": "user", "content": "Mark Alice done."},
+                  {"role": "assistant", "content": "Done.", "tools": []}]
+    monkeypatch.setattr(execute_stage, "run_public_tool_loop",
+                        AsyncMock(return_value=(trajectory, {"Env": {}}, "assistant_final", {})))
+
+    async def judge(gen, context, *, sub_id, task, attempt):
+        attempt.judge.decision, attempt.judge.check_results = False, {"finish": False}
+
+    monkeypatch.setattr(execute_stage, "judge_backward", judge)
+    asyncio.run(execute_stage.solver_probe(gen, context, task))
+    assert task.construction["solver_probe"] == {
+        "solved": False, "termination": "assistant_final", "failed_checks": ["finish"], "calls": 0}
+    assert design_stage._render_probe(task.construction["solver_probe"]) == "an ordinary solver failed finish"
+    # A probe cut off by its step budget is inconclusive, not a genuine failure
+    assert "inconclusive" in design_stage._render_probe(
+        {"solved": False, "termination": "max_step", "failed_checks": ["finish"], "calls": 32})
+
+    # A provider failure is recorded, never raised: the probe must not cost the accepted task
+    import openai
+    error = openai.APIConnectionError(request=__import__("httpx").Request("POST", "http://x"))
+    monkeypatch.setattr(execute_stage, "run_public_tool_loop", AsyncMock(side_effect=error))
+    asyncio.run(execute_stage.solver_probe(gen, context, task))
+    assert task.construction["solver_probe"]["error"].startswith("APIConnectionError")
+    assert design_stage._render_probe(task.construction["solver_probe"]) == "solver probe unavailable"

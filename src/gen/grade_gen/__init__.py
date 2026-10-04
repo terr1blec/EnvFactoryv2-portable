@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Awaitable, Callable, Dict, List, Optional
 
 from agents import Agent
 
 from src.gen import Gen, GenConfig
 from src.gen.task_contract import TaskSpec
 from src.gen.grade_gen.instructions import (
-    get_grade_audit_agent_instructions,
-    get_grade_implement_agent_instructions,
+    get_audit_agent_instructions,
+    get_grade_agent_instructions,
 )
 from src.gen.grade_gen.grade import (
     GradeFCN,
@@ -21,30 +21,35 @@ from src.gen.grade_gen.grade import (
     validate_grade_implementation,
 )
 from src.gen.grade_gen.prompts import (
-    CONTRAST_AGENT_PROMPT,
-    GRADE_AUDIT_AGENT_USER_PROMPT,
-    GRADE_AUDIT_TAG,
+    AUDIT_AGENT_USER_PROMPT,
+    AUDIT_TAG,
     GRADE_FUNCTION_TAG,
-    GRADE_IMPLEMENT_AGENT_USER_PROMPT,
-    GRADE_IMPLEMENT_REVISE_PROMPT,
+    GRADE_AGENT_USER_PROMPT,
+    GRADE_REVISE_PROMPT,
+    HELDOUT_ALTERNATIVE_INSTRUCTION,
+    HELDOUT_NEGATIVE_INSTRUCTION,
 )
 from src.gen.grade_gen.state import (
-    IMPLEMENTATION_FINDING_KINDS,
+    BLOCKING_KINDS,
+    MAX_AUDIT_CASES,
+    audit_cases_used,
+    development_trials,
     evaluate_heldout,
     evaluate_trials,
     implementation_feedback,
-    last_payload,
     parse_audit,
     render_attempts,
     render_json,
     render_mismatch_rationales,
     render_outcomes,
     separation,
-    validate_audit_scope,
+    trial_key,
+    unwrap_payload,
     validate_context,
+    validate_contrast_labels,
+    validate_contrast_unique,
 )
-from src.utils.decorator import retry
-from src.utils.parser import strip_code_fences
+from src.utils.decorator import provider_failure_kind, retry
 
 
 @dataclass
@@ -52,20 +57,17 @@ class GradeGenConfig(GenConfig):
     """Configuration for the contract-first grade-function pipeline."""
 
     # Model configuration
-    grade_implement_model: str = "deepseek"
-    grade_audit_model: str = "deepseek"
+    grade_model: str = "deepseek"
+    audit_model: str = "deepseek"
     contrast_model: str = "deepseek"
 
     # Pipeline configuration
     max_repairs: int = 3
-    contrast_max_tokens: int = 32768 # Per step; a case step is one tool call, the cap bounds a degenerate completion
 
     def __post_init__(self) -> None:
         super().__post_init__()
         if self.max_repairs < 0:
             raise ValueError("max_repairs must be non-negative.")
-        if self.contrast_max_tokens < 1:
-            raise ValueError("contrast_max_tokens must be positive.")
 
 
 @dataclass
@@ -88,7 +90,12 @@ class GradeGenContext:
     calibration_indices: List[int] = field(default_factory=list)
     heldout_indices: List[int] = field(default_factory=list)
     noop_check_results: Dict[str, bool] = field(default_factory=dict)
+    noop_evidence: str = ""
     input_identity: Dict[str, object] = field(default_factory=dict)
+    audit_trials: List[dict] = field(default_factory=list)
+    audit_rejections: List[dict] = field(default_factory=list) # executed cases without usable labels
+    # QueryGen supplies the existing disposable public execution / replay / Judge path.
+    audit_case_runner: Optional[Callable[[dict, str], Awaitable[dict]]] = None
 
     grade_spec: GradeSpec | None = None
     grade_fcn: str = ""
@@ -114,37 +121,29 @@ class GradeGen(Gen):
 
     def load_models(self) -> None:
         """Load models and settings through litellm interface."""
-        self.grade_implement_model = self._load_model(self.config.grade_implement_model, replay_reasoning=False)
-        self.grade_audit_model = self._load_model(self.config.grade_audit_model, replay_reasoning=False)
-        self.contrast_model = self._load_model(self.config.contrast_model)
-        self.contrast_model_settings = self._load_model_setting(max_tokens=self.config.contrast_max_tokens)
+        self.grade_model = self._load_model(self.config.grade_model, replay_reasoning=False)
+        self.audit_model = self._load_model(self.config.audit_model, replay_reasoning=False)
 
     def load_agents(self) -> None:
         """Load and initialize agents using OpenAI Agent SDK."""
-        self.contrast_agent = Agent(
-            name="ContrastAgent",
-            model=self.contrast_model,
-            model_settings=self.contrast_model_settings,
-            instructions=CONTRAST_AGENT_PROMPT,
+        self.grade_agent = Agent(
+            name="GradeAgent",
+            model=self.grade_model,
+            model_settings=self.agent_model_settings("grade"),
+            instructions=get_grade_agent_instructions,
         )
-        self.grade_implement_agent = Agent(
-            name="GradeImplementAgent",
-            model=self.grade_implement_model,
-            model_settings=self.model_settings,
-            instructions=get_grade_implement_agent_instructions,
-        )
-        self.grade_audit_agent = Agent(
-            name="GradeAuditAgent",
-            model=self.grade_audit_model,
-            model_settings=self.non_think_model_settings,
-            instructions=get_grade_audit_agent_instructions,
+        self.audit_agent = Agent(
+            name="AuditAgent",
+            model=self.audit_model,
+            model_settings=self.agent_model_settings("audit"),
+            instructions=get_audit_agent_instructions,
         )
 
     def _agent_sub_id(self, context: GradeGenContext, agent: Agent) -> str:
         """Session key per agent and task run."""
         return f"{agent.name}:{context.run_id}" if context.run_id else agent.name
 
-    @retry("grade_implement_agent")
+    @retry("grade_agent")
     async def _implement_grade(
         self,
         context: GradeGenContext,
@@ -155,59 +154,123 @@ class GradeGen(Gen):
         """Implement the accepted outcome contract, or revise confirmed code defects."""
         def build_prompt() -> str:
             if feedback is None:
-                return GRADE_IMPLEMENT_AGENT_USER_PROMPT.format(
+                return GRADE_AGENT_USER_PROMPT.format(
                     attempts=render_attempts(context),
                 )
-            return GRADE_IMPLEMENT_REVISE_PROMPT.format(
+            return GRADE_REVISE_PROMPT.format(
                 feedback=render_json(feedback.get("feedback", [])),
                 disputes=render_mismatch_rationales(context),
             )
 
         output_json = await self._run_stage(
-            self.grade_implement_agent, id=context.id, sub_id=sub_id, context=context,
+            self.grade_agent, id=context.id, sub_id=sub_id, context=context,
             tags=(GRADE_FUNCTION_TAG,), build_prompt=build_prompt,
         )
-        raw = str(last_payload(output_json[GRADE_FUNCTION_TAG])).strip()
-        if raw.startswith("<![CDATA[") and raw.endswith("]]>"):
-            raw = raw[len("<![CDATA["):-len("]]>")].strip()
-        implementation = strip_code_fences(raw)
+        implementation = unwrap_payload(output_json[GRADE_FUNCTION_TAG])
         try:
-            return bind_grade_spec(context.grade_spec, implementation)
-        except SyntaxError as exc:
+            code = bind_grade_spec(context.grade_spec, implementation)
+            grade_fcn = compile_grade_fcn(code, execution_timeout=10.0)
+            validate_grade_implementation(context.grade_spec, grade_fcn)
+        except Exception as exc:
             raise AssertionError(
-                f"Your <{GRADE_FUNCTION_TAG}> module must be valid Python: {exc}."
+                f"Your <{GRADE_FUNCTION_TAG}> module is not a valid grader: {type(exc).__name__}: {exc}."
             ) from exc
+        # A crash on visible evidence is an output defect: fix it in this session, not with a repair
+        attempts = [{"id": "noop", "final_state": context.initial_state}, *development_trials(context)]
+        crashes = {
+            trial["id"]: error for trial in attempts
+            if (error := grade_fcn.evaluate(
+                trial.get("trajectory", []), context.initial_state, trial.get("final_state", {})).error)
+        }
+        assert not crashes, f"Your module raises on visible attempts; fix these runtime errors: {render_json(crashes)}"
+        return code
 
-    @retry("grade_audit_agent", fresh_session=True)
+    @retry("audit_agent", fresh_session=True)
     async def _audit_grade(
         self,
         context: GradeGenContext,
         grade_fcn: GradeFCN,
         *,
         sub_id: str,
-    ) -> dict:
-        """Audit the implementation in one accept-or-reject verdict."""
+    ) -> None:
+        """Have Audit propose executable counterexamples; the host executes and scores them."""
+        if context.audit_case_runner is None:
+            raise ValueError("Executable audit requires a public contrast case runner.")
+        remaining = MAX_AUDIT_CASES - audit_cases_used(context)
+
         def build_prompt() -> str:
-            return GRADE_AUDIT_AGENT_USER_PROMPT.format(
+            return AUDIT_AGENT_USER_PROMPT.format(
                 implementation=context.grade_fcn,
                 outcomes=render_outcomes(context, grade_fcn),
-                findings=render_json(context.validation_findings),
-                disputes=render_mismatch_rationales(context),
+                rejections=render_json(context.audit_rejections),
+                attempts=render_attempts(context),
+                remaining=remaining,
             )
 
-        output_json = await self._run_stage(
-            self.grade_audit_agent, id=context.id, sub_id=sub_id, context=context,
-            tags=(GRADE_AUDIT_TAG,), build_prompt=build_prompt,
-        )
         check_ids = [check.id for check in context.spec.checks]
-        review = parse_audit(
-            output_json[GRADE_AUDIT_TAG], check_ids=check_ids,
+        output_json = await self._run_stage(
+            self.audit_agent, id=context.id, sub_id=sub_id, context=context,
+            tags=(AUDIT_TAG,), build_prompt=build_prompt, bare_json_tag=AUDIT_TAG,
         )
-        validate_audit_scope(context, review)
-        return review
+        challenges = parse_audit(
+            output_json[AUDIT_TAG], check_ids=check_ids, remaining=remaining,
+            report_check_ids={check.id for check in context.spec.checks if check.evidence_kind == "report"},
+        )
+        assert challenges or context.audit_trials, (
+            "No audit case has been admitted yet: propose at least one executable case."
+        )
+        for challenge in challenges:
+            case_id = f"audit_{audit_cases_used(context) + 1}"
+            try:
+                trial = await context.audit_case_runner(challenge, case_id)
+                trial.update(id=case_id, audit_instruction=challenge["instruction"], audit_expect=challenge["expect"])
+                validate_contrast_labels(trial, set(check_ids))
+                validate_contrast_unique(trial, [
+                    *(context.trials[index] for index in context.calibration_indices),
+                    *context.audit_trials,
+                ])
+            except ValueError as exc:
+                if provider_failure_kind(exc):
+                    raise
+                # Spend the budget; an invalid case is not evidence
+                context.audit_rejections.append({
+                    "kind": "audit_case_invalid", "trial_id": case_id,
+                    "check_id": challenge["check_id"], "problem": str(exc),
+                })
+                continue
+            # An admitted case is scored on its Judge labels, whatever the challenge expected
+            context.audit_trials.append(trial)
+        evaluate_trials(context, grade_fcn)
+
+    async def _refresh_heldout(self, context: GradeGenContext, failed: set) -> None:
+        """Reveal failed heldout cases as development evidence and replace each with a fresh one."""
+        check_ids = {check.id for check in context.spec.checks}
+        for index in list(context.heldout_indices):
+            trial = context.trials[index]
+            key = trial_key(trial, index)
+            if key not in failed:
+                continue
+            context.heldout_indices.remove(index)
+            context.calibration_indices.append(index)
+            trial["split"] = "development"
+            positive = bool(trial.get("judge_decision"))
+            check_id = (trial.get("target_check_ids") or sorted(check_ids))[0]
+            instruction = HELDOUT_ALTERNATIVE_INSTRUCTION if positive else HELDOUT_NEGATIVE_INSTRUCTION.format(
+                check=check_id, phrase=context.evidence[check_id]["task_description"])
+            case_id = f"{key}_fresh"
+            case = await context.audit_case_runner(
+                {"check_id": check_id, "expect": "pass" if positive else "fail", "instruction": instruction,
+                 "independent": True}, case_id)
+            validate_contrast_labels(case, check_ids)
+            validate_contrast_unique(case, development_trials(context))
+            if bool(case.get("judge_decision")) is not positive:
+                raise ValueError(f"Fresh heldout case {case_id} did not keep its polarity.")
+            case.update(id=case_id, split="heldout", target_check_ids=list(trial.get("target_check_ids") or []))
+            context.trials.append(case)
+            context.heldout_indices.append(len(context.trials) - 1)
 
     async def gen(self, context: GradeGenContext, **overrides) -> str:
-        """Design, audit, implement, and validate one trustworthy grade function."""
+        """Implement, audit, and qualify one trustworthy grade function."""
         self._replace_config(**overrides)
         context.config = self.config
         context.trustworthy = False
@@ -218,7 +281,7 @@ class GradeGen(Gen):
             await self.dump_log(context.id, *((tag,) if tag else ()))
 
     async def _generate(self, context: GradeGenContext) -> str:
-        """Run the design / audit / implement loop; `gen` persists the agent log."""
+        """Run the implement / audit / repair loop; `gen` persists the agent log."""
         validate_context(context)
 
         context.grade_spec = grade_spec_from_contract(context.spec, context.evidence)
@@ -227,70 +290,60 @@ class GradeGen(Gen):
             len(context.grade_spec.constraints), len(context.grade_spec.subgoals),
         )
         context.grade_fcn = await self._implement_grade(
-            context, sub_id=self._agent_sub_id(context, self.grade_implement_agent),
+            context, sub_id=self._agent_sub_id(context, self.grade_agent),
         )
+
+        def blocking() -> list[dict]:
+            return [finding for finding in context.validation_findings if finding["kind"] in BLOCKING_KINDS]
+
         implementation_repairs = 0
+        heldout_retested = False
+        previous_results: dict = {}
+        previous_errors: dict = {}
         while True:
-            # Compile, freeze-check, and score the calibration trials
-            grade_fcn = None
-            context.validation_findings = []
+            # _implement_grade already proved the module compiles and runs on visible evidence
+            grade_fcn = compile_grade_fcn(context.grade_fcn, execution_timeout=10.0)
             try:
-                grade_fcn = compile_grade_fcn(
-                    context.grade_fcn, execution_timeout=10.0,
-                )
+                evaluate_trials(context, grade_fcn)
             except Exception as exc:
-                context.validation_findings = [
-                    {"kind": "compile_error", "problem": f"{type(exc).__name__}: {exc}"}
-                ]
-            if grade_fcn is not None:
-                try:
-                    validate_grade_implementation(context.grade_spec, grade_fcn)
-                except Exception as exc:
-                    context.validation_findings = [
-                        {"kind": "contract_error", "problem": f"{type(exc).__name__}: {exc}"}
-                    ]
-            if grade_fcn is not None and not context.validation_findings:
-                try:
-                    evaluate_trials(context, grade_fcn)
-                except Exception as exc:
-                    raise RuntimeError(
-                        f"GradeGen trial evaluation infrastructure failure: {exc}"
-                    ) from exc
+                raise RuntimeError(f"GradeGen trial evaluation infrastructure failure: {exc}") from exc
 
-            implementation_blocking = [
-                finding for finding in context.validation_findings
-                if finding["kind"] in IMPLEMENTATION_FINDING_KINDS
-            ]
-            if implementation_blocking:
-                self.logger.logger.info(
-                    "⚠️ Implementation findings block the audit: %s",
-                    sorted({finding["kind"] for finding in implementation_blocking}),
-                )
-                context.grade_feedback = implementation_feedback(implementation_blocking)
-            else:
-                context.grade_feedback = await self._audit_grade(
-                    context, grade_fcn, sub_id=self._agent_sub_id(context, self.grade_audit_agent),
-                )
+            # Audit tests code that agrees with all visible evidence, again until a case is admitted
+            audited = False
+            while (not blocking() and audit_cases_used(context) < MAX_AUDIT_CASES
+                   and not (audited and context.audit_trials)):
+                audit_sub_id = self._agent_sub_id(context, self.audit_agent)
+                self.context_manager.reset_session(context.id, audit_sub_id)
+                self.context_manager.clear_prompt_contract(context.id, audit_sub_id)
+                await self._audit_grade(context, grade_fcn, sub_id=audit_sub_id)
+                audited = True
 
-            if context.grade_feedback["accepted"]:
-                # Agreement is a trust gate, not something static approval can waive.
-                disputed = {
-                    finding["trial_id"] for finding in context.validation_findings
-                    if finding["kind"] in {"calibration_mismatch", "check_mismatch"}
-                }
-                if disputed:
-                    raise ValueError(
-                        f"Unresolved calibration disagreement on {sorted(disputed)}"
-                    )
-                # Heldout trials are scored once, after acceptance, to stay unbiased
+            for finding in context.validation_findings:
+                key = (finding.get("trial_id"), finding.get("check_id"))
+                if ("expected" in finding
+                        and key in previous_results
+                        and previous_results[key] == finding.get("expected")
+                        and previous_results[key] != finding.get("actual")):
+                    finding["regression"] = True
+                if (finding["kind"] == "evaluation_error"
+                        and finding.get("trial_id") in previous_errors
+                        and not previous_errors[finding["trial_id"]]):
+                    finding["regression"] = True
+
+            if not blocking():
+                context.grade_feedback = {"accepted": True, "feedback": []}
+                # Heldout trials are scored once, after visible agreement, to stay unbiased
                 heldout_findings = evaluate_heldout(context, grade_fcn)
                 if heldout_findings:
                     context.validation_findings.extend(heldout_findings)
-                    self.logger.logger.info(
-                        "❌ Heldout validation failed: %s",
-                        sorted({finding["trial_id"] for finding in heldout_findings}),
-                    )
-                    raise ValueError("Grade function failed heldout validation")
+                    failed = {finding["trial_id"] for finding in heldout_findings}
+                    self.logger.logger.info("❌ Heldout validation failed: %s", sorted(failed))
+                    if heldout_retested or context.audit_case_runner is None:
+                        raise ValueError("Grade function failed heldout validation")
+                    # One second chance: the failed cases become visible evidence, fresh unseen ones re-test
+                    heldout_retested = True
+                    await self._refresh_heldout(context, failed)
+                    continue
                 context.trustworthy = True
                 context.separation = separation(context)
                 self.logger.logger.info(
@@ -299,17 +352,24 @@ class GradeGen(Gen):
                 )
                 return context.grade_fcn
 
-            if implementation_repairs >= self.config.max_repairs:
-                raise ValueError(
-                    "Grade implementation rejected after repair budget"
-                )
             self.logger.logger.info(
-                "➡️ Repair implementation (%d/%d)",
-                implementation_repairs + 1, self.config.max_repairs,
+                "⚠️ Visible findings need repair: %s", sorted({finding["kind"] for finding in blocking()}),
             )
+            context.grade_feedback = implementation_feedback(blocking())
+            budget = self.config.max_repairs + heldout_retested
+            if implementation_repairs >= budget:
+                raise ValueError("Grade implementation rejected after repair budget")
+            self.logger.logger.info("➡️ Repair implementation (%d/%d)", implementation_repairs + 1, budget)
+            # Include newly executed Audit cases in the baseline before changing the code.
+            previous_results = {
+                (trial_id, item["id"]): item["passed"]
+                for trial_id, report in context.grade_reports.items()
+                for item in [*report.constraints, *report.subgoals]
+            }
+            previous_errors = {trial_id: report.error for trial_id, report in context.grade_reports.items()}
             context.grade_fcn = await self._implement_grade(
                 context,
-                sub_id=self._agent_sub_id(context, self.grade_implement_agent),
+                sub_id=self._agent_sub_id(context, self.grade_agent),
                 feedback=context.grade_feedback,
             )
             implementation_repairs += 1

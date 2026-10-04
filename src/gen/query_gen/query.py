@@ -16,6 +16,7 @@ WORLD_CLOCK_FIELDS = ("current_time", "current_date")
 class Event:
     description: str = ""
     scheduled_at: str = ""
+    situation: str = "" # Private author account of the phase's complications and undone work
 
 
 @dataclass
@@ -37,6 +38,7 @@ class AdvanceRecord:
     envs: List[str] = field(default_factory=list) # Existing environments changed by Advance
     seeded_envs: List[str] = field(default_factory=list) # Complete snapshots live in Turn.next_state
     seeded_state_sha256: Dict[str, str] = field(default_factory=dict)
+    summary: str = "" # Advance's own account, including situation parts it could not materialize
 
 
 @dataclass
@@ -125,7 +127,7 @@ class Task:
     construction: Dict[str, object] = field(default_factory=dict)
     reference: Optional[Attempt] = None # Executed and judged Propose plan
 
-    grade_status: Literal["successful", "failed", "skipped"] = "skipped"
+    grade_status: Literal["successful", "failed", "skipped", "infra_error"] = "skipped"
     grade_error: str = ""
     grade_fcn: str = ""
     grade_calibration_indices: List[int] = field(default_factory=list)

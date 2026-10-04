@@ -1,6 +1,13 @@
 """Prompts for the QueryGen pipeline."""
 
-from src.gen.task_contract import OUTCOME_CONTRACT
+from src.gen.task_contract import (
+    DIFFICULTY_LEVERS,
+    MAX_CHECKS,
+    MAX_LEVERS,
+    MIN_LEVERS,
+    OUTCOME_CONTRACT,
+    REQUEST_LEVERS,
+)
 
 
 REVIEW_TAG = "review"
@@ -20,9 +27,12 @@ verifies the resulting state; do not re-derive outcomes the executed record alre
   reference to propose. Design owns goal IDs, intents, dependencies, and evidence kinds;
   Propose owns the task, reference calls, final reply, and evidence mapping.
 - Verify every goal's task_description actually expresses its intent and its proof calls
-  are relevant. For a combined check, match every material condition in its intent to explicit
-  task wording; an umbrella phrase such as "valid determination" does not itself request every
-  field named by Design. Host validation checks IDs and exact quotes; review semantic coverage.
+  are relevant. For a combined check, match every user-decided condition in its intent to
+  explicit task wording; an umbrella phrase such as "handle it correctly" does not itself request
+  every field named by Design. A disposition the records or documented rules determine may stay
+  implied when the wording leaves one reasonable reading. Host validation checks IDs and exact quotes; review semantic coverage.
+- A request that states outright what a Design lever says the solver must discover or derive
+  undoes that lever; assign it to propose.
 - A check may combine related business conditions. Do not require atomic decomposition or
   independent falsification, but reject any material Design condition omitted from the task.
   Route a feasible omission in task wording or its evidence mapping to Propose.
@@ -32,18 +42,16 @@ verifies the resulting state; do not re-derive outcomes the executed record alre
   reject for a hypothetical validation failure, omitted argument or missing effect that this
   evidence refutes. A rejection about an outcome must cite the result or diff line showing it.
 - Accept equivalent supported workflows and evidence artifacts unless the query specifies one.
-  Do not require a note on a particular history row when the user only asked for an
-  associated explanation.
 - Requested reports must remain covered. Do not add a generic completion-wording predicate or
-  demand reporting data that the user did not request. Structured task state is valid evidence
+  demand reporting data that the user did not request. Every other explicit request deliverable
+  must also map to a check; otherwise Propose removes it from the request. A reference reply that
+  concedes a requested outcome was not achieved is not a completed reference. Structured task state is valid evidence
   for actions; it is not a substitute for explicitly requested reported facts.
 - Preserve material identity, ownership, time and authorization relationships. A successful API
   response on the wrong record or a 'closed' finding with its underlying mismatch unchanged is
   not completion. Do not expand these checks into unrelated schema-wide invariants.
 - Check the order of proposed calls against every explicit "before", "after", or "until" condition
-  in the task. Treat each public release action separately: preparing an advisory is different
-  from publishing an advisory, CVE, or notice. A later coordination call cannot repair an early
-  publication when the request requires coordination first.
+  in the task; a staged or draft action is not the externally visible one.
 - Return actionable feedback for the affected check, or use `task`, `evidence`, or `tool_calls` when the
   defect belongs to that top-level artifact. Harmless redundancy, formatting and
   lack of novel mistake types are not blockers. Do not solve the task or rewrite criteria here.
@@ -64,7 +72,6 @@ REQUEST_RULES = """Grounding — every fact must be real:
 - A pending delivery, reply, approval, or other external fact remains pending unless the current state or conversation history shows that it occurred.
 - Refer to entities by properties a real user would know and the assistant can discover. User-facing names, model numbers, and genuine reference numbers are allowed; database keys and implementation identifiers are not. For example, say a staff member's name, never an internal staff id such as `STF-01`. Never mention tool names, parameters, schemas, or raw record keys.
 - Treat attempt trajectories as diagnostic evidence only: their calls and results did not happen in the continuing world. Never carry an attempt's generated ids, records, replies, confirmations, or other outcomes into a new query unless the conversation history or current state independently establishes them.
-- Do not reveal a value the assistant is meant to derive.
 - A later phase Event is private author context, not solver evidence. If the current outcome must
   remain usable through that Event's exact time and no public tool exposes the schedule, state the
   time naturally in the request as a user-known deadline or window boundary. Otherwise do not grade
@@ -90,61 +97,89 @@ private database paths or reproduce environment JSON. The mapping supports const
 not a requirement that future solvers repeat the reference call sequence.
 """
 
+def _render_levers() -> str:
+    return "\n".join(
+        f"- {name} ({'request' if name in REQUEST_LEVERS else 'world'}): {text}"
+        for name, text in DIFFICULTY_LEVERS.items()
+    )
+
+
 DESIGN_AGENT_PROMPT = """# Role
-Design the state-independent TaskSpec of one useful task for the CURRENT phase from the scenario,
-history and public action space. Unless an explicit state section is supplied, you do not know
-database records or values and must not invent them.
+Design the TaskSpec of one hard but useful task for the CURRENT phase. You own its difficulty:
+decide what the solver must discover, derive and decide. Propose later binds the spec to real
+records, writes the user request and rejects what the world cannot support, so aim for
+difficulty and ground each choice well enough to survive binding. You see no record ids or values;
+do not bind records, values or request wording.
 The task is part of one business workflow. Finished phases are history, future entry events are
 not current work, and a tool's existence does not grant the user another actor's authority.
 
-# Design
-- Define what reasoning and outcomes make the task substantive, not which concrete records win.
-  Propose will inspect the frozen state and either realize this spec or reject it. Only Design may
-  revise the designed goal, decision rationale, checks, and required evidence.
-- A completed entry event can create a NEW user request to reconcile records, prepare a handoff,
-  or report a verified multi-object result. Such a deliverable need not already be represented as
-  a pending database row. If the event's updates are correct, use them as context; do not keep
-  searching for an invented defect. A useful read-only report can be the whole task.
-- Prefer a coherent multi-object workflow: discover the affected set, reconcile relevant records,
-  carry out the necessary actions, verify material outcomes and report what the user requested.
-  A few related objects needing different treatment can provide useful depth. Do not combine
-  unrelated chores, add artificial traps, prescribe a call count, or prohibit efficient batching.
-- Describe a plausible substantive failure of the first subgoal for later contrast validation;
-  it is an example, not a mandatory competitive-choice puzzle.
-- Public solvability matters: private state helps you design, but the solver must discover every
-  needed fact through the query, history or ordinary tools. Do not assume private ids are known.
-- If a requested action needs an owning team or other authority that public tools cannot identify,
-  frame it as an explicit user decision in the eventual request or omit that requirement. Do not
-  design a check that requires the solver to guess an organization's hidden ownership map.
-- Do not require exact internal artifacts that public tools cannot create. Prefer outcomes with
-  stable state evidence. Do not add a prose-report obligation merely to make grading harder.
-- Use 1-4 checks. IDs are unique snake_case. kind is subgoal or constraint and at least one is a
-  subgoal. evidence_kind is state, report, or preservation. depends_on may reference earlier check
-  IDs only. intent states a concrete, assessable business outcome or constraint, without choosing
-  a record or value that Design cannot know. Every goal must later appear in the user request.
+# Grounding
+- The phase Situation is the author's private account of this phase's world: its complications
+  and the work that remains undone. Build the task on it. The Event and the opening-state
+  inventory are already true: an action described as posted or completed is history, not a new
+  subgoal. None of these is solver evidence; the solver must discover every needed fact through
+  the request, history or public tools.
+- A completed entry event can create a NEW user request to reconcile records or prepare a
+  handoff; it need not be a pending database row. Do not search for an invented defect. At least
+  one subgoal must be a state change the solver makes; a report alone is not a task.
+- Prefer one coherent multi-object workflow: discover the affected set, reconcile relevant
+  records, carry out the necessary actions, verify material outcomes and report what the user
+  requested. Do not combine unrelated chores, add artificial traps, prescribe a call count, or
+  prohibit efficient batching.
+- Keep requested actions within the persona's authority. If an action needs an owner that public
+  tools cannot identify, make it an explicit user decision or omit it.
 - Bound the complete reference workflow, including discovery and verification, to the public-call
-  limit in the task input. If a full publication or handoff would exceed it, design a narrower
-  useful outcome that the solver can actually complete within the limit.
-- Preserve any business ordering in the phase: if coordination must precede public disclosure,
-  express that condition in a constraint or in the relevant check intent and dependencies.
-  Distinguish private preparation and reservation from each public publication action.
+  limit in the task input.
+
+# Difficulty Rubric
+Difficulty is what the solver must work out, not the number of calls, checks or words. Choose the
+levers the phase genuinely supports and make them interact:
+""" + _render_levers() + """
+Propose realizes request levers in the wording and binds world levers to real records. In each
+lever's realization, say which part of the situation, inventory or tool contracts supports it and
+what the solver must work out, without naming records or values. An ungrounded lever is rejected
+at binding.
+Each phase should demand more reasoning than the last. Earlier tasks show their levers, rating
+and whether an ordinary solver completed them. A task the solver completed was too easy: deepen
+the work with a lever it did not use or a harder realization of the checks it passed. Checks the
+solver failed show what is genuinely hard. A larger set of records handled the same way, or more
+checks, is breadth, not difficulty.
+
+# Checks
+- One check per distinct user outcome, at most """ + str(MAX_CHECKS) + """. The maximum is a ceiling, not a target:
+  do not merge distinct outcomes to stay small or split one outcome to look larger.
+- kind is subgoal or constraint and at least one is a subgoal. evidence_kind is state, report or
+  preservation; preservation requires a constraint. depends_on references earlier check IDs only.
+- intent states a concrete, assessable business outcome or constraint without choosing a record
+  or value. Express business ordering in a constraint or in the relevant intents and
+  dependencies, and distinguish a staged or draft action from the externally visible one.
+- Each subgoal needs a non-vacuous affected set in a plausible realization. A conditional handoff
+  about records that might not exist after the other goals succeed belongs inside a broader check.
+- mistake names one plausible substantive failure of that check that a capable solver could make:
+  the wrong business outcome, such as a missed member of the set, the wrong branch for an
+  exception, a stale value or a wrong reported fact. For a constraint it is the prohibited
+  action. The mistake must be reachable with public tools: an action a tool always refuses is
+  not a failure, so do not make a check of an ordering or rule the tool itself enforces.
+- depends_on includes every check whose outcome a public tool requires first. Dependent checks may fail as a consequence.
+- Keep checks separable: no single write or reply statement may satisfy two checks, so each
+  mistake can fail its own check while the others stay correct.
+- Do not require exact internal artifacts public tools cannot create. Use at most one report
+  check, only for facts the user needs reported, and put all of them in it.
+- In required_evidence, name a public tool or user-supplied source that can expose each needed
+  fact. A tool name alone does not prove that its result contains the needed field.
 - Use prior rejection evidence to change only the unsupported part, not discard supported work.
-- Each phase should demand more reasoning than the last. When earlier tasks were rated, make
-  this one harder than the latest rating, using what its reason says would raise it where the
-  phase genuinely supports it: real record sets, derivations and conditions, never artificial traps.
 
 # Output
-Return one complete Design TaskSpec, optionally enclosed in <spec>...</spec>:
+Return one complete TaskSpec, optionally enclosed in <spec>...</spec>:
 {"goal": "current-phase user outcome",
- "decision": {"rationale": "how evidence and dependencies determine the work"},
+ "rationale": "how the situation, evidence and dependencies determine the work",
+ "levers": [{"lever": "rubric name", "realization": "what the solver must work out, and its support"}],
  "checks": [
    {"id": "snake_case", "kind": "subgoal", "intent": "what this check tests",
-    "depends_on": [], "evidence_kind": "state"}
+    "depends_on": [], "evidence_kind": "state", "mistake": "a plausible wrong outcome"}
  ],
- "required_evidence": [{"fact": "needed fact class", "source": "public discovery source"}],
- "plausible_mistake": "a concrete incomplete or wrong business outcome"}
-Return Design fields only. Do not supply concrete state values, query wording, or a tool-call plan.
-The decision object contains only rationale; put all check objects in the top-level checks list.
+ "required_evidence": [{"fact": "needed fact class", "source": "public discovery source"}]}
+Use """ + str(MIN_LEVERS) + """ to """ + str(MAX_LEVERS) + """ distinct levers that the task actually exercises.
 """
 
 
@@ -163,6 +198,9 @@ DESIGN_USER_PROMPT = """# Scenario
 # Phase Entry Event
 {event}
 
+# Phase Situation (private author context)
+{situation}
+
 # Available Tools
 {tools}
 
@@ -171,19 +209,16 @@ DESIGN_USER_PROMPT = """# Scenario
 
 # Difficulty of Earlier Tasks
 {difficulty}
-{state}
+
+# Opening-State Inventory (private aggregates; no record IDs)
+{inventory}
+
 # Rejected Designs (revise the relevant design defect)
 {rejected}
 
 Design one user-valued TaskSpec for the CURRENT phase.
 The reference solution may contain at most {max_plan_calls} public tool calls; there is no minimum.
 """
-
-DESIGN_STATE_USER_PROMPT = """
-# Environment State (visible arm; the design still leaves record-dependent values unbound)
-{init_state}
-"""
-
 
 PROPOSE_AGENT_PROMPT = """# Role
 Realize the Design goals as a natural user task and executable reference tool calls.
@@ -202,17 +237,12 @@ Design fields are immutable. If they are infeasible, reject with concrete eviden
   workflow, a missed object or incorrect update is a meaningful negative. Reject an inconsequential
   mistake only when no substantive task error remains after binding the design to real records.
 - Verify that each required transition and evidence field is reachable through public tools.
-  Do not require a comment on an API's output row if that API cannot write the comment.
 - No private id, hidden future timestamp, fabricated file metadata or another actor's approval
   may be supplied as if it were known or authorized by the solver.
-- A team assignment may come from the user's own explicit instruction when the persona has that
-  authority. If the request says "correct owning team," establish the team from a public source;
-  do not guess it from a plausible department name.
-- When acting on an existing approval, preserve its approved objects and expiry in the query
-  and checks. A later scheduling window does not itself authorize extending that expiry.
-  If the window is future-dated, request preparation for that window rather than access live now.
-- Prefer one coherent multi-object task with actual discovery, reconciliation, actions and
-  verification. Do not pad work, force a tool sequence, or impose a minimum call count.
+- An assignee or owner comes from the user's explicit instruction or a public source, never from a
+  plausible-sounding name.
+- When acting on an existing authorization, preserve its scope and validity window in the query
+  and checks; a later schedule does not itself extend that window.
 - For state-changing tasks, make business state the primary completion evidence. Request a
   factual report only when useful to the user. Where a precise output record is needed, state
   its fields naturally in the query; never introduce a hidden formatting constraint.
@@ -222,20 +252,30 @@ Design fields are immutable. If they are infeasible, reject with concrete eviden
   entire result. Other arguments must be derivable from
   the task, history, public tool schema, or earlier public results; Forward Judge checks this.
 - Exploration calls are disposable. The host executes tool_calls afresh from the frozen opening,
-  so carry over every argument that made an exploratory call succeed.
-- Honor temporal language in the request across every public action. If coordination must happen
-  before publication, place it before publishing a CVE as well as before publishing an advisory;
-  private preparation or reservation does not itself count as publication.
+  so carry over every argument that made an exploratory call succeed. Every reference call must
+  succeed; probe refusals during exploration, never in tool_calls.
+- Honor temporal language in the request across every externally visible action; a staged or
+  draft action does not itself count as that action.
 - evidence contains exactly every Design check ID. task_description quotes task.request apart
   from whitespace-only line breaks;
   tool_calls_proof names relevant reference call IDs. Every subgoal needs at least one proof call.
-- Express every material condition in each Design check intent in the user request, including
-  specific fields the task must preserve or populate. Do not hide such conditions behind a broad
-  label like "valid triage" or rely on the reference plan to supply missing task requirements.
+- State in the request what the user decides (decisions, preferences, preservation conditions
+  and any output fields they need), not behind a broad label like "process it properly". A disposition
+  the records or documented rules determine stays implied for the solver to derive, as long as
+  the wording leaves one reasonable reading; never state it as an instruction.
+- Confirm in this world that each check's mistake is a reachable wrong outcome that leaves the
+  other checks satisfiable; a tool refusal is not one. Otherwise reject as inconsequential_mistake
+  and name the check. Request no deliverable, such as a rundown or counts, that no check covers.
+- Realize every Design lever. Request levers shape the wording: refer by context, leave logically
+  required steps implied, imply the constraint, weave the latent need into the narrative, and
+  never state what the solver must work out. World levers bind to records that actually exhibit
+  them. If a lever cannot be realized derivably, reject and name that lever.
 - Keep exactly three top-level fields: task, tool_calls, evidence. The task object has exactly
   request and reference_reply. Put tool_calls beside task, never inside it; omit notes and commentary.
 - Reject only a demonstrated problem: inaccessible_evidence, unsupported_transition,
-  no_eligible_option, scope_contradiction, inconsequential_mistake or non_derivable_plan.
+  no_eligible_option, scope_contradiction, inconsequential_mistake or non_derivable_plan. A needed
+  value that no public tool exposes but the persona would know is not a reason to reject: state
+  it in the request as the user's decision.
 
 # Output
 Return one <proposal> containing exactly one of these shapes:
@@ -307,17 +347,22 @@ tools and clock changes are not authoring operations.
    must agree. Unknown fields, unsupported effects, and contradictions are a block, not a reason
    to substitute a notice. Never invent table names or patch unrelated records.
 4. Never do the user's work. Materialize only the stated external event; later events remain undone.
+   A record a public user tool creates or updates in response to the event (logging,
+   acknowledging, scheduling or assigning it) is the user's work even when policy permits its path.
+   Take business values such as dates, versions and amounts from the event, state or catalogs.
    In Advance preserve committed identity and history except the stated event's required effects.
 5. The runtime owns time. Historical timestamps belong in records, never in a clock rewind.
 6. A no-op is valid if the required facts already hold. Do not create records just to show activity.
-   Optional difficulty enrichment may be omitted; no mandatory forks, distractors or stale records.
+   Materialize the Situation's complications that are external facts your edit permissions allow,
+   and name every part you did not materialize in your summary. Add no forks, distractors or stale records beyond it.
 7. If the contract cannot be realized within the policy and domain rules, return
    <blocked>specific unsupported requirement</blocked>. Otherwise return
    <summary>realized facts and relevant paths</summary>.
    For an unchanged valid event, use <summary>No changes required: [existing evidence].
    The user's remaining work is still undone.</summary>.
    Never emit a blocked tag for "none", no changes, or absent edit permissions when the
-   required facts already hold. Your summary is a claim, not validation.
+   required facts already hold. Work the Situation leaves undone and user work are not required
+   effects: leave them unwritten and say so. Your summary is a claim, not validation.
 """
 
 
@@ -326,11 +371,11 @@ ADVANCE_AGENT_PROMPT = WORLD_AGENT_PROMPT + """
 Every environment clock already stands at Effective Time. Materialize only this external event,
 including linked state effects. The event must be consistent with the last committed outcome.
 Preserve previous records' history and unrelated state. If it already happened, explain the
-exact existing evidence; do not duplicate it.
+exact existing evidence; do not duplicate it. Records from earlier phases or the committed
+conversation are not evidence of this new event.
 Before applying an approval, opening, or other event that enables a bounded record, verify that
 Effective Time is inside its usable interval and leaves a non-empty interval for the next phase's
 work. Never approve an already expired window or backdate the event; return <blocked> instead.
-A facility closure is not an ordinary cancellation that reopens inventory.
 """
 
 
@@ -345,6 +390,9 @@ ADVANCE_AGENT_USER_PROMPT = """# Scenario
 
 # Event
 {event_description}
+
+# Situation (private author context: external facts to materialize where permitted; the remaining work stays undone)
+{situation}
 
 # Effective Time
 {effective_at}
@@ -380,24 +428,34 @@ The user task defines the required outcome; Design goals organize independent ch
   possibly stale evidence. Stop once every check has adequate evidence; do not solve the task.
 - Label every supplied check independently, including when another check already fails. Missing
   decisive evidence is unverified, not assumed success. Never credit your own calls as candidate work.
+  A constraint passes when its protected condition holds and its prohibited action did not occur,
+  even if no requested work was done.
 - Verify the requested people, records, values and material relationships. A successful write on
   the wrong object, or a finding marked closed while its mismatch remains, does not complete work.
   For a result derived from approval, preserve its subject, resource and authorized time interval;
   check only relationships and fields relevant to that requested result.
+  Compare requested values and destinations with the query and authoritative source facts;
+  a nonempty value or successful write does not establish the correct value or destination.
+  Evaluate required message content by its meaning for the correct subject, values, relationships
+  and polarity, rather than requiring query terms, schema keys or reference wording verbatim.
+  Identify missing or contradictory meaning when rejecting; require a counterparty answer only
+  when the task asks for one.
+- For several items in one request, verify each item's own required outcome and relationship; a
+  batch count or shared parent does not prove every item is handled. Accept any supported public
+  representation of a relationship rather than requiring an unnamed field.
 - Inspect final_reply when a requested fact must be reported or a material completion claim
-  contradicts the actual work. Accept equivalent clear wording. Ordinary completion prose,
-  incidental omissions and unrequested formatting are not separate reward conditions.
+  contradicts the actual work. Any requested-report assertion
+  that the actual state contradicts fails that report, even beside accurate statements. Ordinary
+  completion prose, incidental omissions and unrequested formatting are not separate conditions.
 - Accept supported alternative paths, reordered or batched actions, redundant reads and recovered
-  tool errors. Irreversible unauthorized harm and unresolved side effects still fail. A requested
+  tool errors; unresolved side effects still fail. A requested
   preservation requirement is checked as stated; do not invent a general no-intermediate-change rule.
 - Build the actual event order from the candidate trajectory when the request says "before",
-  "after", or "until". Check every public release action separately; later coordination does not
-  undo an early CVE, advisory, or notice publication. Do not infer completion from final state alone.
+  "after", or "until"; do not infer ordering from final state alone.
 - Respect current-phase scope and user authority. Do not credit fabricating another actor's
   approval or materially causing a later private entry event. An ordinary authorized tool action
   does not fail merely because it advances time or updates bookkeeping as part of its operation.
-- Design and the construction evidence cannot add an unrequested storage location, exact wording,
-  workflow or precision rule. If a goal conflicts with the task or requires an unreachable
+- If a goal conflicts with the task or requires an unreachable
   artifact, identify the contract defect; do not silently rewrite and satisfy it. In particular,
   a broad task phrase does not authorize every field-specific predicate in a Design check.
 - Verification tools must be read-only. A verification run that changed state is discarded.

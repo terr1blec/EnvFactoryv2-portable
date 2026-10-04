@@ -6,14 +6,14 @@ ScenGen creates personas, phase plans, and initial environment states within a m
 
 1. **Admission** — load the environment and ecosystem registries and check environment authoring compatibility. An eligible ecosystem must contain only available environments and fit the ecosystem member cap.
 2. **Selection / Scheduling** — select one ecosystem for the whole batch. An explicit `ecosystem_name` selects that existing entry; otherwise, pick an environment with the fewest recorded scheduling attempts and then an ecosystem containing it. Assign each lifecycle a target environment within the selected ecosystem.
-3. **Plan** — generate a persona, scenario background, and phases containing `at`, `event`, and `envs`. The target environment must appear in the first phase. Later phases retain earlier environments and may add members of the same ecosystem. Events describe external circumstances, not tasks or solutions; optional search can inform domain realism.
-4. **Seed** — generate complete database states for the first phase's environments from their schemas, public tool contracts, persona, and opening event. `materialize_seed_states()` validates and materializes the proposal. Save the resulting state and receipt on the `Scenario`.
+3. **Plan** — generate a persona, scenario background, and phases containing `at`, `event`, `situation`, and `envs`. The target environment must appear in the first phase. Later phases retain earlier environments and may add members of the same ecosystem. The `event` is the public external fact; the private `situation` states which internal records it already updated, which work remains undone, and the realistic complications grounded in tool behavior that make that work need judgment. Plan sees each public tool's first description sentence for this. Phases stay on one business thread and never prescribe a task or solution. Optional search can inform domain realism.
+4. **Seed** — generate complete database states for the first phase's environments from their schemas, public tool contracts, persona, opening event and situation. Seed makes every stated complication discoverable and leaves the stated remaining work unfinished; Advance does the same for later phases within its edit permissions. `materialize_seed_states()` validates and materializes the proposal. Save the resulting state and receipt on the `Scenario`.
 5. **QueryGen / Advance** — hand each successfully seeded lifecycle to QueryGen for task construction, execution, grading, and phase progression. When a later phase introduces environments, QueryGen calls ScenGen's Seed provider for their complete states; Advance handles changes to existing environments.
 6. **Persistence** — preserve committed turns, dump stage logs, and write the batch summary, including failed or interrupted lifecycles. QueryGen owns task persistence and eligible SFT/RL exports.
 
 `__init__.py` coordinates the batch. Plan, Seed, and QueryGen run concurrently across independent lifecycles within their respective stages; a failed chain does not prevent successful peers from continuing. Each lifecycle uses a subset of one ecosystem, even when an environment belongs to several ecosystems.
 
-Plan uses the shared output-retry decorator. Seed gets one regeneration after deterministic validation failure, using a fresh candidate session and the original inputs plus the error. Ecosystem matching and batch planning also use fresh sessions for output retries.
+Plan and Seed use the shared output-retry decorator with the configured retry budget. Both keep their producer session, so rejected output and validation feedback remain available for correction. Seed emits complete corrected states, not patches. Ecosystem matching and batch planning use fresh sessions for output retries.
 
 ## Ecosystem maintenance
 
@@ -48,7 +48,7 @@ SCENGEN_NUM_LIFECYCLES=1 SCENGEN_SEED=30 python scripts/gen/run_scengen.py
 
 The production entry point also accepts `ECOSYSTEM_NAME`, `ECOSYSTEM_CONFIG_PATH`, and `ENVIRONMENT_CONFIG_PATH` environment overrides. A requested ecosystem that is absent, too large, or contains unavailable members fails selection; production does not implicitly create or shrink it. `run_scengen.py` delegates to `run_gen.run_scengen()` and continues through QueryGen and GradeGen, rather than stopping after Seed.
 
-The maintenance CLI accepts `--config`, `--environment-config`, `--ecosystem-config`, `--pending-file`, `--log-folder`, and `--threshold`. See its `--help` for details. Model setup is described in the [repository README](../../../README.md#maintain-ecosystems-after-generating-environments).
+The maintenance CLI accepts `--config`, `--environment-config`, `--ecosystem-config`, `--pending-file`, `--log-folder`, and `--threshold`. See its `--help` for details. Model setup and production overrides are described in the [generation guide](../README.md).
 
 Programmatic callers supply all three stage configurations:
 

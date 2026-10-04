@@ -102,19 +102,38 @@ tasks, goals, answers, tool sequences, or success criteria.
 - Optional web research may improve domain realism but cannot override supplied capabilities.
 
 # Planning Rules
-1. Write a short scenario background that creates context without prescribing a user task.
+1. Write a short scenario background around one business thread, without prescribing a user task.
+   Keep the persona's authority within its actual operator role; another office's system can
+   supply context or a handoff without granting this persona permission to operate it.
 2. Prefer one phase. Add a later phase only for a genuinely new external fact after the
-   preceding user turn, not merely for another timestamp or tool.
-3. Every phase has one external `event` that is already true when that phase begins.
-   The first event is materialized by Seed; later events are materialized at their scheduled
-   time. An event supplies circumstances and never performs or names the user's task.
-4. `envs` is the complete active environment set for that phase. It must be non-empty and
+   preceding user turn, not merely for another timestamp or tool. Keep later events on that
+   thread, not unrelated news from other systems in the ecosystem.
+3. Every phase has one external `event` that is already true when that phase begins: a fact
+   that arrived or was announced. The first event is materialized by Seed; later events are
+   materialized at their scheduled time. An approval, incoming document or announced change is
+   not itself its downstream processing. The event never performs or names the user's task.
+4. Every phase also has a private `situation`: your account of the world at that moment, which
+   Seed or Advance materializes and task design builds on. The solver never sees it.
+   - State which internal records the event already updated and which follow-up work remains
+     undone. Work described as already posted is complete and cannot be the next task.
+   - Give the realistic complications that make the remaining work require judgment: a set
+     whose members need different handling, an exception or threshold a documented tool rule
+     enforces, sources that disagree or went stale, or a prerequisite a direct action would
+     fail without.
+   - Ground every complication in the supplied tool capabilities and describe it in business
+     terms without record ids. Do not invent a defect the setting would not plausibly have or
+     restate the event.
+5. `envs` is the complete active environment set for that phase. It must be non-empty and
    monotonically grow: each later phase includes every earlier environment and may add more.
-5. A later event may freely initialize a newly added environment. Any part affecting an
-   existing environment must fit that environment's supplied later-event change scope.
-6. Use natural-language public facts in events. Do not prescribe record ids, edit paths,
+6. A later phase may freely initialize a newly added environment. Any part of its event or
+   situation affecting an existing environment must fit that environment's supplied
+   later-event change scope: a collection outside that scope gains no new or changed rows, so
+   leave such facts out. The earlier turn's outcome is unknown when you plan, so a later
+   situation states only what its new event changes and never assumes earlier work is still
+   pending or already resolved.
+7. Use natural-language public facts in events. Do not prescribe record ids, edit paths,
    hidden state, or a specific tool sequence.
-7. Use 1-{max_phases} phases and at most {max_envs} distinct environments overall.
+8. Use 1-{max_phases} phases and at most {max_envs} distinct environments overall.
 {scope_guideline}
 
 # Output
@@ -128,18 +147,23 @@ Return exactly one `<plan>` block containing strict JSON:
 </plan>
 """
 
-PLAN_SCOPE_GUIDELINE_SCOPED = """8. Plan strictly within the preselected environment scope.
+PLAN_SCOPE_GUIDELINE_SCOPED = """9. Plan strictly within the preselected environment scope.
    Every phase must name one or more supplied environments exactly."""
 
 PLAN_PHASE_SCHEMA_SCOPED = """[{"at": "2026-08-04T09:00:00-04:00",
   "event": "An external fact that creates useful work without performing it.",
+  "situation": "Records already updated, work still undone, and the complications that make it need judgment.",
   "envs": ["EnvName"]},
  {"at": "2026-08-06T09:00:00-04:00",
   "event": "A new external fact following the prior completed turn.",
+  "situation": "What this fact changed, what remains undone, and its complications.",
   "envs": ["EnvName", "AnotherEnv"]}]"""
 
 PLAN_AGENT_USER_PROMPT = """# Environment Capability
 {sketches}
+
+# Public Tool Capabilities
+{capabilities}
 
 # Previous persona
 {persona}
@@ -162,8 +186,9 @@ do not describe edits, and do not preserve or patch a default fixture.
 2. Keep each database compact but realistic. Include the persona, current phase event,
    necessary reference data, and enough related records for coherent public workflows.
    Do not recreate a large generic fixture or add unrelated history.
-3. Materialize the current phase event exactly. Do not perform downstream user work or
-   materialize a later phase event.
+3. Materialize the current phase event and situation exactly: every complication it states
+   exists in records the public tools can reach, and the work it says remains undone stays
+   unfinished. Do not materialize a later phase event.
 4. Keep identities, keys, foreign keys, counters, dates, histories, derived records, and
    cross-system references internally consistent.
 5. Useful records must be discoverable through the supplied public tools without hidden ids.
@@ -189,6 +214,9 @@ SEED_AGENT_USER_PROMPT = """# Scenario
 
 # Current Phase Event
 {opening_event}
+
+# Current Phase Situation (private author context)
+{situation}
 
 # Environments to initialize
 {envs}

@@ -3,31 +3,61 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from dataclasses import asdict
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING, List, Optional, Set
 
 from src.gen.grade_gen.grade import (
     GradeFCN,
     GradeReport,
 )
-from src.gen.grade_gen.prompts import GRADE_AUDIT_TAG
+from src.gen.grade_gen.prompts import AUDIT_TAG
 from src.gen.evidence import FINAL_REPLY, final_reply_text, last_payload, normalize_trajectory
-from src.utils.parser import strip_code_fences
+from src.utils.parser import json_error_context, strip_code_fences
 from src.utils.tool_result import is_tool_error
-from src.gen.task_contract import MAX_CHECKS, parse_task_spec, parse_tool_calls, validate_evidence
+from src.gen.task_contract import parse_task_spec, parse_tool_calls, validate_evidence
 
 if TYPE_CHECKING:
     from src.gen.grade_gen import GradeGenContext
 
 
-IMPLEMENTATION_FINDING_KINDS = {
-    "compile_error",
-    "contract_error",
-    "evaluation_error",
-    "noop_mismatch",
-}
+# Findings that block acceptance and go to a bounded repair; label disagreements carry expected/actual
+BLOCKING_KINDS = {"evaluation_error", "check_mismatch", "noop_dispute", "noop_mismatch"}
 
 CONTRAST_PROVENANCE = {"reference", "near_miss", "alternative"}
+MAX_AUDIT_CASES = 3
+
+
+def development_trials(context: "GradeGenContext") -> list[dict]:
+    """Visible evidence, including executed audit counterexamples; never heldout cases."""
+    return [
+        *({**context.trials[index], "id": trial_key(context.trials[index], index)}
+          for index in context.calibration_indices),
+        *context.audit_trials,
+    ]
+
+
+def noop_trial(context: "GradeGenContext") -> dict:
+    """The untouched attempt as visible evidence, with its Judge labels."""
+    return {
+        "id": "noop", "final_state": context.initial_state, "state_diff": "No state changes.",
+        "trajectory": [{"call_id": 0, "name": FINAL_REPLY, "arguments": None, "result": "No action taken."}],
+        "judge_decision": all(context.noop_check_results.values()),
+        "check_results": context.noop_check_results, "judge_evidence": context.noop_evidence,
+    }
+
+
+def audit_cases_used(context: "GradeGenContext") -> int:
+    """Executed audit cases, admitted or not, count against the task's budget."""
+    return len(context.audit_trials) + len(context.audit_rejections)
+
+
+def unwrap_payload(value: object) -> str:
+    """Last tagged payload as text, without a CDATA wrapper or code fences."""
+    text = str(last_payload(value)).strip()
+    if text.startswith("<![CDATA[") and text.endswith("]]>"):
+        text = text[len("<![CDATA["):-len("]]>")].strip()
+    return strip_code_fences(text)
 
 
 def render_json(value: object) -> str:
@@ -71,50 +101,98 @@ def select_evidence_envs(
     return scoped or list(available_envs)
 
 
-def _parse_json_object(value: object, label: str) -> dict:
+def parse_json_object(value: object, label: str) -> dict:
     value = last_payload(value)
     if isinstance(value, str):
-        text = value.strip()
-        if text.startswith("<![CDATA[") and text.endswith("]]>"):
-            text = text[len("<![CDATA["):-len("]]>")].strip()
-        text = strip_code_fences(text)
+        text = unwrap_payload(value)
+        text = text[text.find("{"):] if "{" in text else text
         try:
-            value = json.loads(text)
+            # Raw newlines inside strings and trailing text after the object are harmless
+            value, _ = json.JSONDecoder(strict=False).raw_decode(text)
         except json.JSONDecodeError as exc:
-            raise AssertionError(f"Your {label} must contain valid JSON: {exc}.") from exc
+            raise AssertionError(
+                f"Your {label} must contain valid JSON: {exc.msg} at {json_error_context(text, exc)}. "
+                "Check brackets and braces there, and escape quotes inside strings."
+            ) from exc
     assert isinstance(value, dict), f"Your {label} must contain a JSON object."
     return value
 
 
-def parse_audit(
-    value: object,
-    *,
-    check_ids: Optional[List[str]] = None,
+def parse_edits(
+    value: object, *, plan: List[dict], reference_reply: str, check_ids: List[str], tools: Set[str],
 ) -> dict:
-    """Parse and validate a GradeAudit verdict payload."""
-    tag = GRADE_AUDIT_TAG
-    payload = _parse_json_object(value, f"<{tag}>")
-    assert isinstance(payload.get("accepted"), bool), f"Your <{tag}>.accepted must be boolean."
-    feedback = payload.get("feedback")
-    assert isinstance(feedback, list), f"Your <{tag}>.feedback must be a list."
+    """Resolve Contrast's near-miss plan edits against the reference plan."""
+    payload = parse_json_object(value, "<edits>")
+    by_id = {step["id"]: step for step in plan}
+    edits = payload.get("near_misses")
+    assert isinstance(edits, dict), "Your <edits>.near_misses must be an object keyed by check id."
+    unknown = sorted(set(edits) - set(check_ids))
+    assert not unknown, f"Your <edits>.near_misses names unknown checks: {unknown}."
+    near_misses, rejected = {}, {}
+    for check_id, edit in edits.items():
+        try:
+            near_misses[check_id] = _resolve_edit(edit, by_id, plan, reference_reply, tools)
+        except ValueError as exc:
+            # An unusable edit only sends its check to a rollout
+            rejected[check_id] = str(exc)
+    paraphrase = payload.get("paraphrase")
+    if paraphrase is not None:
+        try:
+            paraphrase = _resolve_edit(paraphrase, by_id, plan, reference_reply, tools)
+        except ValueError as exc:
+            rejected["paraphrase"], paraphrase = str(exc), None
+    return {"near_misses": near_misses, "rejected": rejected, "paraphrase": paraphrase}
 
-    required = {"check_id", "problem", "suggestion", "evidence"}
-    for index, item in enumerate(feedback):
-        assert isinstance(item, dict) and all(
-            isinstance(item.get(key), str) for key in required
-        ), f"Your <{tag}>.feedback[{index}] must contain string fields: " + ", ".join(sorted(required)) + "."
-    feedback_ids = [item["check_id"] for item in feedback]
-    assert payload["accepted"] or feedback, (
-        f"Your <{tag}> must explain a rejection."
+
+def _resolve_edit(edit: object, by_id: dict, plan: List[dict], reference_reply: str, tools: Set[str]) -> dict:
+    if not isinstance(edit, dict) or not isinstance(edit.get("tool_calls"), list):
+        raise ValueError("needs a tool_calls list")
+    reply = edit.get("reply")
+    if not isinstance(reply, str) or not reply.strip():
+        raise ValueError("needs a reply")
+    calls = []
+    for step in edit["tool_calls"]:
+        call = deepcopy(by_id[step]) if isinstance(step, str) and step in by_id else step
+        if not (
+            isinstance(call, dict) and set(call) == {"id", "tool", "arguments"}
+            and isinstance(call["id"], str) and isinstance(call["tool"], str) and call["tool"] in tools
+        ):
+            raise ValueError(f"step is neither a reference call id nor a call on a public tool: {step!r}")
+        calls.append(call)
+    if len({call["id"] for call in calls}) != len(calls):
+        raise ValueError("repeats a call id")
+    if calls == plan and reply.strip() == reference_reply.strip():
+        raise ValueError("does not differ from the reference")
+    return {"tool_calls": calls, "reply": reply.strip()}
+
+
+def parse_audit(
+    value: object, *, check_ids: List[str], remaining: int, report_check_ids: Set[str],
+) -> List[dict]:
+    """Parse Audit's executable challenges."""
+    tag = AUDIT_TAG
+    payload = parse_json_object(value, f"<{tag}>")
+    challenges = payload.get("challenges", [])
+    assert isinstance(challenges, list) and len(challenges) <= remaining, (
+        f"Your <{tag}>.challenges must be a list of at most {remaining} cases."
     )
-    assert not (payload["accepted"] and feedback), (
-        f"Your <{tag}> cannot accept with feedback."
-    )
-    if check_ids is not None:
-        assert all(check_id in check_ids for check_id in feedback_ids), (
-            f"Your <{tag}>.feedback must reference frozen check ids."
+    for challenge in challenges:
+        assert isinstance(challenge, dict) and all(
+            isinstance(challenge.get(key), str) and challenge[key].strip()
+            for key in ("check_id", "instruction")
+        ), f"Your <{tag}>.challenges require a check_id and concrete execution instruction."
+        assert challenge.get("expect") in {"fail", "pass"}, (
+            f"Your <{tag}>.challenges expect must be \"fail\" or \"pass\"."
         )
-    return payload
+        assert challenge["check_id"] in check_ids, (
+            f"Your <{tag}>.challenges must reference frozen check ids."
+        )
+        if "reply" in challenge:
+            assert isinstance(challenge["reply"], str) and challenge["reply"].strip(), "A report probe needs a complete reply."
+            assert challenge["check_id"] in report_check_ids, (
+                "Reply-only challenges must target a final-report check; use a public-tool execution for other checks."
+            )
+    return challenges
 
 
 def result_value(
@@ -152,11 +230,16 @@ def truncate_state_diff(state_diff: object) -> object:
 def render_attempts(context: "GradeGenContext") -> str:
     """Keep complete reported answers; truncate oversized tool values for display."""
     rendered = []
-    for index in context.calibration_indices:
-        trial = context.trials[index]
+    for index, trial in enumerate(development_trials(context)):
         rendered.append(
             {
                 "trial_id": trial_key(trial, index),
+                **{key: trial[key] for key in ("audit_instruction", "audit_expect") if key in trial},
+                "judge_decision": trial.get("judge_decision"),
+                "check_results": trial.get("check_results"),
+                "judge_evidence": truncate_value(trial.get("judge_evidence", ""), 1200),
+                **({"realized_expected_polarity": trial.get("judge_decision") == (trial["audit_expect"] == "pass")}
+                   if "audit_expect" in trial else {}),
                 "trajectory": [
                     {
                         **event,
@@ -182,13 +265,14 @@ MISMATCH_DIFF_LIMIT = 2400
 def render_mismatch_rationales(context: "GradeGenContext") -> str:
     """Show the Judge's own rationale for the calibration trials the grade function contradicts."""
     by_key = {
-        trial_key(context.trials[index], index): context.trials[index]
-        for index in context.calibration_indices
+        trial_key(trial, index): trial
+        for index, trial in enumerate(development_trials(context))
     }
     mismatches = {}
+    by_key["noop"] = noop_trial(context)
     for finding in context.validation_findings:
         if (
-            finding.get("kind") in {"calibration_mismatch", "check_mismatch"}
+            finding.get("kind") in {"calibration_mismatch", "check_mismatch", "noop_dispute", "noop_mismatch"}
             and finding.get("trial_id") in by_key
         ):
             mismatches.setdefault(finding["trial_id"], []).append(finding)
@@ -214,6 +298,8 @@ def render_mismatch_rationales(context: "GradeGenContext") -> str:
             if item.get("id") in relevant_ids
         }
         problems = "\n".join(dict.fromkeys(item["problem"] for item in findings))
+        if any(item.get("regression") for item in findings):
+            problems += "\nThis revision broke a previously matching result."
         final_reply = final_reply_text(trial.get("trajectory", []), "(no final reply)")
         blocks.append(
             f"## {key}\n"
@@ -241,10 +327,10 @@ def render_outcomes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
     rows = [("noop", context.grade_reports["noop"])]
     rows.extend(
         (
-            trial_key(context.trials[index], index),
-            context.grade_reports[trial_key(context.trials[index], index)],
+            trial_key(trial, index),
+            context.grade_reports[trial_key(trial, index)],
         )
-        for index in context.calibration_indices
+        for index, trial in enumerate(development_trials(context))
     )
     for row_id, report in rows:
         outcomes = []
@@ -264,51 +350,49 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
     context.grade_reports = {
         "noop": grade_fcn.evaluate([], context.initial_state, context.initial_state)
     }
-    for index in context.calibration_indices:
-        trial = context.trials[index]
+    for index, trial in enumerate(development_trials(context)):
         context.grade_reports[trial_key(trial, index)] = grade_fcn.evaluate(
             trial.get("trajectory", []), context.initial_state, trial.get("final_state", {})
         )
 
-    # Deterministic defects: crashes, noop reward, and checks no positive trial passes
+    # Deterministic defects: crashes and untouched-state subgoal outcomes
     findings = []
     noop = context.grade_reports["noop"]
     if noop.error:
         findings.append({"kind": "evaluation_error", "trial_id": "noop", "problem": noop.error})
-    noop_results = {
-        item["id"]: bool(item.get("passed"))
-        for item in [*noop.constraints, *noop.subgoals]
-    }
-    for check_id, expected in context.noop_check_results.items():
-        if noop_results.get(check_id) is not expected:
-            findings.append({
-                "kind": "noop_mismatch",
-                "trial_id": "noop",
-                "check_id": check_id,
-                "problem": (
-                    f"Untouched-state check {check_id} expected {expected}, "
-                    f"grader returned {noop_results.get(check_id)}."
-                ),
-            })
-    for index in context.calibration_indices:
-        key = trial_key(context.trials[index], index)
+    else:
+        noop_results = {
+            item["id"]: bool(item.get("passed"))
+            for item in [*noop.constraints, *noop.subgoals]
+        }
+        constraints = {check.id for check in context.spec.checks if check.kind == "constraint"}
+        for check_id, expected in context.noop_check_results.items():
+            if noop_results.get(check_id) is not expected:
+                findings.append({
+                    # Keep semantic disputes distinct from untouched-state subgoal defects.
+                    "kind": "noop_dispute" if check_id in constraints else "noop_mismatch",
+                    "trial_id": "noop",
+                    "check_id": check_id,
+                    "expected": expected, "actual": noop_results.get(check_id),
+                    "problem": (
+                        f"Untouched-state check {check_id} expected {expected}, "
+                        f"grader returned {noop_results.get(check_id)}."
+                    ),
+                })
+    for index, trial in enumerate(development_trials(context)):
+        key = trial_key(trial, index)
         if context.grade_reports[key].error:
             findings.append(
                 {"kind": "evaluation_error", "trial_id": key, "problem": context.grade_reports[key].error}
             )
 
-    # Calibration label conflicts: repairable only when the audit names a code defect
-    pairs = [
-        (
-            bool(context.trials[index].get("judge_decision")),
-            context.grade_reports[trial_key(context.trials[index], index)].success,
-        )
-        for index in context.calibration_indices
-    ]
-    for index, (judge, success) in zip(context.calibration_indices, pairs):
+    # Visible label conflicts are routed to bounded repair; they do not establish which side is right.
+    for index, trial in enumerate(development_trials(context)):
+        report = context.grade_reports[trial_key(trial, index)]
+        if report.error:
+            continue
+        judge, success = trial["judge_decision"], report.success
         if judge != success:
-            trial = context.trials[index]
-            report = context.grade_reports[trial_key(trial, index)]
             findings.append(
                 {
                     "kind": "calibration_mismatch",
@@ -322,8 +406,7 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
                 }
             )
         findings.extend(_check_mismatches(
-            context.trials[index], context.grade_reports[trial_key(context.trials[index], index)],
-            trial_key(context.trials[index], index),
+            trial, report, trial_key(trial, index),
         ))
     context.validation_findings = findings
 
@@ -332,7 +415,7 @@ def separation(context: "GradeGenContext") -> Optional[float]:
     """Mean reward gap between judged-correct and judged-incorrect trials, over every scored trial."""
     labeled = [
         (bool(trial.get("judge_decision")), context.grade_reports[key].reward)
-        for index, trial in enumerate(context.trials)
+        for index, trial in enumerate([*context.trials, *context.audit_trials])
         if (key := trial_key(trial, index)) in context.grade_reports
     ]
     correct = [reward for passed, reward in labeled if passed]
@@ -355,9 +438,10 @@ def evaluate_heldout(context: "GradeGenContext", grade_fcn: GradeFCN) -> List[di
         )
         context.grade_reports[key] = report
         if report.error:
-            findings.append({"trial_id": key, "problem": report.error})
+            findings.append({"kind": "heldout_error", "trial_id": key, "problem": report.error})
         elif report.success != bool(trial.get("judge_decision")):
             findings.append({
+                "kind": "heldout_mismatch",
                 "trial_id": key,
                 "problem": (
                     "Heldout Judge and grade decisions disagree: "
@@ -370,14 +454,27 @@ def evaluate_heldout(context: "GradeGenContext", grade_fcn: GradeFCN) -> List[di
 
 
 def _check_mismatches(trial: dict, report: GradeReport, key: str) -> list[dict]:
-    """Per-check agreement for labels independently authored from the generated grader."""
+    """Per-check agreement with the Judge: every check of a positive; a negative's targets and constraints.
+
+    A negative is built to break its targets; its other subgoal labels judge a perturbed execution
+    and are unreliable, so they are not gated (each check has its own case).
+    Constraints stay gated everywhere: one failed constraint zeroes the whole reward.
+    """
+    if report.error:
+        return []
+    labels = trial.get("check_results", {})
+    constraints = {item["id"] for item in report.constraints}
+    if trial.get("judge_decision") is False and trial.get("target_check_ids"):
+        labels = {check_id: passed for check_id, passed in labels.items()
+                  if check_id in trial["target_check_ids"] or check_id in constraints}
     actual = {item["id"]: item["passed"] for item in [*report.constraints, *report.subgoals]}
     return [
         {
             "kind": "check_mismatch", "trial_id": key, "check_id": check_id,
+            "expected": expected, "actual": actual.get(check_id),
             "problem": f"{check_id}: expected {expected}, grader returned {actual.get(check_id)}.",
         }
-        for check_id, expected in trial.get("check_results", {}).items()
+        for check_id, expected in labels.items()
         if actual.get(check_id) is not expected
     ]
 
@@ -394,28 +491,18 @@ def implementation_feedback(findings: List[dict]) -> dict:
                     {
                         key: value
                         for key, value in finding.items()
-                        if key not in {"kind", "problem"}
+                        if key not in {"kind", "problem", "regression"}
                     }
                 ),
-                "suggestion": "Repair the named check without changing the outcome contract.",
+                "suggestion": (
+                    "Your last revision broke this previously correct result: restore it while "
+                    "keeping the fix it made." if finding.get("regression") else
+                    "Repair the named check without changing the outcome contract."
+                ),
             }
             for finding in findings
         ],
     }
-
-
-def validate_audit_scope(
-    context: "GradeGenContext",
-    review: dict,
-) -> None:
-    """Reject audit feedback aimed at checks outside the frozen outcome contract."""
-    tag = GRADE_AUDIT_TAG
-    known_checks = {check.id for check in context.spec.checks}
-    for index, item in enumerate(review.get("feedback", [])):
-        assert item.get("check_id") in known_checks, (
-            f"Your <{tag}>.feedback[{index}].check_id must be one contract "
-            "check id."
-        )
 
 
 def validate_contrast_unique(trial: dict, comparisons) -> None:
@@ -482,17 +569,11 @@ def validate_context(context: "GradeGenContext") -> None:
         raise ValueError("GradeGen requires at least one calibration trial")
     if calibration | heldout != indices:
         raise ValueError("Calibration and heldout indices must cover every trial")
-    outcomes = {
-        bool(context.trials[index].get("judge_decision"))
-        for index in calibration
-    }
-    if True not in outcomes:
-        raise ValueError(
-            "GradeGen calibration requires a judged-correct reference trial"
-        )
     if not context.spec:
         raise ValueError("Contrast qualification requires a task spec.")
     parse_task_spec(asdict(context.spec))
+    if any(context.noop_check_results.get(check.id) for check in context.spec.checks if check.kind == "subgoal"):
+        raise ValueError("The no-op satisfies a subgoal; the task contract needs revision.")
     context.tool_calls = parse_tool_calls(
         context.tool_calls,
         tool_names={step["tool"] for step in context.tool_calls
@@ -510,9 +591,10 @@ def validate_context(context: "GradeGenContext") -> None:
     for check in context.spec.checks:
         if not any(trial.get("check_results", {}).get(check.id) is True for trial in references):
             raise ValueError(f"Reference must pass {check.id}.")
-    # Reference, one targeted near-miss per check, and the two heldout cases
-    if len(context.trials) > MAX_CHECKS + 3:
-        raise ValueError(f"Contrast qualification stores at most {MAX_CHECKS + 3} cases.")
+    # Reference, one targeted near-miss per check, a paraphrase, the two heldout cases and their refreshes
+    limit = len(context.spec.checks) + 4 + sum(str(trial.get("id", "")).endswith("_fresh") for trial in context.trials)
+    if len(context.trials) > limit:
+        raise ValueError(f"Contrast qualification stores at most {limit} cases.")
     check_ids = {check.id for check in context.spec.checks}
     if set(context.noop_check_results) != check_ids:
         raise ValueError("Contrast qualification requires one no-op label for every design check.")
@@ -530,7 +612,6 @@ def validate_context(context: "GradeGenContext") -> None:
     development = [context.trials[index] for index in sorted(calibration)]
     hidden = [context.trials[index] for index in sorted(heldout)]
     required = (
-        ("reference", True, development),
         ("near_miss", False, development),
         ("alternative", True, hidden),
     )
@@ -547,18 +628,17 @@ def validate_context(context: "GradeGenContext") -> None:
             )
     heldout_negatives = [
         trial for trial in hidden
-        if trial.get("provenance") in {"near_miss"}
+        if trial.get("provenance") == "near_miss"
         and trial["judge_decision"] is False
     ]
     if not heldout_negatives:
         raise ValueError("Contrast qualification requires a meaningful held-out negative.")
-    # Independence is provided by the hidden execution, not a novel error taxonomy.
-    # Exact duplicated evidence is still rejected below.
+    # Hidden execution provides independence; exact duplicates are still rejected
     for trial in hidden:
         validate_contrast_unique(trial, development)
-    for trial in context.trials:
+    for index, trial in enumerate(context.trials):
         if trial.get("provenance") not in CONTRAST_PROVENANCE:
-            raise ValueError(f"Invalid contrast provenance for {trial_key(trial, 0)}.")
+            raise ValueError(f"Invalid contrast provenance for {trial_key(trial, index)}.")
         if not isinstance(trial.get("label_source"), str) or not trial["label_source"].strip():
             raise ValueError("Contrast cases require label_source.")
         validate_contrast_labels(trial, check_ids)

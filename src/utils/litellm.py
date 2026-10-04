@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+from dataclasses import replace
 from typing import Optional
 
 import litellm
@@ -102,8 +103,35 @@ class _DegenGuard:
 
 
 class DegenGuardLitellmModel(_DegenGuard, LitellmModel):
-    pass
+    async def _fetch_response(self, system_instructions, input, model_settings, *args, stream=False, **kwargs):
+        if stream:
+            return await super()._fetch_response(system_instructions, input, model_settings, *args, stream=True, **kwargs)
+        # Stream internally: gateways drop long non-streamed generations (malformed body after ~6 min)
+        settings = replace(model_settings, include_usage=True)
+        _, chunks = await super()._fetch_response(system_instructions, input, settings, *args, stream=True, **kwargs)
+        response = litellm.stream_chunk_builder([chunk async for chunk in chunks])
+        if response is None:
+            raise litellm.InternalServerError("Stream ended without chunks", "litellm", self.model)
+        if not getattr(getattr(response, "usage", None), "prompt_tokens", 0):
+            logging.getLogger(__name__).warning("Stream from %s reported no usage; spend is undercounted", self.model)
+        return response
 
 
 class DegenGuardResponsesModel(_DegenGuard, OpenAIResponsesModel):
-    pass
+    async def _fetch_response(self, *args, stream=False, **kwargs):
+        events = await super()._fetch_response(*args, stream=True, **kwargs)
+        if stream:
+            return events
+        # A streamed request survives proxy read timeouts (e.g. Cloudflare's 120 s) on long generations
+        try:
+            async for event in events:
+                if event.type in {"response.completed", "response.incomplete"}:
+                    return event.response
+                if event.type in {"response.failed", "error"}:
+                    raise litellm.InternalServerError(f"Streamed response failed: {event}", "openai", self.model)
+            raise litellm.InternalServerError("Stream ended without a completed response", "openai", self.model)
+        finally:
+            # Terminal events do not exhaust the SDK iterator or close its HTTP context.
+            close = getattr(events, "aclose", None) or getattr(events, "close", None)
+            if close is not None:
+                await close()

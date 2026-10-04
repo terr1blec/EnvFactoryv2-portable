@@ -1,0 +1,122 @@
+# Running generation
+
+Run commands from the repository root. Installation and training entry points are in the [repository README](../../README.md).
+
+## Configure models
+
+Stage settings are in [configs/gen](../../configs/gen/). Each role chooses a provider
+alias, which [the provider mapping](../../src/utils/mapping.py) resolves to environment
+variables. The shipped generation configs use `deepseek`: set `DEEPSEEK_MODEL`,
+`DEEPSEEK_API_KEY`, and `DEEPSEEK_BASE_URL` in `.env` or the launch environment.
+The pipeline loads `.env`; existing launch variables take precedence.
+
+Use a LiteLLM model identifier with its provider prefix, such as
+`deepseek/<model-name-supported-by-your-endpoint>`. A bare name such as
+`deepseek-flash` failed routing in the September 30 run before any model call.
+Choose the actual model for your endpoint; a name in an old report is not a
+current model recommendation. Keep credentials out of commands and reports.
+
+Reasoning effort (`none|low|high|max`) and completion caps are set per agent in each
+stage's `agent_settings`; agents not listed use `reasoning_effort` and `max_tokens`.
+
+## Generate tasks from an existing ecosystem
+
+```bash
+ECOSYSTEM_NAME=SocialPlatformOperationsCompany \
+ECOSYSTEM_CONFIG_PATH=configs/ecosystem_config.json \
+python scripts/gen/run_gen.py
+```
+
+With its default empty `CKPT_PATHS`, `run_gen.py` runs ScenGen → QueryGen → GradeGen
+on maintained environments. It does **not** run EnvGen or create an ecosystem.
+Leaving `ECOSYSTEM_NAME` unset selects an existing ecosystem using scheduling
+counts. An unavailable or unknown requested ecosystem fails selection.
+
+| Override | Purpose |
+|---|---|
+| `ECOSYSTEM_NAME` | Select an existing registry entry |
+| `ECOSYSTEM_CONFIG_PATH` | Select the ecosystem registry |
+| `ENVIRONMENT_CONFIG_PATH` | Select the environment registry for ScenGen and QueryGen |
+| `SCENGEN_SEED` | Set the scheduling seed; model outputs remain stochastic |
+| `SCENGEN_NUM_LIFECYCLES` | Set the number of isolated lifecycles |
+| `SCENGEN_MAX_PHASES` | Set the maximum phase count; plans may use fewer phases |
+
+The shipped configs use one batch, three lifecycles, and at most three phases.
+`run_scengen.py` delegates to the same production function and continues through
+task generation and grading. To resume standalone QueryGen runs, set `CKPT_PATHS`
+in [run_gen.py](../../scripts/gen/run_gen.py); that branch uses its saved checkpoints.
+
+## Develop environments and maintain membership
+
+```bash
+python scripts/gen/run_envgen.py --num-envs 1 --concurrency 1
+python scripts/gen/run_ecosystemgen.py
+# Explicitly plan a pending queue below the threshold or already planned unchanged.
+python scripts/gen/run_ecosystemgen.py --flush
+```
+
+These are separate development and maintenance commands. Ecosystem membership
+can overlap; it does not imply shared mutable state or automatic API integration.
+See [ScenGen](../../src/gen/scen_gen/README.md#ecosystem-maintenance) for admission,
+queue handling, membership caps, persistence, and CLI overrides.
+
+## Replay and debug
+
+Replay the saved reference on its frozen opening state:
+
+```bash
+python scripts/gen/run_rollout.py --checkpoint path/to/sample.json
+```
+
+This executes calls without advancing the lifecycle or running judges. Its
+`audited: false` result and exit status do not establish task success.
+`--scenario`, `--turn`, and `--task` select zero-based checkpoint entries.
+
+Rebuild the Contrast packet and rerun GradeGen for every valid committed task of saved runs:
+
+```bash
+python scripts/gen/resume_gradegen.py --batch log_v5/ScenGen/batch_<id>.json --tag <name>
+python scripts/gen/resume_gradegen.py path/to/sample.json --only 0:1
+python scripts/gen/resume_gradegen.py path/to/sample.json --only 0:1 --keep-cases
+```
+
+This is the fast GradeGen iteration loop: no Design, Propose or lifecycle work runs.
+`--keep-cases` reuses the checkpoint's saved Contrast cases and reruns only Grade, Audit and heldout.
+Logs and `summary.json` (qualification, case executors, findings and cost by agent)
+go to `log_v5/GradeGenResume/<tag>/`; checkpoints remain unchanged.
+The default concurrency is two (`--concurrency` overrides it). The summary updates
+after each task and separates completed qualification from provider errors and tasks
+not started after balance exhaustion.
+
+## Read results
+
+Default production paths come from the stage YAML files:
+
+| Artifact | Default location |
+|---|---|
+| ScenGen stage logs and batch accounting | `log_v5/ScenGen/`, including `batch_<id>.json` |
+| QueryGen agent traces | `log_v5/QueryGen/` |
+| GradeGen agent traces | `log_v5/GradeGen/` |
+| Task checkpoints | `data_v5/queries/` |
+| SFT and RL exports | `data_v5/sft/` and `data_v5/rl/` |
+
+Use the batch summary's chain IDs and artifact paths to collect one cohort.
+During a run, inspect console milestones and `in_progress/` artifacts; the batch
+summary is written at scheduling and completion, so its initial zero counts are
+not a live progress meter. Inspect the final process exit status and final summary.
+
+Count `lifecycles_completed`, `valid_tasks`, and `qualified_graders` separately.
+QueryGen can commit a valid task whose grader failed, and a completed lifecycle
+can have no qualified grader. A qualified grader passed its available evidence
+gates; this does not prove full reward fidelity. The Forward Judge's difficulty
+rating and the solver probe (`construction.solver_probe`: an ordinary assistant's
+attempt, Backward-judged) are measurements, not gates.
+
+Focused offline regression checks:
+
+```bash
+python -m pytest -q tests/test_query_gen_construction.py tests/test_ecosystem_maintenance.py
+```
+
+These checks cover construction and qualification safeguards. Assess live agent
+performance from the actual traces and report the scope of any reproduced defect.
