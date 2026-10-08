@@ -30,20 +30,11 @@ def export_query_sample(sample: dict, data_root: str | Path, tool_manager) -> di
     from src.data.process_judge_sft import convert_querygen_sample_to_rows
 
     data_root = Path(data_root)
-    # Route each exported task to its own snapshot, rather than the generator checkpoint.
-    samples = [sample]
-    registry = Path(sample.get("environment_config_path") or "")
-    if registry.is_file():
-        checkpoint = json.loads(registry.read_text(encoding="utf-8"))
-        if "task_folder_path" in checkpoint or "task_collection_path" in checkpoint:
-            samples = [load_query_sample(registry.parent / turn["task_path"])
-                       for scenario in checkpoint["scenarios"] for turn in scenario["turns"]
-                       if "task_path" in turn]
     outputs = {
-        "sft": ("sft", [row for item in samples for row in convert_to_swift_format(item, tool_manager)]),
-        "judge_sft": ("sft", [row for item in samples for row in convert_querygen_sample_to_rows(item, tool_manager=tool_manager)]),
-        "rl": ("rl", [row for item in samples for row in convert_to_verl_format(item, tool_manager=tool_manager)]),
-        "slime_rl": ("rl", [row for item in samples for row in convert_to_slime_format(item, tool_manager=tool_manager)]),
+        "sft": ("sft", convert_to_swift_format(sample, tool_manager)),
+        "judge_sft": ("sft", convert_querygen_sample_to_rows(sample, tool_manager=tool_manager)),
+        "rl": ("rl", convert_to_verl_format(sample, tool_manager=tool_manager)),
+        "slime_rl": ("rl", convert_to_slime_format(sample, tool_manager=tool_manager)),
     }
     result = {}
     for kind, (folder, rows) in outputs.items():

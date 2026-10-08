@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 NUM_BATCHES = 1
 CONFIG_FOLDER = Path(__file__).resolve().parents[2] / "configs" / "gen"
 
-# QueryGen-standalone checkpoint resume (empty list -> full ScenGen pipeline)
+# QueryGen-standalone resume: task folders continue in place, phase folders branch (empty list -> full ScenGen pipeline)
 CKPT_PATHS = []
 MAX_CONCURRENT_QUERYGEN_RUNS = 1
 

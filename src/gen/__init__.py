@@ -60,8 +60,11 @@ logging.basicConfig(
 
 
 class GenLogger:
-    def __init__(self, log_folder: str | Path):
+    def __init__(self, log_folder: str | Path, stage: str = ""):
         self.log_folder = Path(log_folder)
+        self.stage = stage or self.log_folder.name
+        # Lifecycle id -> its task's `logs/` folder; shared by the stages of one pipeline
+        self.task_logs: Dict[str, Path] = {}
         self.logs: Dict[str, Dict[str, list]] = {}
         self._usage_pending: Dict[Tuple[str, str], dict] = {}
         self._log_pending: Dict[Tuple[str, str], dict] = {}
@@ -149,7 +152,7 @@ class GenLogger:
         """Snapshot completed agent results without consuming logs or settling usage."""
         if id not in self.logs:
             return
-        path = self.log_folder / "in_progress" / f"{id}.json"
+        path = self.folder(id) / "in_progress" / f"{id}.json"
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             # Replace a complete snapshot so readers never see half-written JSON.
@@ -167,15 +170,21 @@ class GenLogger:
         # Detach before the await. Concurrent work for the same id starts a new
         # pending bucket instead of being deleted when this write completes.
         payload = self.logs.pop(id)
-        self.log_folder.mkdir(parents=True, exist_ok=True)
-        log_path = self.log_folder / name
-        async with aiofiles.open(log_path, 'w', encoding='utf-8') as f:
+        folder = self.folder(id)
+        folder.mkdir(parents=True, exist_ok=True)
+        async with aiofiles.open(folder / name, 'w', encoding='utf-8') as f:
             await f.write(json.dumps(payload, ensure_ascii=True, indent=2))
         if id not in self.logs:
-            try:
-                (self.log_folder / "in_progress" / f"{id}.json").unlink(missing_ok=True)
-            except OSError as exc:
-                self.logger.warning("Could not remove progress log for %s: %s", id, exc)
+            # A Plan snapshot taken before the task folder existed sits in log_folder
+            for stale in {folder, self.log_folder}:
+                try:
+                    (stale / "in_progress" / f"{id}.json").unlink(missing_ok=True)
+                except OSError as exc:
+                    self.logger.warning("Could not remove progress log for %s: %s", id, exc)
+
+    def folder(self, id: str) -> Path:
+        """A lifecycle's logs live in its task (`logs/<stage>`); other runs use log_folder."""
+        return self.task_logs[id] / self.stage if id in self.task_logs else self.log_folder
 
     def _log_discarded(self, id: str) -> None:
         """Attach the unkept spend since the last dump to this run's log.
@@ -454,6 +463,7 @@ class Gen(ABC):
         self._request_gate = asyncio.Semaphore(config.max_concurrent_requests)
         self.logger = GenLogger(
             log_folder = self.config.log_folder,
+            stage = type(self).__name__,
         )
         self.template = get_template(self.config.model_family)
 
@@ -835,8 +845,9 @@ class Gen(ABC):
         return str(output_json.get("summary") or "").strip(), author.state, calls
 
     async def dump_log(self, id: str, *tags: str) -> str:
-        """Dump one run's accumulated agent logs to `{timestamp}_{tags}_id{id[:8]}.json` in the log folder."""
-        name = "_".join((datetime.now().strftime("%Y%m%d_%H%M%S"), *tags, f"id{id[:8]}")) + ".json"
+        """Dump one run's agent logs to `{timestamp}_{tags}.json`, plus `_id{id[:8]}` outside a task folder."""
+        suffix = () if id in self.logger.task_logs else (f"id{id[:8]}",)
+        name = "_".join((datetime.now().strftime("%Y%m%d_%H%M%S"), *tags, *suffix)) + ".json"
         if id in self.logger.logs:
             await self.logger.dump_log(id, name)
             self.logger.logger.info("💾 Logs dumped to %s", name)

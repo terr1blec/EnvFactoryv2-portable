@@ -64,7 +64,7 @@ Settings live in [scen_gen.yaml](../../../configs/gen/scen_gen.yaml). The shippe
 
 Maintenance writes model logs and `maintenance_<id>.json` reports under `log_v5/EcosystemGen/`, with membership in `configs/ecosystem_config.json` and queue/check history in `configs/ecosystem_pending.json`. Pending environments are an explicit outcome; the CLI reports admission exclusions or API/validation failures as errors.
 
-ScenGen logs and `batch_<id>.json` summaries default to `log_v5/ScenGen/`. Summaries save the selected ecosystem definition, target environments, chain outcomes, errors, and artifact paths. Scheduling attempts are recorded before model work, so failed attempts count too; they are not evidence of successful tool use. Inspect `lifecycles_completed`, `valid_tasks`, and `qualified_graders` separately. Task checkpoints and exports follow QueryGen's configuration.
+`batch_<id>.json` summaries default to `log_v5/ScenGen/`. Once a Plan is accepted, the lifecycle's task folder holds its Plan and every stage's logs ([layout](../query_gen/README.md#saved-tasks)); a lifecycle that fails earlier keeps its logs in `log_v5/ScenGen/`. Summaries save the selected ecosystem definition, target environments, chain outcomes, errors, and artifact paths. Scheduling attempts are recorded before model work, so failed attempts count too; they are not evidence of successful tool use. Inspect `lifecycles_completed`, `valid_tasks`, and `qualified_graders` separately. Task folders and exports follow QueryGen's configuration.
 
 ## File structure
 

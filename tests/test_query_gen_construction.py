@@ -1825,3 +1825,91 @@ def test_solver_probe_records_the_judged_outcome_and_design_sees_it(monkeypatch)
         trajectory=result[0], final_state=result[1], termination_reason=result[2]))
     asyncio.run(execute_stage.solver_probe(gen, context, task))
     assert task.construction["solver_probe"]["solved"] is True and not judge_calls
+
+
+def _saving_gen(tmp_path):
+    from src.gen import GenLogger
+
+    gen = object.__new__(QueryGen)
+    gen.config = SimpleNamespace(save_folder=tmp_path / "task", environment_config_path="configs/v5.json")
+    gen.logger = GenLogger(tmp_path / "log", stage="QueryGen")
+    gen._task_folders = {}
+    gen.tool_manager = SimpleNamespace(builtin_servers=["Clock"], _servers={
+        "Requests": {"path": "envs/tools/Requests.py", "source_code": b"class Requests: ...\n"},
+        "Clock": {"path": "src/tools/clock.py", "source_code": b"class Clock: ...\n"},
+        "Unused": {"path": "envs/tools/Unused.py", "source_code": b""},
+    })
+    return gen
+
+
+def _saved_lifecycle():
+    def turn(phase, step):
+        best = Task(query=f"Handle {phase}\r\n", candidate_index=1, covered=[phase], validity_status="valid",
+                    grade_fcn="def grade_fcn(*_):\r\n    return {}\n", construction={"cases": [step]})
+        return Turn(start_time=f"2026-10-0{step + 1}T09:00:00", init_state={"Requests": {"n": step}},
+                    final_state={"Requests": {"n": step + 1}}, next_state={"Requests": {"n": step + 1}},
+                    tasks=[Task(query="rejected", covered=[phase]), best], best_task=best)
+
+    plan = {"persona": "Ops lead", "scenario": "Requests pile up.", "phases": []}
+    scenario = Scenario(
+        narrative="Requests pile up.", start_time="2026-10-01T09:00:00",
+        phases=[Phase(id=f"p{i}", status=status, envs=["Requests"],
+                      event=Event(f"Event {i}", f"2026-10-0{i + 1}T09:00:00"))
+                for i, status in enumerate(["done", "done", "skipped"])],
+        state={"Requests": {"n": 0}}, seed_receipt={"manifest": []},
+        turns=[turn("p0", 0), turn("p1", 1)],
+    )
+    return QueryGenContext(config=None, id="abcdef0123456789", envs=["Requests"],
+                           persona="Ops lead", plan=plan, scenarios=[scenario])
+
+
+def test_task_folder_holds_one_snapshot_and_runnable_phases_that_load_back(tmp_path):
+    from src.utils.query_sample import load_environment_registry, load_query_sample, query_sample_paths
+
+    gen, context = _saving_gen(tmp_path), _saved_lifecycle()
+    sample = gen._save_sample(context, status="finalized", outcome="succeeded")
+    folder = gen.task_folder(context)
+    assert folder == tmp_path / "task" / f"requests_{folder.name.split('_')[1]}_abcdef01"
+    assert sorted(path.name for path in folder.iterdir()) == ["envs", "lifecycle.json", "phase_0", "phase_1", "plan.json"]
+    assert sorted(path.name for path in (folder / "envs").iterdir()) == ["Clock.py", "Requests.py"]
+    assert json.loads((folder / "plan.json").read_text()) == context.plan
+    # Runnable material is split from diagnostics; text keeps its exact line endings
+    assert (folder / "phase_1" / "task.md").read_bytes() == b"Handle p1\r\n"
+    assert sorted(json.loads((folder / "phase_1" / "state.json").read_text())) == ["final_state", "init_state", "next_state"]
+    record = json.loads((folder / "phase_1" / "task.json").read_text())
+    assert (record["phase"], record["previous_phase"]) == ("phase_1", "phase_0")
+    assert not {"query", "grade_fcn", "construction"} & set(record["best_task"])
+    assert [task["query"] for task in json.loads((folder / "phase_1" / "construction.json").read_text())["candidates"]] == ["rejected"]
+
+    assert sample["scenarios"] == [asdict(scenario) for scenario in context.scenarios]
+    assert sample["plan"] == context.plan and sample["environment_config_path"] == str((folder / "lifecycle.json").resolve())
+    assert load_environment_registry(folder / "lifecycle.json")["Requests"]["path"] == str((folder / "envs/Requests.py").resolve())
+    phase = load_query_sample(folder / "phase_0")
+    assert phase["task_selection"] == {"scenario": 0, "turn": 0} and len(phase["scenarios"][0]["turns"]) == 1
+    assert [item["status"] for item in phase["scenarios"][0]["phases"]] == ["done", "pending", "skipped"]
+
+    (tmp_path / "task" / "planned_only").mkdir()
+    (tmp_path / "task" / "planned_only" / "plan.json").write_text("{}")
+    assert query_sample_paths(tmp_path / "task") == [folder]
+    assert query_sample_paths(tmp_path / "task" / "planned_only") == []
+    gen.tool_manager._servers["Requests"]["source_code"] = b"class Requests: changed\n"
+    with pytest.raises(ValueError, match="changed within lifecycle"):
+        gen._save_sample(context, status="finalized", outcome="succeeded")
+
+
+@pytest.mark.asyncio
+async def test_lifecycle_logs_move_into_its_task_folder(tmp_path):
+    from src.gen import Gen, GenLogger
+
+    logger = GenLogger(tmp_path / "log", stage="QueryGen")
+    logger.add_log("abc", "PlanAgent", {"output": "plan"})
+    logger.save_progress("abc")
+    assert (tmp_path / "log" / "in_progress" / "abc.json").is_file()
+    logger.task_logs["abc"] = tmp_path / "task" / "t" / "logs"
+    logger.save_progress("abc")
+    assert (tmp_path / "task/t/logs/QueryGen/in_progress/abc.json").is_file()
+
+    name = await Gen.dump_log(SimpleNamespace(logger=logger), "abc", "design")
+    assert name.endswith("_design.json")
+    assert json.loads((tmp_path / "task/t/logs/QueryGen" / name).read_text())["PlanAgent"] == [{"output": "plan"}]
+    assert not list(tmp_path.rglob("in_progress/*.json"))

@@ -20,75 +20,53 @@ After acceptance, GradeGen constructs independent positive and negative cases an
 
 ## Saved tasks
 
-`save_folder` is the task root (production: `task`); `data_folder` is the
-training export root (production: `data_v5`). Each planned lifecycle owns one task
-folder, and its phases are children of that folder. New folders default to
-`<business-systems>_<generation-date>_<short-id>`; a descriptive business topic can
-replace the systems part when naming an existing task. The internal lifecycle ID is
-retained for checkpoints, logs and training-row identity:
+`save_folder` is the task root (production: `task`) and `data_folder` the training export
+root (production: `data_v5`). Each planned lifecycle owns one self-contained task folder,
+named `<first-two-envs>_<date>_<id8>`; the full lifecycle id stays in `lifecycle.json`,
+logs and training rows. Each fact is stored once:
 
 ```text
-task/
-└── <task_name>/
-    ├── scenario.json               # Exact PlanAgent <plan> outcome
-    ├── log.json                    # Complete ScenGen / QueryGen / GradeGen records
-    ├── phase_0/
-    │   ├── task.md                 # Exact selected user request
-    │   ├── scenario.json           # History, reference, specs, qualification and bindings
-    │   ├── state.json              # Scenario opening, phase initial / final / next state
-    │   ├── reward.py               # Exact grade_fcn; empty if no grader was produced
-    │   └── envs/*.py               # Loaded environment implementations for this phase
-    └── phase_1/                    # Same five entries
-
-data_v5/
-├── sft/*.jsonl                     # Task SFT and Judge SFT
-└── rl/*.jsonl                      # verl RL and slime RL
+task/<task_name>/
+├── plan.json            # PlanAgent outcome (persona, scenario, phases), never rewritten by later stages
+├── lifecycle.json       # Resume state: id, status/outcome, persona, envs, phase statuses, Seed receipt,
+│                        #   opening state, current turn, metrics, judge prompts, environment bindings
+├── envs/<Env>.py        # The environment code this lifecycle ran on, built-ins included
+├── logs/<Stage>/        # ScenGen, QueryGen and GradeGen agent logs; in_progress/ while running
+└── phase_<k>/           # One committed plan phase
+    ├── task.md          # The user request
+    ├── reward.py        # The grader; empty if none was produced
+    ├── state.json       # init_state, final_state, next_state
+    ├── task.json        # task_id, phase, previous_phase, times, Advance record, selected task
+    │                    #   (spec, reference, grade spec and qualification)
+    └── construction.json  # Diagnostics: the selected task's construction record and rejected candidates
 ```
 
-The root `scenario.json` contains only the original Plan's `persona`, `scenario` and
-`phases`. Seed state, generated queries, references, grading and progress never overwrite
-that Plan. An existing sample recovers its original Plan from the recorded PlanAgent
-output when available. `log.json` is saved once for the entire task and refreshed at
-ScenGen completion; stage logs also remain in their usual `log_v5` folders.
+ScenGen opens the folder once the Plan is accepted, so Plan and Seed logs already land in
+it; a lifecycle that fails before that keeps its logs in `log_v5/ScenGen/`. QueryGen rewrites
+the phases and `lifecycle.json` (last, so it never names a missing phase) at every commit and
+at termination, and exports the cumulative training rows to `data_v5/{sft,rl}/query_<id>_*.jsonl`.
+The batch summary `log_v5/ScenGen/batch_<id>.json` lists each lifecycle's task folder.
 
-All phases share the lifecycle `task_id`. The zero-based `phase_id` and
-`previous_phase_id` identify their directory and predecessor. Each phase's `state.json`
-contains `scenario_state`, `init_state`, `final_state` and `next_state`. Its
-`scenario.json` records relative environment bindings, public history and the selected
-reference / grading material. Earlier committed turns are referenced by sibling paths,
-so their state and scoring code are not copied into every later phase. Copy the entire
-task folder to replay or regrade it with the shared ToolAgent runtime. This directory
-layout does not create a process or container sandbox. Private materials and logs never
+`lifecycle.json` doubles as the task's environment registry: ToolManager resolves its
+bindings to `envs/`, so a copied task replays, regrades and trains on the code it was built
+with. ToolManager captures source bytes and the original source path at registration, so the
+input-identity check still detects a changed implementation. Saving refuses to overwrite a
+snapshot whose code changed within a lifecycle.
+
+`load_query_sample()` reads a task folder (the whole lifecycle), a phase folder (the lifecycle
+as it stood when that phase committed, exporting only that phase) or a raw sample JSON from
+before task folders. `query_sample_paths()` finds each task once under a root and skips
+folders that hold only a Plan. Resuming a task folder (`QueryGen.gen(ckpt_path=...)`,
+`CKPT_PATHS` in `run_gen.py`) continues it in place under the same id; resuming a phase folder
+starts a new task branched from that phase. Data conversion, reference replay, GradeGen resume
+and EnvEval accept these paths, and the conversion CLIs default to `task`. Train/validation
+splitting keeps all phases of one task together. `scripts/gen/migrate_task_folders.py`
+converts folders saved in the earlier `scenario.json` / `log.json` layout.
+
+The later phase keeps the frozen reference dialogue and the opening state after Advance;
+a Solver running a whole lifecycle would instead carry its own messages and world state.
+The folder layout is not a process or container sandbox. Private material and logs never
 enter the Solver prompt.
-
-The later phase retains frozen reference dialogue and the opening state after Advance.
-A Solver executing an entire lifecycle must instead carry its own preceding messages and
-world state. This change does not add that episode runner or an EnvEvolve agent;
-`phase_1` currently remains the next phase produced by the existing Advance flow.
-
-Generator progress and uncommitted work stay in
-`log_v5/QueryGen/checkpoints/<task_id>.json`. Resuming this checkpoint preserves the
-original ID and task folder; a selected phase can still seed a new generation branch.
-
-`load_query_sample()` accepts a task folder, phase folder, generation checkpoint or
-existing raw JSON. `query_sample_paths()` discovers each phase once under `task/` and
-ignores root Plans, states and logs. Data conversion, reference replay, GradeGen resume
-and EnvEval accept these paths. Each phase exports only itself while retaining prior
-history. SFT, Judge SFT, verl RL and slime RL keep their schemas and eligibility rules;
-RL environment paths point to the corresponding phase's snapshot registry. Exports stay
-in `data_v5/sft/` and `data_v5/rl/` as cumulative files per task. Bulk train / validation
-splitting keeps all phases of one task together.
-
-The Python data-conversion CLIs also default to `task` as their input, matching
-the export shell scripts. Omit `--raw_data_folder` (task SFT / RL) or `--data-dir`
-(Judge SFT) to discover the saved phases. Use those options for another task root
-or existing raw JSON directory; `data_v5` remains the training export root.
-
-ToolManager captures source bytes at registration. Snapshots preserve those bytes and
-the original logical source path, so moving a task keeps an unchanged grader qualified.
-The existing input-identity check still detects a changed implementation; no additional
-hash protocol or relaxed grading rule is introduced. EnvGen still writes its normal
-environment files; phase snapshots copy the loaded versions.
 
 `execute.execute_plan()` and `execute.replay_public_calls()` are the deterministic public-tool boundary. `scripts/gen/run_rollout.py` can replay saved reference calls without changing the lifecycle. Contrast case generation, evidence shaping, grader implementation, and grader audit live under `src/gen/grade_gen/`. Contrast writes one near-miss per Design check as an edit of the reference plan, each counting as negative coverage only for the check it targets, plus an independently executed heldout alternative; cases run concurrently.
 

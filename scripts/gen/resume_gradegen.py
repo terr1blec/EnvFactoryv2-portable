@@ -1,12 +1,12 @@
-"""Rebuild Contrast packets and rerun GradeGen for tasks saved in QueryGen checkpoints.
+"""Rebuild Contrast packets and rerun GradeGen for saved tasks.
 
 Fast iteration on GradeGen without a full run: each selected task reruns the production
 `_grade_for_commit` (Contrast -> Grade -> Audit -> heldout) from its saved opening world, reference
-and Judge labels. Nothing is committed back to the checkpoints.
+and Judge labels. Nothing is written back to the task folders; logs go to log_v5/GradeGenResume/<tag>.
 
     python scripts/gen/resume_gradegen.py --batch log_v5/ScenGen/batch_<id>.json [--batch ...]
-    python scripts/gen/resume_gradegen.py log_v5/QueryGen/checkpoints/<id>.json --only 0:1
-    python scripts/gen/resume_gradegen.py task/<lifecycle_id>
+    python scripts/gen/resume_gradegen.py task/<task_name> --only 0:1
+    python scripts/gen/resume_gradegen.py task/<task_name>/phase_1
 
 `--reuse log_v5/GradeGenResume/<tag>` keeps each task's Contrast packet from that prior resume, and
 `--keep-cases` keeps the checkpoint's own packet; both rerun only Grade -> Audit -> heldout. Tasks whose
@@ -41,10 +41,9 @@ def _checkpoints(args) -> list[str]:
     paths = list(args.checkpoints)
     for batch in args.batch:
         for chain in json.loads(Path(batch).read_text(encoding="utf-8"))["chains"]:
+            # Task folders, or raw samples from batches before task folders existed
             paths += [path for path in chain["artifacts"]
-                      if Path(path).resolve().is_relative_to(ROOT / "task")
-                      or Path(path).resolve().is_relative_to(ROOT / "data_v5")
-                      or Path(path).parent.name == "checkpoints"]
+                      if (Path(path) / "lifecycle.json").is_file() or path.startswith("data_v5/")]
     return paths
 
 

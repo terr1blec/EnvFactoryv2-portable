@@ -193,6 +193,18 @@ class QueryGenContext:
         return turn
 
 
+def _plan_of(sample: dict) -> dict:
+    """A raw sample from before plans were saved: its Plan, rebuilt from the scenario."""
+    if not sample.get("scenarios"):
+        return {}
+    scenario = sample["scenarios"][0]
+    return {"persona": sample.get("persona", ""), "scenario": scenario["narrative"], "phases": [
+        {"at": phase["event"]["scheduled_at"], "event": phase["event"]["description"],
+         "situation": phase["event"].get("situation", ""), "envs": phase["envs"]}
+        for phase in scenario["phases"]
+    ]}
+
+
 class QueryGen(Gen):
     def __init__(
         self,
@@ -208,14 +220,24 @@ class QueryGen(Gen):
         self.lifecycle_runtime = LifecycleRuntime(self.tool_manager)
         self.grade_gen = GradeGen(grade_gen_config)
         self.grade_gen._request_gate = self._request_gate # One gate bounds QueryGen and its GradeGen together
-        self._task_folders = {}
+        # One id -> logs map for both stages; ScenGen joins it too
+        self.grade_gen.logger.task_logs = self.logger.task_logs
+        self._task_folders: Dict[str, Path] = {}
 
-    def task_folder(self, context_id: str) -> Path:
-        """Each lifecycle owns one folder; checkpoints retain its saved location."""
-        return self._task_folders.get(context_id, self.config.save_folder / context_id)
+    def task_folder(self, context: QueryGenContext) -> Path:
+        """Each lifecycle owns one folder, named on first use; its logs are written there."""
+        if context.id not in self._task_folders:
+            # Name the business systems without exposing a long opaque ID
+            topic = "-".join(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", name).lower()
+                             for name in context.envs[:2] or ["unplanned"])
+            self.use_task_folder(context.id, self.config.save_folder / (
+                f"{topic}_{datetime.now():%Y%m%d}_{context.id[:8]}"
+            ))
+        return self._task_folders[context.id]
 
-    def checkpoint_path(self, context_id: str) -> Path:
-        return self.config.log_folder / "checkpoints" / f"{context_id}.json"
+    def use_task_folder(self, context_id: str, folder: Path) -> None:
+        self._task_folders[context_id] = Path(folder)
+        self.logger.task_logs[context_id] = Path(folder) / "logs"
 
     def load_models(self):
         """Load models and settings through litellm interface."""
@@ -852,20 +874,9 @@ class QueryGen(Gen):
         }
         if context.plan:
             sample["plan"] = deepcopy(context.plan)
-        if context.id not in self._task_folders:
-            # Describe the business systems without exposing a long opaque ID.
-            names = context.envs[:2] or ["unplanned"]
-            topic = "-".join(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", name).lower()
-                             for name in names)
-            self._task_folders[context.id] = self.config.save_folder / (
-                f"{topic}_{datetime.now():%Y%m%d}_{context.id[:8]}"
-            )
-        from src.data.task_bundle import save_task_bundle
-        save_path = save_task_bundle(
-            sample, self.task_folder(context.id), self.tool_manager,
-            self._task_logs(context.id), self.checkpoint_path(context.id),
-        )
-        self.logger.logger.info("✅ Query sample saved to %s", save_path)
+        from src.data.task_bundle import save_task
+        save_path = save_task(sample, self.task_folder(context), self.tool_manager)
+        self.logger.logger.info("✅ Task saved to %s", save_path)
         self.logger.logger.info(
             "📊 Turns %d | Phases done %d, skipped %d | Qualified %d, diagnostic %d",
             metrics["turns"], metrics["phases_done"],
@@ -874,20 +885,12 @@ class QueryGen(Gen):
         )
         return load_query_sample(save_path)
 
-    def _task_logs(self, context_id: str) -> dict:
-        from src.data.task_bundle import collect_logs
-        loggers = {"QueryGen": self.logger, "GradeGen": self.grade_gen.logger}
-        if hasattr(self, "scen_logger"):
-            loggers["ScenGen"] = self.scen_logger
-        return collect_logs(context_id, loggers)
-
     async def terminate(
         self,
         context: QueryGenContext,
         error: Optional[str] = None,
     ) -> None:
         """Persist final artifacts, dump the run log, and close sessions."""
-        # Settle the stage log before capturing the complete task logs.
         await self.dump_log(
             context.id,
             f"design_{self.config.design_model}",
@@ -933,13 +936,12 @@ class QueryGen(Gen):
         try:
             if ckpt_path:
                 ckpt = load_query_sample(ckpt_path)
+                registry = Path(ckpt["environment_config_path"])
+                # A whole task resumes in place; a selected phase branches into a new task
                 if not ckpt.get("task_selection"):
                     context.id = ckpt["id"]
-                checkpoint = Path(ckpt_path)
-                checkpoint = checkpoint / "scenario.json" if checkpoint.is_dir() else checkpoint
-                folder = json.loads(checkpoint.read_text(encoding="utf-8")).get("task_folder_path")
-                if folder and not ckpt.get("task_selection"):
-                    self._task_folders[context.id] = (checkpoint.parent / folder).resolve()
+                    if registry.name == "lifecycle.json":
+                        self.use_task_folder(context.id, registry.parent)
                 if ckpt["environment_config_path"] != str(self.config.environment_config_path):
                     from src.gen.lifecycle import LifecycleRuntime
                     self.tool_manager = ToolManager(ckpt["environment_config_path"])
@@ -947,7 +949,7 @@ class QueryGen(Gen):
                     self._replace_config(environment_config_path=ckpt["environment_config_path"])
                 context.envs = ckpt["envs"]
                 context.persona = ckpt.get("persona", "")
-                context.plan = ckpt.get("plan", {})
+                context.plan = ckpt.get("plan") or _plan_of(ckpt)
                 for index, item in enumerate(ckpt.get("scenarios", [])):
                     if not isinstance(item, dict) or not item.get("seed_receipt"):
                         raise ValueError(
@@ -960,6 +962,9 @@ class QueryGen(Gen):
                 for scenario in context.scenarios[:-1]:
                     self._validate_checkpoint_replay(scenario)
                 self.logger.logger.info("📌 Resumed from checkpoint %s | envs: %s", ckpt_path, ", ".join(context.envs))
+            # Open the folder before any stage logs; ScenGen already opened it at Plan time
+            if context.envs:
+                self.task_folder(context)
             if not finalize:
                 if not context.phases:
                     raise ValueError("QueryGen.gen() requires a checkpoint or an already-planned context.")

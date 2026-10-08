@@ -75,7 +75,7 @@ Standalone callers must provide `GradeGenContext.audit_case_runner` using a veri
 public execution path; [resume_gradegen.py](../../../scripts/gen/resume_gradegen.py) does so
 through QueryGen's `_grade_for_commit`. It reruns the whole packet (Contrast, Grade, Audit,
 heldout) for saved tasks, for fast GradeGen iteration without a full run. `--keep-cases` keeps
-each checkpoint's own Contrast packet and `--reuse <prior resume folder>` keeps a prior resume's;
+each task's own Contrast packet and `--reuse <prior resume folder>` keeps a prior resume's;
 both rerun only Grade, Audit and heldout. A heldout refresh appends `_fresh` cases to the saved
 packet. Commands are in the [generation guide](../README.md#replay-and-debug).
 Resume defaults to two concurrent tasks, persists the summary after each result, and

@@ -44,7 +44,8 @@ counts. An unavailable or unknown requested ecosystem fails selection.
 The shipped configs use one batch, three lifecycles, and at most two phases.
 `run_scengen.py` delegates to the same production function and continues through
 task generation and grading. To resume standalone QueryGen runs, set `CKPT_PATHS`
-in [run_gen.py](../../scripts/gen/run_gen.py); that branch uses its saved checkpoints.
+in [run_gen.py](../../scripts/gen/run_gen.py) to task folders: a task continues in place,
+a phase folder starts a new task branched from that phase.
 
 ## Develop environments and maintain membership
 
@@ -65,25 +66,26 @@ queue handling, membership caps, persistence, and CLI overrides.
 Replay the saved reference on its frozen opening state:
 
 ```bash
-python scripts/gen/run_rollout.py --checkpoint path/to/sample.json
+python scripts/gen/run_rollout.py --checkpoint task/<task_name>/phase_1 --task 1
 ```
 
 This executes calls without advancing the lifecycle or running judges. Its
 `audited: false` result and exit status do not establish task success.
-`--scenario`, `--turn`, and `--task` select zero-based checkpoint entries.
+A phase folder selects its scenario and turn (`--scenario` / `--turn` select within a whole task).
+`--task` indexes the turn's candidates, rejected drafts included; the selected one is `best_task.candidate_index`.
 
 Rebuild the Contrast packet and rerun GradeGen for every valid committed task of saved runs:
 
 ```bash
 python scripts/gen/resume_gradegen.py --batch log_v5/ScenGen/batch_<id>.json --tag <name>
-python scripts/gen/resume_gradegen.py path/to/sample.json --only 0:1
-python scripts/gen/resume_gradegen.py path/to/sample.json --only 0:1 --keep-cases
+python scripts/gen/resume_gradegen.py task/<task_name> --only 0:1
+python scripts/gen/resume_gradegen.py task/<task_name>/phase_1 --keep-cases
 ```
 
 This is the fast GradeGen iteration loop: no Design, Propose or lifecycle work runs.
-`--keep-cases` reuses the checkpoint's saved Contrast cases and reruns only Grade, Audit and heldout.
+`--keep-cases` reuses the task's saved Contrast cases and reruns only Grade, Audit and heldout.
 Logs and `summary.json` (qualification, case executors, findings and cost by agent)
-go to `log_v5/GradeGenResume/<tag>/`; checkpoints remain unchanged.
+go to `log_v5/GradeGenResume/<tag>/`; task folders remain unchanged.
 The default concurrency is two (`--concurrency` overrides it). The summary updates
 after each task and separates completed qualification from provider errors and tasks
 not started after balance exhaustion.
@@ -94,15 +96,14 @@ Default production paths come from the stage YAML files:
 
 | Artifact | Default location |
 |---|---|
-| ScenGen stage logs and batch accounting | `log_v5/ScenGen/`, including `batch_<id>.json` |
-| QueryGen agent traces | `log_v5/QueryGen/` |
-| GradeGen agent traces | `log_v5/GradeGen/` |
-| Planned tasks and phase snapshots | `task/<task_name>/`, with the Plan, full log and `phase_*/` directories |
-| Generation checkpoints | `log_v5/QueryGen/checkpoints/<lifecycle_id>.json` |
+| One planned lifecycle: Plan, resume state, environment snapshot, agent logs, phases | `task/<task_name>/` ([layout](query_gen/README.md#saved-tasks)) |
+| Batch accounting, with each lifecycle's task folder | `log_v5/ScenGen/batch_<id>.json` |
+| Logs of lifecycles that failed before their Plan was accepted | `log_v5/ScenGen/` |
+| GradeGen resume experiments | `log_v5/GradeGenResume/<tag>/` |
 | SFT and RL exports | `data_v5/sft/` and `data_v5/rl/` |
 
 Use the batch summary's chain IDs and artifact paths to collect one cohort.
-During a run, inspect console milestones and generation checkpoints; the batch
+During a run, inspect console milestones and `task/<task_name>/logs/*/in_progress/`; the batch
 summary is written at scheduling and completion, so its initial zero counts are
 not a live progress meter. Inspect the final process exit status and final summary.
 

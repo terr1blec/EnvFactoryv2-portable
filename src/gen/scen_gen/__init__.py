@@ -4,6 +4,7 @@ import json
 import random
 import re
 import traceback
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
@@ -13,6 +14,7 @@ from dotenv import load_dotenv
 
 from agents import Agent, set_tracing_disabled
 
+from src.data.task_bundle import save_plan
 from src.gen import Gen, GenConfig
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig, QueryGenContext
@@ -190,7 +192,7 @@ class ScenGen(Gen):
         self.query_gen = QueryGen(query_gen_config, grade_gen_config, tool_manager=self.tool_manager)
         self.query_gen.seed_environments = self._seed_environment_states
         super().__init__(config)
-        self.query_gen.scen_logger = self.logger
+        self.logger.task_logs = self.query_gen.logger.task_logs
         self._rng = random.Random(self.config.seed)
         self.ecosystem = {}
         self.last_batch_summary = {}
@@ -393,6 +395,8 @@ class ScenGen(Gen):
             phases=phases,
         ))
         self._commit_phases(chain, phases)
+        # From here on the lifecycle's logs, including this Plan, belong to its task folder
+        save_plan(self.query_gen.task_folder(chain), chain.plan)
 
     @retry("seed_agent")
     async def _seed_environment_states(
@@ -552,13 +556,13 @@ class ScenGen(Gen):
         for chain in chains:
             tasks = [turn.best_task for turn in chain.turns if turn.best_task is not None]
             valid = [task for task in tasks if task.validity_status == "valid"]
+            # A lifecycle that failed before its plan was accepted has only stage logs
             artifacts = sorted(str(path) for folder in (
                 self.config.log_folder, self.query_gen.config.log_folder,
                 self.query_gen.grade_gen.config.log_folder,
             ) for path in Path(folder).glob(f"*_id{chain.id[:8]}.json"))
-            bundle = self.query_gen.checkpoint_path(chain.id)
-            if bundle.is_file():
-                artifacts.append(str(bundle))
+            if chain.id in self.query_gen._task_folders:
+                artifacts.append(str(self.query_gen._task_folders[chain.id]))
             rows.append({
                 "id": chain.id,
                 "stage": self._stages.get(chain.id, "pending"),
@@ -650,10 +654,6 @@ class ScenGen(Gen):
                 await self.dump_pending_logs()
                 await self.query_gen.dump_pending_logs()
                 await self.query_gen.grade_gen.dump_pending_logs()
-                from src.data.task_bundle import save_task_logs
-                for chain in active:
-                    save_task_logs(self.query_gen.task_folder(chain.id), chain.id,
-                                   self.query_gen._task_logs(chain.id))
             finally:
                 summary_error = None
                 try:

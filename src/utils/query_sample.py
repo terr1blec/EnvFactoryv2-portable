@@ -2,87 +2,78 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
+from src.data.task_bundle import LIFECYCLE, PLAN
+
+
+def _read(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
 
 def load_query_sample(path: str | Path) -> dict:
-    """Read a task, one phase, a generation checkpoint or an existing sample."""
+    """Read a task folder, one of its phase folders, or a raw sample JSON."""
     path = Path(path)
-    if path.is_dir():
-        path = path / "scenario.json"
-    value = json.loads(path.read_text(encoding="utf-8"))
-    # The root scenario is only the Plan. Runnable phases own their registries.
-    if set(value) == {"persona", "scenario", "phases"}:
-        phases = query_sample_paths(path.parent)
-        if not phases:
-            raise ValueError(f"No committed phases in {path.parent}")
-        sample = load_query_sample(phases[-1])
-        sample.pop("task_selection", None)
-        return sample
-    bundled = "environment_bindings" in value
-    if "turn" in value and "context" in value:
-        sample = deepcopy(value["context"])
-        if path.with_name("state.json").is_file():
-            states = json.loads(path.with_name("state.json").read_text(encoding="utf-8"))
-            sample["scenarios"][-1]["state"] = states["scenario_state"]
-        sample["scenarios"][-1]["turns"].append(_bundle_turn(path, value))
-        sample["task_selection"] = {"scenario": value["scenario_index"], "turn": value["turn_index"]}
-    else:
-        sample = value
-    for scenario in sample.get("scenarios", []):
-        scenario["turns"] = [
-            _bundle_turn(path.parent / turn["task_path"] / "scenario.json")
-            if "task_path" in turn else turn
-            for turn in scenario.get("turns", [])
-        ]
-    if "environment_bindings" in sample:
-        sample.pop("environment_bindings")
-    sample.pop("task_collection_path", None)
-    sample.pop("task_folder_path", None)
-    if bundled:
-        sample["environment_config_path"] = str(path.resolve())
+    if path.is_file() and path.name in {LIFECYCLE, "task.json"}:
+        path = path.parent
+    if path.is_file():
+        return _read(path)
+    if (path / LIFECYCLE).is_file():
+        return _load_task(path)
+    if (path.parent / LIFECYCLE).is_file():
+        return _load_task(path.parent, phase=path.name)
+    raise ValueError(f"{path} is not a generated task, phase or sample.")
+
+
+def _load_task(folder: Path, phase: str | None = None) -> dict:
+    """The whole lifecycle, or the lifecycle as it stood when `phase` committed."""
+    sample = _read(folder / LIFECYCLE)
+    sample.pop("environment_bindings")
+    if (folder / PLAN).is_file():
+        sample["plan"] = _read(folder / PLAN)
+    # The task's own registry, so tools resolve to its environment snapshot
+    sample["environment_config_path"] = str((folder / LIFECYCLE).resolve())
+    for si, scenario in enumerate(sample["scenarios"]):
+        names = scenario["turns"]
+        if phase is not None and si == len(sample["scenarios"]) - 1:
+            if phase not in names:
+                raise ValueError(f"{phase} is not a committed phase of {folder}.")
+            names = names[:names.index(phase) + 1]
+            sample["current_turn"] = None
+            sample["task_selection"] = {"scenario": si, "turn": len(names) - 1}
+            for later in scenario["phases"][int(phase.removeprefix("phase_")) + 1:]:
+                if later["status"] == "done":
+                    later["status"] = "pending"
+        scenario["turns"] = [_load_phase(folder / name) for name in names]
     return sample
 
 
-def _bundle_turn(path: Path, bundle: dict | None = None) -> dict:
-    bundle = bundle or json.loads(path.read_text(encoding="utf-8"))
-    turn = deepcopy(bundle["turn"])
-    if path.with_name("state.json").is_file():
-        states = json.loads(path.with_name("state.json").read_text(encoding="utf-8"))
-        turn.update({key: states[key] for key in ("init_state", "final_state", "next_state")})
-    turn["best_task"]["query"] = path.with_name("task.md").read_bytes().decode("utf-8")
-    turn["best_task"]["grade_fcn"] = path.with_name("reward.py").read_bytes().decode("utf-8")
-    turn["tasks"] = [
-        deepcopy(turn["best_task"]) if candidate == {"selected": True} else candidate
-        for candidate in turn.get("tasks", [])
-    ]
+def _load_phase(folder: Path) -> dict:
+    turn = _read(folder / "task.json")
+    for key in ("task_id", "phase", "previous_phase"):
+        turn.pop(key)
+    turn.update(_read(folder / "state.json"))
+    diagnostics = _read(folder / "construction.json")
+    best = turn["best_task"]
+    # Bytes, so the request and grader keep their exact line endings
+    best["query"] = (folder / "task.md").read_bytes().decode("utf-8")
+    best["grade_fcn"] = (folder / "reward.py").read_bytes().decode("utf-8")
+    best["construction"] = diagnostics["construction"]
+    turn["tasks"] = sorted([*diagnostics["candidates"], deepcopy(best)],
+                           key=lambda task: task["candidate_index"])
     return turn
 
 
 def query_sample_paths(folder: str | Path) -> list[Path]:
-    """Discover runnable phases without treating Plans, states or logs as samples."""
+    """Each lifecycle once: task folders under a root, or raw sample JSON files."""
     folder = Path(folder)
-    catalog = folder if folder.name == "data.json" else folder / "data.json"
-    if catalog.is_file():
-        return [catalog.parent / task["path"] / "scenario.json"
-                for task in json.loads(catalog.read_text(encoding="utf-8"))["tasks"]]
-    if folder.is_file():
-        if folder.name == "scenario.json" and list(folder.parent.glob("phase_*/scenario.json")):
-            return query_sample_paths(folder.parent)
+    if folder.is_file() or (folder / LIFECYCLE).is_file() or (folder.parent / LIFECYCLE).is_file():
         return [folder]
-    phases = sorted(folder.glob("phase_*/scenario.json"))
-    if phases:
-        return phases
-    if (folder / "scenario.json").is_file():
-        return [folder / "scenario.json"]
-    task_phases = sorted(folder.glob("*/phase_*/scenario.json"))
-    if task_phases:
-        return task_phases
-    return sorted([*folder.glob("*.json"), *folder.glob("*/scenario.json"),
-                   *(path for catalog in folder.glob("task-*/data.json")
-                     for path in query_sample_paths(catalog))])
+    if (folder / PLAN).is_file():  # Planned, but QueryGen never ran
+        return []
+    return sorted([*(path.parent for path in folder.glob(f"*/{LIFECYCLE}")), *folder.glob("*.json")])
 
 
 def load_environment_registry(path: str | Path) -> dict:
-    """Resolve the relative environment files of a task or lifecycle bundle."""
+    """Resolve a task's `lifecycle.json` bindings to its environment snapshot."""
     path = Path(path)
     value = json.loads(path.read_text(encoding="utf-8"))
     if "environment_bindings" not in value:
