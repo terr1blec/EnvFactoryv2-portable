@@ -174,7 +174,8 @@ def parse_structured_output(text: str) -> dict:
     # Extract every properly closed <tag>...</tag> pair
     pattern = r'(?s)<([a-zA-Z_][a-zA-Z0-9_-]*)>(.*?)</\1>'
     for tag, content in re.findall(pattern, text):
-        content = strip_code_fences(content.strip())
+        # A prose mention of the tag before the real block opens the match early
+        content = strip_code_fences(content.rsplit(f"<{tag}>", 1)[-1].strip())
         try:
             parsed_content = json.loads(content)
         except json.JSONDecodeError:
