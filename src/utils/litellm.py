@@ -13,6 +13,17 @@ _DEGEN_MIN_SCAN_LEN = 5000
 _DEGEN_MIN_RUN_LEN = 2000
 _DEGEN_MAX_RETRIES = 2
 _DEGEN_PATTERN = re.compile(r'(.{1,32}?)(?:\1){199,}', re.DOTALL)
+_CONTEXT_OVERFLOW = re.compile(r"maximum context length of (\d+) tokens.*?(\d+) tokens from the input", re.DOTALL)
+_MIN_COMPLETION = 4096
+
+
+def _completion_that_fits(message: str) -> Optional[int]:
+    """Completion budget left by a server's context-overflow rejection, if the prompt leaves room."""
+    match = _CONTEXT_OVERFLOW.search(message)
+    if not match:
+        return None
+    room = int(match.group(1)) - int(match.group(2)) - 512
+    return room if room >= _MIN_COMPLETION else None
 
 
 def _truncate_degenerate(text: str) -> Optional[str]:
@@ -108,7 +119,17 @@ class DegenGuardLitellmModel(_DegenGuard, LitellmModel):
             return await super()._fetch_response(system_instructions, input, model_settings, *args, stream=True, **kwargs)
         # Stream internally: gateways drop long non-streamed generations (malformed body after ~6 min)
         settings = replace(model_settings, include_usage=True)
-        _, chunks = await super()._fetch_response(system_instructions, input, settings, *args, stream=True, **kwargs)
+        try:
+            _, chunks = await super()._fetch_response(system_instructions, input, settings, *args, stream=True, **kwargs)
+        except litellm.BadRequestError as exc:
+            # A bounded-context server rejects prompt plus max_tokens; shrink the completion to the room left
+            room = _completion_that_fits(str(exc))
+            if room is None or not settings.max_tokens or room >= settings.max_tokens:
+                raise
+            logging.getLogger(__name__).warning("Context nearly full; completion limited to %d tokens", room)
+            _, chunks = await super()._fetch_response(
+                system_instructions, input, replace(settings, max_tokens=room), *args, stream=True, **kwargs,
+            )
         response = litellm.stream_chunk_builder([chunk async for chunk in chunks])
         if response is None:
             raise litellm.InternalServerError("Stream ended without chunks", "litellm", self.model)
