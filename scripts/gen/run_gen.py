@@ -33,6 +33,8 @@ def _runtime_override() -> dict:
     for env, field in (("GEN_FREQUENCY_PENALTY", "frequency_penalty"), ("GEN_PRESENCE_PENALTY", "presence_penalty")):
         if (value := os.getenv(env)) is not None:
             overrides[field] = float(value)
+    if cap := os.getenv("GEN_MAX_TOKENS_CAP"):
+        overrides["max_tokens_cap"] = int(cap)
     if concurrency := os.getenv("GEN_MAX_CONCURRENT_REQUESTS"):
         overrides["max_concurrent_requests"] = int(concurrency)
     return overrides

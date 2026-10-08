@@ -338,6 +338,7 @@ class GenConfig:
     presence_penalty: float = 0.0
     frequency_penalty: float = 0.3
     max_tokens: int = 131072
+    max_tokens_cap: Optional[int] = None  # Serving limit: prompt plus completion must fit the server context
     request_timeout: float = 900.0
     connection_retry_delay: float = 10.0
     connection_max_retries: int = 5
@@ -512,6 +513,8 @@ class Gen(ABC):
         if effort not in {"none", "low", "medium", "high", "xhigh", "max"}:
             raise ValueError(f"Unsupported reasoning effort: {effort}")
         max_tokens = self.config.max_tokens if max_tokens is None else max_tokens
+        if self.config.max_tokens_cap:
+            max_tokens = min(max_tokens, self.config.max_tokens_cap)
         if getattr(getattr(self, "template", None), "native_tool_calls", False):
             return ModelSettings(
                 reasoning=Reasoning(effort=effort), parallel_tool_calls=False,
