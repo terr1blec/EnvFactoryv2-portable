@@ -54,8 +54,9 @@ verification. Stage behavior is documented beside the implementation:
 - [GradeGen](src/gen/grade_gen/README.md): Contrast, executable Audit, and qualification.
 
 A valid task can have a failed grader; a completed lifecycle can have no qualified
-grader. Read those outcomes separately. Difficulty ratings and the solver probe
-(`construction.solver_probe`) are measurements, not gates.
+grader. Read those outcomes separately. The solver probe (`construction.solver_probe`)
+labels difficulty beside grading; it is not an acceptance gate. Graders read tool use and
+final state only, never the final reply.
 
 ## Independent evaluation
 

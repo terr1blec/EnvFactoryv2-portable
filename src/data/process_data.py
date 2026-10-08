@@ -11,6 +11,7 @@ from src.gen.grade_gen.evidence import (
     candidate_input_identity,
     qualification_evidence_digest,
 )
+from src.gen.query_gen.execute import probe_outcome
 from src.gen.query_gen.query import load_turn, render_turns
 from src.tools.tool_manager import ToolManager
 from src.utils.parser import to_JSON
@@ -272,8 +273,9 @@ def _task_metrics(task: dict, reference: dict) -> dict:
     construction = task.get("construction") or {}
     return {
         "grade_score": float(reference.get("grade_score") or 0.0),
-        "grade_separation": construction.get("grade_separation"),
+        # Older checkpoints carry the Forward Judge's rating; newer ones only the probe
         "difficulty": (construction.get("difficulty") or {}).get("level"),
+        "solver_probe": probe_outcome(construction.get("solver_probe")),
     }
 
 

@@ -103,7 +103,10 @@ def _saved_packet(reuse: Path | None, path: str, s: int, t: int) -> dict | None:
     if (not construction.get("cases") or construction.get("failed_case")
             or (construction.get("qualification") or {}).get("stage") == "contrast"):
         return None
-    return {"cases": deepcopy(construction["cases"]), "input_identity": construction["input_identity"],
+    # Contrast no longer builds a paraphrase or heldout negative; drop them so older packets grade as new ones
+    cases = [case for case in construction["cases"]
+             if not case["id"].startswith(("paraphrase", "heldout_negative"))]
+    return {"cases": deepcopy(cases), "input_identity": construction["input_identity"],
             "edit_rejections": construction.get("edit_rejections") or {}}
 
 
@@ -117,7 +120,7 @@ def _usage(log_folder: Path, context_id: str) -> dict:
             if not isinstance(entries, list):
                 continue
             agent = key.split(":")[0]
-            if agent == "ContrastAgent" and key.endswith(":edits"):
+            if agent == "ContrastAgent" and key.endswith((":edits", ":edits:retry")):
                 agent = "ContrastAgent/edits"
             for entry in entries:
                 usage = entry["usage"]

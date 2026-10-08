@@ -18,6 +18,7 @@ from src.gen.grade_gen.grade import (
     bind_grade_spec,
     compile_grade_fcn,
     grade_spec_from_contract,
+    implementation_source,
     validate_grade_implementation,
 )
 from src.gen.grade_gen.prompts import (
@@ -27,7 +28,6 @@ from src.gen.grade_gen.prompts import (
     GRADE_AGENT_USER_PROMPT,
     GRADE_REVISE_PROMPT,
     HELDOUT_ALTERNATIVE_INSTRUCTION,
-    HELDOUT_NEGATIVE_INSTRUCTION,
 )
 from src.gen.grade_gen.state import (
     BLOCKING_KINDS,
@@ -42,8 +42,8 @@ from src.gen.grade_gen.state import (
     render_json,
     render_mismatch_rationales,
     render_outcomes,
-    separation,
     trial_key,
+    uncovered_checks,
     unwrap_payload,
     validate_context,
     validate_contrast_labels,
@@ -93,6 +93,7 @@ class GradeGenContext:
     noop_evidence: str = ""
     input_identity: Dict[str, object] = field(default_factory=dict)
     audit_trials: List[dict] = field(default_factory=list)
+    audit_budget: int = MAX_AUDIT_CASES # grows by the checks Contrast left without a near-miss
     audit_rejections: List[dict] = field(default_factory=list) # executed cases without usable labels
     # QueryGen supplies the existing disposable public execution / replay / Judge path.
     audit_case_runner: Optional[Callable[[dict, str], Awaitable[dict]]] = None
@@ -104,13 +105,7 @@ class GradeGenContext:
     grade_feedback: Dict[str, object] = field(default_factory=dict)
     validation_findings: List[dict] = field(default_factory=list)
 
-    separation: Optional[float] = None
     trustworthy: bool = False
-
-
-def _metric(value: Optional[float]) -> str:
-    """Render an optional metric for log lines."""
-    return "N/A" if value is None else f"{value:.2f}"
 
 
 class GradeGen(Gen):
@@ -196,13 +191,16 @@ class GradeGen(Gen):
         """Have Audit propose executable counterexamples; the host executes and scores them."""
         if context.audit_case_runner is None:
             raise ValueError("Executable audit requires a public contrast case runner.")
-        remaining = MAX_AUDIT_CASES - audit_cases_used(context)
+        remaining = context.audit_budget - audit_cases_used(context)
+        uncovered_ids = uncovered_checks(context)
 
         def build_prompt() -> str:
+            uncovered = {check.id: check.mistake for check in context.spec.checks if check.id in uncovered_ids}
             return AUDIT_AGENT_USER_PROMPT.format(
-                implementation=context.grade_fcn,
+                implementation=implementation_source(context.grade_fcn),
                 outcomes=render_outcomes(context, grade_fcn),
                 rejections=render_json(context.audit_rejections),
+                uncovered=render_json(uncovered) if uncovered else "None",
                 attempts=render_attempts(context),
                 remaining=remaining,
             )
@@ -214,10 +212,11 @@ class GradeGen(Gen):
         )
         challenges = parse_audit(
             output_json[AUDIT_TAG], check_ids=check_ids, remaining=remaining,
-            report_check_ids={check.id for check in context.spec.checks if check.evidence_kind == "report"},
         )
-        assert challenges or context.audit_trials, (
-            "No audit case has been admitted yet: propose at least one executable case."
+        # An empty answer would re-ask Audit forever while a check still lacks a negative
+        assert challenges or (context.audit_trials and not uncovered_ids), (
+            f"Checks {uncovered_ids} still lack a failing case: propose a \"fail\" case for each."
+            if uncovered_ids else "No audit case has been admitted yet: propose at least one executable case."
         )
         for challenge in challenges:
             case_id = f"audit_{audit_cases_used(context) + 1}"
@@ -253,19 +252,25 @@ class GradeGen(Gen):
             context.heldout_indices.remove(index)
             context.calibration_indices.append(index)
             trial["split"] = "development"
-            positive = bool(trial.get("judge_decision"))
-            check_id = (trial.get("target_check_ids") or sorted(check_ids))[0]
-            instruction = HELDOUT_ALTERNATIVE_INSTRUCTION if positive else HELDOUT_NEGATIVE_INSTRUCTION.format(
-                check=check_id, phrase=context.evidence[check_id]["task_description"])
+            if not trial.get("judge_decision"):
+                continue # Only the heldout alternative is replaced; a negative stays development evidence
             case_id = f"{key}_fresh"
-            case = await context.audit_case_runner(
-                {"check_id": check_id, "expect": "pass" if positive else "fail", "instruction": instruction,
-                 "independent": True}, case_id)
-            validate_contrast_labels(case, check_ids)
-            validate_contrast_unique(case, development_trials(context))
-            if bool(case.get("judge_decision")) is not positive:
-                raise ValueError(f"Fresh heldout case {case_id} did not keep its polarity.")
-            case.update(id=case_id, split="heldout", target_check_ids=list(trial.get("target_check_ids") or []))
+            for attempt in range(2):
+                # A fresh case that fails to build is a construction failure: retry it once
+                try:
+                    case = await context.audit_case_runner(
+                        {"check_id": sorted(check_ids)[0], "expect": "pass",
+                         "instruction": HELDOUT_ALTERNATIVE_INSTRUCTION, "independent": True}, case_id)
+                    validate_contrast_labels(case, check_ids)
+                    validate_contrast_unique(case, development_trials(context))
+                    if case.get("judge_decision") is not True:
+                        raise ValueError(f"Fresh heldout case {case_id} did not keep its polarity.")
+                    break
+                except ValueError as exc:
+                    if provider_failure_kind(exc) or attempt:
+                        raise
+                    self.logger.logger.info("⚠️ Fresh heldout case failed to build, retrying: %s", exc)
+            case.update(id=case_id, split="heldout", target_check_ids=sorted(check_ids))
             context.trials.append(case)
             context.heldout_indices.append(len(context.trials) - 1)
 
@@ -283,6 +288,8 @@ class GradeGen(Gen):
     async def _generate(self, context: GradeGenContext) -> str:
         """Run the implement / audit / repair loop; `gen` persists the agent log."""
         validate_context(context)
+        # A check without a near-miss costs one Audit case, in place of Contrast's old rollout fallback
+        context.audit_budget = MAX_AUDIT_CASES + len(uncovered_checks(context))
 
         context.grade_spec = grade_spec_from_contract(context.spec, context.evidence)
         self.logger.logger.info(
@@ -309,9 +316,10 @@ class GradeGen(Gen):
                 raise RuntimeError(f"GradeGen trial evaluation infrastructure failure: {exc}") from exc
 
             # Audit tests code that agrees with all visible evidence, again until a case is admitted
+            # and every check has an executed negative
             audited = False
-            while (not blocking() and audit_cases_used(context) < MAX_AUDIT_CASES
-                   and not (audited and context.audit_trials)):
+            while (not blocking() and audit_cases_used(context) < context.audit_budget
+                   and not (audited and context.audit_trials and not uncovered_checks(context))):
                 audit_sub_id = self._agent_sub_id(context, self.audit_agent)
                 self.context_manager.reset_session(context.id, audit_sub_id)
                 self.context_manager.clear_prompt_contract(context.id, audit_sub_id)
@@ -331,6 +339,9 @@ class GradeGen(Gen):
                     finding["regression"] = True
 
             if not blocking():
+                uncovered = uncovered_checks(context)
+                if uncovered:
+                    raise ValueError(f"Grade function lacks an executed negative for checks: {uncovered}")
                 context.grade_feedback = {"accepted": True, "feedback": []}
                 # Heldout trials are scored once, after visible agreement, to stay unbiased
                 heldout_findings = evaluate_heldout(context, grade_fcn)
@@ -345,10 +356,8 @@ class GradeGen(Gen):
                     await self._refresh_heldout(context, failed)
                     continue
                 context.trustworthy = True
-                context.separation = separation(context)
                 self.logger.logger.info(
-                    "✅ Grade function accepted | separation %s over %d trials",
-                    _metric(context.separation), len(context.grade_reports) - 1,
+                    "✅ Grade function accepted over %d trials", len(context.grade_reports) - 1,
                 )
                 return context.grade_fcn
 

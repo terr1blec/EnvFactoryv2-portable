@@ -175,9 +175,6 @@ async def run_audit_case(gen, context, task, grade_context, challenge: dict, cas
     from src.gen.grade_gen.contrast import execute_contrast_case
 
     passing = challenge["expect"] == "pass"
-    edit = None
-    if "reply" in challenge: # parse_audit admits reply-only challenges for report checks only
-        edit = {"tool_calls": task.construction["tool_calls"], "reply": challenge["reply"]}
     # A fresh heldout case is executed independently; an Audit challenge varies the verified baseline
     independent = challenge.get("independent", False)
     case = await execute_contrast_case(
@@ -195,7 +192,6 @@ async def run_audit_case(gen, context, task, grade_context, challenge: dict, cas
         baseline=None if independent else grade_context.trials[0],
         contrast_against=[grade_context.trials[0], *grade_context.audit_trials],
         expected=passing,
-        edit=edit,
     )
     # Use the same environment scope as the fixed GradeGen inputs.
     initial = grade_context.initial_state
@@ -277,7 +273,6 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         task.grade_fcn = grade_context.grade_fcn
         task.grade_spec = asdict(grade_context.grade_spec) if grade_context.grade_spec else {}
         task.grade_trustworthy = grade_context.trustworthy
-        task.construction["grade_separation"] = grade_context.separation
         task.construction["audit_cases"] = deepcopy(grade_context.audit_trials)
         task.construction["audit_rejections"] = deepcopy(grade_context.audit_rejections)
         task.construction["cases"] = deepcopy(grade_context.trials[1:])

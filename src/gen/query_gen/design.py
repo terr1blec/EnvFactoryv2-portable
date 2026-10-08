@@ -12,6 +12,7 @@ from src.gen.task_contract import (
 )
 from src.gen.evidence import last_payload
 from src.tools.tool_template import render_tools
+from src.gen.query_gen.execute import probe_outcome
 from src.utils.decorator import retry
 from src.gen.query_gen.query import render_ladder, render_turns
 from src.gen.query_gen.prompts import DESIGN_USER_PROMPT
@@ -77,13 +78,22 @@ def render_opening_inventory(state: dict) -> str:
 
 def _render_probe(probe: dict | None) -> str:
     """The measured outcome of one ordinary solver attempt on an earlier task."""
-    if not probe or "solved" not in probe:
+    outcome = probe_outcome(probe)
+    if outcome == "missing":
         return "solver probe unavailable"
-    if probe["solved"]:
-        return "an ordinary solver completed it on the first try"
-    if probe.get("termination", "assistant_final") != "assistant_final":
+    if outcome == "solved":
+        return f"an ordinary solver completed it in {probe.get('calls', '?')} calls"
+    if outcome == "inconclusive":
         return f"an ordinary solver stopped before finishing ({probe['termination']}), which is inconclusive"
     return f"an ordinary solver failed {', '.join(probe['failed_checks']) or 'to finish'}"
+
+
+def _phase_manifest(context: QueryGenContext) -> list:
+    """Complications Seed planted and the host checked for this phase's environments."""
+    if not context.turns:
+        return list(context.current_scenario.seed_receipt.get("manifest") or [])
+    advance = context.turns[-1].advance
+    return list(advance.seed_manifest) if advance else []
 
 
 @retry("design_agent")
@@ -124,13 +134,15 @@ async def design(
             tools=render_tools(context.assistant_tools, mode="md"),
             history=render_turns(context.turns),
             difficulty="\n".join(
-                f"- Turn {index + 1}: rated {rating['level']} | levers: "
+                f"- Turn {index + 1}: levers: "
                 f"{', '.join(item['lever'] for item in past.best_task.spec.levers)} | "
-                f"{_render_probe(past.best_task.construction.get('solver_probe'))}. {rating['reason']}"
+                f"{_render_probe(past.best_task.construction.get('solver_probe'))}"
                 for index, past in enumerate(context.turns)
-                if past.best_task and (rating := past.best_task.construction.get("difficulty"))
-            ) or "None rated yet.",
+                if past.best_task and past.best_task.spec
+            ) or "No earlier task.",
             inventory=render_opening_inventory(opening_state),
+            # Claims only: the paths name records, which Design must leave to Propose
+            manifest="\n".join(f"- {item['claim']}" for item in _phase_manifest(context)) or "None",
             rejected="\n".join(
                 f"- {reason}\n{render_task_spec(item)}"
                 for item, reason in rejected

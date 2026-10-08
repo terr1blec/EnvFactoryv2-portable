@@ -61,6 +61,74 @@ def _seed_proposal(value) -> dict:
     return value
 
 
+def _resolve_pointer(state: dict, pointer: str):
+    """Resolve /Env/collection/key/...; a list row is addressed by its id field or index."""
+    if not isinstance(pointer, str) or not pointer.startswith("/"):
+        raise KeyError(pointer)
+    value = state
+    for token in pointer[1:].split("/"):
+        token = token.replace("~1", "/").replace("~0", "~")
+        if isinstance(value, dict):
+            value = value[token]
+        elif isinstance(value, list):
+            keyed = (row for row in value if isinstance(row, dict) and any(
+                (name == "id" or name.endswith("_id")) and str(row[name]) == token for name in row
+            ))
+            # A record key wins over a list index of the same spelling
+            value = next(keyed, None) or value[int(token)]
+        else:
+            raise KeyError(pointer)
+    return value
+
+
+def _seed_manifest(value, state: dict, situation: str) -> list[dict]:
+    """Check that every planted complication Seed claims exists at the record paths it cites."""
+    # A repeated tag parses into a list whose last item is the final manifest
+    if isinstance(value, list) and value and isinstance(value[-1], list):
+        value = value[-1]
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError as exc:
+            raise ModelOutputValidationError(f"<manifest> must contain a valid JSON list: {exc.msg}") from exc
+    if value is None:
+        value = []
+    if not isinstance(value, list):
+        raise ModelOutputValidationError("<manifest> must contain a JSON list.")
+    if situation.strip() and not value:
+        raise ModelOutputValidationError(
+            "<manifest> must list each complication of the situation with the record paths that realize it."
+        )
+    manifest, missing, empty = [], [], []
+    for item in value:
+        if (not isinstance(item, dict) or set(item) != {"claim", "paths"}
+                or not isinstance(item["claim"], str) or not item["claim"].strip()
+                or not isinstance(item["paths"], list) or not item["paths"]):
+            raise ModelOutputValidationError('Each manifest item needs exactly a non-empty "claim" and "paths".')
+        values = []
+        for pointer in item["paths"]:
+            try:
+                values.append(_resolve_pointer(state, pointer))
+            except (KeyError, IndexError, TypeError, ValueError):
+                missing.append(str(pointer))
+        # A null field can be undone work; a claim resting only on empty collections plants nothing
+        if len(values) == len(item["paths"]) and all(isinstance(v, (dict, list)) and not v for v in values):
+            empty.append(item["claim"].strip())
+        manifest.append({"claim": item["claim"].strip(), "paths": list(item["paths"])})
+    if missing:
+        raise ModelOutputValidationError(
+            f"Manifest paths do not resolve in the seeded state: {missing[:10]}. Each path is "
+            "/Environment/collection/record_key[/field] in the state you return; realize the claimed "
+            "complication in records or drop the claim."
+        )
+    if empty:
+        raise ModelOutputValidationError(
+            f"Manifest claims cite only empty collections: {empty[:5]}. Point each claim at the records "
+            "that realize it, or drop it."
+        )
+    return manifest
+
+
 @dataclass
 class ScenGenConfig(GenConfig):
     # Model configuration
@@ -245,7 +313,9 @@ class ScenGen(Gen):
                 "When this environment is new, Seed constructs its complete state. "
                 "Later external events may change: "
                 + (", ".join(labels) if labels else "nothing except runtime clock effects")
-                + "."
+                + ". Every other collection changes only through the user's own task, so a later "
+                "event never states that such a record already exists or was updated: describe the "
+                "external news, and leave recording it to the task."
             )
         return notes
 
@@ -355,12 +425,18 @@ class ScenGen(Gen):
             raise ModelOutputValidationError("Your final output must include exactly one <seed></seed> block")
         proposal = _seed_proposal(output["seed"])
         try:
-            return materialize_seed_states(self.tool_manager, proposal, envs, effective_at)
+            state, receipt = materialize_seed_states(self.tool_manager, proposal, envs, effective_at)
         except (ValueError, KeyError, TypeError, IndexError) as exc:
             raise ModelOutputValidationError(
                 f"Complete Seed state is invalid: {exc}. Emit the complete corrected states for "
                 "the same environments, not a patch."
             ) from exc
+        # A later situation may rest on existing environments, which Advance edits after Seed
+        receipt["manifest"] = _seed_manifest(
+            output.get("manifest"), {**(existing_state or {}), **state},
+            "" if existing_state else phase.event.situation,
+        )
+        return state, receipt
 
     async def seed(self, chain: QueryGenContext) -> None:
         """Generate complete opening states for the first phase."""

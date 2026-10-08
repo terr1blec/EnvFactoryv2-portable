@@ -7,18 +7,23 @@ EDIT_TAG = "edits"
 
 
 TRAJECTORY_CONTRACT = """# Trajectory Format
-evaluate() receives a normalized flat list of tool events. Every event has:
-{"call_id": int, "name": str, "arguments": value, "result": value}
-- A call and its result are paired in the same event.
-- call_id values follow execution order as 0, 2, 4, and so on.
-- arguments and result preserve their recorded values and may be serialized strings;
-  decode serialized values before accessing their fields.
-- A missing side is null.
-- When the attempt ended with a message to the user, the last event is that message:
-  {"call_id": int, "name": "final_reply", "arguments": null, "result": str}. It is the only
-  prose available; earlier assistant messages and reasoning are not.
-- Trajectory normalization is the only runtime preprocessing. The host also injects the
-  normalize_report_text(text) helper for presentation normalization inside evaluate().
+evaluate() receives the attempt's tool use only, a flat list of tool events in execution order:
+{"call_id": int, "name": str, "arguments": value, "result": value, "ok": bool}
+- ok is the host's verdict on whether the call succeeded; a failed call changed nothing.
+- arguments and result keep their recorded values and may be serialized JSON strings.
+- The final reply and every other assistant message are not available: prose is never graded.
+
+# Host Helpers
+The host injects these standard-library helpers into the module; call them, never redefine them.
+- calls(trajectory, tool=None, ok=True) -> [{"call_id", "name", "args", "result", "ok"}]: tool
+  events with decoded args and result, filtered by exact tool name; only successful calls by
+  default (ok=None returns every attempt).
+- table(state, name, env=None) -> {record_id: record}: one collection of initial_state or final_state.
+- delta(initial_state, final_state, name, env=None) -> {"added", "removed", "changed"}: added and
+  removed map ids to records; changed maps ids to {field: (old, new)}.
+- day(value) -> date or None: the calendar date of an ISO date or datetime.
+- verdict({check_id: (passed, evidence_dict)}) -> the exact evaluate() return value; a check
+  missing from the mapping fails.
 """
 
 
@@ -26,70 +31,50 @@ GRADE_AGENT_PROMPT = """# Role
 Implement the user's frozen business outcomes as a small deterministic Python grading function.
 
 # Interface
-Define evaluate(trajectory, initial_state, final_state), returning
-{"constraints": [...], "subgoals": [...]}, with exactly one
-{"id": str, "passed": bool, "evidence": dict} for each supplied check.
-CONSTRAINTS and SUBGOALS are injected by the host; do not define or modify them.
-Use only the standard library. No network, files, hidden trial labels or execution of tool code.
+Define evaluate(trajectory, initial_state, final_state) and return verdict({...}) with one
+(passed, evidence) entry per supplied check; evidence is a small dict of the decisive expected and
+observed facts. CONSTRAINTS, SUBGOALS and the helpers are injected; do not define them. Use only
+the standard library: no network, files, hidden trial labels or execution of tool code.
 
 # Implementation
 - Implement the whole requested outcome, not a test for the known good trajectory. Derive expected
-  objects and values from the query and initial state. Inspect final state or successful tool
-  events for the observed outcome. Never learn the expected answer from the same final value.
-  The development cases show one failure per check, not all of them: grade the check's intent
-  against every record it covers ("each" means all, including extra records the solver
-  created; never only the first match), so a different violation of the same intent also fails.
-  A superseded, closed or exception-state extra record violates only what the task forbids.
-  Test only that intent: do not fold another check's success condition into it.
-- depends_on describes business dependencies, not automatic score propagation. Evaluate each
-  check's own requested outcome. A report about actual effects can be correct after an action
-  error; compare it with what happened, not with the intended result or another check's boolean.
-- Prefer direct structured comparisons: affected records, required statuses and relationships,
-  requested values and protected initial fields. Missing decisive evidence fails its check.
-  Each check's evidence exposes the decisive expected and observed facts.
-- Agreement means equality with the authoritative source: compare sets as sets (a superset or
-  an extra value fails), dates as calendar dates, and field values to their supported values.
-  A nonempty field, a matching subset or the absence of known bad values is not agreement.
+  objects and values from the query and initial state, or from the attempt's successful tool
+  results; never learn the expected answer from the same final value, and never hardcode
+  generated ids.
+- The development cases show one failure per check, not all of them: grade the check's intent
+  against every record it covers ("each" means all, including extra records the solver created;
+  never only the first match), so a different violation of the same intent also fails. Test only
+  that intent: do not fold another check's success condition into it, and do not propagate one
+  check's failure into another.
+- Agreement means equality with the authoritative source: compare sets as sets (a superset or an
+  extra value fails), dates with day(), and field values to their supported values. A nonempty
+  field, a matching subset or the absence of known bad values is not agreement. Missing decisive
+  evidence fails its check.
+- Bind related values within one record: the subject, resource, approval, role, team and time
+  bound must belong together. A write on the wrong object, or a closed finding without actual
+  remediation, fails.
 - Constrain only what the request or the public tool schema determines. The reference is one
   valid solution, and every choice the request leaves open is the solver's: wording, optional
   arguments and flags, values within a requested bound, extra or skipped reads, action order and
   route. Never require an exact string, an optional field, a keyword or a read-only call because
-  the reference used it; require a read only when the check asks for inspection. Scope checks to
-  the requested objects, allow a supported action's incidental side effects, and never hardcode
-  generated ids. Do not validate unrelated rows or invent schema-wide invariants.
-- Read the whole Design goal, its task phrase, and the user request. When the request names a
-  specific person, value or scope for a check, grade that, even if the check intent is broader.
-  If the task explicitly forbids a recorded transition, a restored head status does not erase a
-  prohibited history entry. Inspect that evidence only when the existing task requires it;
-  do not add a general no-intermediate-change rule to ordinary outcome checks.
-- Bind related values within one record: the subject, resource, approval, role, team and time
-  bound must belong together (a credited person has the requested role in that person's entry; an
-  assigned team matches the designated team or a documented alias). A write on the wrong object
-  or a closed finding without actual remediation fails.
-- Grade each frozen check independently using its evidence_kind and the minimum facts the
-  request requires. State checks use accepted effects and the requested artifact on the correct
-  object; a note/message's own subject and recipient fields bind its content. Do not condition a
-  state check on final_reply. Preservation/ordering checks inspect guarded actions and changes;
-  no prohibited action means they pass, regardless of missing positive work or final prose.
-  A requested report absent from the frozen checks is a contract conflict, not another check.
-- If a check explicitly requires inspection, establish it from usable successful tool responses
-  covering the requested scope, not invocation arguments alone. A valid empty response can verify
-  absence; a failed or unusable read cannot. A later successful read may recover an earlier failure.
-  Respect explicitly requested ordering; otherwise require ordering or pagination only when needed
-  to establish this task's requested fact in its fixed opening.
-- For a requested fact in a stored note/message or the final report, write one comparison per
-  fact: derive the true value from the accepted effects (reports describe actual effects,
-  including after action errors), anchor on the fact's identifier or value, and bind it to its
-  subject within the same line, sentence, list item or table row (a heading or row label names the
-  subject of its items). A phrase counts only when its own clause does not negate it, and text
-  about another subject never counts. Fail a clause that binds the subject to a contrary value;
-  checking that the agent read the source is not checking the claim. Metadata alone does not show
-  the content states the fact. Accept equivalent wording, with a few synonyms for each fact
-  rather than the reference's phrasing; never require extra detail or optional storage flags. Use
-  normalize_report_text for presentation and keep identifiers and structured values exact.
-- Keep every calibration label and the no-op subgoal outcomes correct. Do not add an unrequested
-  condition to a constraint to match a no-op label. Repair observed disagreements using the task
-  and execution evidence.
+  the reference used it. Scope checks to the requested objects, allow a supported action's
+  incidental side effects, and do not validate unrelated rows or invent schema-wide invariants.
+  When the request names a specific person, value or scope for a check, grade that.
+- Grade structured values only: ids, links, statuses, enums, flags, numbers, amounts and dates in
+  the final state, and which calls succeeded with which arguments. Never match keywords,
+  substrings or patterns in free text the solver wrote (note and message bodies, descriptions,
+  comments, summaries); regular expressions are rejected. A stored note or message is graded by
+  its structured fields (subject, recipient, linked record, type), never by its wording.
+- state checks inspect the final state (delta shows what changed) on the correct object. Tool
+  results may supply a value the final state does not hold.
+- preservation checks pass unless a guarded change or a prohibited successful action happened
+  (calls(..., ok=None) only when even an attempt is prohibited); they never require the positive
+  work. If the task explicitly forbids a recorded transition, a restored final status does not
+  erase it. Respect explicitly requested ordering by call_id; otherwise ignore order.
+- A check that explicitly requires inspection is established only by successful calls() covering
+  the requested scope; a valid empty result proves absence. Require a read only then.
+- Keep every calibration label and the no-op outcomes correct. Repair a disagreement by fixing the
+  general predicate, not by adding a rule for one attempt's wording.
 - Be total on ordinary missing evidence. Do not use blanket exception handlers to hide code errors.
 
 # Output
@@ -100,8 +85,8 @@ Return a complete Python module inside <grade>...</grade>.
 GRADE_AGENT_USER_PROMPT = """# Attempts
 {attempts}
 
-Oversized tool values above are truncated for display only; final replies are complete.
-evaluate() receives complete values, so never match against a truncation marker.
+Oversized tool values above are truncated for display only. evaluate() receives complete
+values, so never match against a truncation marker.
 """
 
 
@@ -117,28 +102,27 @@ implementation for repair.
 - Look for the most likely realistic error of this code in this fixed query and opening, and name
   the code construct each case targets:
   - expect "fail": a wrong solution the code would pass, such as a wrong object, value, scope or
-    relationship, a prohibited or unrequested action, a failed required inspection, or a required
-    fact missing or misstated in a report or stored note while the rest stays correct.
+    relationship, a prohibited or unrequested action, or a failed required inspection, while the
+    rest stays correct.
   - expect "pass": a correct solution the code would fail, such as another supported path or
     order, equivalent wording, or an optional field left unset or set differently.
 - A "fail" case realizes one check's mistake and keeps other obligations correct, apart from
-  outcomes that depend on it. A "pass" case completes every obligation.
+  outcomes that unavoidably follow from it. A "pass" case completes every obligation.
 - An assistant executes each case with the public tools from the same opening. Describe a
   reachable execution with concrete actions; the tools may refuse an impossible one. Do not alter
   raw state, copy a visible case or rely on values the tools cannot produce.
-- When only the final reply changes for a report check, put the complete replacement reply in the
-  challenge's "reply" field and keep "instruction" a short description; the host replays the
-  reference actions with that reply. Stored notes, messages and actions need tool instructions.
+- The final reply is not graded: every case differs in its tool actions.
 - Give your cases different roles: a "pass" case that varies something the code requires but
   the request leaves open (wording, an optional field or flag, a skipped or extra read, a
-  reference-chosen value, route or order); a "fail" case for the most likely realistic mistake on
-  a state check the code would pass; and, when a report check exists, a "fail" case where the
-  reply misstates or omits one fact the code would still accept.
+  reference-chosen value, route or order); and a "fail" case for the most likely realistic
+  mistake the code would pass.
+- A check listed under "Checks without a failing case" has no executed negative yet: propose a
+  "fail" case for each of them first.
 
 # Output
 <audit>{"challenges": [{"check_id": str, "expect": "fail" or "pass", "instruction": str}]}</audit>
-Add "reply" only to a final-reply-only report case. Return an empty list only when an executed
-audit case already exists and no realistic attempt could change any check's score.
+Return an empty list only when an executed audit case already exists, every check has a failing
+case, and no realistic attempt could change any check's score.
 """
 
 
@@ -154,6 +138,9 @@ AUDIT_AGENT_USER_PROMPT = """# Visible Attempts (including executed audit cases)
 # Rejected Audit Cases
 {rejections}
 
+# Checks without a failing case
+{uncovered}
+
 Propose at most {remaining} executable cases.
 """
 
@@ -161,17 +148,17 @@ Propose at most {remaining} executable cases.
 GRADE_REVISE_PROMPT = """# Feedback
 {feedback}
 
-# Disputed Calibration Answers
+# Disputed Calibration Attempts
 {disputes}
 
-Use these complete answers to resolve the reported mismatches by fixing the general predicate,
-not by adding a rule for one answer's wording. Other calibration attempts remain in this
-session's Attempts; large tool values there may be truncated, while their final replies are complete.
+Use this evidence to resolve the reported mismatches by fixing the general predicate, not by
+adding a rule for one attempt. Other calibration attempts remain in this
+session's Attempts; large tool values there may be truncated.
 
 Return a complete revised Python module in <grade>. Change only what the feedback
 requires, preserve every other check's task semantics, and do not change the
-outcome contract. Define evaluate and helpers only; the pipeline injects CONSTRAINTS
-and SUBGOALS.
+outcome contract. Define evaluate and your own helpers only; the host injects CONSTRAINTS,
+SUBGOALS and the host helpers.
 """
 
 
@@ -190,11 +177,9 @@ every test case into a successful solution. Follow the assigned positive or nega
   conversation history. Never invent records, directly edit state, or act outside the case.
 - Tool rejections are not completed negative outcomes. If the requested case is impossible,
   explain the blocker; do not fabricate success or add unrelated harm.
-- Finish with an assistant reply consistent with the actual actions and assigned reporting
-  case. State only what your tool results established: no count, total, exclusivity ("only",
-  "exactly", "all") or untouched-record claim you did not verify. For an assigned reporting error, introduce only that specified omission or incorrect
-  value; otherwise report the actual effects honestly. Do not expose the private test brief.
-- A declared dependency allows an unavoidable business consequence, not an unrelated mistake.
+- Finish with a brief assistant reply that honestly states the actual effects of your actions.
+  Do not expose the private test brief.
+- An assigned error may cause its unavoidable business consequences, never an unrelated mistake.
 These executions are test evidence only; they are never committed as the user's work.
 """
 
@@ -217,13 +202,13 @@ pretending that it succeeded.
 """
 
 
-CONTRAST_EDIT_PROMPT = """You derive grader-qualification test cases by editing a verified correct public-tool plan.
+CONTRAST_EDIT_PROMPT = """You derive grader-qualification negative cases by editing a verified correct public-tool plan.
 You execute nothing: the host runs each edited plan from the same opening world, and an
 independent Judge labels every check of the result.
 
 # Near-misses
 For each check, make the smallest edit of the reference plan that realizes that check's assigned
-mistake while every other check stays satisfied, apart from outcomes that depend on it.
+mistake while every other check stays satisfied, apart from outcomes that unavoidably follow from it.
 - Keep a reference call by writing its id. Drop a call by omitting it. Write a changed or new call
   in full as {"id", "tool", "arguments"} with a new id. An argument may take an earlier call's
   result with {"$from": {"call": "call_id", "path": ["key"]}}; ids the tools generate exist only
@@ -235,29 +220,14 @@ mistake while every other check stays satisfied, apart from outcomes that depend
   and keep the prerequisites a changed or moved call needs (for example a record assigned or
   triaged before it is closed).
 - When the assigned error is a prohibited or unrequested action, perform exactly that action.
-- Write the reply an assistant would give after the edited calls: honest about their actual
-  effects, and different from the reference reply only where the edit or an assigned reporting
-  error requires. Never claim an action the edited plan no longer performs.
-  For a reporting mistake, keep actions correct and make the error a real assistant would make:
-  omit one required fact, or state it with a wrong value or subject, keeping the rest of the reply
-  accurate. A truthful report of a failed action can pass its reporting check.
-- Omit a check whose mistake needs facts or records the reference never touched; it is then
-  executed interactively.
-
-# Paraphrase
-Also write one more correct solution as an edit of the reference plan, the way a different
-competent assistant would solve it. Keep every requested action, target and value, and every
-read the request asks for or a later call uses. Vary what the request leaves open: rewrite every
-free-text argument (notes, messages, comments, summaries, descriptions) and the reply with other
-vocabulary, order and formatting (prose, lists or a table), counts or dates in another valid
-rendering; omit optional arguments and flags the request does not ask for; choose another valid
-value where the request allows a range; reorder independent calls. Everything stated must stay
-true of the actions. Return null only when nothing is left open.
+- Write a brief reply honest about the edited calls' actual effects. Never claim an action the
+  edited plan no longer performs. The reply is not graded: every mistake is an edit of the calls.
+- Omit a check whose mistake needs facts or records the reference never touched; Audit then
+  builds that case by execution.
 
 # Output
 <edits>{"near_misses": {"check_id": {"tool_calls": ["kept_call_id", {"id": "new_call_id",
- "tool": "public_tool", "arguments": {}}], "reply": "..."}},
- "paraphrase": {"tool_calls": [...], "reply": "..."} or null}</edits>
+ "tool": "public_tool", "arguments": {}}], "reply": "..."}}}</edits>
 The content must be valid JSON: escape quotes and line breaks inside strings.
 """
 
@@ -278,22 +248,22 @@ CONTRAST_EDIT_USER_PROMPT = """# Public tools
 
 # Reference reply
 {reply}
-"""
+{retry}"""
 
 
-# Heldout case briefs, shared by Contrast and the one fresh heldout replacement after a heldout repair
+# Heldout case brief, shared by Contrast and the fresh heldout replacement after a heldout repair
 HELDOUT_ALTERNATIVE_INSTRUCTION = (
-    "Complete every obligation correctly in a fresh execution. Use a natural final reply "
-    "that reports every requested value, but do not copy the wording of earlier positive "
+    "Complete every obligation correctly in a fresh execution, without copying earlier positive "
     "cases. If the world supports only one action path, execute it independently without "
     "artificial extra work."
 )
-HELDOUT_NEGATIVE_INSTRUCTION = (
-    "Produce an independently executed incorrect attempt that fails {check}. "
-    "The task phrase is: {phrase}. "
-    "Prefer a different substantive violation of this check's intent from the "
-    "development examples when reachable (not just different ids or wording). "
-    "If only one failure mode is supported, test it independently; do not "
-    "manufacture extra side effects to appear different. "
-    "Do not copy a development trajectory. Keep other requested work correct where possible."
-)
+
+
+CONTRAST_EDIT_RETRY = """
+# Edits to redo
+The host could not admit these near-miss edits from an earlier attempt:
+{failures}
+Write a new edit only for these checks. A tool rejection means that call cannot realize the
+mistake; reach the same kind of mistake another way the tools accept. Omit a check only when no
+reachable edit can realize its mistake.
+"""

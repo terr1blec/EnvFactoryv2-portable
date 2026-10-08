@@ -1166,11 +1166,18 @@ def validate_authoring(before: dict, after: dict, mode: str) -> None:
         if str(activity.get("report_id")) not in {str(r) for r in reports}:
             raise ValueError(f"report activity {key} refers to unknown report")
         if activity.get("created_by") not in actor_dids:
-            raise ValueError(f"report activity {key} was authored by an unknown actor")
+            raise ValueError(
+                f"report activity {key} was authored by unknown actor {activity.get('created_by')!r}; "
+                f"actors are the moderators and the labeler service DID"
+            )
 
     for key, event in events.items():
         if event.get("created_by") not in actor_dids:
-            raise ValueError(f"moderation event {key} was authored by an unknown actor")
+            raise ValueError(
+                f"moderation event {key} was authored by unknown actor {event.get('created_by')!r}; actors are the "
+                f"moderators and the labeler service DID (a report event is authored by the service, its reporter "
+                f"goes in the report's reported_by)"
+            )
         subject = (event.get("subject") or {}).get("subject")
         if subject is None:
             raise ValueError(f"moderation event {key} has no subject")

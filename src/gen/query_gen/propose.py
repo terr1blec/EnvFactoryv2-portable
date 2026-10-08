@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
-from src.gen.task_contract import parse_proposal, render_task_spec
+from src.gen.task_contract import parse_proposal, render_design_brief
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.parser import parse_structured_output
 from src.gen.query_gen.query import Task, render_ladder, render_turns
@@ -42,7 +42,7 @@ async def propose(
     agent = gen.propose_agent
     prompt = PROPOSE_USER_PROMPT.format(
         context=render_context(gen, context),
-        design=render_task_spec(task.spec),
+        design=render_design_brief(task.spec),
         feedback=(
             "# Prior Proposal or Judge Failure\n"
             f"{feedback}\nCorrect the task, tool_calls or evidence while preserving Design. "

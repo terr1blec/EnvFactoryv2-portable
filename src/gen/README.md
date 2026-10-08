@@ -41,7 +41,7 @@ counts. An unavailable or unknown requested ecosystem fails selection.
 | `SCENGEN_NUM_LIFECYCLES` | Set the number of isolated lifecycles |
 | `SCENGEN_MAX_PHASES` | Set the maximum phase count; plans may use fewer phases |
 
-The shipped configs use one batch, three lifecycles, and at most three phases.
+The shipped configs use one batch, three lifecycles, and at most two phases.
 `run_scengen.py` delegates to the same production function and continues through
 task generation and grading. To resume standalone QueryGen runs, set `CKPT_PATHS`
 in [run_gen.py](../../scripts/gen/run_gen.py); that branch uses its saved checkpoints.
@@ -108,9 +108,10 @@ not a live progress meter. Inspect the final process exit status and final summa
 Count `lifecycles_completed`, `valid_tasks`, and `qualified_graders` separately.
 QueryGen can commit a valid task whose grader failed, and a completed lifecycle
 can have no qualified grader. A qualified grader passed its available evidence
-gates; this does not prove full reward fidelity. The Forward Judge's difficulty
-rating and the solver probe (`construction.solver_probe`: an ordinary assistant's
-attempt, Backward-judged) are measurements, not gates.
+gates; this does not prove full reward fidelity. The solver probe
+(`construction.solver_probe`: an ordinary assistant's attempt, Backward-judged)
+runs beside GradeGen and only labels difficulty; it is not an acceptance gate.
+Graders read tool use and final state only, never the final reply.
 
 Focused offline regression checks:
 

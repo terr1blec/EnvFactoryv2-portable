@@ -1,9 +1,11 @@
 """Shared execution evidence helpers for QueryGen and GradeGen."""
 from __future__ import annotations
 
+import json
 from typing import List
 
 from src.utils.diff import diff_dict
+from src.utils.tool_result import is_tool_error
 
 
 def last_payload(value: object) -> object:
@@ -25,7 +27,7 @@ FINAL_REPLY = "final_reply" # Event name of the attempt's closing message to the
 
 
 def normalize_trajectory(trajectory: list) -> list:
-    """Pair tool calls with their results; of the prose, only the final reply survives, as the last event."""
+    """Pair tool calls with their results and mark each `ok`; only the final reply survives of the prose."""
     if trajectory and all(
         isinstance(event, dict)
         and {"call_id", "name", "arguments", "result"} <= set(event)
@@ -38,6 +40,7 @@ def normalize_trajectory(trajectory: list) -> list:
                 "name": event["name"],
                 "arguments": event["arguments"],
                 "result": event["result"],
+                "ok": _succeeded(event["name"], event["result"]),
             }
             for event in trajectory
         ]
@@ -96,7 +99,18 @@ def normalize_trajectory(trajectory: list) -> list:
         normalized.append({
             "call_id": next_call_id, "name": FINAL_REPLY, "arguments": None, "result": str(last["content"]).strip(),
         })
+    for event in normalized:
+        event["ok"] = _succeeded(event["name"], event["result"])
     return normalized
+
+
+def _succeeded(name: str, result) -> bool:
+    """A tool event succeeded when it has a result the host does not classify as an error."""
+    if name == FINAL_REPLY:
+        return True
+    if result is None:
+        return False
+    return not is_tool_error(result if isinstance(result, str) else json.dumps(result, default=str))
 
 
 def final_reply_text(events: list, default: str = "") -> str:

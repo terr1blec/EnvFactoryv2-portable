@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import ast
 import inspect
-import json
 import signal
 import threading
 from contextlib import contextmanager
@@ -11,8 +10,9 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterator, List, cast
 
 from src.utils.code import get_namespace
-from src.gen.evidence import normalize_trajectory
-from src.gen.task_contract import TaskSpec
+from src.gen.evidence import FINAL_REPLY, normalize_trajectory
+from src.gen.task_contract import TaskSpec, check_phrase
+from src.gen.grade_gen import helpers
 
 
 class _GradeExecutionTimeout(BaseException):
@@ -49,7 +49,6 @@ def _execution_deadline(seconds: float | None) -> Iterator[None]:
 class CheckSpec:
     id: str
     description: str
-    evidence: str
 
 
 @dataclass
@@ -63,20 +62,7 @@ def grade_spec_from_contract(contract: TaskSpec, evidence: dict) -> GradeSpec:
     constraints = []
     subgoals = []
     for check in contract.checks:
-        entry = evidence[check.id]
-        spec = CheckSpec(
-            id=check.id,
-            description=entry["task_description"],
-            evidence=(
-                f"Intent: {check.intent}\n"
-                f"Task phrase: {entry['task_description']}\n"
-                f"Evidence kind: {check.evidence_kind}\n"
-                f"Depends on: {json.dumps(check.depends_on, ensure_ascii=False)}\n"
-                f"Reference proof calls: {json.dumps(entry['tool_calls_proof'], ensure_ascii=False)}\n"
-                f"Design rationale: {contract.rationale}\n"
-                f"Plausible mistake: {check.mistake}"
-            ),
-        )
+        spec = CheckSpec(id=check.id, description=check_phrase(evidence[check.id]))
         (constraints if check.kind == "constraint" else subgoals).append(spec)
     result = GradeSpec(constraints=constraints, subgoals=subgoals)
     validate_grade_spec(result)
@@ -112,19 +98,6 @@ class GradeReport:
 MAX_SUBGOALS = 8 # Success is an AND over every subgoal; each extra one is another false-negative surface
 
 
-def normalize_report_text(text: str) -> str:
-    """Normalize presentation while preserving negation and line boundaries."""
-    import re
-    import unicodedata
-
-    text = unicodedata.normalize("NFKC", text).translate(str.maketrans({
-        "–": "-", "—": "-", "−": "-", "’": "'", "“": '"', "”": '"',
-    }))
-    text = re.sub(r"(\*\*|__|`)(.*?)\1", r"\2", text, flags=re.DOTALL)
-    text = re.sub(r"(?m)^[ \t]*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)", "", text)
-    return "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines()).casefold()
-
-
 def validate_grade_spec(spec: GradeSpec) -> None:
     """Validate the flat design-time grade specification."""
     if not isinstance(spec, GradeSpec):
@@ -148,10 +121,6 @@ def validate_grade_spec(spec: GradeSpec) -> None:
             if not isinstance(check.description, str) or not check.description.strip():
                 raise ValueError(
                     f"{label}[{index}].description must be a non-empty string"
-                )
-            if not isinstance(check.evidence, str) or not check.evidence.strip():
-                raise ValueError(
-                    f"{label}[{index}].evidence must be a non-empty string"
                 )
     validate_checks(spec.constraints, "constraints")
     validate_checks(spec.subgoals, "subgoals")
@@ -260,53 +229,63 @@ def validate_grade_implementation(spec: GradeSpec, grade_fcn: GradeFCN) -> None:
         raise ValueError("SUBGOALS must exactly match the frozen GradeSpec")
 
 
-def bind_grade_spec(spec: GradeSpec, code: str) -> str:
-    """Replace model-authored definitions with canonical frozen-spec definitions."""
-    validate_grade_spec(spec)
-    tree = ast.parse(code)
-    definition_names = {"CONSTRAINTS", "SUBGOALS", "normalize_report_text"}
+HELPER_NAMES = ("calls", "table", "delta", "day", "verdict")
+TEXT_MATCHING_MODULES = {"re", "regex", "fnmatch", "difflib"} # Graders compare structured values, never solver prose
+_HOST_START = "# --- Host-provided helpers and frozen checks (injected; do not edit) ---"
+_HOST_END = "# --- End of host-provided definitions ---"
 
-    def assigns_definition(node: ast.stmt) -> bool:
+
+def bind_grade_spec(spec: GradeSpec, code: str) -> str:
+    """Prepend the host helpers and canonical frozen-spec definitions to the model's module."""
+    validate_grade_spec(spec)
+    tree = ast.parse(implementation_source(code))
+    replaced = {"CONSTRAINTS", "SUBGOALS"}
+    imported = {
+        alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names
+    } | {node.module.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module}
+    if imported & TEXT_MATCHING_MODULES:
+        raise ValueError(
+            f"Do not import {', '.join(sorted(imported & TEXT_MATCHING_MODULES))}: grade structured state values "
+            "and tool calls with exact comparisons, never patterns in text"
+        )
+
+    def defined_names(node: ast.stmt) -> set:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return {node.name}
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            return any(
-                isinstance(target, ast.Name) and target.id in definition_names
-                for target in targets
-            )
-        return False
+            return {target.id for target in targets if isinstance(target, ast.Name)}
+        return set()
 
-    tree.body = [node for node in tree.body if not assigns_definition(node)
-                 and not (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                          and node.name == "normalize_report_text")]
-    constraints = [
-        {"id": check.id, "description": check.description}
-        for check in spec.constraints
+    redefined = sorted({name for node in tree.body for name in defined_names(node)} & set(HELPER_NAMES))
+    if redefined:
+        raise ValueError(f"{', '.join(redefined)} is provided by the host; use it instead of defining it")
+    tree.body = [node for node in tree.body if not defined_names(node) & replaced]
+    future = [
+        node for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.module == "__future__"
     ]
-    subgoals = [
-        {"id": check.id, "description": check.description}
-        for check in spec.subgoals
-    ]
-    definitions = (
-        f"CONSTRAINTS = {constraints!r}\n"
-        f"SUBGOALS = {subgoals!r}"
-    )
-    definition_nodes = ast.parse(definitions + "\n" + inspect.getsource(normalize_report_text)).body
-    insertion_index = 0
-    if (
-        tree.body
-        and isinstance(tree.body[0], ast.Expr)
-        and isinstance(tree.body[0].value, ast.Constant)
-        and isinstance(tree.body[0].value.value, str)
-    ):
-        insertion_index = 1
-    while (
-        insertion_index < len(tree.body)
-        and isinstance(tree.body[insertion_index], ast.ImportFrom)
-        and tree.body[insertion_index].module == "__future__"
-    ):
-        insertion_index += 1
-    tree.body[insertion_index:insertion_index] = definition_nodes
-    return ast.unparse(ast.fix_missing_locations(tree)).strip() + "\n"
+    tree.body = [node for node in tree.body if node not in future]
+    constraints = [{"id": check.id, "description": check.description} for check in spec.constraints]
+    subgoals = [{"id": check.id, "description": check.description} for check in spec.subgoals]
+    host = "\n".join([
+        _HOST_START,
+        inspect.getsource(helpers),
+        f"CONSTRAINTS = {constraints!r}",
+        f"SUBGOALS = {subgoals!r}",
+        _HOST_END,
+    ])
+    module = ast.unparse(ast.fix_missing_locations(tree)).strip()
+    prefix = ast.unparse(ast.Module(body=future, type_ignores=[])).strip()
+    return "\n\n".join(part for part in (prefix, host, module) if part) + "\n"
+
+
+def implementation_source(code: str) -> str:
+    """The model-authored part of a bound grade module."""
+    if _HOST_END not in code:
+        return code
+    head, _, tail = code.partition(_HOST_START)
+    return (head + tail.partition(_HOST_END)[2]).strip() + "\n"
 
 
 def _normalize_results(
@@ -379,7 +358,8 @@ class GradeFCN:
                     "initial_state and final_state are required by this grade function"
                 )
 
-            normalized = normalize_trajectory(trajectory)
+            # Graders see tool use only: the final reply is prose and never graded
+            normalized = [event for event in normalize_trajectory(trajectory) if event["name"] != FINAL_REPLY]
             with _execution_deadline(self.execution_timeout):
                 raw = self.evaluate_fn(normalized, initial_state, final_state)
             if not isinstance(raw, dict):

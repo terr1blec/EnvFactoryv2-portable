@@ -105,9 +105,7 @@ tasks, goals, answers, tool sequences, or success criteria.
 1. Write a short scenario background around one business thread, without prescribing a user task.
    Keep the persona's authority within its actual operator role; another office's system can
    supply context or a handoff without granting this persona permission to operate it.
-2. Prefer one phase. Add a later phase only for a genuinely new external fact after the
-   preceding user turn, not merely for another timestamp or tool. Keep later events on that
-   thread, not unrelated news from other systems in the ecosystem.
+{phase_rule}
 3. Every phase has one external `event` that is already true when that phase begins: a fact
    that arrived or was announced. The first event is materialized by Seed; later events are
    materialized at their scheduled time. An approval, incoming document or announced change is
@@ -116,10 +114,10 @@ tasks, goals, answers, tool sequences, or success criteria.
    Seed or Advance materializes and task design builds on. The solver never sees it.
    - State which internal records the event already updated and which follow-up work remains
      undone. Work described as already posted is complete and cannot be the next task.
-   - Give the realistic complications that make the remaining work require judgment: a set
-     whose members need different handling, an exception or threshold a documented tool rule
-     enforces, sources that disagree or went stale, or a prerequisite a direct action would
-     fail without.
+   - Give the realistic complications that make the remaining work require judgment: a set of
+     five or more members that need different handling (describe the set, do not fix a smaller
+     count), an exception or threshold a documented tool rule enforces, sources that disagree
+     or went stale, or a prerequisite a direct action would fail without.
    - Ground every complication in the supplied tool capabilities and describe it in business
      terms without record ids. Do not invent a defect the setting would not plausibly have or
      restate the event.
@@ -149,6 +147,17 @@ Return exactly one `<plan>` block containing strict JSON:
 
 PLAN_SCOPE_GUIDELINE_SCOPED = """9. Plan strictly within the preselected environment scope.
    Every phase must name one or more supplied environments exactly."""
+
+PLAN_PHASE_RULE_SINGLE = """2. Use exactly one phase: the lifecycle is a single user turn."""
+
+PLAN_PHASE_RULE_MULTI = """2. Prefer one phase. Add a later phase only for a genuinely new external fact after the
+   preceding user turn, not merely for another timestamp or tool. Keep later events on that
+   thread, not unrelated news from other systems in the ecosystem."""
+
+PLAN_PHASE_SCHEMA_SINGLE = """[{"at": "2026-08-04T09:00:00-04:00",
+  "event": "An external fact that creates useful work without performing it.",
+  "situation": "Records already updated, work still undone, and the complications that make it need judgment.",
+  "envs": ["EnvName"]}]"""
 
 PLAN_PHASE_SCHEMA_SCOPED = """[{"at": "2026-08-04T09:00:00-04:00",
   "event": "An external fact that creates useful work without performing it.",
@@ -183,14 +192,24 @@ do not describe edits, and do not preserve or patch a default fixture.
 1. Return every top-level field of each state schema (the environment's Pydantic models). Every
    record must contain all of its fields. Defaults document values but are not permission to
    omit fields; a default dict lists keys the environment reads, so keep every one of them.
-2. Keep each database compact but realistic. Include the persona, current phase event,
-   necessary reference data, and enough related records for coherent public workflows.
-   Do not recreate a large generic fixture or add unrelated history.
+2. Size the world to the situation's work. Include the persona, current phase event and
+   necessary reference data, then build the remaining work as a real record set: the affected
+   records the situation describes (5-9 when it gives no size) falling into at least two
+   classes that need different handling, one boundary case near a documented threshold or
+   rule, and look-alike records (similar names, earlier or superseded versions) beside any
+   record the user would refer to by description. Fill other collections the public tools
+   list to a realistic size with settled, closed history, never left empty. Add no open work
+   outside the affected set and no work that belongs to a later event.
 3. Materialize the current phase event and situation exactly: every complication it states
-   exists in records the public tools can reach, and the work it says remains undone stays
+   (a stale or conflicting source, a tight limit, a prerequisite, a disputed fact) exists as
+   concrete field values the public tools can reach, and the work it says remains undone stays
    unfinished. Do not materialize a later phase event.
 4. Keep identities, keys, foreign keys, counters, dates, histories, derived records, and
-   cross-system references internally consistent.
+   cross-system references internally consistent. Every actor a record names (author,
+   moderator, assignee, owner) exists in the same environment with the role that action needs.
+   A record of a third party's submission (a report, filing or request) is authored by the
+   receiving system or service account the schema documents, never by the submitter; the
+   submitter goes in the record's reporter or requester field.
 5. Useful records must be discoverable through the supplied public tools without hidden ids.
 6. The runtime owns clocks and reconciles declared counters, but those fields must still be
    present with schema-valid values in the complete state.
@@ -198,9 +217,16 @@ do not describe edits, and do not preserve or patch a default fixture.
 # Output
 Return exactly one `<seed>` tag containing strict JSON:
 {"ExactEnvironmentName": {"every": "complete database field"}}
+Then one `<manifest>` tag: a JSON list naming each complication and remaining-work set you
+planted, with the record paths that realize it:
+[{"claim": "the stale source and the authoritative one disagree on the deadline",
+  "paths": ["/ExactEnvironmentName/collection/record_key/field"]}]
+Paths start with the environment name and address records by their key. The host checks that
+every path exists; the manifest stays private to the task author. When the situation's
+complications all lie in existing lifecycle state, the manifest may be [].
 
-The object must contain exactly the environments requested by the host. Emit no tool calls,
-wrapper fields, commentary, summary, patch operations, or other final tag.
+The seed object must contain exactly the environments requested by the host. Emit no tool
+calls, wrapper fields, commentary, patch operations, or tags besides `<seed>` and `<manifest>`.
 """
 
 SEED_AGENT_USER_PROMPT = """# Scenario

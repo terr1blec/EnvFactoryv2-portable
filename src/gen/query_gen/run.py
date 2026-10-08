@@ -370,6 +370,14 @@ class QueryGen(Gen):
                         + task.construction["execution"]["error"]
                     )
                     self._reject(task, "unverified", failure)
+                elif underived := execute.underived_identifiers(context, task):
+                    # Checked in code so the same plan shape is never both accepted and rejected
+                    failure = (
+                        "Plan derivability: " + "; ".join(underived) + ". No earlier result in tool_calls, "
+                        "the request or the conversation exposes these record ids. Add the list or get call "
+                        "that returns each one before its first use and take it from that result."
+                    )
+                    self._reject(task, "non_derivable_plan", failure)
                 else:
                     # Provider failures come back as an infrastructure route, never as an exception
                     review_result = await execute.judge_candidate(self, context, task)
@@ -380,7 +388,7 @@ class QueryGen(Gen):
                             "the executed proposal."
                         )
                         turn.best_task = task
-                        # The solver probe measures difficulty independently of grading
+                        # The solver probe labels difficulty; it decides nothing, so it runs beside grading
                         await asyncio.gather(self._grade_for_commit(context, task), execute.solver_probe(self, context, task))
                         await self._commit_turn(context, len(context.turns))
                         return task
@@ -489,14 +497,14 @@ class QueryGen(Gen):
         existing_envs = [env for env in next_phase.envs if env in final_state]
         new_envs = [env for env in next_phase.envs if env not in final_state]
         base = self.lifecycle_runtime.advance_clocks(final_state, effective_at)
-        seeded_states = {}
+        seeded_states, seed_receipt = {}, {}
         if new_envs:
             seed_environments = getattr(self, "seed_environments", None)
             if seed_environments is None:
                 raise ValueError(
                     "This lifecycle introduces new environments but no Seed provider is attached."
                 )
-            seeded_states, _ = await seed_environments(
+            seeded_states, seed_receipt = await seed_environments(
                 context,
                 new_envs,
                 next_phase,
@@ -550,6 +558,7 @@ class QueryGen(Gen):
             envs=existing_envs,
             seeded_envs=new_envs,
             summary=summary,
+            seed_manifest=list(seed_receipt.get("manifest") or []),
             seeded_state_sha256={
                 env: _sha256_json(state)
                 for env, state in seeded_states.items()
@@ -804,12 +813,9 @@ class QueryGen(Gen):
             "diagnostic_only": sum(
                 task.grade_trustworthy is not True for task in committed_tasks
             ),
-            "difficulty": {
-                level: sum(
-                    (task.construction.get("difficulty") or {}).get("level", "unrated") == level
-                    for task in committed_tasks
-                )
-                for level in (*execute.DIFFICULTY_LEVELS, "unrated")
+            "solver_probe": {
+                outcome: sum(execute.probe_outcome(task.construction.get("solver_probe")) == outcome for task in committed_tasks)
+                for outcome in execute.PROBE_OUTCOMES
             },
         }
         sample = {

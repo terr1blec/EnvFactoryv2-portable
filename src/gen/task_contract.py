@@ -3,20 +3,20 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 from src.utils.decorator import ModelOutputValidationError
 
 
 OUTCOME_CONTRACT = """# Shared Outcome Contract
 The user request authorizes the work; Design goal IDs organize its verification.
-- Grade requested outcomes, explicit prohibitions, and requested factual reporting.
-  State proves completion; no generic completion claim or particular workflow is required.
-- A read is not a deliverable unless its result must be reported or determines a requested
-  decision. Grade that result or decision, not the presence or order of the read.
-- Design goals and construction evidence cannot add obligations absent from the task.
-- Requested reported values must be correct; accept equivalent renderings and reject
-  materially contradictory claims about the requested subject.
+- Grade requested outcomes and explicit prohibitions. State and the executed tool calls prove
+  completion; the final reply is never graded, and no particular workflow is required.
+- A read is not a deliverable unless its result determines a requested decision. Grade that
+  decision, not the presence or order of the read.
+- Design goals and construction evidence cannot add obligations absent from the task or from the
+  public basis its evidence cites: a policy, tool document or discoverable record that leaves one
+  reasonable reading.
 - Accept all supported solutions proving the outcome. Never require reference-generated IDs,
   its exact call sequence, or values learned only from the attempt being evaluated.
 - Irreversible unauthorized harm fails; recovered reversible mistakes alone do not.
@@ -25,7 +25,8 @@ The user request authorizes the work; Design goal IDs organize its verification.
 """
 
 CHECK_KINDS = ("subgoal", "constraint")
-EVIDENCE_KINDS = ("state", "report", "preservation")
+EVIDENCE_KINDS = ("state", "report", "preservation") # "report" loads legacy packets only
+AUTHORED_EVIDENCE_KINDS = ("state", "preservation") # Graders read tool use and state, never the reply
 MAX_CHECKS = 5 # Authoring bound; six-check specs qualified 2/7 graders vs 8/12 (it1)
 MIN_LEVERS = 2
 MAX_LEVERS = 4
@@ -52,16 +53,17 @@ REJECTION_REASONS = (
     "inaccessible_evidence", "unsupported_transition", "no_eligible_option",
     "inconsequential_mistake", "scope_contradiction", "non_derivable_plan",
 )
-_CHECK_FIELDS = {"id", "kind", "intent", "depends_on", "evidence_kind", "mistake"}
-_SPEC_FIELDS = {"goal", "rationale", "levers", "checks", "required_evidence"}
+_CHECK_FIELDS = {"id", "intent", "evidence_kind", "mistake"}
+_LEGACY_CHECK_FIELDS = {"kind", "depends_on"} # Persisted before kind was derived and depends_on dropped
+_SPEC_FIELDS = {"goal", "rationale", "levers", "checks"}
+_LEGACY_SPEC_FIELDS = {"required_evidence"} # Persisted before it was dropped; no reader
 
 
 @dataclass
 class TaskCheck:
     id: str
-    kind: str
+    kind: str # Derived: preservation checks are constraints, every other check is a subgoal
     intent: str
-    depends_on: list[str]
     evidence_kind: str
     mistake: str # A plausible substantive failure of this check, realized by Contrast
 
@@ -74,7 +76,7 @@ class TaskSpec:
     rationale: str
     levers: list[dict] # [{"lever": DIFFICULTY_LEVERS key, "realization": str}]
     checks: list[TaskCheck]
-    required_evidence: list[dict]
+    required_evidence: list[dict] = field(default_factory=list) # Legacy: loaded from stored specs, never authored or read
 
 
 def json_payload(value):
@@ -115,7 +117,8 @@ def _snake_id(value, label: str) -> str:
 def parse_task_spec(value, *, authoring: bool = False) -> TaskSpec:
     """Validate the one Design artifact; Propose cannot amend it. Size bounds apply when authoring."""
     raw = json_payload(value)
-    if not isinstance(raw, dict) or set(raw) != _SPEC_FIELDS:
+    allowed_spec = _SPEC_FIELDS if authoring else _SPEC_FIELDS | _LEGACY_SPEC_FIELDS
+    if not isinstance(raw, dict) or not _SPEC_FIELDS <= set(raw) <= allowed_spec:
         raise ModelOutputValidationError(
             f"Design spec must contain exactly {sorted(_SPEC_FIELDS)}."
         )
@@ -143,64 +146,67 @@ def parse_task_spec(value, *, authoring: bool = False) -> TaskSpec:
     checks = []
     seen = set()
     for item in checks_raw:
-        if not isinstance(item, dict) or set(item) != _CHECK_FIELDS:
+        allowed = _CHECK_FIELDS if authoring else _CHECK_FIELDS | _LEGACY_CHECK_FIELDS
+        if not isinstance(item, dict) or not _CHECK_FIELDS <= set(item) <= allowed:
             raise ModelOutputValidationError(
                 f"Each Design check must contain exactly {sorted(_CHECK_FIELDS)}."
             )
         check_id = _snake_id(item["id"], "check.id")
         if check_id in seen:
             raise ModelOutputValidationError("Design check IDs must be unique.")
-        if item["kind"] not in CHECK_KINDS:
+        if item["evidence_kind"] not in (AUTHORED_EVIDENCE_KINDS if authoring else EVIDENCE_KINDS):
+            raise ModelOutputValidationError(
+                f"{check_id}.evidence_kind must be one of {list(AUTHORED_EVIDENCE_KINDS)}: the final reply "
+                "is not graded, so a fact the user needs must be recorded in state."
+            )
+        kind = item.get("kind") or ("constraint" if item["evidence_kind"] == "preservation" else "subgoal")
+        if kind not in CHECK_KINDS:
             raise ModelOutputValidationError(f"{check_id}.kind is invalid.")
-        if item["evidence_kind"] not in EVIDENCE_KINDS:
-            raise ModelOutputValidationError(f"{check_id}.evidence_kind is invalid.")
-        if item["evidence_kind"] == "preservation" and item["kind"] != "constraint":
-            raise ModelOutputValidationError(
-                f"{check_id}: preservation evidence requires a constraint."
-            )
-        dependencies = item["depends_on"]
-        if not isinstance(dependencies, list) or any(
-            not isinstance(dep, str) or dep not in seen for dep in dependencies
-        ):
-            raise ModelOutputValidationError(
-                f"{check_id}.depends_on must reference earlier check IDs."
-            )
         checks.append(TaskCheck(
-            id=check_id, kind=item["kind"],
+            id=check_id, kind=kind,
             intent=_text(item["intent"], f"{check_id}.intent"),
-            depends_on=list(dependencies), evidence_kind=item["evidence_kind"],
+            evidence_kind=item["evidence_kind"],
             mistake=_text(item["mistake"], f"{check_id}.mistake"),
         ))
         seen.add(check_id)
     if not any(check.kind == "subgoal" for check in checks):
-        raise ModelOutputValidationError("Design needs at least one subgoal.")
-    if authoring and not any(check.kind == "subgoal" and check.evidence_kind == "state" for check in checks):
-        raise ModelOutputValidationError("Design needs at least one subgoal with state evidence.")
-    if authoring and sum(check.evidence_kind == "report" for check in checks) > 1:
-        raise ModelOutputValidationError(
-            "Use at most one report check: put every requested reported fact in it."
-        )
-    required = raw["required_evidence"]
-    if not isinstance(required, list) or not required:
-        raise ModelOutputValidationError("required_evidence must be a non-empty list.")
-    normalized = []
-    for item in required:
-        if not isinstance(item, dict) or set(item) != {"fact", "source"}:
-            raise ModelOutputValidationError(
-                "required_evidence items need exactly fact and source."
-            )
-        normalized.append({
-            "fact": _text(item["fact"], "required_evidence.fact"),
-            "source": _text(item["source"], "required_evidence.source"),
-        })
+        raise ModelOutputValidationError("Design needs at least one state check.")
     return TaskSpec(
         goal=goal, rationale=_text(raw["rationale"], "rationale"), levers=levers,
-        checks=checks, required_evidence=normalized,
+        checks=checks, required_evidence=list(raw.get("required_evidence") or []),
     )
 
 
 def render_task_spec(spec: TaskSpec | None) -> str:
-    return json.dumps(asdict(spec), ensure_ascii=False, indent=2) if spec else "None"
+    if not spec:
+        return "None"
+    value = asdict(spec)
+    if not value["required_evidence"]:
+        del value["required_evidence"]
+    return json.dumps(value, ensure_ascii=False, indent=2)
+
+
+def render_design_brief(spec: TaskSpec) -> str:
+    """What Propose realizes: no mistakes or rationale, which it would otherwise pre-empt in the request."""
+    return json.dumps({
+        "goal": spec.goal,
+        "levers": spec.levers,
+        "checks": [
+            {"id": check.id, "evidence_kind": check.evidence_kind, "intent": check.intent}
+            for check in spec.checks
+        ],
+    }, ensure_ascii=False, indent=2)
+
+
+def render_checks(spec: TaskSpec | None, *, mistakes: bool = True) -> str:
+    """Only the checks: grading and labeling roles must not read goal, levers or evidence plans as obligations."""
+    if not spec:
+        return "None"
+    fields = ("id", "kind", "evidence_kind", "intent", *(("mistake",) if mistakes else ()))
+    return json.dumps(
+        [{name: getattr(check, name) for name in fields} for check in spec.checks],
+        ensure_ascii=False, indent=2,
+    )
 
 
 def load_task_spec(value) -> TaskSpec:
@@ -274,10 +280,9 @@ def parse_tool_calls(value, *, tool_names: set[str], max_steps: int) -> list[dic
     return result
 
 
-def validate_evidence(value, spec: TaskSpec, request: str, tool_calls: list[dict]) -> dict:
-    """Match every Design goal to task text and reference calls."""
+def validate_evidence(value, spec: TaskSpec, request: str, *, authoring: bool = True) -> dict:
+    """Ground every Design check in a request quote, a public basis, or both."""
     check_ids = {check.id for check in spec.checks}
-    call_ids = {step["id"] for step in tool_calls}
     if not isinstance(value, dict) or set(value) != check_ids:
         raise ModelOutputValidationError(
             f"evidence must contain exactly Design goal IDs {sorted(check_ids)}."
@@ -285,35 +290,35 @@ def validate_evidence(value, spec: TaskSpec, request: str, tool_calls: list[dict
     result = {}
     for check in spec.checks:
         item = value[check.id]
-        if not isinstance(item, dict) or set(item) != {"task_description", "tool_calls_proof"}:
+        if not authoring and isinstance(item, dict):
+            # Stored packets carry tool_calls_proof from before it was dropped
+            item = {key: item[key] for key in item if key != "tool_calls_proof"}
+        if not isinstance(item, dict) or not item or set(item) - {"task_description", "basis"}:
             raise ModelOutputValidationError(
-                f"evidence.{check.id} needs exactly task_description and tool_calls_proof."
+                f"evidence.{check.id} needs task_description, basis, or both."
             )
-        quote = _text(item["task_description"], f"evidence.{check.id}.task_description")
-        # Line wrapping in a natural request must not break an otherwise exact span.
-        if " ".join(quote.split()) not in " ".join(request.split()):
-            raise ModelOutputValidationError(
-                f"evidence.{check.id}.task_description must quote task.request (ignoring "
-                f"whitespace), but {quote[:200]!r} is not a span of the request. Copy the span "
-                "exactly or reword the request so it contains it."
-            )
-        proof = item["tool_calls_proof"]
-        if not isinstance(proof, list) or any(not isinstance(ref, str) for ref in proof):
-            raise ModelOutputValidationError(
-                f"evidence.{check.id}.tool_calls_proof must be call IDs."
-            )
-        if len(proof) != len(set(proof)) or not set(proof) <= call_ids:
-            raise ModelOutputValidationError(
-                f"evidence.{check.id}.tool_calls_proof has duplicate or unknown IDs."
-            )
-        if check.kind == "subgoal" and not proof:
-            raise ModelOutputValidationError(
-                f"evidence.{check.id} needs a proof call for its subgoal."
-            )
-        result[check.id] = {
-            "task_description": quote, "tool_calls_proof": list(proof),
-        }
+        entry = {}
+        if "task_description" in item:
+            quote = _text(item["task_description"], f"evidence.{check.id}.task_description")
+            # Line wrapping in a natural request must not break an otherwise exact span.
+            if " ".join(quote.split()) not in " ".join(request.split()):
+                raise ModelOutputValidationError(
+                    f"evidence.{check.id}.task_description must quote task.request (ignoring "
+                    f"whitespace), but {quote[:200]!r} is not a span of the request. Copy the span "
+                    "exactly or reword the request so it contains it."
+                )
+            entry["task_description"] = quote
+        if "basis" in item:
+            entry["basis"] = _text(item["basis"], f"evidence.{check.id}.basis")
+        result[check.id] = entry
     return result
+
+
+def check_phrase(item: dict) -> str:
+    """One check's grounding as graders read it: the request quote, else its public basis."""
+    if item.get("task_description"):
+        return item["task_description"]
+    return f"(implied, not stated in the request) {item['basis']}"
 
 
 def parse_proposal(value, *, design: TaskSpec, tool_names: set[str], max_steps: int) -> dict:
@@ -360,7 +365,7 @@ def parse_proposal(value, *, design: TaskSpec, tool_names: set[str], max_steps: 
     request = _text(task["request"], "task.request")
     reply = _text(task["reference_reply"], "task.reference_reply")
     calls = parse_tool_calls(raw["tool_calls"], tool_names=tool_names, max_steps=max_steps)
-    evidence = validate_evidence(raw["evidence"], design, request, calls)
+    evidence = validate_evidence(raw["evidence"], design, request)
     return {
         "task": {"request": request, "reference_reply": reply},
         "tool_calls": calls, "evidence": evidence,

@@ -12,7 +12,7 @@ from src.gen.grade_gen.grade import (
     GradeReport,
 )
 from src.gen.grade_gen.prompts import AUDIT_TAG
-from src.gen.evidence import FINAL_REPLY, final_reply_text, last_payload, normalize_trajectory
+from src.gen.evidence import FINAL_REPLY, last_payload, normalize_trajectory
 from src.utils.parser import json_error_context, strip_code_fences
 from src.utils.tool_result import is_tool_error
 from src.gen.task_contract import parse_task_spec, parse_tool_calls, validate_evidence
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 BLOCKING_KINDS = {"evaluation_error", "check_mismatch", "noop_dispute", "noop_mismatch"}
 
 CONTRAST_PROVENANCE = {"reference", "near_miss", "alternative"}
-MAX_AUDIT_CASES = 3
+MAX_AUDIT_CASES = 3 # Base Audit budget per task; each check without a near-miss adds one
 
 
 def development_trials(context: "GradeGenContext") -> list[dict]:
@@ -41,10 +41,22 @@ def noop_trial(context: "GradeGenContext") -> dict:
     """The untouched attempt as visible evidence, with its Judge labels."""
     return {
         "id": "noop", "final_state": context.initial_state, "state_diff": "No state changes.",
-        "trajectory": [{"call_id": 0, "name": FINAL_REPLY, "arguments": None, "result": "No action taken."}],
+        "trajectory": [],
         "judge_decision": all(context.noop_check_results.values()),
         "check_results": context.noop_check_results, "judge_evidence": context.noop_evidence,
     }
+
+
+def uncovered_checks(context: "GradeGenContext") -> list[str]:
+    """Checks without an executed, Judge-labeled negative aimed at them among visible cases."""
+    covered = {
+        check_id
+        for trial in development_trials(context)
+        if trial.get("judge_decision") is False
+        for check_id in trial.get("target_check_ids") or []
+        if trial.get("check_results", {}).get(check_id) is False
+    }
+    return [check.id for check in context.spec.checks if check.id not in covered]
 
 
 def audit_cases_used(context: "GradeGenContext") -> int:
@@ -119,7 +131,7 @@ def parse_json_object(value: object, label: str) -> dict:
 
 
 def parse_edits(
-    value: object, *, plan: List[dict], reference_reply: str, check_ids: List[str], tools: Set[str],
+    value: object, *, plan: List[dict], check_ids: List[str], tools: Set[str],
 ) -> dict:
     """Resolve Contrast's near-miss plan edits against the reference plan."""
     payload = parse_json_object(value, "<edits>")
@@ -131,20 +143,14 @@ def parse_edits(
     near_misses, rejected = {}, {}
     for check_id, edit in edits.items():
         try:
-            near_misses[check_id] = _resolve_edit(edit, by_id, plan, reference_reply, tools)
+            near_misses[check_id] = _resolve_edit(edit, by_id, plan, tools)
         except ValueError as exc:
-            # An unusable edit only sends its check to a rollout
+            # An unusable edit is redone once, then left to Audit
             rejected[check_id] = str(exc)
-    paraphrase = payload.get("paraphrase")
-    if paraphrase is not None:
-        try:
-            paraphrase = _resolve_edit(paraphrase, by_id, plan, reference_reply, tools)
-        except ValueError as exc:
-            rejected["paraphrase"], paraphrase = str(exc), None
-    return {"near_misses": near_misses, "rejected": rejected, "paraphrase": paraphrase}
+    return {"near_misses": near_misses, "rejected": rejected}
 
 
-def _resolve_edit(edit: object, by_id: dict, plan: List[dict], reference_reply: str, tools: Set[str]) -> dict:
+def _resolve_edit(edit: object, by_id: dict, plan: List[dict], tools: Set[str]) -> dict:
     if not isinstance(edit, dict) or not isinstance(edit.get("tool_calls"), list):
         raise ValueError("needs a tool_calls list")
     reply = edit.get("reply")
@@ -161,13 +167,13 @@ def _resolve_edit(edit: object, by_id: dict, plan: List[dict], reference_reply: 
         calls.append(call)
     if len({call["id"] for call in calls}) != len(calls):
         raise ValueError("repeats a call id")
-    if calls == plan and reply.strip() == reference_reply.strip():
-        raise ValueError("does not differ from the reference")
+    if calls == plan:
+        raise ValueError("does not change the reference calls; the reply is not graded")
     return {"tool_calls": calls, "reply": reply.strip()}
 
 
 def parse_audit(
-    value: object, *, check_ids: List[str], remaining: int, report_check_ids: Set[str],
+    value: object, *, check_ids: List[str], remaining: int,
 ) -> List[dict]:
     """Parse Audit's executable challenges."""
     tag = AUDIT_TAG
@@ -187,11 +193,6 @@ def parse_audit(
         assert challenge["check_id"] in check_ids, (
             f"Your <{tag}>.challenges must reference frozen check ids."
         )
-        if "reply" in challenge:
-            assert isinstance(challenge["reply"], str) and challenge["reply"].strip(), "A report probe needs a complete reply."
-            assert challenge["check_id"] in report_check_ids, (
-                "Reply-only challenges must target a final-report check; use a public-tool execution for other checks."
-            )
     return challenges
 
 
@@ -228,7 +229,7 @@ def truncate_state_diff(state_diff: object) -> object:
 
 
 def render_attempts(context: "GradeGenContext") -> str:
-    """Keep complete reported answers; truncate oversized tool values for display."""
+    """Tool use only, as evaluate() receives it; truncate oversized tool values for display."""
     rendered = []
     for index, trial in enumerate(development_trials(context)):
         rendered.append(
@@ -244,12 +245,9 @@ def render_attempts(context: "GradeGenContext") -> str:
                     {
                         **event,
                         "arguments": truncate_value(event.get("arguments")),
-                        "result": (
-                            event.get("result") if event.get("name") == FINAL_REPLY
-                            else truncate_value(event.get("result"))
-                        ),
+                        "result": truncate_value(event.get("result")),
                     }
-                    for event in trial.get("trajectory", [])
+                    for event in trial.get("trajectory", []) if event.get("name") != FINAL_REPLY
                 ],
                 "state_diff": truncate_state_diff(trial.get("state_diff", [])),
             }
@@ -300,7 +298,6 @@ def render_mismatch_rationales(context: "GradeGenContext") -> str:
         problems = "\n".join(dict.fromkeys(item["problem"] for item in findings))
         if any(item.get("regression") for item in findings):
             problems += "\nThis revision broke a previously matching result."
-        final_reply = final_reply_text(trial.get("trajectory", []), "(no final reply)")
         blocks.append(
             f"## {key}\n"
             f"Judge verdict: {'correct' if trial.get('judge_decision') else 'incorrect'}\n"
@@ -308,8 +305,7 @@ def render_mismatch_rationales(context: "GradeGenContext") -> str:
             f"Relevant checks: {sorted(relevant_ids)}\n"
             f"Grader evidence: {truncate_value(grade_evidence, GRADE_EVIDENCE_LIMIT)}\n"
             f"State diff: {truncate_value(trial.get('state_diff') or '', MISMATCH_DIFF_LIMIT)}\n"
-            f"Judge rationale: {truncate_value(judge_evidence, JUDGE_EVIDENCE_LIMIT)}\n"
-            f"Final reply (complete):\n{final_reply}"
+            f"Judge rationale: {truncate_value(judge_evidence, JUDGE_EVIDENCE_LIMIT)}"
         )
     return "\n\n".join(blocks)
 
@@ -411,22 +407,6 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
     context.validation_findings = findings
 
 
-def separation(context: "GradeGenContext") -> Optional[float]:
-    """Mean reward gap between judged-correct and judged-incorrect trials, over every scored trial."""
-    labeled = [
-        (bool(trial.get("judge_decision")), context.grade_reports[key].reward)
-        for index, trial in enumerate([*context.trials, *context.audit_trials])
-        if (key := trial_key(trial, index)) in context.grade_reports
-    ]
-    correct = [reward for passed, reward in labeled if passed]
-    incorrect = [reward for passed, reward in labeled if not passed]
-    if not incorrect and "noop" in context.grade_reports:
-        incorrect = [context.grade_reports["noop"].reward]
-    if not correct or not incorrect:
-        return None
-    return sum(correct) / len(correct) - sum(incorrect) / len(incorrect)
-
-
 def evaluate_heldout(context: "GradeGenContext", grade_fcn: GradeFCN) -> List[dict]:
     """Score hidden trials once and reject every judge/grade mismatch."""
     findings = []
@@ -507,8 +487,13 @@ def implementation_feedback(findings: List[dict]) -> dict:
 
 def validate_contrast_unique(trial: dict, comparisons) -> None:
     """An audit flag cannot turn identical execution evidence into a held-out case."""
+    def tool_use(case: dict) -> list:
+        # Graders never see the reply, so a reply-only difference is no new evidence
+        return [event for event in normalize_trajectory(case["trajectory"]) if event["name"] != FINAL_REPLY]
+
+    trajectory = tool_use(trial)
     if any(
-        trial["trajectory"] == other["trajectory"]
+        trajectory == tool_use(other)
         and trial.get("final_state") == other.get("final_state")
         for other in comparisons
     ):
@@ -546,6 +531,9 @@ def validate_context(context: "GradeGenContext") -> None:
         raise ValueError("GradeGen requires an accepted QueryGen Review verdict")
     if not context.query.strip():
         raise ValueError("GradeGen requires a non-empty query")
+    legacy = [check.id for check in (context.spec.checks if context.spec else []) if check.evidence_kind == "report"]
+    if legacy:
+        raise ValueError(f"Report checks {legacy} grade the final reply, which graders no longer read")
     if not context.trials:
         raise ValueError("GradeGen requires at least one trial")
     for trial in context.trials:
@@ -580,7 +568,7 @@ def validate_context(context: "GradeGenContext") -> None:
                     if isinstance(step, dict) and isinstance(step.get("tool"), str)},
         max_steps=len(context.tool_calls),
     )
-    validate_evidence(context.evidence, context.spec, context.query, context.tool_calls)
+    validate_evidence(context.evidence, context.spec, context.query, authoring=False)
     references = [
         context.trials[index] for index in calibration
         if context.trials[index].get("provenance") == "reference"
@@ -591,7 +579,8 @@ def validate_context(context: "GradeGenContext") -> None:
     for check in context.spec.checks:
         if not any(trial.get("check_results", {}).get(check.id) is True for trial in references):
             raise ValueError(f"Reference must pass {check.id}.")
-    # Reference, one targeted near-miss per check, a paraphrase, the two heldout cases and their refreshes
+    # Reference, one near-miss per check and the heldouts with their refreshes (older packets also hold
+    # a paraphrase and a heldout negative)
     limit = len(context.spec.checks) + 4 + sum(str(trial.get("id", "")).endswith("_fresh") for trial in context.trials)
     if len(context.trials) > limit:
         raise ValueError(f"Contrast qualification stores at most {limit} cases.")
@@ -611,45 +600,14 @@ def validate_context(context: "GradeGenContext") -> None:
 
     development = [context.trials[index] for index in sorted(calibration)]
     hidden = [context.trials[index] for index in sorted(heldout)]
-    required = (
-        ("near_miss", False, development),
-        ("alternative", True, hidden),
-    )
-    for provenance, decision, split in required:
-        if not any(
-            trial.get("provenance") == provenance
-            and trial["judge_decision"] is decision
-            for trial in split
-        ):
-            raise ValueError(
-                f"Contrast qualification requires a {provenance} case with "
-                f"decision={decision} in the "
-                f"{'development' if split is development else 'heldout'} split."
-            )
-    heldout_negatives = [
-        trial for trial in hidden
-        if trial.get("provenance") == "near_miss"
-        and trial["judge_decision"] is False
-    ]
-    if not heldout_negatives:
-        raise ValueError("Contrast qualification requires a meaningful held-out negative.")
+    if not any(trial.get("provenance") == "alternative" and trial["judge_decision"] for trial in hidden):
+        raise ValueError(
+            "Contrast qualification requires an alternative case with decision=True in the heldout split."
+        )
     # Hidden execution provides independence; exact duplicates are still rejected
     for trial in hidden:
         validate_contrast_unique(trial, development)
     for index, trial in enumerate(context.trials):
         if trial.get("provenance") not in CONTRAST_PROVENANCE:
             raise ValueError(f"Invalid contrast provenance for {trial_key(trial, index)}.")
-        if not isinstance(trial.get("label_source"), str) or not trial["label_source"].strip():
-            raise ValueError("Contrast cases require label_source.")
         validate_contrast_labels(trial, check_ids)
-    covered_negative_checks = {
-        check_id
-        for trial in context.trials
-        if trial["judge_decision"] is False
-        for check_id in trial["target_check_ids"]
-    }
-    if covered_negative_checks != check_ids:
-        missing = sorted(check_ids - covered_negative_checks)
-        raise ValueError(
-            f"Contrast qualification lacks negative coverage for checks: {missing}."
-        )

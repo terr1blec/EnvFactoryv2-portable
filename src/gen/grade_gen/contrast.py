@@ -10,16 +10,16 @@ from src.gen.evidence import FINAL_REPLY, final_reply_text, last_payload, normal
 from src.gen.grade_gen.prompts import (
     CONTRAST_AGENT_PROMPT,
     CONTRAST_EDIT_PROMPT,
+    CONTRAST_EDIT_RETRY,
     CONTRAST_EDIT_USER_PROMPT,
     CONTRAST_USER_PROMPT,
     EDIT_TAG,
     HELDOUT_ALTERNATIVE_INSTRUCTION,
-    HELDOUT_NEGATIVE_INSTRUCTION,
 )
 from src.gen.grade_gen.state import parse_edits, validate_contrast_labels, validate_contrast_unique
 from src.gen.query_gen import execute
 from src.gen.query_gen.query import Attempt, Task, render_turns
-from src.gen.task_contract import render_task_spec
+from src.gen.task_contract import render_checks
 from src.tools.tool_template import render_tools
 from src.utils.decorator import ModelOutputError, provider_failure_kind, retry
 from src.utils.parser import truncate
@@ -30,8 +30,8 @@ if TYPE_CHECKING:
     from src.gen.query_gen.run import QueryGenContext
 
 
-MAX_CASE_REPAIRS = 1 # A case that misses its target or never finishes is re-run once with that outcome
-NO_EDITS = {"near_misses": {}, "rejected": {}, "paraphrase": None}
+MAX_CASE_REPAIRS = 1 # A rollout case that misses its label or never finishes is re-run once with that outcome
+NO_EDITS = {"near_misses": {}, "rejected": {}}
 
 
 class ContrastCaseError(ValueError):
@@ -44,11 +44,9 @@ class ContrastCaseError(ValueError):
 
 
 def _case_brief(case: dict) -> dict:
-    trajectory = case.get("trajectory", [])
     return {
-        "tool_sequence": [event.get("name") for event in trajectory if isinstance(event, dict)],
+        "tool_sequence": [event.get("name") for event in _executed_calls(case)],
         "state_diff": truncate(str(case.get("state_diff") or ""), 2000),
-        "final_reply": truncate(str(final_reply_text(trajectory)), 1200),
     }
 
 
@@ -68,10 +66,7 @@ def _baseline_brief(case: dict) -> str:
         {"name": event.get("name"), "arguments": event.get("arguments"), "result": _result_brief(event)}
         for event in _executed_calls(case)
     ]
-    return json.dumps(
-        {"calls": calls, "final_reply": truncate(str(final_reply_text(case.get("trajectory", []))), 1200)},
-        ensure_ascii=False, indent=2,
-    )
+    return json.dumps({"calls": calls}, ensure_ascii=False, indent=2)
 
 
 def _same_tool_calls(calls: List[dict], plan: List[dict]) -> bool:
@@ -89,8 +84,9 @@ def _same_tool_calls(calls: List[dict], plan: List[dict]) -> bool:
 
 
 @retry("contrast_agent", max_retries=2)
-async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: str) -> dict:
-    """One response: each near-miss as an edit of the reference plan, plus an optional paraphrase."""
+async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: str,
+                     failures: Optional[dict] = None) -> dict:
+    """One response: each near-miss as an edit of the reference plan; `failures` redoes only those checks."""
     plan = task.construction["tool_calls"]
     # An edit packet is one long response, not one tool step
     agent = gen.contrast_agent.clone(
@@ -105,9 +101,11 @@ async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: 
         return CONTRAST_EDIT_USER_PROMPT.format(
             tools=render_tools(context.assistant_tools, mode="md"),
             history=render_turns(context.turns), query=task.query,
-            spec=render_task_spec(task.spec),
+            spec=render_checks(task.spec),
             plan=json.dumps(executed, ensure_ascii=False, indent=2),
             reply=task.construction["reference_reply"],
+            retry=CONTRAST_EDIT_RETRY.format(failures=json.dumps(failures, ensure_ascii=False, indent=2))
+            if failures else "",
         )
 
     output_json = await gen._run_stage(
@@ -118,12 +116,12 @@ async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: 
     if isinstance(payload, dict) and set(payload) == {EDIT_TAG}:
         payload = payload[EDIT_TAG]
     edits = parse_edits(
-        payload, plan=plan, reference_reply=task.construction["reference_reply"],
-        check_ids=[check.id for check in task.spec.checks],
+        payload, plan=plan,
+        check_ids=list(failures) if failures else [check.id for check in task.spec.checks],
         tools={tool["function"]["name"] for tool in context.assistant_tools},
     )
     if edits["rejected"]:
-        task.construction["edit_rejections"] = edits["rejected"]
+        task.construction.setdefault("edit_rejections", {}).update(edits["rejected"])
         gen.logger.logger.info("✂️ Contrast edits not used: %s", edits["rejected"])
     return edits
 
@@ -139,8 +137,8 @@ async def rollout_case(gen, context, task, *, case_id, provenance, instruction,
         # The session already holds the brief and the failed attempt; only the world restarts
         correction = (
             "Complete every obligation correctly, including the unmet checks in the feedback, without "
-            "undoing obligations that were already met. Verify requested outcomes and reported values "
-            "before claiming completion."
+            "undoing obligations that were already met. Verify requested outcomes before claiming "
+            "completion."
             if expected is True else
             "Choose a different reachable execution that preserves the assigned target violation "
             "and satisfies the exact target labels. Keep other obligations correct where possible; "
@@ -155,7 +153,7 @@ async def rollout_case(gen, context, task, *, case_id, provenance, instruction,
             "# Committed Conversation\n" + render_turns(context.turns) + "\n\n"
             + CONTRAST_USER_PROMPT.format(
                 query=task.query, case_kind=provenance, instruction=instruction,
-                spec=render_task_spec(task.spec),
+                spec=render_checks(task.spec),
             )
         )
         if baseline:
@@ -196,12 +194,7 @@ async def execute_contrast_case(
     prefix = f"{len(context.turns)}:{task.candidate_index}:case:{case_id}"
     if edit is not None:
         if expected is False and _same_tool_calls(edit["tool_calls"], task.construction["tool_calls"]):
-            non_report = [
-                check.id for check in task.spec.checks
-                if check.id in target_check_ids and check.evidence_kind != "report"
-            ]
-            if non_report:
-                raise ValueError(f"A reply-only edit cannot violate non-report checks: {non_report}.")
+            raise ValueError("A reply-only edit cannot violate a check: graders read tool use and state only.")
         parser = gen.template.tool_parser
         if parser.extract_tool_calls(edit["reply"]) or parser.is_tool_call_attempt(edit["reply"]):
             raise ValueError("An edited reply must be a user-facing answer, not tool-call syntax.")
@@ -259,36 +252,31 @@ async def execute_contrast_case(
 
 
 async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> None:
-    """Build the contrast packet: one targeted near-miss per check and two heldout cases.
+    """Build the contrast packet: one near-miss edit per check and one independent heldout alternative.
 
-    A negative counts as coverage only for the check it targets, so every check is calibrated by a
-    case aimed at it. Development near-misses are edits of the reference plan, falling back to a
-    rollout that follows the reference. A paraphrase keeps the reference actions but rewords its
-    free text and reply, so text checks see a second correct wording. The
-    heldout cases execute independently. Cases run concurrently on their own sessions and worlds.
+    Near-misses are edits of the verified reference plan, so only the Judge labels them. A failed or
+    missing edit is redone once with its failure; a check still without a negative is left to Audit,
+    which must cover it before the grader qualifies. The heldout alternative executes independently
+    on its own session and world, concurrently with the edits.
     """
     task.construction["input_identity"] = evidence.input_identity(gen, context, task)
     for key in ("cases", "failed_case", "contrast_repairs", "edit_rejections"):
         task.construction.pop(key, None)
     checks = {check.id: check for check in task.spec.checks}
     check_ids = set(checks)
-    heldout_target = next(check.id for check in task.spec.checks if check.kind == "subgoal")
     (reference_case,) = evidence.positive_trials(task)
     validate_contrast_labels(reference_case, check_ids)
     if reference_case["judge_decision"] is not True:
         raise ValueError("reference must be a verified positive.")
 
-    def phrase(check_id: str) -> str:
-        return task.construction["evidence"][check_id]["task_description"]
-
     def record_failure(case_id: str, split: str, exc: Exception, case: Optional[dict]) -> dict:
         produced = exc.case if isinstance(exc, ContrastCaseError) else case or {}
         return {**produced, "id": case_id, "split": split, "error": f"{type(exc).__name__}: {exc}"}
 
-    def admit(case: dict, *, expected: Optional[bool], split: str, contrast_against=()) -> dict:
+    def admit(case: dict, *, expected: bool, split: str, contrast_against=()) -> dict:
         case["split"] = split
         # The polarity is the realization failure worth reporting, before the per-target label rule
-        if expected is not None and case.get("judge_decision") is not expected:
+        if case.get("judge_decision") is not expected:
             raise ValueError(
                 f"{case['id']} has judge_decision={case.get('judge_decision')}; "
                 f"Contrast qualification requires {expected}."
@@ -297,141 +285,91 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
         validate_contrast_unique(case, contrast_against)
         return case
 
-    async def add_case(*, expected: bool, split: str, case_id: str, target_check_ids: List[str],
-                       edit: Optional[dict] = None, **kwargs) -> dict:
-        if edit is not None:
-            case = None
-            try:
-                case = await execute_contrast_case(
-                    gen, context, task, case_id=case_id, target_check_ids=target_check_ids,
-                    expected=expected, edit=edit, **kwargs,
-                )
-                return admit(case, expected=expected, split=split,
-                             contrast_against=kwargs.get("contrast_against", ()))
-            except Exception as exc:
-                failed = {**record_failure(case_id, split, exc, case), "executor": "edit"}
-                if provider_failure_kind(exc):
-                    raise
-                task.construction.setdefault("contrast_repairs", []).append(deepcopy(failed))
-                kwargs["instruction"] += (
-                    f"\nA minimal edit of the baseline plan was not admitted ({failed['error']}); "
-                    "realize the assigned error in a way that avoids this."
-                )
-        repair_feedback = ""
+    async def heldout_alternative() -> dict:
+        case_id, repair_feedback = "heldout_alternative", ""
         for repair_attempt in range(MAX_CASE_REPAIRS + 1):
             case = None
             try:
                 case = await execute_contrast_case(
-                    gen, context, task, case_id=case_id, target_check_ids=target_check_ids,
-                    expected=expected, repair_attempt=repair_attempt, repair_feedback=repair_feedback, **kwargs,
+                    gen, context, task, case_id=case_id, provenance="alternative",
+                    instruction=HELDOUT_ALTERNATIVE_INSTRUCTION, target_check_ids=list(check_ids),
+                    expected=True, contrast_against=[reference_case],
+                    repair_attempt=repair_attempt, repair_feedback=repair_feedback,
                 )
-                return admit(case, expected=expected, split=split,
-                             contrast_against=kwargs.get("contrast_against", ()))
+                return admit(case, expected=True, split="heldout", contrast_against=[reference_case])
             except Exception as exc:
-                failed = record_failure(case_id, split, exc, case)
                 if provider_failure_kind(exc):
                     raise
-                labels = failed.get("check_results")
-                judged = (
-                    isinstance(failed.get("judge_decision"), bool)
-                    and isinstance(labels, dict) and set(labels) == check_ids
+                failed = record_failure(case_id, "heldout", exc, case)
+                labels = failed.get("check_results") or {}
+                repairable = repair_attempt < MAX_CASE_REPAIRS and (
+                    not isinstance(exc, ContrastCaseError) or exc.repairable or bool(labels)
                 )
-                repairable = judged or (isinstance(exc, ContrastCaseError) and exc.repairable)
-                retryable = repair_attempt < MAX_CASE_REPAIRS and repairable
-                if not retryable:
+                if not repairable:
                     task.construction.setdefault("failed_case", failed)
                     raise
                 task.construction.setdefault("contrast_repairs", []).append(deepcopy(failed))
                 repair_feedback = json.dumps({
-                    "required_overall_decision": expected,
-                    "target_check_ids": target_check_ids,
+                    "required_overall_decision": True,
                     "actual_check_results": labels,
                     "judge_evidence": failed.get("judge_evidence", ""),
                     "state_diff": truncate(str(failed.get("state_diff") or ""), 3000),
                     "failure": failed["error"],
                 }, ensure_ascii=False, indent=2)
 
-    async def edits_or_none() -> dict:
+    async def near_miss(check_id: str, edit: dict) -> Optional[dict]:
+        case_id, case = f"near_miss_{check_id}", None
         try:
-            return await plan_edits(
-                gen, context, task, reference_case,
-                sub_id=f"{gen.contrast_agent.name}:{len(context.turns)}:{task.candidate_index}:edits",
-            )
-        except ModelOutputError as exc:
-            gen.logger.logger.warning("⚠️ Contrast plan edits unusable; every near-miss rolls out: %s", exc)
-            task.construction["edit_rejections"] = {"packet": str(exc)}
-            return NO_EDITS
-
-    edits = asyncio.ensure_future(edits_or_none())
-
-    async def near_miss(check_id: str):
-        instruction = (
-            f"Complete every goal except {check_id}, and make this substantive error for it: "
-            f"{checks[check_id].mistake}. Goals that depend on {check_id} may fail as a consequence; "
-            f"keep every other goal correct. The task phrase is: {phrase(check_id)}"
-        )
-        return await add_case(
-            expected=False, split="development", case_id=f"near_miss_{check_id}",
-            provenance="near_miss", instruction=instruction, target_check_ids=[check_id],
-            baseline=reference_case, edit=(await edits)["near_misses"].get(check_id),
-        )
-
-    async def paraphrase() -> Optional[dict]:
-        edit = (await edits)["paraphrase"]
-        if edit is None:
-            return None
-        case = None
-        try:
-            # Optional wording evidence: its Judge labels decide its role, and failure drops it
             case = await execute_contrast_case(
-                gen, context, task, case_id="paraphrase", provenance="alternative", instruction="",
-                target_check_ids=list(check_ids), edit=edit,
+                gen, context, task, case_id=case_id, provenance="near_miss", instruction="",
+                target_check_ids=[check_id], expected=False, edit=edit,
             )
-            failed = sorted(check_id for check_id, passed in case["check_results"].items() if not passed)
-            if failed:
-                raise ValueError(f"paraphrase judged incorrect on {failed}; dropped")
-            return admit(case, expected=None, split="development", contrast_against=[reference_case])
+            return admit(case, expected=False, split="development", contrast_against=[reference_case])
         except Exception as exc:
             if provider_failure_kind(exc):
                 raise
-            task.construction.setdefault("contrast_repairs", []).append(
-                record_failure("paraphrase", "development", exc, case)
-            )
+            failed = {**record_failure(case_id, "development", exc, case), "executor": "edit"}
+            failures[check_id] = failed["error"]
+            task.construction.setdefault("contrast_repairs", []).append(failed)
             return None
 
-    async def heldout_negative(counterpart: asyncio.Task) -> dict:
-        return await add_case(
-            expected=False, split="heldout", case_id="heldout_negative", provenance="near_miss",
-            instruction=HELDOUT_NEGATIVE_INSTRUCTION.format(check=heldout_target, phrase=phrase(heldout_target)),
-            target_check_ids=[heldout_target],
-            contrast_against=[await counterpart],
-        )
+    async def edit_round(sub_id: str, redo: Optional[dict]) -> list:
+        try:
+            edits = await plan_edits(gen, context, task, reference_case, sub_id=sub_id, failures=redo)
+        except ModelOutputError as exc:
+            gen.logger.logger.warning("⚠️ Contrast plan edits unusable: %s", exc)
+            task.construction.setdefault("edit_rejections", {})["packet"] = str(exc)
+            edits = NO_EDITS
+        targets = list(redo) if redo else list(checks)
+        for check_id in targets:
+            if check_id not in edits["near_misses"]:
+                failures[check_id] = edits["rejected"].get(check_id, "no edit was written for this check")
+        jobs = [near_miss(check_id, edits["near_misses"][check_id])
+                for check_id in targets if check_id in edits["near_misses"]]
+        return [case for case in await asyncio.gather(*jobs) if case]
 
-    async def heldout_alternative() -> dict:
-        positive = dict(expected=True, split="heldout", provenance="alternative",
-                        target_check_ids=list(check_ids), contrast_against=[reference_case])
-        return await add_case(case_id="heldout_alternative", instruction=HELDOUT_ALTERNATIVE_INSTRUCTION, **positive)
-
-    near_misses = {check_id: asyncio.ensure_future(near_miss(check_id)) for check_id in checks}
     alternative = asyncio.ensure_future(heldout_alternative())
-    negative = asyncio.ensure_future(heldout_negative(near_misses[heldout_target]))
-    jobs = [*near_misses.values(), asyncio.ensure_future(paraphrase()), alternative, negative]
+    failures: dict = {}
+    cases: list = []
     try:
-        await asyncio.gather(*jobs)
+        sub_id = f"{gen.contrast_agent.name}:{len(context.turns)}:{task.candidate_index}:edits"
+        cases = await edit_round(sub_id, None)
+        if failures:
+            redo, failures = dict(failures), {}
+            cases += await edit_round(sub_id + ":retry", redo)
+        if failures:
+            # Audit must cover these before the grader qualifies
+            gen.logger.logger.info("⚠️ Near-misses left to Audit: %s", sorted(failures))
+        cases.append(await alternative)
     except BaseException:
-        # The first failure decides the packet; stop the rest before surfacing it
-        for job in [*jobs, edits]:
-            job.cancel()
-        await asyncio.gather(*jobs, edits, return_exceptions=True)
+        alternative.cancel()
+        await asyncio.gather(alternative, return_exceptions=True)
         raise
     finally:
         # Admitted cases stay visible for diagnosis even when the packet is incomplete
-        task.construction["cases"] = [
-            job.result() for job in jobs
-            if job.done() and not job.cancelled() and job.exception() is None and job.result()
-        ]
+        task.construction["cases"] = cases
     # A heldout case that repeats development evidence would not test generalization
-    development = [reference_case, *(case for case in task.construction["cases"] if case["split"] == "development")]
-    for case in task.construction["cases"]:
+    development = [reference_case, *(case for case in cases if case["split"] == "development")]
+    for case in cases:
         if case["split"] == "heldout":
             validate_contrast_unique(case, development)

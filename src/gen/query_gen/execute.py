@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 from agents import Agent
 
 from src.gen.task_contract import (
-    render_task_spec,
+    render_checks,
     resolve_path,
     validate_check_results,
 )
@@ -60,22 +60,6 @@ def _parse_judge_verdict(output: dict) -> Tuple[bool, str]:
         "<evidence> must be a non-empty string."
     )
     return decision, evidence.strip()
-
-
-DIFFICULTY_LEVELS = ("low", "medium", "high")
-
-
-def _parse_difficulty(output: dict) -> dict:
-    """Parse the Forward Judge's diagnostic difficulty rating."""
-    level = str(last_payload(output.get("difficulty")) or "").strip().lower()
-    if level not in DIFFICULTY_LEVELS:
-        raise ModelOutputValidationError(
-            f"<difficulty> must be one of {', '.join(DIFFICULTY_LEVELS)}."
-        )
-    reason = str(last_payload(output.get("difficulty_reason")) or "").strip()
-    if not reason:
-        raise ModelOutputValidationError("<difficulty_reason> must be non-empty.")
-    return {"difficulty": level, "difficulty_reason": reason}
 
 
 def _tool_call_key(name: str, arguments, result: str) -> Tuple[str, str, str]:
@@ -276,6 +260,46 @@ def execute_plan(gen, context: QueryGenContext, task: Task) -> Attempt:
     return attempt
 
 
+def _literal_strings(value) -> List[str]:
+    """String leaves of call arguments, skipping $from references."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [] if "$from" in value else [item for child in value.values() for item in _literal_strings(child)]
+    if isinstance(value, list):
+        return [item for child in value for item in _literal_strings(child)]
+    return []
+
+
+def underived_identifiers(context: QueryGenContext, task: Task) -> List[str]:
+    """Record ids a reference call passes literally that no earlier public evidence exposed.
+
+    A deterministic floor under the Forward Judge: ids are the keys of keyed collections in the
+    opening state; evidence is the request, the conversation, the tool docs and earlier results.
+    """
+    assert task.reference is not None and context.current_turn is not None
+    ids = {
+        key
+        for state in context.current_turn.init_state.values() if isinstance(state, dict)
+        for rows in state.values()
+        if isinstance(rows, dict) and rows and all(isinstance(row, dict) for row in rows.values())
+        for key in rows if len(key) >= 4 and any(char.isdigit() or char == ":" for char in key)
+    }
+    known = "\n".join([task.query, render_turns(context.turns), json.dumps(context.assistant_tools, ensure_ascii=False)])
+    results = [
+        event["result"] for event in normalize_trajectory(task.reference.trajectory) if event["name"] != FINAL_REPLY
+    ]
+    problems: Dict[str, str] = {}
+    for index, step in enumerate(task.construction["tool_calls"]):
+        for value in _literal_strings(step["arguments"]):
+            if value in ids and value not in known and value not in problems:
+                problems[value] = f"{step['id']} ({step['tool']}) passes {value!r}"
+        if index < len(results):
+            result = results[index]
+            known += "\n" + (result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, default=str))
+    return list(problems.values())
+
+
 def replay_attempt(gen, context: QueryGenContext, attempt: Attempt, prefix: str) -> str:
     """Replay any role's attempt from the same frozen opening and tool boundary."""
     return replay_public_calls(
@@ -474,7 +498,7 @@ async def judge_backward(
                 )
                 for phase in scenario.phases[phase_index + 1:]
             ) or "None",
-            spec=render_task_spec(task.spec),
+            spec=render_checks(task.spec, mistakes=False),
             evidence=json.dumps(
                 task.construction.get("evidence") or {},
                 ensure_ascii=False,
@@ -484,8 +508,6 @@ async def judge_backward(
             final_reply=final_reply or "(missing)",
             verification_contract=(BACKWARD_AUDIT_PROMPT if route_owner else CHECK_RESULTS_PROMPT)
             + f"The check_results keys are exactly: {json.dumps([check.id for check in task.spec.checks])}\n",
-            tool_calls=attempt.tool_calls,
-            subgoals=len(task.spec.checks),
         )
         prompt += (
             "\n# Executed state changes\n" + attempt.state_diff
@@ -597,7 +619,7 @@ async def judge_forward(
         id=context.id,
         sub_id=sub_id,
         context=context,
-        tags=("decision", "evidence", "difficulty", "difficulty_reason"),
+        tags=("decision", "evidence"),
         build_prompt=lambda: FORWARD_JUDGE_USER_PROMPT.format(
             clock=context.current_time or "unspecified",
             history=render_turns(context.turns),
@@ -612,7 +634,7 @@ async def judge_forward(
         ),
     )
     decision, evidence = _parse_judge_verdict(output_json)
-    return {"decision": decision, "evidence": evidence, **_parse_difficulty(output_json)}
+    return {"decision": decision, "evidence": evidence}
 
 
 async def judge_noop(gen, context: QueryGenContext, task: Task, *, sub_id: str) -> Dict[str, bool]:
@@ -717,11 +739,6 @@ async def judge_candidate(
         "backward": backward,
         "forward": forward,
     }
-    if "difficulty" in forward:
-        task.construction["difficulty"] = {
-            "level": forward["difficulty"], "reason": forward["difficulty_reason"],
-        }
-        gen.logger.logger.info("🎚️ Difficulty | %s | %s", forward["difficulty"], forward["difficulty_reason"])
 
     findings = []
     if review_error is not None:
@@ -792,6 +809,18 @@ async def judge_candidate(
     return result
 
 
+PROBE_OUTCOMES = ("solved", "failed", "inconclusive", "missing")
+
+
+def probe_outcome(probe: dict | None) -> str:
+    """Classify a probe: only a finished attempt is evidence of difficulty."""
+    if not probe or "solved" not in probe:
+        return "missing"
+    if probe["solved"]:
+        return "solved"
+    return "failed" if probe.get("termination") == "assistant_final" else "inconclusive"
+
+
 async def solver_probe(gen, context: QueryGenContext, task: Task) -> None:
     """Measure difficulty: one ordinary assistant attempt from the request alone, judged on every check."""
     # The solver reuses the Contrast model with its own `solver` settings
@@ -807,7 +836,18 @@ async def solver_probe(gen, context: QueryGenContext, task: Task) -> None:
     try:
         result = await run_public_tool_loop(gen, context, agent, prompt, sub_id=f"SolverAgent:{prefix}", shown=task.query)
         attempt = make_attempt(result[:3], context.current_turn.init_state)
-        await judge_backward(gen, context, sub_id=f"{gen.backward_judge_agent.name}:{prefix}", task=task, attempt=attempt)
+        # The reference's exact final state passes every state check without a Judge call
+        if (
+            attempt.termination_reason == "assistant_final"
+            and task.reference is not None
+            and all(check.evidence_kind == "state" for check in task.spec.checks)
+            and attempt.final_state == task.reference.final_state
+        ):
+            attempt.judge.decision = True
+            attempt.judge.evidence = "Final state identical to the reference."
+            attempt.judge.check_results = {check.id: True for check in task.spec.checks}
+        else:
+            await judge_backward(gen, context, sub_id=f"{gen.backward_judge_agent.name}:{prefix}", task=task, attempt=attempt)
     except Exception as exc:
         # A diagnostic: any failure, provider failures included, must not cost the accepted task
         task.construction["solver_probe"] = {"error": f"{type(exc).__name__}: {exc}"[:500]}
@@ -817,6 +857,7 @@ async def solver_probe(gen, context: QueryGenContext, task: Task) -> None:
         "termination": attempt.termination_reason,
         "failed_checks": sorted(check for check, passed in attempt.judge.check_results.items() if not passed),
         "calls": sum(1 for event in normalize_trajectory(attempt.trajectory) if event.get("name") != FINAL_REPLY),
+        "evidence": (attempt.judge.evidence or "")[:1500],
     }
     gen.logger.logger.info("🧪 Solver probe | solved %s | failed %s",
                            task.construction["solver_probe"]["solved"], task.construction["solver_probe"]["failed_checks"])

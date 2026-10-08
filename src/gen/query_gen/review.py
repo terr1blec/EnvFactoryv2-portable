@@ -25,8 +25,7 @@ class ReviewContext:
     reference_reply: str
     history: str
     phase_scope: str
-    initial_state: dict
-    evidence_schema: str
+    tools: str
 
 
 def get_review_agent_instructions(context, agent) -> str:
@@ -41,11 +40,8 @@ def get_review_agent_instructions(context, agent) -> str:
 # Phase Boundary
 {ctx.phase_scope}
 
-# Initial State
-{json.dumps(ctx.initial_state, ensure_ascii=False, indent=2)}
-
-# Evidence Schema
-{ctx.evidence_schema}
+# Public Tools
+{ctx.tools}
 
 # Design Goals
 {render_task_spec(ctx.spec)}
@@ -132,12 +128,8 @@ async def review(gen, context, task: Task, *, sub_id: str) -> dict:
         reference_reply=task.construction["reference_reply"],
         history=render_turns(context.turns),
         phase_scope=render_ladder(context.current_scenario),
-        initial_state={env: context.current_turn.init_state[env] for env in active
-                       if env in context.current_turn.init_state},
-        evidence_schema=(
-            "# Tools\n" + render_tools(gen.tool_manager.filter_tools(active), mode="md")
-            + "\n\n# State Schema\n" + gen.tool_manager.get_config_schema(active)
-        ),
+        # Executed results and the Backward Judge cover state; Review owns wording, basis and leaks
+        tools=render_tools(gen.tool_manager.filter_tools(active), mode="md"),
     )
     result = await gen._run_stage(
         gen.review_agent,
