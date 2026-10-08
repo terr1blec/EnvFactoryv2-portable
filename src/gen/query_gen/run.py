@@ -2,9 +2,11 @@
 import asyncio
 import hashlib
 import json
+import re
 import traceback
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from uuid import uuid4
@@ -19,6 +21,7 @@ from src.gen.grade_gen.prompts import CONTRAST_AGENT_PROMPT
 from src.tools.tool_manager import ToolManager
 from src.utils.decorator import ModelOutputError, provider_failure_kind
 from src.utils.parser import truncate
+from src.utils.query_sample import load_query_sample
 from src.gen.query_gen.instructions import (
     get_backward_judge_agent_instructions,
     get_propose_agent_instructions,
@@ -77,7 +80,8 @@ class QueryGenConfig(GenConfig):
 
     # File management
     environment_config_path: str = "configs/environment_config.json"
-    save_folder: str = "data/queries"
+    save_folder: str = "task"
+    data_folder: str = "data_v5"
 
     def __post_init__(self):
         super().__post_init__()
@@ -98,6 +102,8 @@ class QueryGenConfig(GenConfig):
         self.environment_config_path = Path(self.environment_config_path)
         self.save_folder = Path(self.save_folder)
         self.save_folder.mkdir(parents=True, exist_ok=True)
+        self.data_folder = Path(self.data_folder)
+        self.data_folder.mkdir(parents=True, exist_ok=True)
 
 
 @dataclass
@@ -112,6 +118,7 @@ class QueryGenContext:
 
     # Scenario chain
     persona: str = ""
+    plan: dict = field(default_factory=dict) # Original PlanAgent outcome, before Seed or phase progress
     scenarios: List[Scenario] = field(default_factory=list)
 
     # Envs
@@ -201,6 +208,14 @@ class QueryGen(Gen):
         self.lifecycle_runtime = LifecycleRuntime(self.tool_manager)
         self.grade_gen = GradeGen(grade_gen_config)
         self.grade_gen._request_gate = self._request_gate # One gate bounds QueryGen and its GradeGen together
+        self._task_folders = {}
+
+    def task_folder(self, context_id: str) -> Path:
+        """Each lifecycle owns one folder; checkpoints retain its saved location."""
+        return self._task_folders.get(context_id, self.config.save_folder / context_id)
+
+    def checkpoint_path(self, context_id: str) -> Path:
+        return self.config.log_folder / "checkpoints" / f"{context_id}.json"
 
     def load_models(self):
         """Load models and settings through litellm interface."""
@@ -582,11 +597,11 @@ class QueryGen(Gen):
 
         context.commit_turn()
         sample = self._save_sample(
-            context, name=f"in_progress/{context.id}.json",
+            context,
             status="generating", outcome="incomplete", error=context.error,
         )
         from src.data.process_data import export_query_sample
-        export_query_sample(sample, self.config.save_folder.parent, self.tool_manager)
+        export_query_sample(sample, self.config.data_folder, self.tool_manager)
         self.context_manager.close_session(context.id)
 
     async def _commit_turn(self, context: QueryGenContext, turn_idx: int) -> None:
@@ -792,7 +807,7 @@ class QueryGen(Gen):
         self.context_manager.close_session(context.id)
 
     def _save_sample(
-        self, context: QueryGenContext, *, name: str, status: str,
+        self, context: QueryGenContext, *, status: str,
         outcome: str, error: Optional[str] = None,
     ) -> dict:
         """Persist a resumable snapshot using the same schema as the final sample."""
@@ -835,11 +850,21 @@ class QueryGen(Gen):
                 "forward_system_prompt": FORWARD_JUDGE_AGENT_PROMPT,
             },
         }
-        save_path = self.config.save_folder / name
-        save_path.parent.mkdir(parents=True, exist_ok=True)
-        pending = save_path.with_suffix(".tmp")
-        pending.write_text(json.dumps(sample, ensure_ascii=False, indent=2), encoding="utf-8")
-        pending.replace(save_path)
+        if context.plan:
+            sample["plan"] = deepcopy(context.plan)
+        if context.id not in self._task_folders:
+            # Describe the business systems without exposing a long opaque ID.
+            names = context.envs[:2] or ["unplanned"]
+            topic = "-".join(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", name).lower()
+                             for name in names)
+            self._task_folders[context.id] = self.config.save_folder / (
+                f"{topic}_{datetime.now():%Y%m%d}_{context.id[:8]}"
+            )
+        from src.data.task_bundle import save_task_bundle
+        save_path = save_task_bundle(
+            sample, self.task_folder(context.id), self.tool_manager,
+            self._task_logs(context.id), self.checkpoint_path(context.id),
+        )
         self.logger.logger.info("✅ Query sample saved to %s", save_path)
         self.logger.logger.info(
             "📊 Turns %d | Phases done %d, skipped %d | Qualified %d, diagnostic %d",
@@ -847,7 +872,14 @@ class QueryGen(Gen):
             metrics["phases_skipped"],
             metrics["grader_qualified"], metrics["diagnostic_only"],
         )
-        return sample
+        return load_query_sample(save_path)
+
+    def _task_logs(self, context_id: str) -> dict:
+        from src.data.task_bundle import collect_logs
+        loggers = {"QueryGen": self.logger, "GradeGen": self.grade_gen.logger}
+        if hasattr(self, "scen_logger"):
+            loggers["ScenGen"] = self.scen_logger
+        return collect_logs(context_id, loggers)
 
     async def terminate(
         self,
@@ -855,8 +887,8 @@ class QueryGen(Gen):
         error: Optional[str] = None,
     ) -> None:
         """Persist final artifacts, dump the run log, and close sessions."""
-        # Dump the log first so the sample below shares its filename
-        name = await self.dump_log(
+        # Settle the stage log before capturing the complete task logs.
+        await self.dump_log(
             context.id,
             f"design_{self.config.design_model}",
             f"propose_{self.config.propose_model}",
@@ -874,10 +906,9 @@ class QueryGen(Gen):
             outcome = "incomplete"
         context.outcome = outcome
 
-        sample = self._save_sample(context, name=name, status="finalized", outcome=outcome, error=error)
+        sample = self._save_sample(context, status="finalized", outcome=outcome, error=error)
         from src.data.process_data import export_query_sample
-        export_query_sample(sample, self.config.save_folder.parent, self.tool_manager)
-        (self.config.save_folder / "in_progress" / f"{context.id}.json").unlink(missing_ok=True)
+        export_query_sample(sample, self.config.data_folder, self.tool_manager)
         context.status = "finalized"
 
         # Close session
@@ -901,9 +932,22 @@ class QueryGen(Gen):
         # Run standalone: restore a checkpoint or take an already-planned context, then finalize
         try:
             if ckpt_path:
-                ckpt = json.loads(Path(ckpt_path).read_text(encoding="utf-8"))
+                ckpt = load_query_sample(ckpt_path)
+                if not ckpt.get("task_selection"):
+                    context.id = ckpt["id"]
+                checkpoint = Path(ckpt_path)
+                checkpoint = checkpoint / "scenario.json" if checkpoint.is_dir() else checkpoint
+                folder = json.loads(checkpoint.read_text(encoding="utf-8")).get("task_folder_path")
+                if folder and not ckpt.get("task_selection"):
+                    self._task_folders[context.id] = (checkpoint.parent / folder).resolve()
+                if ckpt["environment_config_path"] != str(self.config.environment_config_path):
+                    from src.gen.lifecycle import LifecycleRuntime
+                    self.tool_manager = ToolManager(ckpt["environment_config_path"])
+                    self.lifecycle_runtime = LifecycleRuntime(self.tool_manager)
+                    self._replace_config(environment_config_path=ckpt["environment_config_path"])
                 context.envs = ckpt["envs"]
                 context.persona = ckpt.get("persona", "")
+                context.plan = ckpt.get("plan", {})
                 for index, item in enumerate(ckpt.get("scenarios", [])):
                     if not isinstance(item, dict) or not item.get("seed_receipt"):
                         raise ValueError(

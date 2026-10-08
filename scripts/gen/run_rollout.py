@@ -63,12 +63,17 @@ def load_context(sample: dict, config: QueryGenConfig, *, scenario: int, turn: i
 
 
 async def run(args) -> int:
-    sample = json.loads(args.checkpoint.read_text(encoding="utf-8"))
+    from src.utils.query_sample import load_query_sample
+    sample = load_query_sample(args.checkpoint)
+    if sample.get("task_selection"):
+        args.scenario = sample["task_selection"]["scenario"]
+        args.turn = sample["task_selection"]["turn"]
     run_id = uuid4().hex
     output = args.output or ROOT / "data_v5" / "rollouts" / (
         f"{datetime.now():%Y%m%d_%H%M%S}_reference_{run_id[:8]}.json"
     )
-    overrides = {"log_folder": output.parent / "logs", "save_folder": output.parent}
+    overrides = {"log_folder": output.parent / "logs", "save_folder": output.parent,
+                 "data_folder": output.parent}
     registry = args.environment_config or sample.get("environment_config_path")
     if not registry:
         raise ValueError("Checkpoint needs environment_config_path or --environment-config.")

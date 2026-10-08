@@ -10,6 +10,7 @@ from ..runtime.manager import EvaluationToolManager
 from ..runtime.prompts import SOLVER_INSTRUCTION
 from .storage import read, write
 from .config import ROOT
+from src.utils.query_sample import load_query_sample, load_environment_registry, query_sample_paths
 
 
 def _json_value(value):
@@ -106,19 +107,21 @@ def _load_query_tasks(selections):
     tasks = []
     seen = set()
     for selection in selections:
-        paths = sorted(glob.glob(selection['checkpoint']))
+        paths = [path for match in sorted(glob.glob(selection['checkpoint']))
+                 for path in query_sample_paths(match)]
         if not paths:
             raise ValueError(f'No checkpoint matched {selection["checkpoint"]}')
         for path in paths:
-            sample = read(path)
+            sample = load_query_sample(path)
+            scope = {**sample.get('task_selection', {}), **selection}
             history = []
             for si, scenario in enumerate(sample['scenarios']):
                 turns = list(scenario.get('turns', []))
                 if not selection.get('committed_only') and si == len(sample['scenarios']) - 1 and sample.get('current_turn'):
                     turns.append(sample['current_turn'])
                 for ti, turn in enumerate(turns):
-                    chosen = ('scenario' not in selection or selection['scenario'] == si) and (
-                        'turn' not in selection or selection['turn'] == ti)
+                    chosen = ('scenario' not in scope or scope['scenario'] == si) and (
+                        'turn' not in scope or scope['turn'] == ti)
                     if chosen:
                         index = selection.get('task', 'best')
                         candidates = turn.get('tasks') or []
@@ -160,7 +163,8 @@ def _load_query_tasks(selections):
     if not tasks:
         raise ValueError('No executable tasks selected')
     for selection in selections:
-        if not any(t['source']['checkpoint'] in [str(Path(p).resolve()) for p in glob.glob(selection['checkpoint'])]
+        if not any(t['source']['checkpoint'] in [str(p.resolve()) for match in glob.glob(selection['checkpoint'])
+                                                 for p in query_sample_paths(match)]
                    and ('scenario' not in selection or t['source']['scenario'] == selection['scenario'])
                    and ('turn' not in selection or t['source']['turn'] == selection['turn']) for t in tasks):
             raise ValueError(f'Selection did not produce a task: {selection}')
@@ -169,7 +173,7 @@ def _load_query_tasks(selections):
 
 def freeze_tasks(tasks, run_dir):
     for task in tasks:
-        registry = read(ROOT / task.pop('registry_source'))
+        registry = load_environment_registry(ROOT / task.pop('registry_source'))
         frozen = {}
         missing = set(task['envs']) - set(registry)
         if missing:

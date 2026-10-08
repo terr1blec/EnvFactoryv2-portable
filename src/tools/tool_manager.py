@@ -6,6 +6,7 @@ import json
 import logging
 import os
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel
@@ -38,18 +39,17 @@ class ToolManager:
         self._builtin_servers: List[str] = []  # Registered from environment_builtin_config.json, hidden from the planners
         self._check_determinism = check_determinism
 
-        if server_config_path:
-            self._load_config(server_config_path)
+        bundled = self._load_config(server_config_path) if server_config_path else False
 
         # Registered last so the always-on tools render after the task's own environments
-        if builtin_config_path:
+        if builtin_config_path and not bundled:
             self._load_config(builtin_config_path, hidden=True)
 
     # ------------------------------------------------------------------
     # Construction & registration
     # ------------------------------------------------------------------
 
-    def _load_config(self, config_path: str, *, hidden: bool = False) -> None:
+    def _load_config(self, config_path: str, *, hidden: bool = False) -> bool:
         """Load tool servers from an environment registry file.
 
         `hidden` marks every server this call registers as builtin: provisioned for every
@@ -65,18 +65,27 @@ class ToolManager:
             raise
 
         loaded = 0
+        bundled = "environment_bindings" in servers
+        if bundled:
+            servers = servers["environment_bindings"]
         for server_name, server_info in servers.items():
+            path = server_info["path"]
+            if bundled:
+                path = str(Path(config_path).parent / path)
             ok = self.register_server(
                 server_name = server_name,
-                server_path = server_info["path"],
+                server_path = path,
             )
             if ok:
+                if bundled:
+                    self._servers[server_name]["source_path"] = server_info["source_path"]
                 loaded += 1
-                if hidden:
+                if hidden or (bundled and server_name in {CLOCK_ENV, AUTHOR_ENV}):
                     self._builtin_servers.append(server_name)
 
         kind = "builtin " if hidden else ""
         logger.info(f"✅ Load {loaded} / {len(servers)} {kind}server(s) from {config_path}.")
+        return bundled
 
     def register_server(self, server_name: str, server_path: str) -> bool:
         """Register a tool server."""
@@ -95,6 +104,7 @@ class ToolManager:
             "database_schema": result.database_schema,
             "module": result.module,
             "path": str(server_path),
+            "source_code": Path(server_path).read_bytes(),
         }
 
         # Register tool schemas

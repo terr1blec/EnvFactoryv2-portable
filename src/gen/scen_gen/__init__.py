@@ -190,6 +190,7 @@ class ScenGen(Gen):
         self.query_gen = QueryGen(query_gen_config, grade_gen_config, tool_manager=self.tool_manager)
         self.query_gen.seed_environments = self._seed_environment_states
         super().__init__(config)
+        self.query_gen.scen_logger = self.logger
         self._rng = random.Random(self.config.seed)
         self.ecosystem = {}
         self.last_batch_summary = {}
@@ -382,6 +383,7 @@ class ScenGen(Gen):
         )
         self._validate_ladder(phases, start_time=start_time)
 
+        chain.plan = deepcopy(plan)
         narrative = str(plan["scenario"]).strip()
         assert narrative, "<scenario> must be non-empty."
         chain.persona = plan["persona"].strip()
@@ -550,6 +552,13 @@ class ScenGen(Gen):
         for chain in chains:
             tasks = [turn.best_task for turn in chain.turns if turn.best_task is not None]
             valid = [task for task in tasks if task.validity_status == "valid"]
+            artifacts = sorted(str(path) for folder in (
+                self.config.log_folder, self.query_gen.config.log_folder,
+                self.query_gen.grade_gen.config.log_folder,
+            ) for path in Path(folder).glob(f"*_id{chain.id[:8]}.json"))
+            bundle = self.query_gen.checkpoint_path(chain.id)
+            if bundle.is_file():
+                artifacts.append(str(bundle))
             rows.append({
                 "id": chain.id,
                 "stage": self._stages.get(chain.id, "pending"),
@@ -563,11 +572,7 @@ class ScenGen(Gen):
                 "phases_planned": len(chain.phases),
                 "valid_tasks": len(valid),
                 "qualified_graders": sum(task.grade_trustworthy is True for task in valid),
-                "artifacts": sorted(str(path) for folder in (
-                    self.config.log_folder, self.query_gen.config.log_folder,
-                    self.query_gen.grade_gen.config.log_folder,
-                    self.query_gen.config.save_folder,
-                ) for path in Path(folder).glob(f"*_id{chain.id[:8]}.json")),
+                "artifacts": artifacts,
             })
         self.last_batch_summary = {
             "id": context.id, "error": batch_error,
@@ -645,6 +650,10 @@ class ScenGen(Gen):
                 await self.dump_pending_logs()
                 await self.query_gen.dump_pending_logs()
                 await self.query_gen.grade_gen.dump_pending_logs()
+                from src.data.task_bundle import save_task_logs
+                for chain in active:
+                    save_task_logs(self.query_gen.task_folder(chain.id), chain.id,
+                                   self.query_gen._task_logs(chain.id))
             finally:
                 summary_error = None
                 try:

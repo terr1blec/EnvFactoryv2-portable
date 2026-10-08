@@ -77,9 +77,12 @@ def candidate_input_identity(
     for env in active_envs:
         info = getattr(tool_manager, "_servers", {}).get(env, {})
         path = Path(str(info.get("path", "")))
+        source = info.get("source_code")
+        if source is None and path.is_file():
+            source = path.read_bytes()
         implementations[env] = {
-            "path": str(path),
-            "sha256": hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None,
+            "path": info.get("source_path", str(path)),
+            "sha256": hashlib.sha256(source).hexdigest() if source is not None else None,
         }
     components = {
         "opening": opening,

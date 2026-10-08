@@ -17,6 +17,7 @@ from src.data.process_data import _write_jsonl, turns_with_phases, unlocked_envs
 from src.gen.env_gen.prompts import AGENT_JUDGE_PROMPT as ENVGEN_AGENT_JUDGE_PROMPT
 from src.gen.query_gen.prompts import JUDGE_AGENT_PROMPT as QUERYGEN_AGENT_JUDGE_PROMPT
 from src.tools.tool_manager import ToolManager
+from src.utils.query_sample import load_query_sample, query_sample_paths, selected_task_turn
 
 # =============================================================================
 # Shared
@@ -285,6 +286,8 @@ def convert_querygen_sample_to_rows(
         turns.append((sample["current_turn"], []))
 
     for turn, phases in turns:
+        if not selected_task_turn(sample, turn):
+            continue
         if configured_tools:
             tools = configured_tools
             envs = sample.get("envs") or []
@@ -329,16 +332,26 @@ def collect_querygen_rows(data_dirs: List[str], environment_config_path: Optiona
         data_dir = Path(data_dir)
         if not data_dir.exists():
             continue
-        for path in sorted(data_dir.glob("*.json")):
-            sample = json.loads(path.read_text(encoding="utf-8"))
-            fallback_tools = []
-            if not (sample.get("judge_config") or {}).get("tools"):
-                fallback_tools = _fallback_tools(sample, tool_manager)
-            rows.extend(convert_querygen_sample_to_rows(
-                sample,
-                fallback_tools=fallback_tools,
-                tool_manager=tool_manager,
-            ))
+        for path in query_sample_paths(data_dir):
+            sample = load_query_sample(path)
+            manager = tool_manager
+            registry = sample.get("environment_config_path")
+            owns_manager = registry and (not environment_config_path or
+                                        Path(registry).resolve() != environment_config_path.resolve())
+            if owns_manager:
+                manager = ToolManager(registry, check_determinism=False)
+            try:
+                fallback_tools = []
+                if not (sample.get("judge_config") or {}).get("tools"):
+                    fallback_tools = _fallback_tools(sample, manager)
+                rows.extend(convert_querygen_sample_to_rows(
+                    sample,
+                    fallback_tools=fallback_tools,
+                    tool_manager=manager,
+                ))
+            finally:
+                if owns_manager:
+                    manager.shutdown()
     return rows
 
 
@@ -348,13 +361,13 @@ def collect_querygen_rows(data_dirs: List[str], environment_config_path: Optiona
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--environment-config-path", default="configs/environment_config_v4.json")
+    parser.add_argument("--environment-config-path", default="configs/environment_config_v5.json")
     parser.add_argument("--judges-dir", default="envs/judges", help="EnvGen agent-as-judge dir (envs/judges/<env_name>.json).")
     parser.add_argument(
-        "--data-dir", nargs="+", default=[],
-        help="One or more directories of QueryGen raw sample .json files to process.",
+        "--data-dir", nargs="+", default=["task"],
+        help="One or more QueryGen task roots or raw sample directories to process (default: task).",
     )
-    parser.add_argument("--output-path", default="data/sft/judge_sft.jsonl")
+    parser.add_argument("--output-path", default="data_v5/sft/judge_sft.jsonl")
     return parser.parse_args()
 
 
@@ -363,7 +376,7 @@ def export_judge_sft(
     environment_config_path: Path | str = "configs/environment_config_v4.json",
     judges_dir: Path | str = "envs/judges",
     data_dirs: Optional[List[str]] = None,
-    output_path: Path | str = "data/sft/judge_sft.jsonl",
+    output_path: Path | str = "data_v5/sft/judge_sft.jsonl",
 ) -> dict:
     environment_config_path = Path(environment_config_path)
     judges_dir = Path(judges_dir)

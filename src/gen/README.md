@@ -97,11 +97,12 @@ Default production paths come from the stage YAML files:
 | ScenGen stage logs and batch accounting | `log_v5/ScenGen/`, including `batch_<id>.json` |
 | QueryGen agent traces | `log_v5/QueryGen/` |
 | GradeGen agent traces | `log_v5/GradeGen/` |
-| Task checkpoints | `data_v5/queries/` |
+| Planned tasks and phase snapshots | `task/<task_name>/`, with the Plan, full log and `phase_*/` directories |
+| Generation checkpoints | `log_v5/QueryGen/checkpoints/<lifecycle_id>.json` |
 | SFT and RL exports | `data_v5/sft/` and `data_v5/rl/` |
 
 Use the batch summary's chain IDs and artifact paths to collect one cohort.
-During a run, inspect console milestones and `in_progress/` artifacts; the batch
+During a run, inspect console milestones and generation checkpoints; the batch
 summary is written at scheduling and completion, so its initial zero counts are
 not a live progress meter. Inspect the final process exit status and final summary.
 

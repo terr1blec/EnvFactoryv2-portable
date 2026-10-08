@@ -15,7 +15,9 @@ from src.gen.query_gen.execute import probe_outcome
 from src.gen.query_gen.query import load_turn, render_turns
 from src.tools.tool_manager import ToolManager
 from src.utils.parser import to_JSON
-from src.utils.query_sample import is_query_sample, sample_turns
+from src.utils.query_sample import (
+    is_query_sample, sample_turns, load_query_sample, query_sample_paths, selected_task_turn,
+)
 
 
 # The uni-agent scenario these rows are executed by, written into every row so
@@ -28,11 +30,20 @@ def export_query_sample(sample: dict, data_root: str | Path, tool_manager) -> di
     from src.data.process_judge_sft import convert_querygen_sample_to_rows
 
     data_root = Path(data_root)
+    # Route each exported task to its own snapshot, rather than the generator checkpoint.
+    samples = [sample]
+    registry = Path(sample.get("environment_config_path") or "")
+    if registry.is_file():
+        checkpoint = json.loads(registry.read_text(encoding="utf-8"))
+        if "task_folder_path" in checkpoint or "task_collection_path" in checkpoint:
+            samples = [load_query_sample(registry.parent / turn["task_path"])
+                       for scenario in checkpoint["scenarios"] for turn in scenario["turns"]
+                       if "task_path" in turn]
     outputs = {
-        "sft": ("sft", convert_to_swift_format(sample, tool_manager)),
-        "judge_sft": ("sft", convert_querygen_sample_to_rows(sample, tool_manager=tool_manager)),
-        "rl": ("rl", convert_to_verl_format(sample, tool_manager=tool_manager)),
-        "slime_rl": ("rl", convert_to_slime_format(sample, tool_manager=tool_manager)),
+        "sft": ("sft", [row for item in samples for row in convert_to_swift_format(item, tool_manager)]),
+        "judge_sft": ("sft", [row for item in samples for row in convert_querygen_sample_to_rows(item, tool_manager=tool_manager)]),
+        "rl": ("rl", [row for item in samples for row in convert_to_verl_format(item, tool_manager=tool_manager)]),
+        "slime_rl": ("rl", [row for item in samples for row in convert_to_slime_format(item, tool_manager=tool_manager)]),
     }
     result = {}
     for kind, (folder, rows) in outputs.items():
@@ -225,7 +236,7 @@ def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None) -> 
                 active_envs=[env for env in sample.get("envs", []) if env in active],
             )
         admitted = _task_and_attempts(turn, require_trust=require_trust, input_identity=identity)
-        exportable = [admitted] if admitted is not None else []
+        exportable = [admitted] if admitted is not None and selected_task_turn(sample, turn) else []
         result.append((turn, phases, exportable))
         if require_trust:
             committed.append(load_turn(turn))
@@ -240,13 +251,13 @@ def load_raw_data(raw_data_folders) -> list:
     samples = []
     for raw_data_folder in raw_data_folders:
         folder = Path(raw_data_folder)
-        files = sorted(folder.glob("*.json")) if folder.is_dir() else []
+        files = query_sample_paths(folder)
         if not files:
             print(f"⚠️ No sample files found in {folder}")
 
         for f in files:
             try:
-                data = json.loads(Path(f).read_text(encoding="utf-8"))
+                data = load_query_sample(f)
             except Exception as e:
                 print(f"⚠️ Bad json, skip {f}: {e}")
                 continue
@@ -258,12 +269,14 @@ def load_raw_data(raw_data_folders) -> list:
 
 
 def split_raw_data(samples: list, train_val_split_ratio: float = 0.9):
-    """Split samples into train/val at the file level, keeping whole scenarios together."""
+    """Keep a lifecycle's task folders in the same train/val partition."""
     samples = list(samples)
     if not samples:
         return [], []
-    split_idx = int(len(samples) * train_val_split_ratio)
-    train, val = samples[:split_idx], samples[split_idx:]
+    groups = list(dict.fromkeys(sample.get("id") or path for path, sample in samples))
+    train_ids = set(groups[:int(len(groups) * train_val_split_ratio)])
+    train = [item for item in samples if (item[1].get("id") or item[0]) in train_ids]
+    val = [item for item in samples if (item[1].get("id") or item[0]) not in train_ids]
     print(f"✅ Split {len(samples)} file(s) into {len(train)} train / {len(val)} val")
     return train, val
 
@@ -626,8 +639,10 @@ def print_stats(path, samples: list, rows: list) -> None:
     gold_steps = []
     for _, sample in samples:
         turns = sample_turns(sample)
-        n_turns += len(turns)
         for turn in turns:
+            if not selected_task_turn(sample, turn):
+                continue
+            n_turns += 1
             tasks = turn.get("tasks") or []
             n_tasks += len(tasks)
             for task in tasks:
@@ -681,7 +696,7 @@ def print_stats(path, samples: list, rows: list) -> None:
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Process raw data samples into training samples.")
-    parser.add_argument("--raw_data_folder", type=str, nargs="+", default=["data/queries"])
+    parser.add_argument("--raw_data_folder", type=str, nargs="+", default=["task"])
     parser.add_argument("--rl_output_train_path", type=str, default=None)
     parser.add_argument("--rl_output_val_path", type=str, default=None)
     parser.add_argument("--slime_output_train_path", type=str, default=None)
