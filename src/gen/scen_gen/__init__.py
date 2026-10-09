@@ -83,8 +83,8 @@ def _resolve_pointer(state: dict, pointer: str):
     return value
 
 
-def _seed_manifest(value, state: dict, situation: str) -> list[dict]:
-    """Check that every planted complication Seed claims exists at the record paths it cites."""
+def _manifest_items(value, situation: str) -> list[dict]:
+    """Parse the <manifest> tag and check each item's shape; no state is read."""
     # A repeated tag parses into a list whose last item is the final manifest
     if isinstance(value, list) and value and isinstance(value[-1], list):
         value = value[-1]
@@ -101,32 +101,67 @@ def _seed_manifest(value, state: dict, situation: str) -> list[dict]:
         raise ModelOutputValidationError(
             "<manifest> must list each complication of the situation with the record paths that realize it."
         )
-    manifest, missing, empty = [], [], []
+    items = []
     for item in value:
-        if (not isinstance(item, dict) or set(item) != {"claim", "paths"}
-                or not isinstance(item["claim"], str) or not item["claim"].strip()
-                or not isinstance(item["paths"], list) or not item["paths"]):
-            raise ModelOutputValidationError('Each manifest item needs exactly a non-empty "claim" and "paths".')
+        lists = {key: item.get(key) for key in ("paths", "absent")} if isinstance(item, dict) else {}
+        if (not isinstance(item, dict) or not set(item) - {"claim"} or not set(item) <= {"claim", "paths", "absent"}
+                or not isinstance(item.get("claim"), str) or not item["claim"].strip()
+                or any(v is not None and not isinstance(v, list) for v in lists.values())
+                or not any(lists.values())):
+            raise ModelOutputValidationError(
+                'Each manifest item needs a non-empty "claim" and a non-empty "paths" (records that realize '
+                'it), "absent" (records that must not exist yet), or both.'
+            )
+        items.append({"claim": item["claim"].strip(), **{key: list(v) for key, v in lists.items() if v}})
+    return items
+
+
+def _seed_manifest(value, state: dict, situation: str) -> list[dict]:
+    """Check that each claimed complication exists at its `paths` and each undone piece of work is `absent`."""
+    manifest = _manifest_items(value, situation)
+    missing, empty, present = [], [], []
+    for item in manifest:
         values = []
-        for pointer in item["paths"]:
+        for pointer in item.get("paths", []):
             try:
                 values.append(_resolve_pointer(state, pointer))
             except (KeyError, IndexError, TypeError, ValueError):
                 missing.append(str(pointer))
         # A null field can be undone work; a claim resting only on empty collections plants nothing
-        if len(values) == len(item["paths"]) and all(isinstance(v, (dict, list)) and not v for v in values):
-            empty.append(item["claim"].strip())
-        manifest.append({"claim": item["claim"].strip(), "paths": list(item["paths"])})
+        if values and len(values) == len(item.get("paths", [])) and all(isinstance(v, (dict, list)) and not v for v in values):
+            empty.append(item["claim"])
+        for pointer in item.get("absent", []):
+            try:
+                found = _resolve_pointer(state, pointer)
+            except (KeyError, IndexError, TypeError, ValueError):
+                found = KeyError
+            if found is not KeyError:
+                if found not in (None, "", [], {}):
+                    present.append(f"{pointer} ({item['claim']})")
+                continue
+            # Every collection is materialized, so only a record or field below one may be missing
+            parent = str(pointer).rsplit("/", 1)[0]
+            try:
+                container = _resolve_pointer(state, parent) if parent.count("/") >= 2 else None
+            except (KeyError, IndexError, TypeError, ValueError):
+                container = None
+            if not isinstance(container, (dict, list)):
+                missing.append(str(pointer))
     if missing:
         raise ModelOutputValidationError(
             f"Manifest paths do not resolve in the seeded state: {missing[:10]}. Each path is "
             "/Environment/collection/record_key[/field] in the state you return; realize the claimed "
-            "complication in records or drop the claim."
+            "complication in records or drop the claim. An absent record needs an existing collection."
+        )
+    if present:
+        raise ModelOutputValidationError(
+            f"These absence claims cite records that exist, so that work is already done: {present[:5]}. "
+            "Remove the record from the seed if the work is undone, or drop the claim."
         )
     if empty:
         raise ModelOutputValidationError(
-            f"Manifest claims cite only empty collections: {empty[:5]}. Point each claim at the records "
-            "that realize it, or drop it."
+            f"Manifest claims cite only empty collections in paths: {empty[:5]}. Name work that has not "
+            'started in "absent"; point "paths" at the records that realize a complication.'
         )
     return manifest
 
@@ -430,17 +465,21 @@ class ScenGen(Gen):
         if "seed" not in output:
             raise ModelOutputValidationError("Your final output must include exactly one <seed></seed> block")
         proposal = _seed_proposal(output["seed"])
+        situation = "" if existing_state else phase.event.situation
         try:
             state, receipt = materialize_seed_states(self.tool_manager, proposal, envs, effective_at)
         except (ValueError, KeyError, TypeError, IndexError) as exc:
+            problems = f"Complete Seed state is invalid: {exc}."
+            try: # Report manifest shape defects in the same round; its paths need the materialized state
+                _manifest_items(output.get("manifest"), situation)
+            except ModelOutputValidationError as manifest_exc:
+                problems += f" Also: {manifest_exc}"
             raise ModelOutputValidationError(
-                f"Complete Seed state is invalid: {exc}. Emit the complete corrected states for "
-                "the same environments, not a patch."
+                f"{problems} Emit the complete corrected states for the same environments, not a patch."
             ) from exc
         # A later situation may rest on existing environments, which Advance edits after Seed
         receipt["manifest"] = _seed_manifest(
-            output.get("manifest"), {**(existing_state or {}), **state},
-            "" if existing_state else phase.event.situation,
+            output.get("manifest"), {**(existing_state or {}), **state}, situation,
         )
         return state, receipt
 

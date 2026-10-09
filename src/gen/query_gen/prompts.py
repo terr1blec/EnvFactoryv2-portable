@@ -140,6 +140,10 @@ not current work, and a tool's existence does not grant the user another actor's
   prohibit efficient batching.
 - Keep requested actions within the persona's authority. If an action needs an owner that public
   tools cannot identify, make it an explicit user decision or omit it.
+- Design only changes a listed tool performs, on records in a status its description accepts. The
+  Situation, note and manifest describe the world; they never add a capability. What the boundary
+  note says was not materialized does not exist, and a fact only an absent document would hold
+  (an invoice, a policy text) cannot decide a check unless a listed tool returns it.
 - Bound the complete reference workflow, including discovery and verification, to the public-call
   limit in the task input.
 
@@ -185,7 +189,10 @@ handled the same way, or more checks, is breadth, not difficulty.
   mistake can fail its own check while the others stay correct.
 - Do not require exact internal artifacts public tools cannot create, or an explanation, tone or
   free-form rationale; graders cannot check those.
-- Use prior rejection evidence to change only the unsupported part, not discard supported work.
+- A rejected Design is evidence about this world, not a draft to polish. Drop every check its
+  rejection names as unsupported, inaccessible or already satisfied, and do not re-aim a new check
+  at the same missing capability or record; build on what the rejection says is supported instead.
+  Revise a check the rejection finds weak (too easy, not separable, vacuous) rather than dropping it.
 
 # Output
 Return one complete TaskSpec, optionally enclosed in <spec>...</spec>:
@@ -233,7 +240,7 @@ DESIGN_USER_PROMPT = """# Scenario
 # Planted Complications (Seed's checked manifest; private, authoritative where it differs from the situation)
 {manifest}
 
-# Rejected Designs (revise the relevant design defect)
+# Rejected Designs (drop checks named unsupported, inaccessible or already satisfied; revise the rest)
 {rejected}
 
 Design one user-valued TaskSpec for the CURRENT phase.
@@ -312,6 +319,8 @@ Give each check task_description, basis, or both.
 
 2. Final rejection:
 {"rejection": {"reason": "exactly one of the reason codes above", "evidence": "..."}}
+The evidence names the failing check ids and ends with "Supported instead:" and the nearest
+transition or evidence you verified works in this world, or "none found".
 
 Enclose the object in <proposal>...</proposal> or return it directly.
 
@@ -376,7 +385,10 @@ tools and clock changes are not authoring operations.
 5. The runtime owns time. Historical timestamps belong in records, never in a clock rewind.
 6. A no-op is valid if the required facts already hold. Do not create records just to show activity.
    Materialize the Situation's complications that are external facts your edit permissions allow,
-   and name every part you did not materialize in your summary. Add no forks, distractors or stale records beyond it.
+   and name every part you did not materialize in your summary. An external record the Event
+   itself announces (a received notice, a counterparty's new account or filing) and no public user
+   tool creates is a required effect: if you cannot write it, return <blocked>, never a summary or
+   a metadata pointer to a record that does not exist. Add no forks, distractors or stale records beyond it.
 7. If the contract cannot be realized within the policy and domain rules, return
    <blocked>specific unsupported requirement</blocked>. Otherwise return
    <summary>realized facts and relevant paths</summary>.
@@ -549,6 +561,9 @@ and argument from the user query, committed conversation, public tool schemas, a
   directly into a write is not.
 - The plan need not be unique or optimal. Judge whether this plan is derivable, not whether another
   plan exists.
+- A value computed from earlier results in this plan (a sum, a filter, a date offset) is derivable
+  when the computation is ordinary and unambiguous.
+  Whether the plan covers the whole request is not your concern.
 - Reject with the exact call ID and argument when a provenance link is missing, circular, private,
   semantically unrelated, or dependent on a later result.
 

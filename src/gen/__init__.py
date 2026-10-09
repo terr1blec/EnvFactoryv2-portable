@@ -32,7 +32,7 @@ from src.tools.world_author import WorldAuthor
 from src.tools.tool_template import get_template
 from src.utils.litellm import DegenGuardLitellmModel, DegenGuardResponsesModel
 from src.utils.mapping import PROVIDER_MAPPING
-from src.utils.parser import json_error_context, parse_structured_output
+from src.utils.parser import json_error_context, parse_structured_output, strip_code_fences
 from src.utils.pricing import estimate_cost
 
 # Fences open and close at line starts, so each block pairs with its own closing fence
@@ -674,12 +674,13 @@ class Gen(ABC):
             and bare_json_tag not in output_json
         ):
             try:
-                bare_payload = json.loads(output.final_output.strip(), strict=False)
+                bare = strip_code_fences(output.final_output.strip()) # A ```json fence is still bare JSON
+                bare_payload = json.loads(bare, strict=False)
             except json.JSONDecodeError as exc:
-                if output.final_output.lstrip().startswith("{"):
+                if bare.startswith("{"):
                     raise AssertionError(
                         f"Your {bare_json_tag} packet must contain valid JSON: {exc.msg} at "
-                        f"{json_error_context(output.final_output.strip(), exc)}. Check brackets and "
+                        f"{json_error_context(bare, exc)}. Check brackets and "
                         "braces there, and escape quotes and line breaks inside strings."
                     ) from exc
             except AttributeError:

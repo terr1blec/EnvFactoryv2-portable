@@ -218,11 +218,16 @@ do not describe edits, and do not preserve or patch a default fixture.
 Return exactly one `<seed>` tag containing strict JSON:
 {"ExactEnvironmentName": {"every": "complete database field"}}
 Then one `<manifest>` tag: a JSON list naming each complication and remaining-work set you
-planted, with the record paths that realize it:
+planted. `paths` lists the records that realize it; `absent` lists the records or collections that
+must be missing, null or empty because the work is undone (cite a false flag in `paths`):
 [{"claim": "the stale source and the authoritative one disagree on the deadline",
-  "paths": ["/ExactEnvironmentName/collection/record_key/field"]}]
-Paths start with the environment name and address records by their key. The host checks that
-every path exists; the manifest stays private to the task author. When the situation's
+  "paths": ["/ExactEnvironmentName/collection/record_key/field"]},
+ {"claim": "no claim has been filed for the damaged parcels",
+  "absent": ["/ExactEnvironmentName/claims"]}]
+Paths start with the environment name and address records by their key; never cite a counter
+or a child path the schema lacks. The host checks that every `paths` entry exists and every
+`absent` entry is empty or missing under an existing collection; the manifest stays private to
+the task author. When the situation's
 complications all lie in existing lifecycle state, the manifest may be [].
 
 The seed object must contain exactly the environments requested by the host. Emit no tool

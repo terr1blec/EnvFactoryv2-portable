@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Sequence, Tuple
 from src.gen.task_contract import (
     TaskSpec,
     parse_task_spec,
-    render_task_spec,
 )
 from src.gen.evidence import last_payload
 from src.tools.tool_template import render_tools
@@ -143,8 +142,12 @@ async def design(
             inventory=render_opening_inventory(opening_state),
             # Claims only: the paths name records, which Design must leave to Propose
             manifest="\n".join(f"- {item['claim']}" for item in _phase_manifest(context)) or "None",
+            # Goal and checks only: the full spec invites copying the rejected design back
             rejected="\n".join(
-                f"- {reason}\n{render_task_spec(item)}"
+                f"- {reason}\n" + json.dumps({
+                    "goal": item.goal,
+                    "checks": [{"id": check.id, "intent": check.intent} for check in item.checks],
+                }, ensure_ascii=False)
                 for item, reason in rejected
             ) or "None",
             max_plan_calls=gen.config.max_plan_calls,

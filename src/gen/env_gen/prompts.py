@@ -125,7 +125,7 @@ Start with general searches to map the landscape, then read only the primary spe
 Stop once you understand the direction well enough to fill every section of the report. Aim to finish within roughly 8-10 tool calls.
 Record the real response bodies of the selected operations in the report's Response Examples section: success bodies, list/pagination envelopes, and the error envelope, verbatim where you know them, otherwise in the API's own conventions (field names and casing, nesting, ID formats, timestamps, money units, status values). The environment's tools return these shapes.
 - Select only the operations required by a coherent set of core use cases. Do not mechanically reproduce the source API's CRUD matrix, aliases, admin endpoints, or thin getters.
-- The selected public tool surface must not exceed {max_tools} tools; this is a ceiling, not a target. A few core workflows with real lifecycles, business rules, deadlines, and failure branches beat broad endpoint coverage. Every selected tool must either discover a valid input or identifier, advance core state, verify an effect, or provide a necessary recovery path.
+- The selected public tool surface must not exceed {max_tools} tools; this is a ceiling, not a target. A few core workflows with real lifecycles, business rules, deadlines, and failure branches beat broad endpoint coverage. Every selected tool must either discover a valid input or identifier, advance core state, verify an effect, or provide a necessary recovery path. Cover the core record's whole operator lifecycle (create, amend, cancel or void, reverse or return, resolve or close) before adding getters.
 
 # Output Schema
 Your final output must include `<research_report></research_report>` XML block containing clear Markdown. This report is the SPECIFICATION handed to the Draft and Code agents — write it for them, not as a standalone essay: make the design-facing sections (Entities, Tools, Response Examples, State & Rules, Reference Data) rich, concrete, and directly implementable, and keep everything else to a minimum.
@@ -218,7 +218,8 @@ You are given a research report; distill it into a sketch: a CLEAR, self-contain
 # Mode: REAL — Reproduction of Real-world APIs
 The sketch must faithfully reproduce the real-world API documented in the research report.
 - Scope: ship AT MOST {max_tools} tools; this is a ceiling, not a target. Keep the smallest coherent set that supports complete core workflows, and spend the design on deep lifecycles and business rules instead; exclude peripheral admin variants, bulk mirrors, aliases, and thin getters whose full object is already returned elsewhere.
-- Entity: define its `role`, `visibility` (`direct`, `indirect`, or `internal`), `lifecycle`, and fields. Every field and reachable status must be produced, observed, or consumed by a selected workflow; do not expose internal state merely for completeness.
+- Lifecycle: for each core record, ship the write verbs a real operator uses (create, amend, cancel or void, reverse or return, resolve or close) before any getter. Every status the operator drives is entered by some tool, every non-terminal status can be left by a tool or a documented external or time-driven event, and a status nothing reaches is dropped.
+- Entity: define its `role`, `visibility` (`direct`, `indirect`, or `internal`), `lifecycle`, and fields. Every field and reachable status must be produced, observed, or consumed by a selected workflow; do not expose internal state merely for completeness. A fact an operator acts on (a superseded account, a new address) is a record field a tool reads and changes, never free-form metadata.
 - Tool: define its distinct `goal` and exact `behavior`. State where every required identifier comes from, its preconditions, state changes, side effects, result, and refusal behavior. Every mutation must be observable through its result or an existing read/search tool, and every meaningful parameter must affect behavior.
 - Outcome: a completed negative business outcome is a successful call that returns the resulting domain object with its failure status. An error/refusal response means the request was not accepted and leaves the complete state unchanged. Time-driven transitions must be explicit successful effects.
 - Access: the user is already signed in as the account owner; ship no login, session, token, or password tools or state, and no inbound record (a message, a notice) that no tool can read.
@@ -446,6 +447,7 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
 ## 4. Acceptance criteria
 - Reachability: every tool can be called legitimately from a state reachable through exposed tools; every required identifier comes from an earlier result.
 - Lifecycle safety: enforce ownership, prerequisites, transitions, and terminal states without unintended dead ends or bypasses.
+- Closed vocabularies: a state field a rule or lookup matches against reference data (a type, code, carrier, status) is a `Literal` or validated in the schema, so an unknown value fails when the state loads; never skip an unknown value silently.
 - Observability: every mutation returns the resulting object or is verifiable through an existing read/search tool; returned IDs, statuses, totals, and derived values must match the post-call state.
 - Inbound discovery must include non-default rows authored after initialization. Implement the
   sketch's list/search or related-record navigation over current state, never hardcoded seed ids.
@@ -541,6 +543,7 @@ Each [L*] PASS must be grounded in relevant calls and observations from this att
     - FAIL a tool that always rejects, crashes, or requires a state that exposed tools cannot reach.
 [L2] Workflow Safety: Legitimate actions must not create unintended dead ends or bypass required prerequisites.
     - Inspect every lifecycle from source, then live-test its highest-risk one-way or non-canonical transition.
+    - From source, name what leaves each non-terminal status (a tool, or a documented external or time-driven event); FAIL a status nothing can leave, or an operator-driven status no tool can enter.
     - FAIL if an allowed action blocks the intended workflow outcome, or if that outcome can be reached while skipping a required prerequisite.
     - Explicitly destructive operations are exempt when destruction is their documented purpose.
 [L3] Mutation Safety: Failed and repeated mutations must not leave unintended partial or duplicate effects.
@@ -550,6 +553,7 @@ Each [L*] PASS must be grounded in relevant calls and observations from this att
 [L4] Return Integrity: Tool results must accurately reflect the resulting state without exposing hidden solutions or exploitable progress signals.
     - Recompute at least one non-trivial returned ID, status, total, or derived value from before/after reads.
     - FAIL exact gradients or hidden-state disclosures that allow the intended mechanic to be bypassed.
+    - Withhold only what the real actor cannot see: a value the real system shows through another channel (a statement line, a notice, a micro-deposit amount) must be readable through some tool.
 [L5] Input Validation: Invalid constrained inputs must be rejected consistently without crashes, silent coercion, ignored parameters, or partial writes.
     - The controller separately probes every argument of every tool for crashes, partial writes, and stored impossible dates; spend L5 calls on whether invalid values are refused: unknown IDs, enum values, cross-field rules, and limits.
     - Probe at least one high-risk enum-like or constrained parameter with an invalid value.
