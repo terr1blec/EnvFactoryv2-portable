@@ -48,6 +48,7 @@ load_dotenv()
 set_tracing_disabled(True)
 
 _REGISTRY_LOCK = asyncio.Lock()
+MIN_REPORT_CHARS = 2000 # A real report specifies every entity and tool; stalling prose is shorter
 
 
 def _json_hash(value: dict) -> str:
@@ -398,9 +399,14 @@ class EnvGen(Gen):
             agent, id=context.id, sub_id=agent.name, context=context,
             tags=("research_report",), build_prompt=build_prompt,
         )
-        # A tag emitted more than once parses as a list; the last block is the report
+        # The last block is the report; an unclosed prose mention of the tag also parses, so check its body
         report = last_payload(output_json["research_report"])
-        assert isinstance(report, str) and report.strip(), "The <research_report> block must contain the report text."
+        assert (isinstance(report, str) and len(report) >= MIN_REPORT_CHARS
+                and all(section in report.lower() for section in ("entities", "tools"))), (
+            "Your output has no research report: write the full report, with its numbered sections (Direction, "
+            "Overview, Entities, Tools, State & Rules, Reference Data, Response Examples), between "
+            "<research_report> and </research_report>."
+        )
         context.research_report = report
         return EnvGenState.Drafting
 
