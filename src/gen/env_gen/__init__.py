@@ -14,6 +14,7 @@ from agents import Agent, set_tracing_disabled
 from src.gen import Gen, GenConfig
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.diff import unified_text_diff
+from src.gen.evidence import last_payload
 from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains,
     read_sketch, web_tools,
@@ -397,7 +398,10 @@ class EnvGen(Gen):
             agent, id=context.id, sub_id=agent.name, context=context,
             tags=("research_report",), build_prompt=build_prompt,
         )
-        context.research_report = output_json["research_report"]
+        # A tag emitted more than once parses as a list; the last block is the report
+        report = last_payload(output_json["research_report"])
+        assert isinstance(report, str) and report.strip(), "The <research_report> block must contain the report text."
+        context.research_report = report
         return EnvGenState.Drafting
 
     @retry("draft_agent", fresh_session=True)
@@ -418,7 +422,7 @@ class EnvGen(Gen):
         # Models occasionally wrap the otherwise valid sketch in a JSON string,
         # Markdown fence, or a short explanatory prefix. Normalize those
         # presentation-only variants before applying the structural contract.
-        sketch_value = output_json["sketch"]
+        sketch_value = output_json["sketch"] = last_payload(output_json["sketch"])
         if isinstance(sketch_value, str):
             normalized = to_JSON(strip_code_fences(sketch_value))
             # A few providers serialize the object one extra time, producing
