@@ -31,7 +31,7 @@ from src.gen.env_gen.instructions import (
     get_draft_agent_instructions,
     get_agent_judge_instructions,
 )
-from src.gen.env_gen.checks import probe_judge_calls, run_checks
+from src.gen.env_gen.checks import probe_judge_calls, run_checks, sketch_clocks
 from src.gen.env_gen.state import (
     JudgeEvidenceError, Verdict,
     expected_checklist_ids, render_guidelines,
@@ -483,6 +483,14 @@ class EnvGen(Gen):
         if expected_name:
             assert output_json["sketch"].get("name") == expected_name, (
                 f"This build must implement exactly {expected_name}; do not rename or replace another system."
+            )
+        if getattr(self.config, "mode", EnvGenMode.Real) == EnvGenMode.Real:
+            clocks = sketch_clocks(output_json["sketch"])
+            assert not clocks, (
+                f"The sketch stores the current date in {', '.join(f'`{c}`' for c in clocks)}. The environment has one "
+                "clock, the main model's `current_time`, which the runtime advances; a stored copy freezes every "
+                "deadline that reads it. Remove these fields and measure dates from `current_time`. "
+                "Reissue BOTH the <sketch> and <guidelines> blocks."
             )
         context.sketch = output_json["sketch"]
         context.env_name = context.sketch["name"]

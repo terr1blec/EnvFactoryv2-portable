@@ -56,7 +56,12 @@ def _retry_prompt(error: BaseException, contract: str, *, fresh_session: bool, o
     a fresh session holds neither, so it gets the failure and the full task.
     """
     if fresh_session:
-        failure = "it ran out of turns before finishing" if out_of_turns else str(error)
+        if out_of_turns:
+            failure = "it ran out of turns before finishing"
+        elif isinstance(error, ContextOverflowError):
+            failure = "its conversation filled the context window before it finished; write less prose and reach the output in fewer turns"
+        else:
+            failure = str(error)
         return f"A previous attempt at this task was rejected: {failure}\nAvoid that failure.\n\n{contract}"
     if out_of_turns:
         return "⚠️ Maximum turns reached. Stop and finalize your output now."
@@ -70,7 +75,8 @@ def retry(agent_name: str, *, max_retries: int | None = None, fresh_session: boo
     construction bugs and propagate. `fresh_session` sets what a retry remembers: False keeps the
     session, so the rejected output stays part of the agent's experience (producers such as Design,
     Propose and Grade); True restarts it, so a verdict is formed again without anchoring
-    on the rejected one (judges and auditors). `max_retries` defaults to `config.max_retries`.
+    on the rejected one (judges and auditors). A context overflow always restarts the session, since
+    the kept one cannot take another turn. `max_retries` defaults to `config.max_retries`.
 
     Example:
         @retry("judge_agent", fresh_session=True)
@@ -81,7 +87,7 @@ def retry(agent_name: str, *, max_retries: int | None = None, fresh_session: boo
     # that only `retry` needs.
     from agents.exceptions import MaxTurnsExceeded
 
-    retryable = (AssertionError, ModelOutputValidationError, MaxTurnsExceeded)
+    retryable = (AssertionError, ModelOutputValidationError, MaxTurnsExceeded, ContextOverflowError)
 
     def decorator(func):
         @wraps(func)
@@ -99,13 +105,16 @@ def retry(agent_name: str, *, max_retries: int | None = None, fresh_session: boo
                         contract = manager.get_prompt_contract(run_id, sub_id)
                         if not contract:
                             raise # No task was sent: a construction failure, not a model output
+                        overflow = isinstance(exc, ContextOverflowError)
                         if attempt == limit:
+                            if overflow:
+                                raise
                             raise ModelOutputError(f"Max output retries reached for {agent.name}: {exc}") from exc
                         logger.warning("🔁 %s output rejected (retry %d/%d): %s", agent.name, attempt + 1, limit, exc)
-                        if fresh_session:
+                        if fresh_session or overflow: # An overflowed session cannot take another turn
                             manager.reset_session(run_id, sub_id)
                         manager.set_prompt(run_id, sub_id, _retry_prompt(
-                            exc, contract, fresh_session=fresh_session,
+                            exc, contract, fresh_session=fresh_session or overflow,
                             out_of_turns=isinstance(exc, MaxTurnsExceeded),
                         ))
             finally:

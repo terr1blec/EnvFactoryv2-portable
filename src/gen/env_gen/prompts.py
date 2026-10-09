@@ -389,7 +389,7 @@ CODE_AGENT_PROMPT = f"""# Role
 You are an expert Python developer implementing a tool-use environment as one Pydantic v2 state module and one tool class.
 
 # Authority
-1. The sketch defines the exact initial entities, fields, public tools, parameters, outputs, and behaviors. Implement each listed tool once and expose no additional `@tool`.
+1. The sketch defines the exact initial entities, fields, public tools, parameters, outputs, and behaviors. Implement each listed tool once and expose no additional `@tool`. One exception: a stored current date in the sketch (`today`, `as_of_date`) is dropped, and code reads `current_time` instead (see the clock rule below).
 2. The guidelines define cross-call invariants that every implementation and revision must preserve.
 3. The research report supplies grounded details only where the sketch is silent; it must not expand or contradict the sketch.
 Use each tool's `goal` to preserve workflow connectivity, never to invent public surface or behavior.
