@@ -248,11 +248,31 @@ get_sub_domains.params_json_schema.setdefault("required", [])
 # Environment Sketch Tools
 # ═══════════════════════════════════════════════════════════════════════════
 
+SKETCH_READ_LIMIT = 60_000 # Characters per read_sketch call; a full sketch is ~130k, four filled a 131k-token context
+
+
+def outline_sketch(sketch: dict) -> dict:
+    """Entities with their roles and field names, tools with goals and parameters; no behaviors or examples."""
+    return {
+        **{key: sketch.get(key) for key in ("name", "domain", "description")},
+        "entities": [
+            {"name": entity.get("name"), "role": entity.get("role"),
+             "fields": [field.get("name") for field in entity.get("fields") or [] if isinstance(field, dict)]}
+            for entity in sketch.get("entities") or [] if isinstance(entity, dict)
+        ],
+        "tools": [
+            {"name": tool.get("name"), "goal": tool.get("goal"),
+             "parameters": [param.get("name") for param in tool.get("parameters") or [] if isinstance(param, dict)]}
+            for tool in sketch.get("tools") or [] if isinstance(tool, dict)
+        ],
+    }
+
+
 @function_tool(timeout=10.0)
 async def read_sketch(
     sketch_names: Annotated[list[str], Field(description="List of environment names.")],
 ) -> str:
-    """Read the full sketch of one or more existing environments.
+    """Read the outline of one or more existing environments: entities with fields, tools with goals and parameters.
 
     Args:
         sketch_names: Environment names.
@@ -264,12 +284,15 @@ async def read_sketch(
             results.append(f'<sketch name="{name}">\nError: Sketch not found\n</sketch>')
             continue
         try:
-            content = path.read_text(encoding="utf-8")
+            content = json.dumps(outline_sketch(json.loads(path.read_text(encoding="utf-8"))), ensure_ascii=False)
             results.append(f'<sketch name="{name}">\n{content}\n</sketch>')
         except Exception as e:
             results.append(f'<sketch name="{name}">\nError: {e}\n</sketch>')
 
-    return "\n\n".join(results)
+    text = "\n\n".join(results)
+    if len(text) > SKETCH_READ_LIMIT:
+        text = text[:SKETCH_READ_LIMIT] + "\n[Truncated: read fewer environments per call]"
+    return text
 
 # ═══════════════════════════════════════════════════════════════════════════
 # File I/O Tools

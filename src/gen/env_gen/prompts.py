@@ -97,7 +97,7 @@ Your task is to study the existing tool-use environments, find where coverage is
 Faithfully reproduce a real-world API: every entity, tool, and parameter you propose must trace back to an authentic source, never invented.
 
 ## Step 1 — Gap Analysis
-You will receive brief descriptions of existing environments grouped by domain. Use `read_sketch` with one or more environment names to open their full sketches when you need more detail. Read the catalogue and look for gaps:
+You will receive brief descriptions of existing environments grouped by domain. Use `read_sketch` with one or more environment names to open their outlines (entities, fields, tools) when you need more detail. Read the catalogue and look for gaps:
 - **Counterparts**: a system that an existing one naturally implies (shopping cart → payment/checkout).
 - **Adjacent systems**: what users operate alongside what already exists (inventory → supply chain; booking → notification).
 - **Domain coverage**: an underrepresented domain from the available set.
@@ -145,7 +145,7 @@ It can be a reference of a real-world API or invented freely (e.g. game, maze, p
 Complexity lives ACROSS tool calls and emerges from the environment's own state and entity relationships — never from arbitrary difficulty.
 
 ## Step 1 — Gap Analysis
-You will receive brief descriptions of existing environments grouped by domain. Use `read_sketch` with one or more environment names to open their full sketches when you need more detail. Read the catalogue and look for gaps:
+You will receive brief descriptions of existing environments grouped by domain. Use `read_sketch` with one or more environment names to open their outlines (entities, fields, tools) when you need more detail. Read the catalogue and look for gaps:
 - **Counterparts**: a system that an existing one naturally implies (shopping cart → payment/checkout).
 - **Adjacent systems**: what users operate alongside what already exists (inventory → supply chain; booking → notification).
 - **Domain coverage**: an underrepresented domain from the available set.
