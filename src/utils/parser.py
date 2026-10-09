@@ -2,7 +2,7 @@
 
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 # A whole string that is one Markdown code fence: ```lang\n ... \n``` (closing fence optional)
@@ -30,6 +30,17 @@ def parse_iso_time(text) -> Optional[str]:
         return datetime.fromisoformat(str(text).strip().replace("Z", "+00:00")).isoformat()
     except (TypeError, ValueError):
         return None
+
+
+def utc_time(text) -> Optional[str]:
+    """An ISO 8601 timestamp as UTC `...Z` (naive counts as UTC), or None when it cannot be parsed."""
+    try:
+        value = datetime.fromisoformat(str(text).strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if value.tzinfo is not None:
+        value = value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value.isoformat(timespec="seconds") + "Z"
 
 
 def truncate(text: str, max_len: int) -> str:

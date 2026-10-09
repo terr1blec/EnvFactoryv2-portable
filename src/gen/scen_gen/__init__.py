@@ -41,7 +41,7 @@ from src.tools.world_author import (
 )
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.agent_tools import search, extract, web_tools
-from src.utils.parser import parse_iso_time, truncate
+from src.utils.parser import parse_iso_time, truncate, utc_time
 from src.utils.sketch import load_sketches_from_config
 
 load_dotenv()
@@ -279,7 +279,8 @@ class ScenGen(Gen):
                 id=f"phase_{index + 1}",
                 event=Event(
                     description=item["event"].strip(),
-                    scheduled_at=item["at"].strip(),
+                    # Env clocks parse UTC `Z`; an offset written verbatim breaks their date parsers
+                    scheduled_at=utc_time(item["at"]) or item["at"].strip(),
                     situation=item["situation"].strip(),
                 ),
                 envs=list(envs),

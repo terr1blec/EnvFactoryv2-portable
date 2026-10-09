@@ -314,6 +314,7 @@ class EnvGen(Gen):
                         if context.verdict
                         else None
                     ),
+                    final=not can_retry,
                 )
             except JudgeEvidenceError as exc:
                 # Calls the Judge omitted are its own to make; only implementation defects reach the code
@@ -551,14 +552,16 @@ class EnvGen(Gen):
         # Retain the candidate in context before validation so bounded repair
         # receives the actual rejected source, not the previous revision.
         candidate_code = code_path.read_text(encoding="utf-8")
-        # One reminder per stage; a second unchanged reply goes on, so a coder with nothing to fix cannot end the run
-        if candidate_code == context.code and not context.unchanged_reminded:
+        # One reminder until the code changes; a second unchanged reply goes on, so it cannot end the run
+        unchanged = candidate_code == context.code
+        if unchanged and not context.unchanged_reminded:
             context.unchanged_reminded = True
             raise AssertionError(
                 "The implementation is unchanged. Apply the fix with `edit_code` (or `write_code`); "
                 "describing it in prose does not change the file."
             )
-        context.unchanged_reminded = False
+        if not unchanged:
+            context.unchanged_reminded = False
         # code_prev remains the last judged revision, not an invalid retry draft.
         # Rejudge's carried evidence must be compared against that exact revision.
         context.code = candidate_code

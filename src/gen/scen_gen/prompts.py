@@ -154,16 +154,16 @@ PLAN_PHASE_RULE_MULTI = """2. Prefer one phase. Add a later phase only for a gen
    preceding user turn, not merely for another timestamp or tool. Keep later events on that
    thread, not unrelated news from other systems in the ecosystem."""
 
-PLAN_PHASE_SCHEMA_SINGLE = """[{"at": "2026-08-04T09:00:00-04:00",
+PLAN_PHASE_SCHEMA_SINGLE = """[{"at": "2026-08-04T13:00:00Z",
   "event": "An external fact that creates useful work without performing it.",
   "situation": "Records already updated, work still undone, and the complications that make it need judgment.",
   "envs": ["EnvName"]}]"""
 
-PLAN_PHASE_SCHEMA_SCOPED = """[{"at": "2026-08-04T09:00:00-04:00",
+PLAN_PHASE_SCHEMA_SCOPED = """[{"at": "2026-08-04T13:00:00Z",
   "event": "An external fact that creates useful work without performing it.",
   "situation": "Records already updated, work still undone, and the complications that make it need judgment.",
   "envs": ["EnvName"]},
- {"at": "2026-08-06T09:00:00-04:00",
+ {"at": "2026-08-06T13:00:00Z",
   "event": "A new external fact following the prior completed turn.",
   "situation": "What this fact changed, what remains undone, and its complications.",
   "envs": ["EnvName", "AnotherEnv"]}]"""
@@ -222,10 +222,13 @@ planted. `paths` lists the records that realize it; `absent` lists the records o
 must be missing, null or empty because the work is undone (cite a false flag in `paths`):
 [{"claim": "the stale source and the authoritative one disagree on the deadline",
   "paths": ["/ExactEnvironmentName/collection/record_key/field"]},
- {"claim": "no claim has been filed for the damaged parcels",
-  "absent": ["/ExactEnvironmentName/claims"]}]
+ {"claim": "no claim has been filed for the damaged parcel shp_104",
+  "paths": ["/ExactEnvironmentName/shipments/shp_104"],
+  "absent": ["/ExactEnvironmentName/shipments/shp_104/claim_id"]}]
 Paths start with the environment name and address records by their key; never cite a counter
-or a child path the schema lacks. The host checks that every `paths` entry exists and every
+or a child path the schema lacks. Name the specific record or field that is missing, not a whole
+collection that settled history also fills, and never empty a collection or drop a record to
+make a claim true. The host checks that every `paths` entry exists and every
 `absent` entry is empty or missing under an existing collection; the manifest stays private to
 the task author. When the situation's
 complications all lie in existing lifecycle state, the manifest may be [].

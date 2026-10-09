@@ -43,6 +43,8 @@ def expected_checklist_ids(n_guidelines: int) -> List[str]:
 def _validate_results(
     raw: Any,
     expected_ids: List[str],
+    *,
+    final: bool = False,
 ) -> Dict[str, Dict[str, Any]]:
     """Validate and normalize the Judge's structured result list."""
     if not isinstance(raw, list):
@@ -86,7 +88,9 @@ def _validate_results(
             # Passing findings often carry an empty placeholder from the
             # model. Normalize that semantically empty field away, while
             # retaining strict rejection of substantive contradictory text.
-            if not isinstance(feedback, str) or feedback.strip():
+            if final and isinstance(feedback, str) and feedback.strip():
+                decision = False # A final audit cannot be re-asked; the named defect stands
+            elif not isinstance(feedback, str) or feedback.strip():
                 errors.append(f"Result {index} must omit feedback when true.")
 
         item = {
@@ -116,6 +120,7 @@ def validate_judge_output(
     tool_ledger: Optional[List[Dict[str, Any]]] = None,
     expected_tool_names: Optional[List[str]] = None,
     prior_passed_ids: Optional[Set[str]] = None,
+    final: bool = False,
 ) -> tuple[Dict[str, Dict[str, Any]], bool, str]:
     """Validate the audit and return items, overall decision, and feedback."""
     if not isinstance(output, dict):
@@ -123,7 +128,7 @@ def validate_judge_output(
     if "results" not in output:
         raise ValueError("Judge output must include <results></results>.")
 
-    items = _validate_results(output["results"], expected_ids)
+    items = _validate_results(output["results"], expected_ids, final=final)
     ledger = [entry for entry in (tool_ledger or []) if isinstance(entry, dict)]
     reusable_passes = prior_passed_ids or set()
     evidence_errors: Dict[str, str] = {}

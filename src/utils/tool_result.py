@@ -9,11 +9,12 @@ _ERROR_PREFIXES = (
     "[Repeated result]",
 )
 _ERROR_STATUSES = {"error", "failed", "rejected"}
-# A body made only of these keys is an error envelope, not a domain object (RFC 7807, Plaid, Twilio)
+# A body made only of these keys is an error envelope, not a domain object (RFC 7807, Plaid, Twilio, Mambu)
 _ENVELOPE_KEYS = {
     "code", "message", "type", "status", "statuscode", "title", "detail", "details", "instance",
     "more_info", "request_id", "documentation_url", "target", "errors", "error_code", "error_type",
-    "error_message", "display_message", "causes", "suggested_action",
+    "error_message", "display_message", "causes", "suggested_action", "returncode", "returnstatus",
+    "errorcode", "errorsource", "errorreason",
 }
 _ERROR_CODE = re.compile(
     r"error|invalid|not_?found|fail|denied|forbidden|conflict|unauthori[sz]ed|exceed|missing|"
@@ -32,7 +33,7 @@ def _error_envelope(fields: dict) -> bool:
         return False
     code = fields.get("code")
     return bool(
-        any(fields.get(key) for key in ("errors", "error_code", "error_type", "error_message"))
+        any(fields.get(key) for key in ("errors", "error_code", "error_type", "error_message", "errorcode", "errorreason"))
         or any(_http_error(fields.get(key)) for key in ("status", "statuscode"))
         or _http_error(code)
         or isinstance(code, str) and _ERROR_CODE.search(code)

@@ -405,8 +405,9 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
 - Keep every record collection a top-level field of the main model keyed by id (`Dict[str, Message]`), never nested inside another entity; give the main model a top-level `current_time` ISO-8601 field that tools stamp new records with and read "now" from. Never store a second date such as `today` or `as_of_date`: the runtime advances only `current_time`, so a second date freezes every deadline that reads it.
 - Match constant types to field types: an `int` field takes an int default/constant (`5`, never `5.0`), a `float` field a float.
 - End the schema with `DATABASE_SCHEMA = [Model1, ..., MainModel]`. This attribution (like `TOOL_CLASS`) is REQUIRED by the harness — never remove it, even if feedback calls it dead code.
-- Declare a small module-level `AUTHORING_POLICY` dictionary for Seed/Advance. Keys `seed` and
-  `advance` contain writable JSON-pointer prefixes (e.g. `/profile/first_name`, `/messages`);
+- Declare a small module-level `AUTHORING_POLICY` dictionary for Seed/Advance, shaped like
+  `{{"seed": ["/orders", "/profile/name"], "advance": ["/messages"], "protected": ["/orders/*/order_id"], "collections": {{"/orders": {{"key": "order_id", "counter": "/order_seq"}}}}}}`.
+  Keys `seed` and `advance` are flat lists of writable JSON-pointer prefixes (e.g. `/profile/first_name`, `/messages`);
   `protected` contains immutable prefixes. `*` matches one path segment in a policy. All other
   paths are read-only; never grant the empty root. Seed can rebind designated fixture identity
   and supporting history; Advance can write external effects, not user outcomes or identity

@@ -351,7 +351,12 @@ class WorldAuthor:
                 raise ValueError(f"Invalid AUTHORING_POLICY for {env}")
             for kind in ("seed", "advance", "protected"):
                 prefixes = policy.get(kind, [])
-                if not isinstance(prefixes, list) or any(not parts(p) for p in prefixes):
+                if not isinstance(prefixes, list) or not all(isinstance(p, str) for p in prefixes):
+                    raise ValueError(
+                        f"{env} policy {kind} must be a flat list of JSON-pointer strings such as "
+                        f'["/orders", "/profile/name"], not a {type(prefixes).__name__} of them'
+                    )
+                if any(not parts(p) for p in prefixes):
                     raise ValueError(f"{env} policy {kind} must contain non-root JSON pointers")
                 if kind != "protected":
                     for prefix in prefixes:
