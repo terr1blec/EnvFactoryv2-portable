@@ -158,6 +158,18 @@ def _counter_floor(ids: list[str], spec: dict) -> int:
     return max([value + offset for value in suffixes] or [0])
 
 
+def _counter_value(state: dict, pointer: str, env: str) -> int:
+    """An ID counter; a key not yet present in its parent object counts as 0."""
+    *parent, leaf = parts(pointer)
+    counters = _lookup(state, parent)
+    if not isinstance(counters, dict):
+        raise ValueError(f"{env} counter {pointer} has no parent object in the state")
+    value = counters.get(leaf, 0)
+    if type(value) is not int:
+        raise ValueError(f"{env} counter {pointer} must be an integer, got {value!r}")
+    return value
+
+
 def _initializes_protected_collection_row(before, after, path, policy) -> bool:
     """Allow immutable fields to be initialized only on a genuinely new keyed row."""
     for pointer, spec in policy.get("collections", {}).items():
@@ -300,12 +312,9 @@ def materialize_seed_states(
             if not counter:
                 continue
             floor = _counter_floor(ids, spec)
-            # An unauthored counter starts at the floor rather than failing on its missing key
+            previous = _counter_value(candidate, counter, env)
             *parent, leaf = parts(counter)
             counters = _lookup(candidate, parent)
-            if not isinstance(counters, dict):
-                raise ValueError(f"{env} counter {counter} has no parent object")
-            previous = counters.get(leaf, 0)
             adjusted = max(previous, floor)
             counters[leaf] = adjusted
             if adjusted != previous:
@@ -368,15 +377,13 @@ class WorldAuthor:
                         and not spec.get("counter")):
                     raise ValueError(f"Invalid collection policy at {env}{path}")
                 try:
-                    ids = _collection_ids(read(state[env], path), spec["key"], f"{env}{path}")
-                    counter_path = spec.get("counter")
-                    if counter_path is not None:
-                        counter = read(state[env], counter_path)
-                        if type(counter) is not int:
-                            raise ValueError(f"Counter must be an integer at {env}{counter_path}")
-                        _counter_floor(ids, spec)
-                except (KeyError, IndexError, TypeError) as exc:
-                    raise ValueError(f"{env}{path} or its counter {spec.get('counter')} is missing or malformed") from exc
+                    rows = read(state[env], path)
+                except (KeyError, IndexError, TypeError, ValueError) as exc:
+                    raise ValueError(f"Collection {env}{path} is missing from the default state") from exc
+                ids = _collection_ids(rows, spec["key"], f"{env}{path}")
+                if spec.get("counter") is not None:
+                    _counter_value(state[env], spec["counter"], env)
+                    _counter_floor(ids, spec)
 
     def inspect(self, env: str, path: str = "", offset: int = 0, limit: int = 20,
                 snapshot: str = "candidate") -> dict:
@@ -461,9 +468,10 @@ class WorldAuthor:
                 counter = spec.get("counter")
                 if counter:
                     floor = _counter_floor(ids, spec)
-                    previous = read(candidate[env], counter)
+                    previous = _counter_value(candidate[env], counter, env)
                     adjusted = max(previous, floor)
-                    replace(candidate[env], counter, adjusted)
+                    *parent, leaf = parts(counter)
+                    _lookup(candidate[env], parent)[leaf] = adjusted
                     automatic[env].add(tuple(parts(counter)))
                     if adjusted != previous:
                         automatic_changes[f"{env}{counter}"] = {

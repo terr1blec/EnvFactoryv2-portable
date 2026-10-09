@@ -3,6 +3,7 @@ import importlib.util
 import inspect
 import itertools
 import sys
+import traceback
 import types
 import typing
 from dataclasses import dataclass
@@ -278,8 +279,15 @@ def validate_env_file(
     max_tools: Optional[int] = None,
 ) -> ToolValidationResult:
     """Validate environment file from `.py`"""
-    # Load module and attributes
-    module = load_module_from_path(server_name, path)
+    # Load module and attributes; an import-time exception is a defect in the generated code
+    if not Path(path).is_file():
+        raise ImportError(f"Cannot load module from {path}")
+    try:
+        module = load_module_from_path(server_name, path)
+    except Exception as e:
+        frames = [f for f in traceback.extract_tb(e.__traceback__) if f.filename == str(path)]
+        where = f" at line {frames[-1].lineno}: `{frames[-1].line}`" if frames else ""
+        raise ToolValidationError([f"Importing the module raised {type(e).__name__}: {e}{where}"]) from e
     tool_class, database_schema = _require_attrs(module)
 
     # Check consistency
@@ -292,6 +300,14 @@ def validate_env_file(
     except Exception as e:
         raise ToolValidationError(errors + [f"Cannot instantiate TOOL_CLASS with empty config {{}}: {e!r}"])
 
+    # The host builds worlds through the main model, not only through TOOL_CLASS.__init__
+    try:
+        database_schema[-1].model_validate({})
+    except Exception as e:
+        errors.append(
+            f"The main model `{database_schema[-1].__name__}` cannot be built from an empty dict: {e}. "
+            "Give every field a default (use `default_factory` for nested models) instead of filling it in `__init__`."
+        )
     errors += _check_load_dump_consistency(tool_class)
 
     # Validate and build tool schemas

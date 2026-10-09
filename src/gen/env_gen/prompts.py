@@ -58,6 +58,8 @@ class Inventory:
         Returns:
             Dictionary with the item id and updated quantity.
         """
+        if price < 0 or quantity < 1:
+            return {"error": {"code": "invalid_request", "message": "price must be >= 0 and quantity >= 1"}}
         if item_id in self.config.items:
             self.config.items[item_id].quantity += quantity
         else:
@@ -76,7 +78,11 @@ class Inventory:
         Returns:
             Dictionary with the charged amount including tax.
         """
-        item = self.config.items[item_id]
+        item = self.config.items.get(item_id)
+        if item is None:
+            return {"error": {"code": "item_not_found", "message": f"No item {item_id}"}}
+        if not 1 <= units <= item.quantity:
+            return {"error": {"code": "invalid_units", "message": f"units must be 1-{item.quantity}"}}
         item.quantity -= units
         return {"charged": units * item.price * (1 + self._tax_rate(region))}
 
@@ -106,6 +112,7 @@ You will receive brief descriptions of existing environments grouped by domain. 
 From the gaps you found, propose and commit to one research direction.
 If the user provides guidance, treat it as the primary and only direction.
 Avoid highly similar or the same research direction to existing environments.
+Scope it as ONE self-contained system an operator works in: its records, reference data, and counterparties (customers, banks, carriers, regulators) live in its own state, so every workflow completes with this environment alone, with no other environment, live external service, webhook, or credential.
 
 ## Step 3 — Deep Research
 Research the committed direction:
@@ -116,9 +123,9 @@ Research the committed direction:
 
 Start with general searches to map the landscape, then read only the primary specifications closely using vertical search and `extract`.
 Stop once you understand the direction well enough to fill every section of the report. Aim to finish within roughly 8-10 tool calls.
-Please copy the APIs' verbatim response bodies and output shapes and record in the report's Response Examples section.
+Record the real response bodies of the selected operations in the report's Response Examples section: success bodies, list/pagination envelopes, and the error envelope, verbatim where you know them, otherwise in the API's own conventions (field names and casing, nesting, ID formats, timestamps, money units, status values). The environment's tools return these shapes.
 - Select only the operations required by a coherent set of core use cases. Do not mechanically reproduce the source API's CRUD matrix, aliases, admin endpoints, or thin getters.
-- The selected public tool surface must not exceed {max_tools} tools. Every selected tool must either discover a valid input or identifier, advance core state, verify an effect, or provide a necessary recovery path.
+- The selected public tool surface must not exceed {max_tools} tools; this is a ceiling, not a target. A few core workflows with real lifecycles, business rules, deadlines, and failure branches beat broad endpoint coverage. Every selected tool must either discover a valid input or identifier, advance core state, verify an effect, or provide a necessary recovery path.
 
 # Output Schema
 Your final output must include `<research_report></research_report>` XML block containing clear Markdown. This report is the SPECIFICATION handed to the Draft and Code agents — write it for them, not as a standalone essay: make the design-facing sections (Entities, Tools, Response Examples, State & Rules, Reference Data) rich, concrete, and directly implementable, and keep everything else to a minimum.
@@ -127,9 +134,9 @@ Your final output must include `<research_report></research_report>` XML block c
 2. **Overview** — a short paragraph: what the environment does, its core resources, and how they relate.
 3. **Entities** — only entities required by the selected core use cases. For each: purpose, and a field list with name (snake_case), type, constraints, default, and description.
 4. **Tools** — every selected operation, not every source API endpoint. For each: name (snake_case), the core use case it serves, parameters (name, type, default), behavior, return value, and errors. Briefly identify representative source operations excluded as redundant or peripheral.
-5. **State & Rules** — resource lifecycles, state machines, cross-entity rules, and temporal rules the implementation must enforce.
+5. **State & Rules** — resource lifecycles, state machines, cross-entity rules, and temporal rules (windows, deadlines, expiry measured from the current date) the implementation must enforce.
 6. **Reference Data** — lookup tables the environment should ship, with 10-20 realistic entries each.
-7. **Response Examples** — output contracts and shapes for reference and demonstration.
+7. **Response Examples** — the success, list, and error bodies the tools return, in the real API's conventions.
 </research_report>
 
 Cite the authoritative source for every entity, tool, rule, reference table, and response example inline.
@@ -210,15 +217,17 @@ You are given a research report; distill it into a sketch: a CLEAR, self-contain
 
 # Mode: REAL — Reproduction of Real-world APIs
 The sketch must faithfully reproduce the real-world API documented in the research report.
-- Scope: ship AT MOST {max_tools} tools. Keep the smallest coherent set that supports complete core workflows; exclude peripheral admin variants, bulk mirrors, aliases, and thin getters whose full object is already returned elsewhere.
+- Scope: ship AT MOST {max_tools} tools; this is a ceiling, not a target. Keep the smallest coherent set that supports complete core workflows, and spend the design on deep lifecycles and business rules instead; exclude peripheral admin variants, bulk mirrors, aliases, and thin getters whose full object is already returned elsewhere.
 - Entity: define its `role`, `visibility` (`direct`, `indirect`, or `internal`), `lifecycle`, and fields. Every field and reachable status must be produced, observed, or consumed by a selected workflow; do not expose internal state merely for completeness.
 - Tool: define its distinct `goal` and exact `behavior`. State where every required identifier comes from, its preconditions, state changes, side effects, result, and refusal behavior. Every mutation must be observable through its result or an existing read/search tool, and every meaningful parameter must affect behavior.
 - Outcome: a completed negative business outcome is a successful call that returns the resulting domain object with its failure status. An error/refusal response means the request was not accepted and leaves the complete state unchanged. Time-driven transitions must be explicit successful effects.
 - Access: the user is already signed in as the account owner; ship no login, session, token, or password tools or state, and no inbound record (a message, a notice) that no tool can read.
+- Time: the environment has one clock, the main model's `current_time`; no entity or profile stores a `today`, `as_of`, or other current date. Windows, deadlines, and expiry are measured from `current_time`.
+- Self-containment: every workflow completes with this environment's own tools and state. Counterparties (customers, banks, carriers, regulators) are records in its state whose responses arrive as new or updated records, and the reference data its rules need ships with it; nothing depends on another environment, a live service, or a callback.
 - Counterparty discovery: every table that can receive new inbound messages, notices, postings,
   or decisions needs list/search or an existing related-record navigation route returning their
   ids. A get-by-id with one default message id is not sufficient for later authored records.
-- Output: preserve grounded response shapes, nesting, types, units, and pagination fields, except that a source API's state-changing error must use the successful domain-object convention above.
+- Output: success, list, and refusal bodies follow the report's Response Examples and the real API's conventions (field names and casing, nesting, ID formats, timestamps, units, pagination), except that a source API's state-changing error must use the successful domain-object convention above. A refusal uses the API's native error envelope, which must carry a top-level `error` key, `success: false`, or a body of only error fields (`code`, `message`, `errors`, `status`, ...) with an error-like `code` or a 400-599 `status`.
 
 # Guidelines
 Produce a SPARSE checklist of DOMAIN-SPECIFIC, CROSS-CALL contracts. Keep only cross-entity invariants, derived values, multi-step lifecycle guards, and irreversible side effects whose behavior cannot be recovered from one tool entry.
@@ -296,7 +305,7 @@ Design for INTERACTION complexity: hidden rules emerge from persistent state and
 - Closure: every required input and identifier comes from an earlier result; every mutation is observable through its result or an existing read/search tool; every meaningful parameter affects behavior.
 - Counterparty discovery: inbound record tables need list/search or related-record navigation
   returning newly authored record ids, not just get-by-id or a fixed default record.
-- Time: use stored simulated time advanced only by an exposed tool. Any tick-based objective must complete within 8 ticks.
+- Time: use one stored simulated clock advanced only by an exposed tool; no second stored copy of the current date or tick. Any tick-based objective must complete within 8 ticks.
 - Access: the user is already signed in as the account owner; ship no login, session, token, or password tools or state, and no inbound record (a message, a notice) that no tool can read.
 - Outcome: a completed negative business outcome is a successful tool call that returns the resulting domain object with its failure status. An error/refusal response means the request was not accepted and leaves the complete state unchanged.
 
@@ -392,7 +401,7 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
 - Type every field SPECIFICALLY: parameterize containers (`Dict[str, Account]`, `List[Transaction]` — never bare `dict`/`list`), never `typing.Any`, and prefer a nested model over a free-form dict for structured sub-objects.
 - NEVER use the builtin `object` in an annotation (e.g. `Dict[str, object]`): a field named `object` (ubiquitous in real APIs) shadows the builtin during Pydantic's schema resolution and generation fails with a misleading error pointing at an unrelated field — use a nested model or a concrete parameterized type instead.
 - Wrap everything in one main model, last in the file, that holds the complete state and yields a valid state from an empty dict `{{}}` (every default filled in).
-- Keep every record collection a top-level field of the main model keyed by id (`Dict[str, Message]`), never nested inside another entity; give the main model a top-level `current_time` ISO-8601 field that tools stamp new records with.
+- Keep every record collection a top-level field of the main model keyed by id (`Dict[str, Message]`), never nested inside another entity; give the main model a top-level `current_time` ISO-8601 field that tools stamp new records with and read "now" from. Never store a second date such as `today` or `as_of_date`: the runtime advances only `current_time`, so a second date freezes every deadline that reads it.
 - Match constant types to field types: an `int` field takes an int default/constant (`5`, never `5.0`), a `float` field a float.
 - End the schema with `DATABASE_SCHEMA = [Model1, ..., MainModel]`. This attribution (like `TOOL_CLASS`) is REQUIRED by the harness — never remove it, even if feedback calls it dead code.
 - Declare a small module-level `AUTHORING_POLICY` dictionary for Seed/Advance. Keys `seed` and
@@ -404,8 +413,11 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
   `collections` maps collection pointers to dictionaries with `key` (row ID field; for a dict
   collection every row is stored under exactly this field's value, so a composite-keyed dict is
   not a collection) and optional
-  `counter` (exact JSON pointer to its numeric ID counter). The host assumes a base-10 numeric suffix
-  and stores the next ID by default. Declare `counter_prefix` when only IDs with one exact prefix
+  `counter` (exact JSON pointer to its numeric ID counter: an int field, or a key of a
+  `Dict[str, int]` field, where a missing key counts as 0). The host assumes a base-10 numeric suffix
+  and stores the next ID by default. `counter_prefix`, `counter_base`, `counter_offset` and
+  `counter_pattern` only qualify a declared `counter`; omit all of them when the collection has no
+  counter. Declare `counter_prefix` when only IDs with one exact prefix
   participate in that allocator. If the environment differs, declare `counter_base` (2-36) and
   `counter_offset` (0 for a last-issued counter, 1 for a next-ID counter). For structured IDs such
   as deterministic UUID-shaped values, declare `counter_pattern` with exactly one captured numeric
@@ -422,7 +434,7 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
 
 ## 2. Environment class
 - Name it exactly the sketch's `name`; `def __init__(self, config: dict)` builds `self.config = MainModel(**config)`.
-- The environment class should be loadable with empty dict `TOOL_CLASS({{}})`.
+- The environment class should be loadable with empty dict `TOOL_CLASS({{}})`, and that default world must let every public tool complete one legitimate call: ship the reference data plus a small realistic fixture (the operator's own account and a few records) for collections no public tool creates.
 - Keep ALL state in `self.config` and nowhere else, so `model_dump()` captures it in full.
 - End the file with `TOOL_CLASS = <EnvironmentName>`.
 
@@ -437,10 +449,11 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
 - Observability: every mutation returns the resulting object or is verifiable through an existing read/search tool; returned IDs, statuses, totals, and derived values must match the post-call state.
 - Inbound discovery must include non-default rows authored after initialization. Implement the
   sketch's list/search or related-record navigation over current state, never hardcoded seed ids.
-- Input semantics: every meaningful parameter affects behavior. Validate the complete request before the first write; malformed nested inputs must return a controlled refusal rather than crash or be silently ignored.
+- Input semantics: every meaningful parameter affects behavior. Validate the complete request before the first write, including ID allocation; malformed nested inputs and impossible dates (`2025-02-31`) must return a controlled refusal rather than crash, be stored, or be silently ignored.
 - Read tools (get, list, search, check and similar) never write state, not even a recomputed
   derived field on a live `self.config` object: compute it into the returned copy.
 - Outcome semantics: a completed negative business outcome returns the resulting domain object and counts as success. Reserve error/refusal responses for requests that are not accepted; they and caught exceptions leave the complete state unchanged. Repeating a commit-style call must not duplicate its effect.
+- Refusals use the sketch's native error envelope, which must carry a top-level `error` key, `success: false`, or a body of only error fields (`code`, `message`, `errors`, `status`, ...) with an error-like `code` or a 400-599 `status` so the host can tell it from a success.
 - Closure: every field and reachable status is produced, observable when needed, and consumed by a workflow. Remove dead declarations; implement time-driven transitions only as explicit successful tool effects.
 
 # Determinism
@@ -449,13 +462,15 @@ The same tool calls on the same state must always yield the same result and stat
 - An ID allocator must never return an ID already present anywhere in state, including rows nested in lists: Seed authors records without advancing counters, so skip taken IDs.
 - No builtin `hash()`, and no output ordered by iterating a `set` or string-keyed `dict`: all are salted per process (PYTHONHASHSEED) and vary across replays — sort explicitly instead.
 - No `Set[...]`/`FrozenSet[...]` fields anywhere in `self.config` (the Pydantic state model), even if you never rely on their iteration order: JSON round-tripping (`model_dump()` then reloading) can itself reorder the set depending on the process's hash seed, so `TOOL_CLASS(config.model_dump()) != TOOL_CLASS(config)` intermittently. Use `List[...]` (dedup on insert) instead.
-- No real clock (`datetime.now()`, `time.time()`): time is the `current_time` string in state, advancing only when a tool updates it.
+- No real clock (`datetime.now()`, `time.time()`): time is the `current_time` string in state. The runtime advances it; an ordinary call reads it and never advances it, unless the sketch defines a tool whose purpose is to pass time.
 - Nothing may depend on wall-clock elapsing or on nondeterministic iteration order.
 
 # Editing workflow
 - `write_code` (at most ONCE per round): Create fresh code implementation or a full-file overhaul.
 - `edit_code` (at most FIVE attempts per round): Batch and fix `old_code` with `new_code`. The `old_code` must be exact without prepend line-number markers (`NNNN: `).
 - `read_code` (at most THREE times per round): Use it when you must copy an `old_code` snippet you are not certain. NEVER use it for review after writing or editing as the code is already visible in context.
+- Revisions: fix the reported issues with `edit_code`; use `write_code` only when most of the file must change.
+- Put the code in tool calls. Reply text outside them is discarded, so keep it to one line.
 - Write only the implementation, including `DATABASE_SCHEMA` and `TOOL_CLASS`; do not add test code.
 
 # Clean Implementation Example
@@ -485,7 +500,7 @@ Preserve every cross-call invariant during the revision.
 {design_guidelines}
 
 # Improvement Feedback
-Fix the reported issues without adding unrelated mechanics, tools, or fields, and preserve behavior not identified as defective.
+Fix the reported issues with `edit_code`, without adding unrelated mechanics, tools, or fields, and preserve behavior not identified as defective. `[Check]` items come from deterministic probes of the code: each names the exact call and outcome to fix.
 {feedback}
 """
 
@@ -511,16 +526,12 @@ At each following step, you will receive the tool call results.
 
 JUDGE_RUBRIC = """# Static Checklist
 Each [S*] item may be verified by analyzing and reasoning the source, with optional tool calls if necessary.
-[S1] Quality: The environment must form one coherent, plausible, and usable system.
+[S1] Quality: The environment must form one coherent, realistic, and self-contained system.
     - Every exposed tool must serve a reasonable role in a user workflow; flag redundant, overlapping, or bolted-on tools with no plausible use.
-    - Every persisted entity must participate in an end-to-end workflow: users can obtain it from tool-visible information, inspect it when needed, and use it in a meaningful downstream operation. Flag dead, write-only, unreadable, or otherwise unusable entities and fields. An entity created and fully consumed within one trajectory may rely on its create result plus get-by-id.
-    - Names, parameters, return shapes, statuses, and lifecycle behavior must be internally consistent and plausible for the domain.
-[S2] Determinism: The same calls on the same state must always yield the same result and state.
-    - Forbidden regardless of seeding: builtin `hash()`, wall-clock reads (`datetime.now`/`time.time`).
-    - `random`/`secrets`/`uuid`/`numpy.random` are only allowed as a LOCAL generator seeded from stored state (`random.Random(self.config.<seed>)`).
-[S3] Consistency: Loading and dumping must round-trip exactly — `MainModel(**config).model_dump() == config`.
-    - Any `Field(exclude=True)` breaks this and is an automatic FAIL.
-    - Any `Set[...]`/`FrozenSet[...]` field in `self.config` is an automatic FAIL: its serialized order is salted per process (PYTHONHASHSEED), so the round-trip can silently fail depending on the hash seed even when the underlying data matches. Use `List[...]` instead.
+    - Every persisted entity must participate in an end-to-end workflow: users can obtain it from tool-visible information, inspect it when needed, and use it in a meaningful downstream operation. An entity created and fully consumed within one trajectory may rely on its create result plus get-by-id.
+    - Self-contained: every workflow completes with this environment's own tools and state. FAIL a workflow that needs another environment, a live service, or a callback.
+    - Names, parameters, return shapes, statuses, and lifecycle behavior must be internally consistent and plausible for the domain, and responses should read like a real API's (envelopes, field names, ID formats, units). A plausible deviation from a specific real product is not a failure.
+    - Report dead, write-only, or unreachable fields and statuses in the evidence; they FAIL S1 only when they break a workflow.
 
 # Live Checklist
 Each [L*] PASS must be grounded in relevant calls and observations from this attempt. Please batch independent calls when possible.
@@ -540,11 +551,9 @@ Each [L*] PASS must be grounded in relevant calls and observations from this att
     - Recompute at least one non-trivial returned ID, status, total, or derived value from before/after reads.
     - FAIL exact gradients or hidden-state disclosures that allow the intended mechanic to be bypassed.
 [L5] Input Validation: Invalid constrained inputs must be rejected consistently without crashes, silent coercion, ignored parameters, or partial writes.
-    - Probe at least one high-risk typed, enum-like, or constrained parameter with an invalid value.
+    - The controller separately probes every argument of every tool for crashes, partial writes, and stored impossible dates; spend L5 calls on whether invalid values are refused: unknown IDs, enum values, cross-field rules, and limits.
+    - Probe at least one high-risk enum-like or constrained parameter with an invalid value.
     - For meaningful option parameters, confirm representative legal values produce observably different behavior.
-    - Set each optional argument of a mutating tool alone, without the other optional arguments, and
-      confirm a follow-up read shows its effect; an argument honoured only in combination is ignored.
-    - For nested request payloads, probe malformed elements in each distinct mutation branch identified from source.
 [L6] Identifier Discoverability: Every opaque identifier required by a downstream call must be obtainable from an earlier tool result.
     - Demonstrate the discovery chain without using IDs copied from source or raw state.
     - `get_by_id` is not discovery when the ID is not already known.
@@ -555,6 +564,7 @@ Each [L*] PASS must be grounded in relevant calls and observations from this att
 
 # Guidelines
 Validate each [G*] guideline with live calls, reusing a related [L*] call sequence when it provides clear evidence for both.
+A guideline whose trigger no tool can cause (time passing, a counterparty's response) is checked from source; say so in its evidence.
 
 {guidelines}
 
@@ -563,7 +573,7 @@ When verification is complete, return exactly one `<results>` block:
 <results>
 [
   {{
-    "id":"S2",
+    "id":"L2",
     "decision":false,
     "evidence":"specific source findings or current-attempt tool observations that justify the decision",
     "feedback":"the defect, expected behavior, and an actionable fix (only when decision is false)"

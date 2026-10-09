@@ -31,6 +31,7 @@ from src.gen.env_gen.instructions import (
     get_draft_agent_instructions,
     get_agent_judge_instructions,
 )
+from src.gen.env_gen.checks import probe_judge_calls, run_checks
 from src.gen.env_gen.state import (
     JudgeEvidenceError, Verdict,
     expected_checklist_ids, render_guidelines,
@@ -42,13 +43,14 @@ from src.tools.world_author import validate_authoring_compatibility
 from src.utils.mapping import AVAILABLE_DOMAINS
 from src.utils.sketch import load_sketches_from_config
 from src.utils.tool_result import is_tool_error
-from src.utils.parser import to_JSON, strip_code_fences
+from src.utils.parser import json_error_context, to_JSON, strip_code_fences
 
 load_dotenv()
 set_tracing_disabled(True)
 
 _REGISTRY_LOCK = asyncio.Lock()
-MIN_REPORT_CHARS = 2000 # A real report specifies every entity and tool; stalling prose is shorter
+MIN_REPORT_CHARS = 8000 # Reports that specify every entity and tool ran 15k+ chars; a 5.7k one listed bare names
+EVIDENCE_RETRIES = 2 # Judge re-prompts for omitted calls before the gap is charged to the code
 
 
 def _json_hash(value: dict) -> str:
@@ -88,6 +90,19 @@ class EnvGenMode(Enum):
     """
     Real = "real"
     Complex = "complex"
+
+
+# Report section titles and the keyword that marks each one present
+REPORT_SECTIONS = {
+    EnvGenMode.Real: {
+        "Direction": "direction", "Overview": "overview", "Entities": "entities", "Tools": "tools",
+        "State & Rules": "rules", "Reference Data": "reference data", "Response Examples": "response examples",
+    },
+    EnvGenMode.Complex: {
+        "Direction": "direction", "Overview": "overview", "Entities": "entities", "Tools": "tools",
+        "Hidden Mechanics": "mechanics", "Reference Data": "reference data", "Response Examples": "response examples",
+    },
+}
 
 
 @dataclass
@@ -161,6 +176,8 @@ class EnvGenContext:
     code: str = ""
     code_prev: str = ""
     tool_calls: Dict[str, int] = field(default_factory=dict)
+    unchanged_reminded: bool = False
+    check_findings: List[str] = field(default_factory=list)
 
     # Judge
     judge_prompt: str = ""
@@ -278,7 +295,10 @@ class EnvGen(Gen):
             })
             return result
 
-        def validate_output(output: Dict[str, Any]) -> Verdict:
+        evidence_retries = 0
+
+        def validate_output(output: Dict[str, Any], *, can_retry: bool = True) -> Verdict:
+            nonlocal evidence_retries
             try:
                 items, decision, feedback = validate_judge_output(
                     output,
@@ -296,6 +316,10 @@ class EnvGen(Gen):
                     ),
                 )
             except JudgeEvidenceError as exc:
+                # Calls the Judge omitted are its own to make; only implementation defects reach the code
+                if can_retry and evidence_retries < EVIDENCE_RETRIES and set(exc.failures) - exc.defects:
+                    evidence_retries += 1
+                    raise
                 items = {item_id: dict(item) for item_id, item in exc.items.items()}
                 for item_id, message in exc.failures.items():
                     items[item_id] = {
@@ -310,8 +334,9 @@ class EnvGen(Gen):
                     }
                 decision = False
                 feedback = "\n".join(
-                    f"[{item_id}] {items[item_id]['feedback']}"
-                    for item_id in exc.failures
+                    f"[{item['id']}] {item['feedback']}"
+                    for item in items.values()
+                    if item["decision"] is False
                 )
             return Verdict(
                 decision=decision,
@@ -371,7 +396,7 @@ class EnvGen(Gen):
                     session=session, context=context,
                     sub_id=sub_id, max_turns=self.config.max_agent_turns, aggregate=True,
                 )
-                verdict = validate_output(output_json)
+                verdict = validate_output(output_json, can_retry=False)
                 record_attempt(True, "")
                 return verdict
         except Exception as exc:
@@ -401,11 +426,15 @@ class EnvGen(Gen):
         )
         # The last block is the report; an unclosed prose mention of the tag also parses, so check its body
         report = last_payload(output_json["research_report"])
-        assert (isinstance(report, str) and len(report) >= MIN_REPORT_CHARS
-                and all(section in report.lower() for section in ("entities", "tools"))), (
-            "Your output has no research report: write the full report, with its numbered sections (Direction, "
-            "Overview, Entities, Tools, State & Rules, Reference Data, Response Examples), between "
-            "<research_report> and </research_report>."
+        sections = REPORT_SECTIONS[context.config.mode]
+        text = report.lower() if isinstance(report, str) else ""
+        missing = [title for title, keyword in sections.items() if keyword not in text]
+        assert len(text) >= MIN_REPORT_CHARS and not missing, (
+            "Your output has no complete research report: write the full report, with its numbered sections ("
+            + ", ".join(sections) + "), between <research_report> and </research_report>."
+            + (f" Missing: {', '.join(missing)}." if text.strip() and missing else "")
+            + (" It is too short: give every entity its fields and every tool its parameters, behavior, "
+               "return value, and errors." if text.strip() and len(text) < MIN_REPORT_CHARS else "")
         )
         context.research_report = report
         return EnvGenState.Drafting
@@ -438,7 +467,17 @@ class EnvGen(Gen):
             if isinstance(normalized, dict):
                 output_json["sketch"] = normalized
 
-        # Validate the agent output
+        # Validate the agent output; malformed JSON gets its location so a retry can fix it in place
+        if isinstance(output_json["sketch"], str):
+            text = strip_code_fences(output_json["sketch"]).strip()
+            try:
+                json.loads(text, strict=False)
+            except json.JSONDecodeError as exc:
+                raise AssertionError(
+                    f"The <sketch> block must contain valid JSON: {exc.msg} at {json_error_context(text, exc)}. "
+                    "Check brackets and braces there, and escape quotes and line breaks inside strings. "
+                    "Reissue BOTH the <sketch> and <guidelines> blocks."
+                ) from exc
         assert isinstance(output_json["sketch"], dict), "The <sketch> block must contain a JSON object."
         expected_name = getattr(self.config, "expected_name", None)
         if expected_name:
@@ -512,6 +551,14 @@ class EnvGen(Gen):
         # Retain the candidate in context before validation so bounded repair
         # receives the actual rejected source, not the previous revision.
         candidate_code = code_path.read_text(encoding="utf-8")
+        # One reminder per stage; a second unchanged reply goes on, so a coder with nothing to fix cannot end the run
+        if candidate_code == context.code and not context.unchanged_reminded:
+            context.unchanged_reminded = True
+            raise AssertionError(
+                "The implementation is unchanged. Apply the fix with `edit_code` (or `write_code`); "
+                "describing it in prose does not change the file."
+            )
+        context.unchanged_reminded = False
         # code_prev remains the last judged revision, not an invalid retry draft.
         # Rejudge's carried evidence must be compared against that exact revision.
         context.code = candidate_code
@@ -522,9 +569,6 @@ class EnvGen(Gen):
                 max_tools=int(self.config.max_tools * 1.2),
             )
         except (ToolValidationError, SyntaxError) as exc:
-            # Code validation is model-correctable only when the validator has
-            # concrete contract feedback. Import/filesystem failures remain
-            # outside the retry path.
             raise ModelOutputValidationError(str(exc)) from exc
 
         # Register every validated candidate (including an unchanged retry),
@@ -543,7 +587,27 @@ class EnvGen(Gen):
                 f"Authoring compatibility validation failed for {env_name}: {exc}"
             ) from exc
 
+        # Mechanical defects go back with exact feedback before a Judge audit is spent
+        findings = await self._checks(run_checks, self.tool_manager, env_name)
+        repeated, context.check_findings = findings == context.check_findings, findings
+        if findings and not repeated:
+            self.logger.logger.info("🔧 %s failed %d pre-Judge check(s)", env_name, len(findings))
+            return self._route_code_revision(context, self._check_feedback(findings), judged=False)
+        if findings: # The coder could not clear them; a false positive must not end the run without a Judge
+            self.logger.logger.warning("⚠️  %s repeats its check findings; judging anyway", env_name)
         return EnvGenState.Judging
+
+    async def _checks(self, check, *args) -> List[str]:
+        """Run a deterministic check off the event loop; a failure of the check itself is not the code's."""
+        try:
+            return await asyncio.to_thread(check, *args)
+        except Exception:
+            self.logger.logger.exception("⚠️  %s failed; continuing without its findings", check.__name__)
+            return []
+
+    @staticmethod
+    def _check_feedback(findings: List[str]) -> str:
+        return "\n".join(f"[Check] {finding}" for finding in findings)
 
     def _route_code_revision(
         self,
@@ -551,9 +615,11 @@ class EnvGen(Gen):
         feedback: str,
         *,
         client_id: Optional[str] = None,
+        judged: bool = True,
     ) -> EnvGenState:
         """Send an implementation defect back to CodeAgent."""
-        context.code_prev = context.code
+        if judged: # The rejudge diff is against the last judged revision
+            context.code_prev = context.code
         if client_id is not None:
             self.tool_manager.close_client(client_id)
         self.context_manager.close_session(id=context.id, sub_id=self.code_agent.name)
@@ -590,7 +656,7 @@ class EnvGen(Gen):
                 f"Please fix the schema/default-state error: {e}."
             )
             self.tool_manager.close_client(client_id)
-            return self._route_code_revision(context, feedback)
+            return self._route_code_revision(context, feedback, judged=False)
         context.judge_round += 1
         judge_sub_id = f"{self.judge_agent.name}:r{context.judge_round}"
 
@@ -601,6 +667,16 @@ class EnvGen(Gen):
             sub_id=judge_sub_id,
             expected_tools=[schema["function"]["name"] for schema in tools],
         )
+
+        # Replay the Judge's calls with one argument made invalid, reaching branches the default world cannot
+        verdict.check_findings = await self._checks(
+            probe_judge_calls, self.tool_manager, env_name, default_state, verdict.tool_ledger,
+        )
+        if verdict.check_findings:
+            verdict.decision = False
+            verdict.feedback = "\n".join(
+                part for part in (verdict.feedback, self._check_feedback(verdict.check_findings)) if part
+            )
 
         context.default_state = default_state
         context.verdict = verdict

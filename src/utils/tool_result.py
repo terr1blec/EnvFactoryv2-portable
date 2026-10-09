@@ -1,4 +1,5 @@
 import json
+import re
 from typing import Any
 
 
@@ -8,6 +9,34 @@ _ERROR_PREFIXES = (
     "[Repeated result]",
 )
 _ERROR_STATUSES = {"error", "failed", "rejected"}
+# A body made only of these keys is an error envelope, not a domain object (RFC 7807, Plaid, Twilio)
+_ENVELOPE_KEYS = {
+    "code", "message", "type", "status", "statuscode", "title", "detail", "details", "instance",
+    "more_info", "request_id", "documentation_url", "target", "errors", "error_code", "error_type",
+    "error_message", "display_message", "causes", "suggested_action",
+}
+_ERROR_CODE = re.compile(
+    r"error|invalid|not_?found|fail|denied|forbidden|conflict|unauthori[sz]ed|exceed|missing|"
+    r"required|duplicate|reject|expired|unavailable|insufficient|unsupported|bad_?request",
+    re.IGNORECASE,
+)
+
+
+def _http_error(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 400 <= value < 600
+
+
+def _error_envelope(fields: dict) -> bool:
+    """A refusal body in a real API's native shape: only envelope keys and an error marker."""
+    if not set(fields) <= _ENVELOPE_KEYS:
+        return False
+    code = fields.get("code")
+    return bool(
+        any(fields.get(key) for key in ("errors", "error_code", "error_type", "error_message"))
+        or any(_http_error(fields.get(key)) for key in ("status", "statuscode"))
+        or _http_error(code)
+        or isinstance(code, str) and _ERROR_CODE.search(code)
+    )
 
 
 def is_tool_error(result: Any) -> bool:
@@ -22,9 +51,18 @@ def is_tool_error(result: Any) -> bool:
         return False
     if not isinstance(payload, dict):
         return False
-    if "error" in payload or payload.get("success") is False:
+    fields = {str(key).lower(): value for key, value in payload.items()}
+    # `Error` (AWS, SOAP-style) as well as `error`; a SOAP `Fault` is an object, an insurance `fault` is not
+    if fields.get("error") or isinstance(fields.get("fault"), dict):
         return True
-    if str(payload.get("status", "")).lower() in _ERROR_STATUSES:
+    if fields.get("success") is False:
+        return True
+    # A domain object (it carries an id) with a failure status is a completed negative outcome, not a refusal
+    status = fields.get("status")
+    domain_object = any(key == "id" or key.endswith("_id") and key != "request_id" for key in fields)
+    if not domain_object and isinstance(status, str) and status.lower() in _ERROR_STATUSES:
+        return True
+    if _error_envelope(fields):
         return True
     # OCPI responses use a numeric status_code envelope: 1000 is success and
     # 2000+ are protocol/application errors (for example 2001 unknown object

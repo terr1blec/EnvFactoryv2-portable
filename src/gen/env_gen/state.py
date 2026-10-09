@@ -1,20 +1,25 @@
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set
 
-STATIC_IDS = ("S1", "S2", "S3")
+STATIC_IDS = ("S1",)
 LIVE_IDS = ("L1", "L2", "L3", "L4", "L5", "L6")
 
 
 class JudgeEvidenceError(ValueError):
-    """Structured Judge claims contradicted by controller-owned evidence."""
+    """Structured Judge claims contradicted by controller-owned evidence.
+
+    `defects` names failures the implementation caused; the rest are calls the Judge omitted.
+    """
 
     def __init__(
         self,
         items: Dict[str, Dict[str, Any]],
         failures: Dict[str, str],
+        defects: Optional[Set[str]] = None,
     ) -> None:
         self.items = items
         self.failures = failures
+        self.defects = defects or set()
         super().__init__(
             "Judge evidence is invalid: "
             + " ".join(f"[{item_id}] {message}" for item_id, message in failures.items())
@@ -122,6 +127,7 @@ def validate_judge_output(
     ledger = [entry for entry in (tool_ledger or []) if isinstance(entry, dict)]
     reusable_passes = prior_passed_ids or set()
     evidence_errors: Dict[str, str] = {}
+    defects: Set[str] = set()
 
     def outcome(entry: Dict[str, Any]) -> str:
         value = entry.get("outcome")
@@ -144,6 +150,7 @@ def validate_judge_output(
         l1
         and l1["decision"] is True
         and "L1" not in reusable_passes
+        and "L1" not in evidence_errors
         and expected_tool_names is not None
     ):
         successful_names = {
@@ -183,6 +190,7 @@ def validate_judge_output(
                 "L3 cannot PASS because a rejected call changed state, or a crashed "
                 f"call changed state or lacks valid before/after state hashes: {probes}."
             )
+            defects.add("L3")
 
         valid_probe = any(
             outcome(entry) == "rejected" and state_unchanged(entry)
@@ -201,7 +209,7 @@ def validate_judge_output(
             )
             if state_unchanged(entry) and repeated_mutation:
                 valid_probe = True
-        if not valid_probe and "L3" not in reusable_passes:
+        if not valid_probe and "L3" not in reusable_passes and "L3" not in defects:
             evidence_errors["L3"] = (
                 "L3 is not backed by a rejected or no-op probe whose state hash "
                 "remained unchanged."
@@ -212,11 +220,12 @@ def validate_judge_output(
         outcome(entry) == "rejected" for entry in ledger
     ):
         evidence_errors["L5"] = (
-            "L5 is not backed by at least one rejected invalid-input call."
+            "L5 is not backed by at least one rejected invalid-input call. A refusal is recognized by "
+            "a top-level `error` key, `success: false`, or a body of only error fields with an error-like `code` or a 400-599 `status`."
         )
 
     if evidence_errors:
-        raise JudgeEvidenceError(items, evidence_errors)
+        raise JudgeEvidenceError(items, evidence_errors, defects)
 
     failed = [item for item in items.values() if item["decision"] is False]
     feedback = "\n".join(
@@ -236,6 +245,7 @@ class Verdict:
     tool_ledger: List[Dict[str, Any]] = field(default_factory=list)
     code_hash: str = ""
     default_state_hash: str = ""
+    check_findings: List[str] = field(default_factory=list)
 
 
 def verdict_artifact(verdict: Optional[Verdict]) -> dict:
@@ -248,4 +258,5 @@ def verdict_artifact(verdict: Optional[Verdict]) -> dict:
         "trajectory": verdict.trajectory if verdict else [],
         "code_hash": verdict.code_hash if verdict else "",
         "default_state_hash": verdict.default_state_hash if verdict else "",
+        "check_findings": verdict.check_findings if verdict else [],
     }
