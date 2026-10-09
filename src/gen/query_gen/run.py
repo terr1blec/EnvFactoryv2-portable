@@ -337,6 +337,7 @@ class QueryGen(Gen):
         feedback = ""
         repairs = 0
         designs = 0
+        mechanical_repaired = False # One extra repair per Design for a plan that failed mechanically
 
         # Propose repairs stay within their Design draft, so mechanical failures cannot starve redesign
         while design_spec is not None or designs < self.config.max_designs:
@@ -348,6 +349,7 @@ class QueryGen(Gen):
                         sub_id=f"{self.design_agent.name}:{len(context.turns)}:{len(turn.tasks)}",
                     )
                     repairs = 0
+                    mechanical_repaired = False
                 except ModelOutputError as exc:
                     pending = context.current_scenario.pending_phases
                     task = Task(
@@ -365,6 +367,7 @@ class QueryGen(Gen):
                 spec=design_spec,
             )
             turn.tasks.append(task)
+            mechanical = False
             try:
                 proposal = await propose.propose(
                     self,
@@ -417,6 +420,7 @@ class QueryGen(Gen):
                         + task.construction["execution"]["error"]
                     )
                     self._reject(task, "unverified", failure)
+                    mechanical = True
                 elif underived := execute.underived_identifiers(context, task):
                     # Checked in code so the same plan shape is never both accepted and rejected
                     failure = (
@@ -425,6 +429,7 @@ class QueryGen(Gen):
                         "that returns each one before its first use and take it from that result."
                     )
                     self._reject(task, "non_derivable_plan", failure)
+                    mechanical = True
                 else:
                     # Provider failures come back as an infrastructure route, never as an exception
                     review_result = await execute.judge_candidate(self, context, task)
@@ -460,9 +465,12 @@ class QueryGen(Gen):
                         )
                         return None
 
-            if repairs < self.config.max_repairs:
+            # A failed call or a copied id is fixable in the kept session; it should not cost the Design
+            extra = mechanical and not mechanical_repaired and repairs >= self.config.max_repairs
+            if repairs < self.config.max_repairs or extra:
                 feedback = propose.proposal_feedback(task, failure)
                 repairs += 1
+                mechanical_repaired |= extra
                 continue
 
             rejected.append((design_spec, failure))

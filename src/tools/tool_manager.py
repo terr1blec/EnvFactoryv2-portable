@@ -1,10 +1,14 @@
 """Tool manager for agent tool execution."""
 
+from contextlib import contextmanager
 from copy import deepcopy
+import ctypes
 import inspect
 import json
 import logging
 import os
+import signal
+import threading
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -21,6 +25,53 @@ logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
 CLOCK_ENV = "Clock"
 # Seed/Advance-only state authoring; hidden from the Solve agent
 AUTHOR_ENV = "Author"
+
+TOOL_CALL_TIMEOUT = 20.0 # Seconds; a generated tool that loops would otherwise freeze the event loop
+
+
+class ToolCallTimeout(BaseException):
+    """Raised inside a tool that overran its deadline; a BaseException so `except Exception` cannot swallow it."""
+
+
+@contextmanager
+def _thread_deadline(seconds: float):
+    """Raise ToolCallTimeout in a worker thread after `seconds`, where no signal can reach it."""
+    thread_id, lock, state = threading.get_ident(), threading.Lock(), {"done": False}
+
+    def interrupt():
+        with lock:
+            if not state["done"]:
+                ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread_id), ctypes.py_object(ToolCallTimeout))
+
+    timer = threading.Timer(seconds, interrupt)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    finally:
+        with lock:
+            state["done"] = True
+        timer.cancel()
+
+
+@contextmanager
+def _tool_deadline(seconds: float):
+    """Interrupt a tool call after `seconds`: a signal on the main thread, an async exception elsewhere."""
+    if threading.current_thread() is not threading.main_thread() or not hasattr(signal, "setitimer"):
+        with _thread_deadline(seconds):
+            yield
+        return
+
+    def handle_timeout(_signum, _frame):
+        raise ToolCallTimeout
+
+    previous_handler = signal.signal(signal.SIGALRM, handle_timeout)
+    previous_timer = signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, *previous_timer)
+        signal.signal(signal.SIGALRM, previous_handler)
 
 
 class ToolManager:
@@ -353,12 +404,15 @@ class ToolManager:
 
         # Execute tool
         try:
-            result = fn(**args)
+            with _tool_deadline(TOOL_CALL_TIMEOUT):
+                result = fn(**args)
 
             if isinstance(result, dict):
                 return json.dumps(result, ensure_ascii=False)
             return str(result)
 
+        except ToolCallTimeout:
+            return f"Error calling {tool_name}: the call did not return within {TOOL_CALL_TIMEOUT:g}s (an endless loop?)"
         except Exception as e:
             return f"Error calling {tool_name}: {e}"
 

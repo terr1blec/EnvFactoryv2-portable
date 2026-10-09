@@ -20,6 +20,7 @@ UNKNOWN_ID = "zz_unknown_404"
 IMPOSSIBLE_DATE = "2025-02-31"
 MAX_REPORTED = 8 # Findings per kind; more add tokens without new information
 
+_READ_VERBS = ("get", "list", "search", "find", "lookup", "view", "describe", "query", "preview")
 _DATE_WORDS = {"date", "at", "on", "time", "datetime", "timestamp", "utc", "deadline", "until", "since", "day"}
 _DATE_HINTS = re.compile(r"\bdate\b|iso[- ]?8601|yyyy-mm-dd|timestamp", re.IGNORECASE)
 _TIME_HINTS = re.compile(r"time|_at$|utc|timestamp|hh:mm", re.IGNORECASE)
@@ -181,7 +182,7 @@ def _probe(manager, env: str, cases: Iterable[Tuple[dict, str, dict]]) -> List[s
         for schema in manager.filter_tools([env])
     }
     client_id = f"{env}-checks"
-    crashes, partial, accepted, seen = [], [], [], set()
+    crashes, partial, accepted, writes, seen = [], [], [], [], set()
 
     def fresh(state: dict) -> None:
         manager.close_client(client_id)
@@ -192,8 +193,13 @@ def _probe(manager, env: str, cases: Iterable[Tuple[dict, str, dict]]) -> List[s
             if not manager.validate_config(env, state).startswith("Successfully"):
                 continue # A snapshot the schema rejects is the Judge's finding, not a probe's
             fresh(state)
+            before = manager.get_config(client_id)
             if manager.call_tool(client_id, tool, base).startswith("Error calling "):
                 continue # A crash would be blamed on the probed argument, not the guessed baseline
+            after = manager.get_config(client_id)
+            short = tool.split("_", 1)[-1]
+            if short.split("_", 1)[0] in _READ_VERBS and before != after:
+                writes.append(f"{short}({json.dumps(base, ensure_ascii=False)}) changed {_changed_paths(before, after)}")
             for name, spec in properties.get(tool, {}).items():
                 for bad in _invalid_values(name, spec):
                     args = {**base, name: bad}
@@ -216,6 +222,12 @@ def _probe(manager, env: str, cases: Iterable[Tuple[dict, str, dict]]) -> List[s
         manager.close_client(client_id)
 
     findings = []
+    if writes:
+        findings.append(
+            "These read tools changed state on a successful call; a read never writes, not even a "
+            "request counter or a recomputed field, so compute into the returned copy: "
+            + "; ".join(writes[:MAX_REPORTED])
+        )
     if crashes:
         findings.append(
             "These calls raised an exception instead of returning the API's refusal body; validate "

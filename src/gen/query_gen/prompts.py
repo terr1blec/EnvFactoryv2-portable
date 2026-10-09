@@ -393,7 +393,7 @@ tools and clock changes are not authoring operations.
    <blocked>specific unsupported requirement</blocked>. Otherwise return
    <summary>realized facts and relevant paths</summary>.
    For an unchanged valid event, use <summary>No changes required: [existing evidence].
-   The user's remaining work is still undone.</summary>.
+   [Which of the event's work is still undone, and which the committed history already did.]</summary>.
    Never emit a blocked tag for "none", no changes, or absent edit permissions when the
    required facts already hold. Work the Situation leaves undone and user work are not required
    effects: leave them unwritten and say so. Your summary is a claim, not validation.
