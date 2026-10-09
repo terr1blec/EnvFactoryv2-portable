@@ -131,6 +131,7 @@ class Task:
     grade_status: Literal["successful", "failed", "skipped", "infra_error"] = "skipped"
     grade_error: str = ""
     grade_fcn: str = ""
+    # Retired with the heldout split; kept so qualification digests of resumed older tasks still verify
     grade_calibration_indices: List[int] = field(default_factory=list)
     grade_heldout_indices: List[int] = field(default_factory=list)
     grade_spec: Dict[str, object] = field(default_factory=dict)

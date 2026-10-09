@@ -40,7 +40,7 @@ from src.tools.world_author import (
     validate_authoring_compatibility,
 )
 from src.utils.decorator import ModelOutputValidationError, retry
-from src.utils.agent_tools import search, extract
+from src.utils.agent_tools import search, extract, web_tools
 from src.utils.parser import parse_iso_time, truncate
 from src.utils.sketch import load_sketches_from_config
 
@@ -211,7 +211,7 @@ class ScenGen(Gen):
             model=self.plan_model,
             model_settings=self.model_settings,
             instructions=get_plan_agent_instructions,
-            tools=[search, extract],
+            tools=web_tools(search, extract),
         )
         self.seed_agent = Agent(
             name="SeedAgent",

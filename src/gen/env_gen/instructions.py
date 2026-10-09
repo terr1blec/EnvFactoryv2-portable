@@ -2,7 +2,9 @@
 
 from agents import RunContextWrapper, Agent
 
+from src.utils.agent_tools import web_enabled
 from src.gen.env_gen.prompts import (
+    OFFLINE_RESEARCH_NOTE,
     RESEARCH_AGENT_PROMPT_REAL,
     RESEARCH_AGENT_PROMPT_COMPLEX,
     DRAFT_AGENT_PROMPT_REAL,
@@ -20,7 +22,8 @@ def get_research_agent_instructions(context: RunContextWrapper, agent: Agent) ->
         prompt = RESEARCH_AGENT_PROMPT_COMPLEX
     else:
         raise ValueError(f"Unknown mode: {mode}")
-    return prompt.replace("{max_tools}", str(ctx.config.max_tools))
+    prompt = prompt.replace("{max_tools}", str(ctx.config.max_tools))
+    return prompt if web_enabled() else prompt + OFFLINE_RESEARCH_NOTE
 
 
 def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:

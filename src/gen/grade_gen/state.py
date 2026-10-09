@@ -29,10 +29,9 @@ MAX_AUDIT_CASES = 3 # Base Audit budget per task; each check without a near-miss
 
 
 def development_trials(context: "GradeGenContext") -> list[dict]:
-    """Visible evidence, including executed audit counterexamples; never heldout cases."""
+    """Every executed case the grader is judged on: the Contrast packet and the Audit counterexamples."""
     return [
-        *({**context.trials[index], "id": trial_key(context.trials[index], index)}
-          for index in context.calibration_indices),
+        *({**trial, "id": trial_key(trial, index)} for index, trial in enumerate(context.trials)),
         *context.audit_trials,
     ]
 
@@ -407,32 +406,6 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
     context.validation_findings = findings
 
 
-def evaluate_heldout(context: "GradeGenContext", grade_fcn: GradeFCN) -> List[dict]:
-    """Score hidden trials once and reject every judge/grade mismatch."""
-    findings = []
-    for index in context.heldout_indices:
-        trial = context.trials[index]
-        key = trial_key(trial, index)
-        report = grade_fcn.evaluate(
-            trial.get("trajectory", []), context.initial_state, trial.get("final_state", {})
-        )
-        context.grade_reports[key] = report
-        if report.error:
-            findings.append({"kind": "heldout_error", "trial_id": key, "problem": report.error})
-        elif report.success != bool(trial.get("judge_decision")):
-            findings.append({
-                "kind": "heldout_mismatch",
-                "trial_id": key,
-                "problem": (
-                    "Heldout Judge and grade decisions disagree: "
-                    f"judge={bool(trial.get('judge_decision'))}, grade={report.success}."
-                ),
-            })
-        findings.extend(_check_mismatches(trial, report, key))
-
-    return findings
-
-
 def _check_mismatches(trial: dict, report: GradeReport, key: str) -> list[dict]:
     """Per-check agreement with the Judge: every check of a positive; a negative's targets and constraints.
 
@@ -486,7 +459,7 @@ def implementation_feedback(findings: List[dict]) -> dict:
 
 
 def validate_contrast_unique(trial: dict, comparisons) -> None:
-    """An audit flag cannot turn identical execution evidence into a held-out case."""
+    """A new case must differ from earlier ones in tool use or final state."""
     def tool_use(case: dict) -> list:
         # Graders never see the reply, so a reply-only difference is no new evidence
         return [event for event in normalize_trajectory(case["trajectory"]) if event["name"] != FINAL_REPLY]
@@ -526,7 +499,7 @@ def validate_contrast_labels(trial: dict, check_ids: set[str]) -> None:
 
 
 def validate_context(context: "GradeGenContext") -> None:
-    """Validate the task inputs and trial partition before any agent runs."""
+    """Validate the task inputs and trials before any agent runs."""
     if context.review.get("accepted") is not True:
         raise ValueError("GradeGen requires an accepted QueryGen Review verdict")
     if not context.query.strip():
@@ -543,20 +516,6 @@ def validate_context(context: "GradeGenContext") -> None:
     trial_ids = [trial_key(trial, index) for index, trial in enumerate(context.trials)]
     if len(trial_ids) != len(set(trial_ids)) or "noop" in trial_ids:
         raise ValueError("GradeGen trial ids must be unique")
-    indices = set(range(len(context.trials)))
-    calibration = set(context.calibration_indices)
-    heldout = set(context.heldout_indices)
-    if not calibration <= indices or not heldout <= indices:
-        raise ValueError("GradeGen trial indices are out of range")
-    if calibration & heldout:
-        raise ValueError("Calibration and heldout trials must be disjoint")
-    if not calibration:
-        context.calibration_indices = sorted(indices - heldout)
-        calibration = set(context.calibration_indices)
-    if not calibration:
-        raise ValueError("GradeGen requires at least one calibration trial")
-    if calibration | heldout != indices:
-        raise ValueError("Calibration and heldout indices must cover every trial")
     if not context.spec:
         raise ValueError("Contrast qualification requires a task spec.")
     parse_task_spec(asdict(context.spec))
@@ -570,20 +529,13 @@ def validate_context(context: "GradeGenContext") -> None:
     )
     validate_evidence(context.evidence, context.spec, context.query, authoring=False)
     references = [
-        context.trials[index] for index in calibration
-        if context.trials[index].get("provenance") == "reference"
-        and context.trials[index]["judge_decision"]
+        trial for trial in context.trials if trial.get("provenance") == "reference" and trial["judge_decision"]
     ]
     if not references:
-        raise ValueError("Task-spec grading requires a successful reference in calibration.")
+        raise ValueError("Task-spec grading requires a successful reference.")
     for check in context.spec.checks:
         if not any(trial.get("check_results", {}).get(check.id) is True for trial in references):
             raise ValueError(f"Reference must pass {check.id}.")
-    # Reference, one near-miss per check and the heldouts with their refreshes (older packets also hold
-    # a paraphrase and a heldout negative)
-    limit = len(context.spec.checks) + 4 + sum(str(trial.get("id", "")).endswith("_fresh") for trial in context.trials)
-    if len(context.trials) > limit:
-        raise ValueError(f"Contrast qualification stores at most {limit} cases.")
     check_ids = {check.id for check in context.spec.checks}
     if set(context.noop_check_results) != check_ids:
         raise ValueError("Contrast qualification requires one no-op label for every design check.")
@@ -598,15 +550,8 @@ def validate_context(context: "GradeGenContext") -> None:
     ):
         raise ValueError("Contrast qualification requires a checked sha256 input identity.")
 
-    development = [context.trials[index] for index in sorted(calibration)]
-    hidden = [context.trials[index] for index in sorted(heldout)]
-    if not any(trial.get("provenance") == "alternative" and trial["judge_decision"] for trial in hidden):
-        raise ValueError(
-            "Contrast qualification requires an alternative case with decision=True in the heldout split."
-        )
-    # Hidden execution provides independence; exact duplicates are still rejected
-    for trial in hidden:
-        validate_contrast_unique(trial, development)
+    if not any(trial.get("provenance") == "alternative" and trial["judge_decision"] for trial in context.trials):
+        raise ValueError("Contrast qualification requires an alternative case with decision=True.")
     for index, trial in enumerate(context.trials):
         if trial.get("provenance") not in CONTRAST_PROVENANCE:
             raise ValueError(f"Invalid contrast provenance for {trial_key(trial, index)}.")

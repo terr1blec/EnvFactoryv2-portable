@@ -24,6 +24,16 @@ ANYSEARCH_API_KEY = os.environ.get("ANYSEARCH_API_KEY")
 SKETCHES_DIR = Path("envs/sketches")
 
 
+def web_enabled() -> bool:
+    """Web tools need a search key; GEN_DISABLE_WEB_TOOLS turns them off (air-gapped clusters)."""
+    return bool(ANYSEARCH_API_KEY) and not os.environ.get("GEN_DISABLE_WEB_TOOLS")
+
+
+def web_tools(*tools) -> list:
+    """The given web tools when the run can reach the web, else none (failing calls only burn turns)."""
+    return list(tools) if web_enabled() else []
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # AnySearch Tools adapated from https://www.anysearch.com/docs
 # ═══════════════════════════════════════════════════════════════════════════

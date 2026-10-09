@@ -178,13 +178,11 @@ async def run_audit_case(gen, context, task, grade_context, challenge: dict, cas
     from src.gen.grade_gen.contrast import execute_contrast_case
 
     passing = challenge["expect"] == "pass"
-    # A fresh heldout case is executed independently; an Audit challenge varies the verified baseline
-    independent = challenge.get("independent", False)
+    # An Audit challenge varies the verified baseline
     case = await execute_contrast_case(
         gen, context, task, case_id=case_id,
         provenance="alternative" if passing else "near_miss",
         instruction=challenge["instruction"] + (
-            "" if independent else
             "\nThis is an equivalent correct solution: complete every obligation correctly "
             "and differ from the baseline only as instructed."
             if passing else
@@ -192,7 +190,7 @@ async def run_audit_case(gen, context, task, grade_context, challenge: dict, cas
             "other obligations correct."
         ),
         target_check_ids=[challenge["check_id"]],
-        baseline=None if independent else grade_context.trials[0],
+        baseline=grade_context.trials[0],
         contrast_against=[grade_context.trials[0], *grade_context.audit_trials],
         expected=passing,
     )
@@ -215,15 +213,6 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
     trials = [
         *positive_trials(task),
         *deepcopy(task.construction.get("cases") or []),
-    ]
-    trials[0]["split"] = "development"
-    calibration = [
-        index for index, trial in enumerate(trials)
-        if trial.get("split") == "development"
-    ]
-    heldout = [
-        index for index, trial in enumerate(trials)
-        if trial.get("split") == "heldout"
     ]
     scenario = context.current_scenario
     phase_by_id = {
@@ -259,8 +248,6 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         initial_state=initial_state,
         evidence_schema=evidence_schema(gen.tool_manager, task_envs),
         trials=trials,
-        calibration_indices=calibration,
-        heldout_indices=heldout,
         noop_check_results=deepcopy(task.construction["noop_check_results"]),
         noop_evidence=task.construction.get("noop_evidence", ""),
         input_identity=deepcopy(task.construction["input_identity"]),
@@ -279,9 +266,6 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         task.construction["audit_cases"] = deepcopy(grade_context.audit_trials)
         task.construction["audit_rejections"] = deepcopy(grade_context.audit_rejections)
         task.construction["cases"] = deepcopy(grade_context.trials[1:])
-        # The heldout refresh moves revealed cases into calibration, so persist the final split
-        task.grade_calibration_indices = list(grade_context.calibration_indices)
-        task.grade_heldout_indices = list(grade_context.heldout_indices)
         task.construction["grade_feedback"] = deepcopy(grade_context.grade_feedback)
         task.construction["grade_validation_findings"] = deepcopy(grade_context.validation_findings)
         task.construction["grade_reports"] = {

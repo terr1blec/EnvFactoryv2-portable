@@ -12,7 +12,7 @@ def check_syntax(code: str) -> None:
         ) from e
 
 
-def get_namespace(code: str) -> dict:
+def get_namespace(code: str, filename: str = "<string>") -> dict:
     try:
         check_syntax(code)
     except SyntaxError:
@@ -20,5 +20,5 @@ def get_namespace(code: str) -> dict:
         check_syntax(code)
 
     namespace = {}
-    exec(code, namespace)
+    exec(compile(code, filename, "exec"), namespace)
     return namespace

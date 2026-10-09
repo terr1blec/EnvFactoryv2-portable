@@ -41,6 +41,12 @@ counts. An unavailable or unknown requested ecosystem fails selection.
 | `SCENGEN_NUM_LIFECYCLES` | Set the number of isolated lifecycles |
 | `SCENGEN_MAX_PHASES` | Set the maximum phase count; plans may use fewer phases |
 
+Every entry point (run_gen, run_envgen, run_ecosystemgen, resume_gradegen) also reads serving
+overrides through `Gen.load_config`: `GEN_MODEL_FAMILY`, `GEN_FREQUENCY_PENALTY`,
+`GEN_PRESENCE_PENALTY`, `GEN_MAX_TOKENS_CAP` and `GEN_MAX_CONCURRENT_REQUESTS`. Set
+`GEN_DISABLE_WEB_TOOLS=1` on a cluster without internet; web tools are also off without
+`ANYSEARCH_API_KEY`.
+
 The shipped configs use one batch, three lifecycles, and at most two phases.
 `run_scengen.py` delegates to the same production function and continues through
 task generation and grading. To resume standalone QueryGen runs, set `CKPT_PATHS`
@@ -83,7 +89,7 @@ python scripts/gen/resume_gradegen.py task/<task_name>/phase_1 --keep-cases
 ```
 
 This is the fast GradeGen iteration loop: no Design, Propose or lifecycle work runs.
-`--keep-cases` reuses the task's saved Contrast cases and reruns only Grade, Audit and heldout.
+`--keep-cases` reuses the task's saved Contrast cases and reruns only Grade and Audit.
 Logs and `summary.json` (qualification, case executors, findings and cost by agent)
 go to `log_v5/GradeGenResume/<tag>/`; task folders remain unchanged.
 The default concurrency is two (`--concurrency` overrides it). The summary updates

@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 from agents import Agent
@@ -84,8 +84,9 @@ def _call_public_tool(
     if env not in active:
         return f"Error calling {name}: unknown tool."
     if env not in clients:
+        # Registered only once created, so cleanup never meets a client that does not exist
+        tool_manager.get_or_create_client(f"{env}-{prefix}", init_state[env])
         clients[env] = f"{env}-{prefix}"
-        tool_manager.get_or_create_client(clients[env], init_state[env])
         if on_open is not None:
             on_open(env, clients[env])
     return tool_manager.call_tool(clients[env], name, arguments)
@@ -102,6 +103,71 @@ def _fused_result(repeat_counts: Dict[tuple, int], fuse_limit: int, name: str, a
             + truncate(result, 200)
         )
     return result
+
+
+def shown_tool_result(result: str, max_len: int) -> str:
+    """The head of an oversized result as a model sees it; trajectories keep the whole result."""
+    if not max_len or len(result) <= max_len:
+        return result
+    return (
+        result[:max_len] + f"\n[Result truncated: {max_len} of {len(result)} characters shown. "
+        "Use filters, paging or a get call for the records you need.]"
+    )
+
+
+_ELIDED_RESULT = "[Earlier result omitted to fit the context; repeat the call if you still need it.]"
+_KEPT_TEXT = 4000 # Characters an old long message keeps: its opening and the tool calls at its end
+
+
+def _item_size(item) -> int:
+    return len(json.dumps(item, ensure_ascii=False, default=str))
+
+
+def _shrink_texts(value) -> None:
+    """Middle-truncate every long `text` field of a stored session item in place."""
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            if key == "text" and isinstance(inner, str):
+                value[key] = truncate(inner, _KEPT_TEXT)
+            else:
+                _shrink_texts(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            _shrink_texts(inner)
+
+
+async def bound_history(session, parser, pending, budget: int) -> int:
+    """Shrink the oldest results, then long messages, until the request fits `budget` chars; return items changed (text templates only)."""
+    if not budget or not isinstance(pending, str):
+        return 0
+    items = await session.get_items()
+    excess = len(pending) + sum(_item_size(item) for item in items) - budget
+    if excess <= 0:
+        return 0
+    opening = parser.format_tool_responses(["\0"]).split("\0")[0]
+    is_result = lambda item: (
+        item.get("role") == "user" and isinstance(item.get("content"), str)
+        and item["content"].startswith(opening)
+    )
+    changed = 0
+    # Results go first: a repeated call recovers them, while the agent's own reasoning is lost
+    for shrink_results in (True, False):
+        for item in items:
+            if excess <= 0:
+                break
+            before = _item_size(item)
+            if shrink_results and is_result(item):
+                if _ELIDED_RESULT not in item["content"]:
+                    item["content"] = parser.format_tool_responses([_ELIDED_RESULT] * item["content"].count(opening))
+            elif not shrink_results and item.get("role") != "user":
+                _shrink_texts(item)
+            saved = before - _item_size(item)
+            changed += saved > 0
+            excess -= saved
+    if changed:
+        await session.clear_session()
+        await session.add_items(items)
+    return changed
 
 
 def _recorded_calls(trajectory: List[dict]) -> List[Tuple[str, object, str]]:
@@ -408,9 +474,19 @@ async def run_public_tool_loop(
         )
         return _fused_result(repeat_counts, fuse_limit, tc.name, tc.arguments, result)
 
+    shown_len = gen.config.max_shown_tool_response_len
+
+    async def fit_context(pending) -> None:
+        if not gen.config.max_history_chars:
+            return
+        shrunk = await bound_history(session, gen.template.tool_parser, pending, gen.config.max_history_chars)
+        if shrunk:
+            gen.logger.logger.info("✂️ %s: shortened %d earlier items to fit the context", sub_id, shrunk)
+
     # Start the tool agentic loop
     try:
         while interaction_step < gen.config.max_interaction_steps:
+            await fit_context(prompt)
             output = await gen._run_agent(
                 agent, input=prompt, session=session, context=context, max_turns=gen.config.max_agent_turns,
                 tool_schemas=getattr(context, "assistant_tools", []), call_tool=call_tool,
@@ -421,7 +497,7 @@ async def run_public_tool_loop(
             reasoning_content = output_json["reasoning_content"]
             prompt, reason = gen._handle_agent_output(
                 trajectory, output if getattr(getattr(gen, "template", None), "native_tool_calls", False) else output.final_output,
-                reasoning_content, call_tool,
+                reasoning_content, call_tool, shown_result=lambda result: shown_tool_result(result, shown_len),
             )
             interaction_step += 1
             if prompt is None:
@@ -429,6 +505,7 @@ async def run_public_tool_loop(
                 break
             if max(repeat_counts.values(), default=0) >= 2 * fuse_limit:
                 # The warnings went unheeded; force one final reply and stop the attempt
+                await fit_context(prompt)
                 await gen._finalize(
                     trajectory, agent, prompt, session=session, context=context,
                     sub_id=sub_id, max_turns=gen.config.max_agent_turns, aggregate=True,
@@ -436,6 +513,7 @@ async def run_public_tool_loop(
                 termination_reason = "repeated_failure"
                 break
         else:
+            await fit_context(prompt)
             await gen._finalize(
                 trajectory, agent, prompt, session=session, context=context,
                 sub_id=sub_id, max_turns=gen.config.max_agent_turns, aggregate=True,
@@ -550,6 +628,7 @@ async def judge_backward(
             prompt, reason = gen._handle_agent_output(
                 trajectory, output if getattr(getattr(gen, "template", None), "native_tool_calls", False) else output.final_output,
                 reasoning_content, call_tool,
+                shown_result=lambda result: shown_tool_result(result, gen.config.max_shown_tool_response_len),
             )
             judge_step += 1
             if prompt is None:
@@ -571,7 +650,7 @@ async def judge_backward(
             else:
                 termination_reason = "missing_verdict"
     finally:
-        mutated = [env for env, client_id in client_ids.items() if gen.tool_manager.close_client(client_id) != baselines[env]]
+        mutated = [env for env, client_id in client_ids.items() if gen.tool_manager.close_client(client_id) != baselines.get(env)]
         gen.logger.flush_run(context.id, sub_id)
 
         attempt.judge.trajectory = trajectory
@@ -665,7 +744,8 @@ async def judge_candidate(
 ) -> dict:
     """Run Review, both Judges and the no-op labelling in parallel.
 
-    A subgoal that doing nothing already satisfies rewards no work, so it is routed back to Design.
+    A subgoal that doing nothing already satisfies rewards no work: it becomes a preservation constraint,
+    or, when no other subgoal is left, the design is routed back to Design.
     """
     from .review import review
 
@@ -786,7 +866,15 @@ async def judge_candidate(
     else:
         task.construction["noop_check_results"] = noop
         idle = sorted(check.id for check in task.spec.checks if check.kind == "subgoal" and noop[check.id])
-        if idle:
+        if idle and len(idle) < sum(check.kind == "subgoal" for check in task.spec.checks):
+            # A subgoal the untouched world already meets only has to stay true: relabel it, no redesign
+            task.spec = replace(task.spec, checks=[
+                replace(check, kind="constraint", evidence_kind="preservation") if check.id in idle else check
+                for check in task.spec.checks
+            ])
+            task.construction["relabeled_preservation"] = idle
+            gen.logger.logger.info("🔁 No-op already meets %s; relabeled as preservation", ", ".join(idle))
+        elif idle:
             findings.append({
                 "judge": "noop", "owner": "design", "check_id": ",".join(idle),
                 "evidence": (

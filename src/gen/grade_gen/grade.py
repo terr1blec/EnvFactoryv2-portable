@@ -4,6 +4,7 @@ import ast
 import inspect
 import signal
 import threading
+import traceback
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -13,6 +14,9 @@ from src.utils.code import get_namespace
 from src.gen.evidence import FINAL_REPLY, normalize_trajectory
 from src.gen.task_contract import TaskSpec, check_phrase
 from src.gen.grade_gen import helpers
+
+
+GRADE_FILENAME = "<grade>" # Traceback frames in this file are the grade module's own lines
 
 
 class _GradeExecutionTimeout(BaseException):
@@ -255,9 +259,14 @@ def bind_grade_spec(spec: GradeSpec, code: str) -> str:
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             return {target.id for target in targets if isinstance(target, ast.Name)}
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            return {(alias.asname or alias.name).split(".")[0] for alias in node.names}
         return set()
 
-    redefined = sorted({name for node in tree.body for name in defined_names(node)} & set(HELPER_NAMES))
+    redefined = sorted(
+        name for name in {name for node in tree.body for name in defined_names(node)}
+        if name in HELPER_NAMES or name.startswith("_gg_")
+    )
     if redefined:
         raise ValueError(f"{', '.join(redefined)} is provided by the host; use it instead of defining it")
     tree.body = [node for node in tree.body if not defined_names(node) & replaced]
@@ -344,6 +353,7 @@ class GradeFCN:
     subgoals: List[dict]
     evaluate_fn: Callable
     execution_timeout: float | None = None
+    source: str = ""
 
     def evaluate(
         self, trajectory: list[dict], initial_state: dict, final_state: dict | None = None,
@@ -390,7 +400,20 @@ class GradeFCN:
                 error=f"TimeoutError: evaluate exceeded {self.execution_timeout}s"
             )
         except (Exception, SystemExit, GeneratorExit) as exc:
-            return GradeReport(error=f"{type(exc).__name__}: {exc}")
+            return GradeReport(error=f"{type(exc).__name__}: {exc}{self._location(exc)}")
+
+    def _location(self, exc: BaseException) -> str:
+        """Where the grade module raised, as ' (in fn: source line)'; '' when it raised elsewhere."""
+        lines = self.source.splitlines()
+        host_end = next((index for index, line in enumerate(lines, 1) if line.strip() == _HOST_END), 0)
+        # The deepest line of the grader's own code, past the injected helpers
+        frames = [
+            frame for frame in traceback.extract_tb(exc.__traceback__)
+            if frame.filename == GRADE_FILENAME and host_end < frame.lineno <= len(lines)
+        ]
+        if not frames:
+            return ""
+        return f" (in {frames[-1].name}: {lines[frames[-1].lineno - 1].strip()})"
 
 
 
@@ -401,7 +424,7 @@ def compile_grade_fcn(
     """Compile source code after validating its executable grade contract."""
     try:
         with _execution_deadline(execution_timeout):
-            namespace = get_namespace(code)
+            namespace = get_namespace(code, filename=GRADE_FILENAME)
     except _GradeExecutionTimeout as exc:
         raise TimeoutError(
             f"grade module execution exceeded {execution_timeout}s"
@@ -416,4 +439,5 @@ def compile_grade_fcn(
         subgoals=subgoals,
         evaluate_fn=evaluate_fn,
         execution_timeout=execution_timeout,
+        source=code,
     )

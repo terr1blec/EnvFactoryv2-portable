@@ -27,14 +27,12 @@ from src.gen.grade_gen.prompts import (
     GRADE_FUNCTION_TAG,
     GRADE_AGENT_USER_PROMPT,
     GRADE_REVISE_PROMPT,
-    HELDOUT_ALTERNATIVE_INSTRUCTION,
 )
 from src.gen.grade_gen.state import (
     BLOCKING_KINDS,
     MAX_AUDIT_CASES,
     audit_cases_used,
     development_trials,
-    evaluate_heldout,
     evaluate_trials,
     implementation_feedback,
     parse_audit,
@@ -42,7 +40,6 @@ from src.gen.grade_gen.state import (
     render_json,
     render_mismatch_rationales,
     render_outcomes,
-    trial_key,
     uncovered_checks,
     unwrap_payload,
     validate_context,
@@ -87,8 +84,6 @@ class GradeGenContext:
     initial_state: Dict[str, dict] = field(default_factory=dict)
     evidence_schema: str = ""
     trials: List[dict] = field(default_factory=list)
-    calibration_indices: List[int] = field(default_factory=list)
-    heldout_indices: List[int] = field(default_factory=list)
     noop_check_results: Dict[str, bool] = field(default_factory=dict)
     noop_evidence: str = ""
     input_identity: Dict[str, object] = field(default_factory=dict)
@@ -159,7 +154,7 @@ class GradeGen(Gen):
 
         output_json = await self._run_stage(
             self.grade_agent, id=context.id, sub_id=sub_id, context=context,
-            tags=(GRADE_FUNCTION_TAG,), build_prompt=build_prompt,
+            tags=(GRADE_FUNCTION_TAG,), build_prompt=build_prompt, bare_code_tag=GRADE_FUNCTION_TAG,
         )
         implementation = unwrap_payload(output_json[GRADE_FUNCTION_TAG])
         try:
@@ -224,10 +219,7 @@ class GradeGen(Gen):
                 trial = await context.audit_case_runner(challenge, case_id)
                 trial.update(id=case_id, audit_instruction=challenge["instruction"], audit_expect=challenge["expect"])
                 validate_contrast_labels(trial, set(check_ids))
-                validate_contrast_unique(trial, [
-                    *(context.trials[index] for index in context.calibration_indices),
-                    *context.audit_trials,
-                ])
+                validate_contrast_unique(trial, [*context.trials, *context.audit_trials])
             except ValueError as exc:
                 if provider_failure_kind(exc):
                     raise
@@ -240,39 +232,6 @@ class GradeGen(Gen):
             # An admitted case is scored on its Judge labels, whatever the challenge expected
             context.audit_trials.append(trial)
         evaluate_trials(context, grade_fcn)
-
-    async def _refresh_heldout(self, context: GradeGenContext, failed: set) -> None:
-        """Reveal failed heldout cases as development evidence and replace each with a fresh one."""
-        check_ids = {check.id for check in context.spec.checks}
-        for index in list(context.heldout_indices):
-            trial = context.trials[index]
-            key = trial_key(trial, index)
-            if key not in failed:
-                continue
-            context.heldout_indices.remove(index)
-            context.calibration_indices.append(index)
-            trial["split"] = "development"
-            if not trial.get("judge_decision"):
-                continue # Only the heldout alternative is replaced; a negative stays development evidence
-            case_id = f"{key}_fresh"
-            for attempt in range(2):
-                # A fresh case that fails to build is a construction failure: retry it once
-                try:
-                    case = await context.audit_case_runner(
-                        {"check_id": sorted(check_ids)[0], "expect": "pass",
-                         "instruction": HELDOUT_ALTERNATIVE_INSTRUCTION, "independent": True}, case_id)
-                    validate_contrast_labels(case, check_ids)
-                    validate_contrast_unique(case, development_trials(context))
-                    if case.get("judge_decision") is not True:
-                        raise ValueError(f"Fresh heldout case {case_id} did not keep its polarity.")
-                    break
-                except ValueError as exc:
-                    if provider_failure_kind(exc) or attempt:
-                        raise
-                    self.logger.logger.info("⚠️ Fresh heldout case failed to build, retrying: %s", exc)
-            case.update(id=case_id, split="heldout", target_check_ids=sorted(check_ids))
-            context.trials.append(case)
-            context.heldout_indices.append(len(context.trials) - 1)
 
     async def gen(self, context: GradeGenContext, **overrides) -> str:
         """Implement, audit, and qualify one trustworthy grade function."""
@@ -304,7 +263,6 @@ class GradeGen(Gen):
             return [finding for finding in context.validation_findings if finding["kind"] in BLOCKING_KINDS]
 
         implementation_repairs = 0
-        heldout_retested = False
         previous_results: dict = {}
         previous_errors: dict = {}
         while True:
@@ -343,18 +301,6 @@ class GradeGen(Gen):
                 if uncovered:
                     raise ValueError(f"Grade function lacks an executed negative for checks: {uncovered}")
                 context.grade_feedback = {"accepted": True, "feedback": []}
-                # Heldout trials are scored once, after visible agreement, to stay unbiased
-                heldout_findings = evaluate_heldout(context, grade_fcn)
-                if heldout_findings:
-                    context.validation_findings.extend(heldout_findings)
-                    failed = {finding["trial_id"] for finding in heldout_findings}
-                    self.logger.logger.info("❌ Heldout validation failed: %s", sorted(failed))
-                    if heldout_retested or context.audit_case_runner is None:
-                        raise ValueError("Grade function failed heldout validation")
-                    # One second chance: the failed cases become visible evidence, fresh unseen ones re-test
-                    heldout_retested = True
-                    await self._refresh_heldout(context, failed)
-                    continue
                 context.trustworthy = True
                 self.logger.logger.info(
                     "✅ Grade function accepted over %d trials", len(context.grade_reports) - 1,
@@ -365,10 +311,11 @@ class GradeGen(Gen):
                 "⚠️ Visible findings need repair: %s", sorted({finding["kind"] for finding in blocking()}),
             )
             context.grade_feedback = implementation_feedback(blocking())
-            budget = self.config.max_repairs + heldout_retested
-            if implementation_repairs >= budget:
+            if implementation_repairs >= self.config.max_repairs:
                 raise ValueError("Grade implementation rejected after repair budget")
-            self.logger.logger.info("➡️ Repair implementation (%d/%d)", implementation_repairs + 1, budget)
+            self.logger.logger.info(
+                "➡️ Repair implementation (%d/%d)", implementation_repairs + 1, self.config.max_repairs,
+            )
             # Include newly executed Audit cases in the baseline before changing the code.
             previous_results = {
                 (trial_id, item["id"]): item["passed"]

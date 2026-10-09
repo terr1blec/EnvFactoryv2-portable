@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from copy import deepcopy
@@ -33,6 +34,25 @@ from src.utils.litellm import DegenGuardLitellmModel, DegenGuardResponsesModel
 from src.utils.mapping import PROVIDER_MAPPING
 from src.utils.parser import json_error_context, parse_structured_output
 from src.utils.pricing import estimate_cost
+
+# Fences open and close at line starts, so each block pairs with its own closing fence
+def runtime_overrides() -> dict:
+    """Serving settings from the environment, shared by every entry point that loads a Gen config."""
+    overrides = {}
+    if family := os.getenv("GEN_MODEL_FAMILY"):
+        overrides["model_family"] = family
+    # vllm-ascend's penalty path corrupts long outputs (120 JSON objects: 2/3 complete at 0.0, 0/3 at 0.1 and 0.3)
+    for env, name in (("GEN_FREQUENCY_PENALTY", "frequency_penalty"), ("GEN_PRESENCE_PENALTY", "presence_penalty")):
+        if (value := os.getenv(env)) is not None:
+            overrides[name] = float(value)
+    if cap := os.getenv("GEN_MAX_TOKENS_CAP"):
+        overrides["max_tokens_cap"] = int(cap)
+    if concurrency := os.getenv("GEN_MAX_CONCURRENT_REQUESTS"):
+        overrides["max_concurrent_requests"] = int(concurrency)
+    return overrides
+
+
+_FENCED_CODE = re.compile(r"^```([\w-]*)[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
 
 load_dotenv()
 set_tracing_disabled(True)
@@ -543,12 +563,13 @@ class Gen(ABC):
 
     @staticmethod
     def load_config(config_cls: Type[ConfigT], path: str | Path, **overrides) -> ConfigT:
-        """Build one Gen config from its YAML definition file, applying keyword overrides."""
+        """Build one Gen config from its YAML definition file, then GEN_* serving overrides, then keywords."""
         path = Path(path)
         payload = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         if not isinstance(payload, dict):
             raise ValueError(f"{path} must define a YAML mapping of {config_cls.__name__} fields")
 
+        payload.update(runtime_overrides())
         payload.update(overrides)
         unknown = sorted(set(payload) - {field.name for field in fields(config_cls)})
         if unknown:
@@ -627,10 +648,12 @@ class Gen(ABC):
         build_prompt: Callable[[], str],
         tags: Tuple[str, ...] = (),
         bare_json_tag: Optional[str] = None,
+        bare_code_tag: Optional[str] = None,
     ) -> dict:
         """Run one contract-bound agent turn: retry prompt or built prompt, run, log, tag checks.
 
         `sub_id` keys the session and the retry mailbox; `@retry` deposits under the same key.
+        `bare_json_tag` / `bare_code_tag` accept an untagged JSON object / single fenced code block as that tag.
         """
         session = self.context_manager.get_session(id=id, sub_id=sub_id)
         prompt = self.context_manager.get_prompt(id=id, sub_id=sub_id)
@@ -664,6 +687,12 @@ class Gen(ABC):
             else:
                 if isinstance(bare_payload, dict):
                     output_json[bare_json_tag] = bare_payload
+
+        if bare_code_tag and bare_code_tag not in output_json:
+            blocks = [code for info, code in _FENCED_CODE.findall(str(output.final_output or ""))
+                      if info in ("", "python", "py", bare_code_tag)]
+            if len(blocks) == 1:
+                output_json[bare_code_tag] = blocks[0]
 
         for tag in tags:
             assert tag in output_json, f"Your final output must include the XML tag <{tag}></{tag}>."
@@ -704,9 +733,10 @@ class Gen(ABC):
         return messages
 
     def _handle_agent_output(
-        self, trajectory: list, output: str | RunResult, reasoning_content: str, call_tool: Callable[..., str]
+        self, trajectory: list, output: str | RunResult, reasoning_content: str, call_tool: Callable[..., str],
+        shown_result: Optional[Callable[[str], str]] = None,
     ) -> Tuple[Optional[str | list], Optional[str]]:
-        """Process an agent output with tool manager."""
+        """Process an agent output with tool manager; `shown_result` shortens only what the model is sent back."""
         parser = self.template.tool_parser
 
         if getattr(getattr(self, "template", None), "native_tool_calls", False):
@@ -734,7 +764,10 @@ class Gen(ABC):
             tool_responses = [{"name": tc.name, "result": call_tool(tc)} for tc in tool_calls]
 
             trajectory.append({"role": "tool", "content": "", "tools": tool_responses})
-            formatted_tool_responses = parser.format_tool_responses(tool_responses)
+            formatted_tool_responses = parser.format_tool_responses([
+                {**response, "result": shown_result(response["result"])} if shown_result else response
+                for response in tool_responses
+            ])
             return formatted_tool_responses, None
 
         trajectory.append({"role": "assistant", "content": output, "reasoning_content": reasoning_content, "tools": []})

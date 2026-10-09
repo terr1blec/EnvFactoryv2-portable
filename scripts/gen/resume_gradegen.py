@@ -1,7 +1,7 @@
 """Rebuild Contrast packets and rerun GradeGen for saved tasks.
 
 Fast iteration on GradeGen without a full run: each selected task reruns the production
-`_grade_for_commit` (Contrast -> Grade -> Audit -> heldout) from its saved opening world, reference
+`_grade_for_commit` (Contrast -> Grade -> Audit) from its saved opening world, reference
 and Judge labels. Nothing is written back to the task folders; logs go to log_v5/GradeGenResume/<tag>.
 
     python scripts/gen/resume_gradegen.py --batch log_v5/ScenGen/batch_<id>.json [--batch ...]
@@ -9,7 +9,7 @@ and Judge labels. Nothing is written back to the task folders; logs go to log_v5
     python scripts/gen/resume_gradegen.py task/<task_name>/phase_1
 
 `--reuse log_v5/GradeGenResume/<tag>` keeps each task's Contrast packet from that prior resume, and
-`--keep-cases` keeps the checkpoint's own packet; both rerun only Grade -> Audit -> heldout. Tasks whose
+`--keep-cases` keeps the checkpoint's own packet; both rerun only Grade -> Audit. Tasks whose
 saved packet never reached Grade are reported as failed at the contrast stage without requests.
 """
 
@@ -190,8 +190,7 @@ async def main() -> None:
 
     log_folder = ROOT / "log_v5/GradeGenResume" / args.tag
     env_config = os.getenv("ENVIRONMENT_CONFIG_PATH", os.fspath(ROOT / "configs/environment_config_v5.json"))
-    # GEN_MODEL_FAMILY selects the tool template when the provider behind the model aliases changes
-    family = {"model_family": os.environ["GEN_MODEL_FAMILY"]} if os.getenv("GEN_MODEL_FAMILY") else {}
+    family = {} # Gen.load_config reads GEN_MODEL_FAMILY; --provider pins its own template
     query_models, grade_models = {}, {}
     if args.provider:
         query_models = {key: args.provider for key in (

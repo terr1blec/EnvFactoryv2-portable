@@ -5,6 +5,7 @@ from pathlib import Path
 
 PLAN = "plan.json"
 LIFECYCLE = "lifecycle.json"
+DRAFT_REWARD = "reward_draft.py"
 
 
 def _write(path: Path, value) -> None:
@@ -69,13 +70,16 @@ def save_task(sample: dict, folder: Path, tool_manager) -> Path:
 
 
 def _save_phase(folder: Path, turn: dict, *, task_id: str, previous: str | None) -> None:
-    """Runnable material in task.md/reward.py/state.json/task.json, diagnostics in construction.json."""
+    """Runnable material in task.md/reward.py/state.json/task.json, diagnostics in construction.json and reward_draft.py."""
     record = deepcopy(turn)
     states = {key: record.pop(key) for key in ("init_state", "final_state", "next_state")}
     best = record["best_task"]
     selected = best["candidate_index"]
     _write(folder / "task.md", best.pop("query"))
-    _write(folder / "reward.py", best.pop("grade_fcn"))
+    # Only a qualified grader is a reward; an unqualified one stays a draft for diagnosis
+    name, stale = ("reward.py", DRAFT_REWARD) if best.get("grade_trustworthy") is True else (DRAFT_REWARD, "reward.py")
+    _write(folder / name, best.pop("grade_fcn"))
+    (folder / stale).unlink(missing_ok=True)
     _write(folder / "state.json", states)
     _write(folder / "construction.json", {
         "construction": best.pop("construction"),

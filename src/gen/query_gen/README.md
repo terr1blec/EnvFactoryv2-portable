@@ -34,7 +34,7 @@ task/<task_name>/
 ├── logs/<Stage>/        # ScenGen, QueryGen and GradeGen agent logs; in_progress/ while running
 └── phase_<k>/           # One committed plan phase
     ├── task.md          # The user request
-    ├── reward.py        # The grader; empty if none was produced
+    ├── reward.py        # The qualified grader; reward_draft.py instead when the grader did not qualify
     ├── state.json       # init_state, final_state, next_state
     ├── task.json        # task_id, phase, previous_phase, times, Advance record, selected task
     │                    #   (spec, reference, grade spec and qualification)
@@ -68,7 +68,7 @@ a Solver running a whole lifecycle would instead carry its own messages and worl
 The folder layout is not a process or container sandbox. Private material and logs never
 enter the Solver prompt.
 
-`execute.execute_plan()` and `execute.replay_public_calls()` are the deterministic public-tool boundary. `scripts/gen/run_rollout.py` can replay saved reference calls without changing the lifecycle. Contrast case generation, evidence shaping, grader implementation, and grader audit live under `src/gen/grade_gen/`. Contrast writes one near-miss per Design check as an edit of the reference plan, each counting as negative coverage only for the check it targets, plus an independently executed heldout alternative; cases run concurrently.
+`execute.execute_plan()` and `execute.replay_public_calls()` are the deterministic public-tool boundary. `scripts/gen/run_rollout.py` can replay saved reference calls without changing the lifecycle. Contrast case generation, evidence shaping, grader implementation, and grader audit live under `src/gen/grade_gen/`. Contrast writes one near-miss per Design check as an edit of the reference plan, each counting as negative coverage only for the check it targets, plus an independently executed correct alternative; cases run concurrently.
 
 [GradeGen](../grade_gen/README.md) keeps the frozen TaskSpec and documents Contrast, executable Audit challenges and qualification.
 

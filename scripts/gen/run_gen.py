@@ -22,24 +22,6 @@ CKPT_PATHS = []
 MAX_CONCURRENT_QUERYGEN_RUNS = 1
 
 
-def _family_override() -> dict:
-    family = os.getenv("GEN_MODEL_FAMILY")
-    return {"model_family": family} if family else {}
-
-
-def _runtime_override() -> dict:
-    # vllm-ascend's penalty path corrupts long outputs (120 JSON objects: 2/3 complete at 0.0, 0/3 at 0.1 and 0.3)
-    overrides = {}
-    for env, field in (("GEN_FREQUENCY_PENALTY", "frequency_penalty"), ("GEN_PRESENCE_PENALTY", "presence_penalty")):
-        if (value := os.getenv(env)) is not None:
-            overrides[field] = float(value)
-    if cap := os.getenv("GEN_MAX_TOKENS_CAP"):
-        overrides["max_tokens_cap"] = int(cap)
-    if concurrency := os.getenv("GEN_MAX_CONCURRENT_REQUESTS"):
-        overrides["max_concurrent_requests"] = int(concurrency)
-    return overrides
-
-
 async def run_scengen() -> None:
     """Produce isolated lifecycles from existing ecosystem capabilities."""
     scen_overrides = {}
@@ -57,13 +39,12 @@ async def run_scengen() -> None:
     if environment_config := os.getenv("ENVIRONMENT_CONFIG_PATH"):
         shared_overrides["environment_config_path"] = environment_config
         scen_overrides.update(shared_overrides)
-    family = {**_family_override(), **_runtime_override()}
     scen_gen = ScenGen(
-        Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml", **scen_overrides, **family),
+        Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml", **scen_overrides),
         query_gen_config=Gen.load_config(
-            QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml", **shared_overrides, **family
+            QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml", **shared_overrides
         ),
-        grade_gen_config=Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml", **family),
+        grade_gen_config=Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml"),
     )
 
     failures = []

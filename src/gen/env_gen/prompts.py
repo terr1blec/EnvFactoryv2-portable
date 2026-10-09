@@ -183,6 +183,12 @@ Your final output must include `<research_report></research_report>` XML block c
 Where you ground a mechanic, reference table, or response example in a real source, cite it inline.
 """
 
+# Appended when the run has no web tools, so the agent does not plan searches it cannot make
+OFFLINE_RESEARCH_NOTE = """
+# No Web Access
+This run has no search or extract tools. Do the research from your own knowledge of the real API and its public documentation, name the documentation you rely on instead of linking it, and do not invent endpoints you are unsure exist.
+"""
+
 RESEARCH_AGENT_USER_PROMPT = """# Existing Environments
 {current_sketches}
 

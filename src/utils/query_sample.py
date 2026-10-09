@@ -2,7 +2,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
-from src.data.task_bundle import LIFECYCLE, PLAN
+from src.data.task_bundle import DRAFT_REWARD, LIFECYCLE, PLAN
 
 
 def _read(path: Path):
@@ -55,7 +55,8 @@ def _load_phase(folder: Path) -> dict:
     best = turn["best_task"]
     # Bytes, so the request and grader keep their exact line endings
     best["query"] = (folder / "task.md").read_bytes().decode("utf-8")
-    best["grade_fcn"] = (folder / "reward.py").read_bytes().decode("utf-8")
+    reward = folder / "reward.py"
+    best["grade_fcn"] = (reward if reward.is_file() else folder / DRAFT_REWARD).read_bytes().decode("utf-8")
     best["construction"] = diagnostics["construction"]
     turn["tasks"] = sorted([*diagnostics["candidates"], deepcopy(best)],
                            key=lambda task: task["candidate_index"])

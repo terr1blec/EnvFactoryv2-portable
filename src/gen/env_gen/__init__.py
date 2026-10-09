@@ -16,7 +16,7 @@ from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.diff import unified_text_diff
 from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains,
-    read_sketch,
+    read_sketch, web_tools,
     write_code, edit_code, read_code,
 )
 from src.gen.env_gen.prompts import (
@@ -192,7 +192,7 @@ class EnvGen(Gen):
             model=self.research_model,
             model_settings=self.model_settings,
             instructions=get_research_agent_instructions,
-            tools=[search, batch_search, extract, get_sub_domains, read_sketch],
+            tools=[*web_tools(search, batch_search, extract, get_sub_domains), read_sketch],
         )
         self.draft_agent = Agent(
             name="DraftAgent",

@@ -3,14 +3,14 @@
 Graders call these instead of re-implementing decoding, tool-success detection, record lookup
 and state diffs. Private names carry a `_gg_` prefix to avoid collisions.
 """
-import json
-from datetime import date, datetime
+import datetime as _gg_dt
+import json as _gg_json
 
 
 def _gg_decode(value):
     if isinstance(value, str):
         try:
-            return json.loads(value)
+            return _gg_json.loads(value)
         except ValueError:
             return value
     return value
@@ -37,20 +37,36 @@ def calls(trajectory, tool=None, ok=True):
     return out
 
 
+class _GGTable(dict):
+    """Record ids are strings; a lookup by the same id as an int also matches."""
+
+    def __missing__(self, key):
+        if isinstance(key, int) and str(key) in self:
+            return dict.__getitem__(self, str(key))
+        raise KeyError(key)
+
+    def __contains__(self, key):
+        return dict.__contains__(self, key) or (isinstance(key, int) and dict.__contains__(self, str(key)))
+
+    def get(self, key, default=None):
+        return self[key] if key in self else default
+
+
 def table(state, name, env=None):
-    """{record_id: record} for the named collection; list collections are keyed by their id field."""
+    """{record_id: record} for the named collection of a whole state or of one env's payload."""
     state = state or {}
-    envs = [state.get(env)] if env is not None else list(state.values())
-    for payload in envs:
+    # A state maps envs to payloads; a payload maps collections to records
+    payloads = [state.get(env)] if env is not None else [state, *state.values()]
+    for payload in payloads:
         rows = payload.get(name) if isinstance(payload, dict) else None
         if isinstance(rows, dict):
-            return rows
+            return _GGTable((str(key), row) for key, row in rows.items())
         if isinstance(rows, list):
-            return {
-                str(row.get("id", index)): row
+            return _GGTable(
+                (str(row.get("id", index)), row)
                 for index, row in enumerate(rows) if isinstance(row, dict)
-            }
-    return {}
+            )
+    return _GGTable()
 
 
 def delta(initial, final, name, env=None):
@@ -77,12 +93,12 @@ def delta(initial, final, name, env=None):
 
 def day(value):
     """Calendar date of an ISO date/datetime string or object, else None."""
-    if isinstance(value, datetime):
+    if isinstance(value, _gg_dt.datetime):
         return value.date()
-    if isinstance(value, date):
+    if isinstance(value, _gg_dt.date):
         return value
     try:
-        return date.fromisoformat(str(value or "").strip()[:10])
+        return _gg_dt.date.fromisoformat(str(value or "").strip()[:10])
     except ValueError:
         return None
 

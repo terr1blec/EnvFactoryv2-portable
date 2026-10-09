@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import traceback
 from copy import deepcopy
+from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional, Sequence
 
 from src.gen.evidence import FINAL_REPLY, final_reply_text, last_payload, normalize_trajectory
@@ -14,7 +16,7 @@ from src.gen.grade_gen.prompts import (
     CONTRAST_EDIT_USER_PROMPT,
     CONTRAST_USER_PROMPT,
     EDIT_TAG,
-    HELDOUT_ALTERNATIVE_INSTRUCTION,
+    ALTERNATIVE_INSTRUCTION,
 )
 from src.gen.grade_gen.state import parse_edits, validate_contrast_labels, validate_contrast_unique
 from src.gen.query_gen import execute
@@ -238,9 +240,14 @@ async def execute_contrast_case(
             attempt, case_id, provenance, label_source="unverified",
             target_check_ids=target_check_ids,
         )
+        message = f"{type(exc).__name__}: {exc}"
+        if not isinstance(exc, (ValueError, AssertionError, ModelOutputError)):
+            # An unexpected error is a host bug: say where it was raised
+            frame = traceback.extract_tb(exc.__traceback__)[-1]
+            message += f" (at {Path(frame.filename).name}:{frame.lineno} in {frame.name})"
         # An exhausted Judge contract is a labeling failure, not a case defect: the case gets its repair
         raise ContrastCaseError(
-            f"{type(exc).__name__}: {exc}", {**unverified, "judge_decision": None},
+            message, {**unverified, "judge_decision": None},
             repairable=unfinished or isinstance(exc, ModelOutputError),
         ) from exc
     case = evidence.trial(
@@ -252,12 +259,12 @@ async def execute_contrast_case(
 
 
 async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> None:
-    """Build the contrast packet: one near-miss edit per check and one independent heldout alternative.
+    """Build the contrast packet: one near-miss edit per check and one independent correct alternative.
 
     Near-misses are edits of the verified reference plan, so only the Judge labels them. A failed or
     missing edit is redone once with its failure; a check still without a negative is left to Audit,
-    which must cover it before the grader qualifies. The heldout alternative executes independently
-    on its own session and world, concurrently with the edits.
+    which must cover it before the grader qualifies. The alternative executes independently on its
+    own session and world, concurrently with the edits.
     """
     task.construction["input_identity"] = evidence.input_identity(gen, context, task)
     for key in ("cases", "failed_case", "contrast_repairs", "edit_rejections"):
@@ -269,12 +276,11 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
     if reference_case["judge_decision"] is not True:
         raise ValueError("reference must be a verified positive.")
 
-    def record_failure(case_id: str, split: str, exc: Exception, case: Optional[dict]) -> dict:
+    def record_failure(case_id: str, exc: Exception, case: Optional[dict]) -> dict:
         produced = exc.case if isinstance(exc, ContrastCaseError) else case or {}
-        return {**produced, "id": case_id, "split": split, "error": f"{type(exc).__name__}: {exc}"}
+        return {**produced, "id": case_id, "error": f"{type(exc).__name__}: {exc}"}
 
-    def admit(case: dict, *, expected: bool, split: str, contrast_against=()) -> dict:
-        case["split"] = split
+    def admit(case: dict, *, expected: bool, contrast_against=()) -> dict:
         # The polarity is the realization failure worth reporting, before the per-target label rule
         if case.get("judge_decision") is not expected:
             raise ValueError(
@@ -285,22 +291,22 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
         validate_contrast_unique(case, contrast_against)
         return case
 
-    async def heldout_alternative() -> dict:
-        case_id, repair_feedback = "heldout_alternative", ""
+    async def alternative() -> dict:
+        case_id, repair_feedback = "alternative", ""
         for repair_attempt in range(MAX_CASE_REPAIRS + 1):
             case = None
             try:
                 case = await execute_contrast_case(
                     gen, context, task, case_id=case_id, provenance="alternative",
-                    instruction=HELDOUT_ALTERNATIVE_INSTRUCTION, target_check_ids=list(check_ids),
+                    instruction=ALTERNATIVE_INSTRUCTION, target_check_ids=list(check_ids),
                     expected=True, contrast_against=[reference_case],
                     repair_attempt=repair_attempt, repair_feedback=repair_feedback,
                 )
-                return admit(case, expected=True, split="heldout", contrast_against=[reference_case])
+                return admit(case, expected=True, contrast_against=[reference_case])
             except Exception as exc:
                 if provider_failure_kind(exc):
                     raise
-                failed = record_failure(case_id, "heldout", exc, case)
+                failed = record_failure(case_id, exc, case)
                 labels = failed.get("check_results") or {}
                 repairable = repair_attempt < MAX_CASE_REPAIRS and (
                     not isinstance(exc, ContrastCaseError) or exc.repairable or bool(labels)
@@ -324,11 +330,11 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
                 gen, context, task, case_id=case_id, provenance="near_miss", instruction="",
                 target_check_ids=[check_id], expected=False, edit=edit,
             )
-            return admit(case, expected=False, split="development", contrast_against=[reference_case])
+            return admit(case, expected=False, contrast_against=[reference_case])
         except Exception as exc:
             if provider_failure_kind(exc):
                 raise
-            failed = {**record_failure(case_id, "development", exc, case), "executor": "edit"}
+            failed = {**record_failure(case_id, exc, case), "executor": "edit"}
             failures[check_id] = failed["error"]
             task.construction.setdefault("contrast_repairs", []).append(failed)
             return None
@@ -348,7 +354,7 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
                 for check_id in targets if check_id in edits["near_misses"]]
         return [case for case in await asyncio.gather(*jobs) if case]
 
-    alternative = asyncio.ensure_future(heldout_alternative())
+    rollout = asyncio.ensure_future(alternative())
     failures: dict = {}
     cases: list = []
     try:
@@ -360,16 +366,11 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
         if failures:
             # Audit must cover these before the grader qualifies
             gen.logger.logger.info("⚠️ Near-misses left to Audit: %s", sorted(failures))
-        cases.append(await alternative)
+        cases.append(await rollout)
     except BaseException:
-        alternative.cancel()
-        await asyncio.gather(alternative, return_exceptions=True)
+        rollout.cancel()
+        await asyncio.gather(rollout, return_exceptions=True)
         raise
     finally:
         # Admitted cases stay visible for diagnosis even when the packet is incomplete
         task.construction["cases"] = cases
-    # A heldout case that repeats development evidence would not test generalization
-    development = [reference_case, *(case for case in cases if case["split"] == "development")]
-    for case in cases:
-        if case["split"] == "heldout":
-            validate_contrast_unique(case, development)

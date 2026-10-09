@@ -11,17 +11,18 @@ public execution and Backward Judge path from QueryGen.
    call plan (keep, drop, change or add calls, plus the reply that follows), all in one response,
    executed by the host's plan executor (`execute_calls`). An edit that fails to execute, misses
    its target or is missing is redone once in a second edit response that names each failure; a
-   check still without a near-miss is left to Audit. One heldout alternative executes
+   check still without a near-miss is left to Audit. One correct alternative executes
    independently as a rollout with one repair. Every case replays and receives complete Boolean
    check labels from the Backward Judge, which sees only the checks (no goal, levers, evidence
    plan or `mistake`); an intended negative must fail overall and on its target check.
    ContrastAgent belongs to QueryGen, where it runs and is logged, and is configured by
    `contrast_model` and the `contrast`/`contrast_edit` entries of QueryGen's `agent_settings`.
    Older packets may also hold a paraphrase and a heldout negative; Contrast no longer builds
-   them, and `resume_gradegen.py` drops them from reused packets.
+   them, and `resume_gradegen.py` drops them from reused packets. Every case is visible: older
+   packets' `heldout_*` cases count as visible evidence.
 2. **GradeAgent** writes Python implementing the requested outcomes. It sees the checks, the
-   request phrase per check, the reference and the visible cases (tool use and state only), but
-   not heldout cases. Graders read structured values only: final state and the tool calls. The
+   request phrase per check, the reference, the alternative and the near-misses (tool use and
+   state only). Graders read structured values only: final state and the tool calls. The
    final reply never reaches `evaluate()`, so there are no report checks (a stored packet with
    one is refused) and an edit that only changes the reply cannot be a negative. The host injects
    standard-library helpers ([helpers.py](helpers.py)) into every module: `calls` (decoded tool
@@ -49,11 +50,10 @@ public execution and Backward Judge path from QueryGen.
    complete labels, or one duplicating a development case, is recorded in `audit_rejections` and
    spends budget. A disagreement on an executed case goes to repair like any visible one.
 5. **Final qualification** requires every check to have an executed, Judge-labeled negative
-   aimed at it (a near-miss or an Audit case), and agreement with every visible case, then
-   evaluates the hidden alternative once. On a heldout failure the failed case becomes
-   development evidence, a fresh independently executed alternative replaces it (its build is
-   retried once), and one extra repair is allowed; the repaired code must again agree with all
-   visible evidence and then with the fresh case. A second failure leaves the grader untrusted.
+   aimed at it (a near-miss or an Audit case), and agreement with every case. There is no
+   hidden split: the alternative is visible from the first implementation, so an over-strict
+   grader is repaired in the normal loop, and Audit's cases, written against the finished code,
+   are the unseen test.
 
 The configured implementation repair budget is three. Output-contract retries
 are a separate mechanism: producers keep their session, while auditors and judges
@@ -65,19 +65,17 @@ reply removed; `ok` is the host's success verdict (`src/utils/tool_result.is_too
 ## Evidence and integration
 
 [evidence.py](evidence.py) adapts QueryGen's accepted candidate, attaches the public
-audit runner, and persists construction evidence. Development and heldout cases,
-`audit_cases`, grader reports, final feedback, validation findings
+audit runner, and persists construction evidence. Contrast cases, `audit_cases`, grader reports, final feedback, validation findings
 and qualification identities are retained for review. Evidence digests protect the
 qualification record, including executed audit cases and the no-op rationale;
 `audit_rejections` keeps the invalid ones.
 
 Standalone callers must provide `GradeGenContext.audit_case_runner` using a verified
 public execution path; [resume_gradegen.py](../../../scripts/gen/resume_gradegen.py) does so
-through QueryGen's `_grade_for_commit`. It reruns the whole packet (Contrast, Grade, Audit,
-heldout) for saved tasks, for fast GradeGen iteration without a full run. `--keep-cases` keeps
+through QueryGen's `_grade_for_commit`. It reruns the whole packet (Contrast, Grade, Audit)
+for saved tasks, for fast GradeGen iteration without a full run. `--keep-cases` keeps
 each task's own Contrast packet and `--reuse <prior resume folder>` keeps a prior resume's;
-both rerun only Grade, Audit and heldout. A heldout refresh appends `_fresh` cases to the saved
-packet. Commands are in the [generation guide](../README.md#replay-and-debug).
+both rerun only Grade and Audit. Commands are in the [generation guide](../README.md#replay-and-debug).
 Resume defaults to two concurrent tasks, persists the summary after each result, and
 stops starting tasks after a terminal provider failure (balance, rate limit or outage, after
 the transport's own retries). Provider failures are `infra_error`, separate from grader
@@ -93,9 +91,9 @@ demonstrated reward fidelity separate when reporting results.
 | File | Responsibility |
 |---|---|
 | [__init__.py](__init__.py) | Config/context, agent setup, implementation, Audit, and qualification loop |
-| [contrast.py](contrast.py) | Near-miss plan edits with one redo, heldout rollout, admission, and case repair |
+| [contrast.py](contrast.py) | Near-miss plan edits with one redo, the alternative rollout, admission, and case repair |
 | [evidence.py](evidence.py) | QueryGen adapter, executable Audit callback, persistence, and identities |
 | [grade.py](grade.py) | Grader specification, helper injection, compilation, and evaluation |
 | [helpers.py](helpers.py) | Standard-library helpers injected verbatim into every grade module |
-| [state.py](state.py) | Parsing, coverage, visible/heldout evaluation, and case admission |
+| [state.py](state.py) | Parsing, coverage, evaluation, and case admission |
 | [prompts.py](prompts.py) | Agent contracts and refinement instructions |

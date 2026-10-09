@@ -722,7 +722,7 @@ def test_gradegen_uses_reviewed_reference_as_its_positive_case():
     design = _design()
     proposal = parse_proposal(_proposal(), design=design, tool_names={"Env_mark"}, max_steps=3)
 
-    def case(case_id, provenance, success, split, state):
+    def case(case_id, provenance, success, state):
         return {
             "id": case_id, "provenance": provenance,
             "trajectory": [{"call_id": 0, "name": "final_reply", "arguments": None,
@@ -730,7 +730,6 @@ def test_gradegen_uses_reviewed_reference_as_its_positive_case():
             "final_state": {"Env": {"items": {"Alice": state}}},
             "judge_decision": success, "check_results": {"finish": success},
             "target_check_ids": ["finish"], "label_source": "contract_audit",
-            "split": split,
         }
 
     context = GradeGenContext(
@@ -738,12 +737,10 @@ def test_gradegen_uses_reviewed_reference_as_its_positive_case():
         evidence=proposal["evidence"], tool_calls=proposal["tool_calls"],
         initial_state=opening, review={"accepted": True, "feedback": []},
         trials=[
-            case("reference", "reference", True, "development", "done"),
-            case("near_miss", "near_miss", False, "development", "pending"),
-            case("heldout_alternative", "alternative", True, "heldout", "done-again"),
-            case("heldout_negative", "near_miss", False, "heldout", "wrong"),
+            case("reference", "reference", True, "done"),
+            case("near_miss", "near_miss", False, "pending"),
+            case("alternative", "alternative", True, "done-again"),
         ],
-        calibration_indices=[0, 1], heldout_indices=[2, 3],
         noop_check_results={"finish": False},
         input_identity={"algorithm": "sha256", "digest": "a" * 64},
     )
@@ -797,7 +794,7 @@ def test_public_tool_exploration_uses_disposable_state():
     async def log(*args, **kwargs):
         return {"reasoning_content": ""}
 
-    def handle(trajectory, output, reasoning, call_tool):
+    def handle(trajectory, output, reasoning, call_tool, **_kwargs):
         if output == "call":
             call = SimpleNamespace(name="Env_touch", arguments={})
             result = call_tool(call)
@@ -811,7 +808,10 @@ def test_public_tool_exploration_uses_disposable_state():
 
     gen = SimpleNamespace(
         tool_manager=tools,
-        config=SimpleNamespace(max_interaction_steps=3, max_repeated_results=3, max_agent_turns=3),
+        config=SimpleNamespace(
+            max_interaction_steps=3, max_repeated_results=3, max_agent_turns=3,
+            max_shown_tool_response_len=0, max_history_chars=0,
+        ),
         context_manager=SimpleNamespace(get_session=lambda **kwargs: object()),
         logger=SimpleNamespace(
             reset_run=lambda *args: None, flush_run=lambda *args: None,
@@ -949,13 +949,16 @@ def test_propose_retry_keeps_its_session_and_is_told_the_world_was_reset():
     async def log(*args, **kwargs):
         return {"reasoning_content": ""}
 
-    def handle(trajectory, output, reasoning, call_tool):
+    def handle(trajectory, output, reasoning, call_tool, **_kwargs):
         trajectory.append({"role": "assistant", "content": output, "tools": []})
         return None, "assistant_final"
 
     gen = SimpleNamespace(
         tool_manager=None,
-        config=SimpleNamespace(max_interaction_steps=3, max_repeated_results=3, max_agent_turns=3),
+        config=SimpleNamespace(
+            max_interaction_steps=3, max_repeated_results=3, max_agent_turns=3,
+            max_shown_tool_response_len=0, max_history_chars=0,
+        ),
         context_manager=manager,
         logger=SimpleNamespace(
             reset_run=lambda *args: None, flush_run=lambda *args: None,
@@ -1049,13 +1052,13 @@ def test_contrast_calibrates_every_check_with_its_own_targeted_near_miss(monkeyp
 
     cases = task.construction["cases"]
     assert [case["id"] for case in cases] == [
-        "near_miss_keep_bob", "near_miss_finish", "near_miss_log", "heldout_alternative",
+        "near_miss_keep_bob", "near_miss_finish", "near_miss_log", "alternative",
     ]
     assert set(rounds[1]) == {"finish", "log"} and len(rounds) == 2
     negatives = [case for case in cases if case["judge_decision"] is False]
     assert {tuple(case["target_check_ids"]) for case in negatives} == {("finish",), ("log",), ("keep_bob",)}
-    # Near-misses are edits only; the heldout alternative is the one rollout
-    assert [call for call in calls if not call[2]] == [("heldout_alternative", 0, False)]
+    # Near-misses are edits only; the alternative is the one rollout
+    assert [call for call in calls if not call[2]] == [("alternative", 0, False)]
     assert len(task.construction["contrast_repairs"]) == 1
     assert "failed_case" not in task.construction
 
@@ -1076,7 +1079,7 @@ def test_contrast_failure_raises_the_case_error_and_keeps_admitted_cases(monkeyp
 
     async def fake_case(gen, context, task, *, case_id, provenance, target_check_ids, **kwargs):
         runs.append(case_id)
-        if case_id.startswith("heldout_alternative"):
+        if case_id.startswith("alternative"):
             await asyncio.sleep(0) # Let the near-miss finish first
             raise contrast_stage.ContrastCaseError(
                 "ValueError: no final reply", {"id": case_id, "judge_decision": None}, repairable=True,
@@ -1109,10 +1112,10 @@ def test_contrast_failure_raises_the_case_error_and_keeps_admitted_cases(monkeyp
     with pytest.raises(contrast_stage.ContrastCaseError, match="no final reply"):
         asyncio.run(contrast_stage.build_contrast_cases(gen, context, task))
     # An unfinished rollout is repaired once; a second failure fails the packet
-    assert task.construction["failed_case"]["id"] == "heldout_alternative"
-    assert runs.count("heldout_alternative") == 2
+    assert task.construction["failed_case"]["id"] == "alternative"
+    assert runs.count("alternative") == 2
     # Without edits no near-miss rolls out: the check is left to Audit
-    assert task.construction["cases"] == [] and set(runs) == {"heldout_alternative"}
+    assert task.construction["cases"] == [] and set(runs) == {"alternative"}
 
 
 def _audit_test_context():
@@ -1140,10 +1143,8 @@ def _audit_test_context():
         trials=[
             case("reference", True, True, "Alice is done.", provenance="reference"),
             case("near_miss", False, False, "No requested report."),
-            case("hidden_positive", True, True, "Alice is done. Verified.", provenance="alternative"),
-            case("hidden_negative", False, False, "No requested report. Still pending."),
+            case("alternative", True, True, "Alice is done. Verified.", provenance="alternative"),
         ],
-        calibration_indices=[0, 1], heldout_indices=[2, 3],
         noop_check_results={"finish": False},
         input_identity={"algorithm": "sha256", "digest": "a" * 64},
     )
@@ -1201,9 +1202,8 @@ def test_executed_audit_catches_semantic_false_pass_then_rechecks_repair():
     assert len(prompts) == 2
     assert '"trial_id": "audit_1"' in gen._implement_grade.await_args.kwargs["feedback"]["feedback"][0]["evidence"]
     assert context.grade_reports["reference"].success
-    assert context.grade_reports["hidden_positive"].success
+    assert context.grade_reports["alternative"].success
     assert not context.grade_reports["audit_1"].success
-    assert all("hidden_positive" not in prompt and "hidden_negative" not in prompt for prompt in prompts)
     assert "999.0.0" in prompts[1]
 
 
@@ -1221,7 +1221,7 @@ def test_executed_disagreement_uses_remaining_repair_before_failing():
         asyncio.run(gen._generate(context))
     assert not context.trustworthy and gen._implement_grade.await_count == 2
     assert gen._run_stage.await_count == 1 # No repeated Audit for the persistent mismatch.
-    assert "hidden_positive" not in context.grade_reports
+    assert context.grade_reports["alternative"].success
 
 
 def test_audit_acceptance_with_new_visible_disagreement_routes_to_repair():
@@ -1284,8 +1284,8 @@ def test_audit_cannot_accept_on_rejected_cases_only():
     assert not context.trustworthy
 
 
-@pytest.mark.parametrize("failure", ["duplicate", "heldout", "no_probe"])
-def test_audit_and_heldout_gates_fail_closed_without_extra_repairs(failure):
+@pytest.mark.parametrize("failure", ["duplicate", "no_probe"])
+def test_audit_gates_fail_closed_without_extra_repairs(failure):
     context = _audit_test_context()
     gen = _test_grade_gen(context)
     expression = 'final_state["Env"]["done"] and final_state["Env"]["version"] == initial_state["Env"]["version"]'
@@ -1301,13 +1301,8 @@ def test_audit_and_heldout_gates_fail_closed_without_extra_repairs(failure):
         assert "duplicates a development case" in context.audit_rejections[0]["problem"]
         assert len(context.audit_rejections) == 3 and not context.audit_trials and context.trustworthy
         return
-    elif failure == "heldout":
-        # The revealed case contradicts its label, so its fresh replacement cannot keep the polarity
-        context.trials[2]["final_state"]["Env"]["version"] = "incorrect"
-        error, message = ValueError, "Fresh heldout case|duplicates a development case"
-    else:
-        first["challenges"] = []
-        error, message = AssertionError, "No audit case has been admitted"
+    first["challenges"] = []
+    error, message = AssertionError, "No audit case has been admitted"
     gen._run_stage.side_effect = [{"audit": first}, {"audit": {"accepted": True, "feedback": []}}]
     with pytest.raises(error, match=message):
         asyncio.run(gen._generate(context))
@@ -1325,8 +1320,7 @@ def test_grade_adapter_reuses_public_contrast_runner_and_persists_audit_evidence
                 construction={"input_identity": fixture.input_identity, "evidence": fixture.evidence,
                               "tool_calls": fixture.tool_calls, "noop_check_results": fixture.noop_check_results,
                               "judges": {"review": {"accepted": True}}, "cases": [
-                                  {**case, "split": "development" if index == 0 else "heldout"}
-                                  for index, case in enumerate(fixture.trials[1:])]})
+                                  case for case in fixture.trials[1:]]})
     monkeypatch.setattr(evidence_stage, "input_identity", lambda *args: fixture.input_identity)
     runner = AsyncMock(return_value=deepcopy(fixture.audit_case_runner.return_value))
     monkeypatch.setattr(contrast_stage, "execute_contrast_case", runner)
@@ -1387,7 +1381,7 @@ def test_noop_constraint_disagreement_is_a_dispute_not_a_code_defect():
 
 def test_grade_runtime_errors_do_not_create_missing_result_label_disputes():
     from src.gen.grade_gen.grade import compile_grade_fcn
-    from src.gen.grade_gen.state import evaluate_heldout, evaluate_trials
+    from src.gen.grade_gen.state import evaluate_trials
     from src.gen.task_contract import TaskCheck
 
     context = _audit_test_context()
@@ -1404,22 +1398,16 @@ def test_grade_runtime_errors_do_not_create_missing_result_label_disputes():
 
     assert {(finding["kind"], finding["trial_id"]) for finding in context.validation_findings} == {
         ("evaluation_error", "noop"), ("evaluation_error", "reference"),
-        ("evaluation_error", "near_miss"),
+        ("evaluation_error", "near_miss"), ("evaluation_error", "alternative"),
     }
-    assert len(context.validation_findings) == 3
+    assert len(context.validation_findings) == 4
     assert all("KeyError" in finding["problem"] for finding in context.validation_findings)
-    assert all(context.grade_reports[key].error for key in ("noop", "reference", "near_miss"))
-
-    hidden_findings = evaluate_heldout(context, grader)
-    assert {(finding["kind"], finding["trial_id"]) for finding in hidden_findings} == {
-        ("heldout_error", "hidden_positive"), ("heldout_error", "hidden_negative"),
-    }
-    assert len(hidden_findings) == 2
+    assert all(context.grade_reports[key].error for key in ("noop", "reference", "near_miss", "alternative"))
 
 
 def test_grade_runtime_error_does_not_hide_evaluated_semantic_disagreement():
     from src.gen.grade_gen.grade import compile_grade_fcn
-    from src.gen.grade_gen.state import evaluate_heldout, evaluate_trials
+    from src.gen.grade_gen.state import evaluate_trials
 
     context = _audit_test_context()
     grader = compile_grade_fcn(_test_grader(context,
@@ -1429,17 +1417,11 @@ def test_grade_runtime_error_does_not_hide_evaluated_semantic_disagreement():
     evaluate_trials(context, grader)
 
     assert {(finding["kind"], finding["trial_id"]) for finding in context.validation_findings} == {
-        ("evaluation_error", "reference"), ("calibration_mismatch", "near_miss"),
-        ("check_mismatch", "near_miss"),
+        ("evaluation_error", "reference"), ("evaluation_error", "alternative"),
+        ("calibration_mismatch", "near_miss"), ("check_mismatch", "near_miss"),
     }
     mismatch = next(finding for finding in context.validation_findings if finding["kind"] == "check_mismatch")
     assert mismatch["check_id"] == "finish" and mismatch["expected"] is False and mismatch["actual"] is True
-
-    hidden_findings = evaluate_heldout(context, grader)
-    assert {(finding["kind"], finding["trial_id"]) for finding in hidden_findings} == {
-        ("heldout_error", "hidden_positive"), ("heldout_mismatch", "hidden_negative"),
-        ("check_mismatch", "hidden_negative"),
-    }
 
 
 def test_contrast_edits_resolve_against_the_reference_plan():
@@ -1604,7 +1586,7 @@ def test_resume_persists_completed_work_and_skips_new_tasks_after_balance_error(
     assert json.loads((tmp_path / "log_v5/GradeGenResume/test/tasks/test-context.json").read_text())["grade_status"] == "infra_error"
 
 
-def test_omitted_empty_audit_feedback_preserves_execution_and_heldout_gates():
+def test_omitted_empty_audit_feedback_preserves_execution_gates():
     context = _audit_test_context()
     gen = _test_grade_gen(context)
     gen.config.max_repairs = 0
@@ -1621,8 +1603,7 @@ def test_omitted_empty_audit_feedback_preserves_execution_and_heldout_gates():
     assert context.trustworthy and not context.validation_findings
     assert gen._implement_grade.await_count == 1 and gen._run_stage.await_count == 1
     assert context.audit_case_runner.await_count == 1 and len(context.audit_trials) == 1
-    assert context.grade_reports["hidden_positive"].success
-    assert not context.grade_reports["hidden_negative"].success
+    assert context.grade_reports["alternative"].success
 
 
 def test_omitted_empty_audit_feedback_cannot_accept_without_admitted_evidence():
@@ -1638,7 +1619,7 @@ def test_omitted_empty_audit_feedback_cannot_accept_without_admitted_evidence():
 
     assert not context.trustworthy and not context.audit_trials
     context.audit_case_runner.assert_not_awaited()
-    assert "hidden_positive" not in context.grade_reports
+    assert context.grade_reports["alternative"].success
 
 
 def test_omitted_empty_audit_feedback_cannot_waive_executed_mismatch():
@@ -1655,7 +1636,7 @@ def test_omitted_empty_audit_feedback_cannot_waive_executed_mismatch():
 
     assert not context.trustworthy and context.validation_findings
     assert gen._run_stage.await_count == 1 and context.audit_case_runner.await_count == 1
-    assert "hidden_positive" not in context.grade_reports
+    assert context.grade_reports["alternative"].success
 
 
 def test_runtime_regression_on_previously_evaluated_cases_is_retained():
@@ -1674,7 +1655,7 @@ def evaluate(trajectory, initial_state, final_state):
     with pytest.raises(ValueError, match="repair budget"):
         asyncio.run(gen._generate(context))
     errors = [f for f in context.validation_findings if f["kind"] == "evaluation_error"]
-    assert {f["trial_id"] for f in errors} == {"noop", "reference", "near_miss", "audit_1"}
+    assert {f["trial_id"] for f in errors} == {"noop", "reference", "near_miss", "alternative", "audit_1"}
     assert all(f.get("regression") and "IndexError" in f["problem"] for f in errors)
 
 
@@ -1742,40 +1723,20 @@ def test_authoring_bounds_check_count_and_report_checks_but_stored_specs_load():
         parse_task_spec(raw, authoring=True)
 
 
-def test_heldout_failure_is_revealed_repaired_once_and_retested_on_fresh_cases():
+def test_a_grader_overfit_to_the_reference_is_repaired_on_the_visible_alternative():
     context = _audit_test_context()
     gen = _test_grade_gen(context)
-    # The first grader overfits the reference wording and rejects the hidden alternative
+    # The first grader overfits the reference wording and rejects the alternative
     strict = 'final_state["Env"]["done"] and "Verified" not in text'
     correct = 'final_state["Env"]["done"] and final_state["Env"]["version"] == initial_state["Env"]["version"]'
     gen._implement_grade = AsyncMock(side_effect=[_test_grader(context, strict), _test_grader(context, correct)])
     gen._run_stage.return_value = {"audit": {"challenges": [
-        {"check_id": "finish", "expect": "fail", "instruction": "Leave Alice pending."}]}}
-    runs = []
-
-    async def runner(challenge, case_id):
-        runs.append(case_id)
-        fresh = case_id.endswith("_fresh")
-        return {
-            "id": case_id, "provenance": "alternative" if fresh else "near_miss", "target_check_ids": ["finish"],
-            "trajectory": [{"call_id": 0, "name": "Env_publish", "arguments": None,
-                            "result": f"Alice is done. Verified ({case_id})." if fresh else "Alice is pending."}],
-            "final_state": {"Env": {"done": fresh, "version": "2.4.1"}},
-            "state_diff": "", "judge_decision": fresh, "check_results": {"finish": fresh},
-            "judge_evidence": "", "label_source": "contract_audit",
-        }
-
-    context.audit_case_runner = runner
+        {"check_id": "finish", "expect": "fail", "instruction": "Publish the wrong version."}]}}
     asyncio.run(gen._generate(context))
     assert context.trustworthy and gen._implement_grade.await_count == 2
-    assert "hidden_positive_fresh" in runs
-    revealed = context.trials[2]
-    assert revealed["id"] == "hidden_positive" and revealed["split"] == "development"
-    assert 2 in context.calibration_indices
-    assert context.trials[context.heldout_indices[-1]]["id"] == "hidden_positive_fresh"
-    # The refreshed packet still validates, so a resume can reload it
-    from src.gen.grade_gen.state import validate_context
-    validate_context(context)
+    # The alternative disagreed before Audit ran, so the repair came first
+    repair = gen._implement_grade.await_args.kwargs["feedback"]["feedback"]
+    assert any('"trial_id": "alternative"' in item["evidence"] for item in repair)
 
 
 def test_solver_probe_records_the_judged_outcome_and_design_sees_it(monkeypatch):

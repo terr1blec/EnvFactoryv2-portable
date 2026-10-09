@@ -19,7 +19,7 @@ from src.gen.task_contract import TaskSpec
 from src.gen.grade_gen import GradeGen, GradeGenConfig
 from src.gen.grade_gen.prompts import CONTRAST_AGENT_PROMPT
 from src.tools.tool_manager import ToolManager
-from src.utils.decorator import ModelOutputError, provider_failure_kind
+from src.utils.decorator import ContextOverflowError, ModelOutputError, provider_failure_kind
 from src.utils.parser import truncate
 from src.utils.query_sample import load_query_sample
 from src.gen.query_gen.instructions import (
@@ -70,6 +70,8 @@ class QueryGenConfig(GenConfig):
 
     # Execution and trajectory hygiene
     max_tool_response_len: int = 2048 # Tool result shown per call in judge and review evidence
+    max_shown_tool_response_len: int = 16000 # Characters of one live tool result a Propose, Judge, Contrast or solver loop is sent
+    max_history_chars: int = 260000 # Session characters before old results and long messages are shortened (~85k tokens at 3.1 chars/token); 0 disables
     max_interaction_steps: int = 32 # Tool rounds per Propose, Judge, Contrast, or Advance run
     max_repeated_results: int = 3 # Identical call/result triples tolerated before the futility fuse warns; 2x hard-stops the attempt
     max_plan_calls: int = 20 # Public calls allowed in a Propose reference plan
@@ -93,8 +95,8 @@ class QueryGenConfig(GenConfig):
         for name, value in positive.items():
             if value < 1:
                 raise ValueError(f"{name} must be positive.")
-        if self.max_repairs < 0:
-            raise ValueError("max_repairs must be non-negative.")
+        if min(self.max_repairs, self.max_shown_tool_response_len, self.max_history_chars) < 0:
+            raise ValueError("max_repairs, max_shown_tool_response_len and max_history_chars must be non-negative.")
         if self.max_repeated_results < 1:
             raise ValueError("max_repeated_results must be positive.")
         if not 1 <= self.max_plan_calls <= self.max_interaction_steps:
@@ -374,6 +376,14 @@ class QueryGen(Gen):
                     ),
                     feedback=feedback,
                 )
+            except ContextOverflowError as exc:
+                # One overlong exploration costs this candidate, never the lifecycle
+                proposal = None
+                failure = (
+                    f"Propose produced no valid packet: {exc} Explore with filtered or paged calls "
+                    "and read only the records the plan needs."
+                )
+                self._reject(task, "unverified", failure)
             except ModelOutputError as exc:
                 proposal = None
                 failure = f"Propose produced no valid packet: {exc}"

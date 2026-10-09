@@ -18,7 +18,8 @@ The host injects these standard-library helpers into the module; call them, neve
 - calls(trajectory, tool=None, ok=True) -> [{"call_id", "name", "args", "result", "ok"}]: tool
   events with decoded args and result, filtered by exact tool name; only successful calls by
   default (ok=None returns every attempt).
-- table(state, name, env=None) -> {record_id: record}: one collection of initial_state or final_state.
+- table(state, name, env=None) -> {record_id: record}: one collection of initial_state or final_state
+  (or of one env's payload); ids are strings, and an int lookup of the same id also matches.
 - delta(initial_state, final_state, name, env=None) -> {"added", "removed", "changed"}: added and
   removed map ids to records; changed maps ids to {field: (old, new)}.
 - day(value) -> date or None: the calendar date of an ISO date or datetime.
@@ -251,8 +252,8 @@ CONTRAST_EDIT_USER_PROMPT = """# Public tools
 {retry}"""
 
 
-# Heldout case brief, shared by Contrast and the fresh heldout replacement after a heldout repair
-HELDOUT_ALTERNATIVE_INSTRUCTION = (
+# The independent correct alternative Contrast executes beside the near-miss edits
+ALTERNATIVE_INSTRUCTION = (
     "Complete every obligation correctly in a fresh execution, without copying earlier positive "
     "cases. If the world supports only one action path, execute it independently without "
     "artificial extra work."

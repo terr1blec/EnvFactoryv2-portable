@@ -13,6 +13,10 @@ class ModelOutputValidationError(ValueError):
     """A parsed model response violates the stage's output contract."""
 
 
+class ContextOverflowError(ModelOutputError):
+    """The session's prompt alone leaves no room for a completion; resending it cannot succeed."""
+
+
 def provider_failure_kind(error: BaseException) -> str:
     """Keep provider failures separate from generated-code and output-contract defects."""
     import litellm
@@ -21,6 +25,8 @@ def provider_failure_kind(error: BaseException) -> str:
     seen = set()
     while error is not None and id(error) not in seen:
         seen.add(id(error))
+        if isinstance(error, ContextOverflowError):
+            return "" # Caused by this session's own history, not by the provider
         if isinstance(error, (APIError, APIConnectionError, litellm.APIError)):
             status = getattr(error, "status_code", None)
             if status == 402 or "insufficient balance" in str(error).lower():

@@ -2,11 +2,13 @@ import asyncio
 import logging
 import re
 from dataclasses import replace
-from typing import Optional
+from typing import Optional, Tuple
 
 import litellm
 from agents.extensions.models.litellm_model import LitellmModel
 from agents.models.openai_responses import OpenAIResponsesModel
+
+from src.utils.decorator import ContextOverflowError
 
 
 _DEGEN_MIN_SCAN_LEN = 5000
@@ -17,13 +19,10 @@ _CONTEXT_OVERFLOW = re.compile(r"maximum context length of (\d+) tokens.*?(\d+) 
 _MIN_COMPLETION = 4096
 
 
-def _completion_that_fits(message: str) -> Optional[int]:
-    """Completion budget left by a server's context-overflow rejection, if the prompt leaves room."""
+def _context_usage(message: str) -> Optional[Tuple[int, int]]:
+    """(context length, prompt tokens) from a server's context-overflow rejection, or None for other rejections."""
     match = _CONTEXT_OVERFLOW.search(message)
-    if not match:
-        return None
-    room = int(match.group(1)) - int(match.group(2)) - 512
-    return room if room >= _MIN_COMPLETION else None
+    return (int(match.group(1)), int(match.group(2))) if match else None
 
 
 def _truncate_degenerate(text: str) -> Optional[str]:
@@ -123,9 +122,19 @@ class DegenGuardLitellmModel(_DegenGuard, LitellmModel):
             _, chunks = await super()._fetch_response(system_instructions, input, settings, *args, stream=True, **kwargs)
         except litellm.BadRequestError as exc:
             # A bounded-context server rejects prompt plus max_tokens; shrink the completion to the room left
-            room = _completion_that_fits(str(exc))
-            if room is None or not settings.max_tokens or room >= settings.max_tokens:
+            usage = _context_usage(str(exc))
+            if usage is None or not settings.max_tokens:
                 raise
+            limit, prompt_tokens = usage
+            room = limit - prompt_tokens - 512
+            if room >= settings.max_tokens:
+                raise
+            if room < _MIN_COMPLETION:
+                # Resending the same history fails identically; the caller must shorten it
+                raise ContextOverflowError(
+                    f"Context limit reached: the conversation is {prompt_tokens} tokens of a "
+                    f"{limit}-token context, leaving no room to answer."
+                ) from exc
             logging.getLogger(__name__).warning("Context nearly full; completion limited to %d tokens", room)
             _, chunks = await super()._fetch_response(
                 system_instructions, input, replace(settings, max_tokens=room), *args, stream=True, **kwargs,
