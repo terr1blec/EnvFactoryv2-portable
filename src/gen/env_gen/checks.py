@@ -29,21 +29,6 @@ _CLOCK_NAMES = re.compile(
     re.IGNORECASE,
 )
 
-# A sketch field has no value to compare, so only an unambiguous current-date name counts
-_SKETCH_CLOCK_NAMES = re.compile(
-    r"^(today|now|today_date)$|^(current|business|system|demo|workspace|sim(ulated|ulation)?)_(date|day)$", re.IGNORECASE,
-)
-
-
-def sketch_clocks(sketch: dict) -> List[str]:
-    """`Entity.field` names in a sketch that store the current date beside the runtime clock."""
-    return [
-        f"{entity.get('name')}.{item.get('name')}"
-        for entity in (sketch.get("entities") if isinstance(sketch.get("entities"), list) else []) if isinstance(entity, dict)
-        for item in entity.get("fields") or [] if isinstance(item, dict)
-        and isinstance(item.get("name"), str) and _SKETCH_CLOCK_NAMES.search(item["name"])
-    ]
-
 
 def _parse_clock(value: Any) -> Optional[datetime]:
     if not isinstance(value, str) or len(value) < 10:
