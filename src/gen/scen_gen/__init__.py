@@ -41,7 +41,7 @@ from src.tools.world_author import (
 )
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.agent_tools import search, extract, web_tools
-from src.utils.parser import parse_iso_time, truncate, utc_time
+from src.utils.parser import json_error_context, parse_iso_time, truncate, utc_time
 from src.utils.sketch import load_sketches_from_config
 
 load_dotenv()
@@ -53,10 +53,10 @@ def _seed_proposal(value) -> dict:
         value = value[-1]
     if isinstance(value, str):
         try:
-            value = json.loads(value)
+            value = json.loads(value, strict=False) # Raw line breaks inside strings are harmless
         except json.JSONDecodeError as exc:
             raise ModelOutputValidationError(
-                f"<seed> must contain valid JSON: {exc.msg}"
+                f"<seed> must contain valid JSON: {exc.msg} at {json_error_context(value, exc)}"
             ) from exc
     if not isinstance(value, dict):
         raise ModelOutputValidationError("<seed> must contain one JSON object")
@@ -90,9 +90,11 @@ def _manifest_items(value, situation: str) -> list[dict]:
         value = value[-1]
     if isinstance(value, str):
         try:
-            value = json.loads(value)
+            value = json.loads(value, strict=False)
         except json.JSONDecodeError as exc:
-            raise ModelOutputValidationError(f"<manifest> must contain a valid JSON list: {exc.msg}") from exc
+            raise ModelOutputValidationError(
+                f"<manifest> must contain a valid JSON list: {exc.msg} at {json_error_context(value, exc)}"
+            ) from exc
     if value is None:
         value = []
     if not isinstance(value, list):
