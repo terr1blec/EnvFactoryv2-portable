@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING
 
 from src.gen.task_contract import parse_proposal, render_design_brief
@@ -66,7 +67,7 @@ async def propose(
     if reason != "assistant_final":
         raise ModelOutputValidationError(f"Propose did not finish a valid final reply ({reason}).")
     final_text = trajectory[-1].get("content", "")
-    payload = parse_structured_output(final_text).get("proposal", final_text)
+    payload = _proposal_payload(final_text)
     tool_names = {tool["function"]["name"] for tool in context.assistant_tools}
     proposal = parse_proposal(
         payload,
@@ -79,6 +80,24 @@ async def propose(
             "A proposal needs at least one exploratory public tool call."
         )
     return proposal
+
+
+_FENCED_JSON = re.compile(r"```(?:json)?[^\S\n]*\n(.*?)\n?```", re.DOTALL)
+
+
+def _proposal_payload(final_text: str):
+    """The <proposal> packet; a tag quoted in prose or a fenced block after prose still yields the last object."""
+    tagged = parse_structured_output(final_text).get("proposal")
+    candidates = tagged if isinstance(tagged, list) else [tagged] if tagged is not None else []
+    candidates += _FENCED_JSON.findall(final_text) if not candidates else []
+    for item in reversed(candidates):
+        try:
+            value = json.loads(item) if isinstance(item, str) else item
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return final_text
 
 
 def proposal_feedback(task: Task, failure: str) -> str:
