@@ -503,7 +503,7 @@ Preserve every cross-call invariant during the revision.
 {design_guidelines}
 
 # Improvement Feedback
-Fix the reported issues with `edit_code`, without adding unrelated mechanics, tools, or fields, and preserve behavior not identified as defective. `[Check]` items come from deterministic probes of the code: each names the exact call and outcome to fix. Address every listed item in this revision, and after each fix search the file for other occurrences of the same faulty pattern.
+Fix the reported issues with `edit_code`, without adding unrelated mechanics, tools, or fields, and preserve behavior not identified as defective. `[Check]` items come from deterministic probes of the code: each names the exact call and outcome to fix. Address every listed item in this revision, and after each fix search the file for other occurrences of the same faulty pattern. Start with an `edit_code` call: plan inside your edits, not in prose.
 {feedback}
 """
 

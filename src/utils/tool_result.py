@@ -14,7 +14,7 @@ _ENVELOPE_KEYS = {
     "code", "message", "type", "status", "statuscode", "title", "detail", "details", "instance",
     "more_info", "request_id", "documentation_url", "target", "errors", "error_code", "error_type",
     "error_message", "display_message", "causes", "suggested_action", "returncode", "returnstatus",
-    "errorcode", "errorsource", "errorreason",
+    "errorcode", "errorsource", "errorreason", "status_code",
 }
 _ERROR_CODE = re.compile(
     r"error|invalid|not_?found|fail|denied|forbidden|conflict|unauthori[sz]ed|exceed|missing|"
@@ -34,7 +34,7 @@ def _error_envelope(fields: dict) -> bool:
     code = fields.get("code")
     return bool(
         any(fields.get(key) for key in ("errors", "error_code", "error_type", "error_message", "errorcode", "errorreason"))
-        or any(_http_error(fields.get(key)) for key in ("status", "statuscode"))
+        or any(_http_error(fields.get(key)) for key in ("status", "statuscode", "status_code"))
         or _http_error(code)
         or isinstance(code, str) and _ERROR_CODE.search(code)
     )
@@ -60,7 +60,9 @@ def is_tool_error(result: Any) -> bool:
         return True
     # A domain object (it carries an id) with a failure status is a completed negative outcome, not a refusal
     status = fields.get("status")
-    domain_object = any(key == "id" or key.endswith("_id") and key != "request_id" for key in fields)
+    domain_object = any(
+        key in ("id", "sid") or key.endswith(("_id", "_sid")) and key != "request_id" for key in fields
+    )
     if not domain_object and isinstance(status, str) and status.lower() in _ERROR_STATUSES:
         return True
     if _error_envelope(fields):
@@ -70,7 +72,7 @@ def is_tool_error(result: Any) -> bool:
     # or invalid parameter). Treat those responses as rejected tool calls so
     # EnvGen's controller-owned L3/L5 evidence checks can see them.
     status_code = payload.get("status_code")
-    if isinstance(status_code, int) and not isinstance(status_code, bool):
+    if isinstance(status_code, int) and not isinstance(status_code, bool) and status_code >= 1000:
         return status_code >= 2000
     issues = payload.get("issue")
     return (
