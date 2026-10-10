@@ -90,6 +90,7 @@ class GradeGenContext:
     audit_trials: List[dict] = field(default_factory=list)
     audit_budget: int = MAX_AUDIT_CASES # grows by the checks Contrast left without a near-miss
     audit_rejections: List[dict] = field(default_factory=list) # executed cases without usable labels
+    env_refused_checks: List[str] = field(default_factory=list) # the environment refused their near-miss mistake
     # QueryGen supplies the existing disposable public execution / replay / Judge path.
     audit_case_runner: Optional[Callable[[dict, str], Awaitable[dict]]] = None
 

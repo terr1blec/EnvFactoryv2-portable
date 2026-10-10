@@ -47,7 +47,11 @@ def noop_trial(context: "GradeGenContext") -> dict:
 
 
 def uncovered_checks(context: "GradeGenContext") -> list[str]:
-    """Checks without an executed, Judge-labeled negative aimed at them among visible cases."""
+    """Checks without an executed, Judge-labeled negative aimed at them among visible cases.
+
+    A check whose near-miss mistake the environment itself refused cannot be failed through public
+    tools, so it needs no negative; the grader must still agree on every case.
+    """
     covered = {
         check_id
         for trial in development_trials(context)
@@ -55,7 +59,8 @@ def uncovered_checks(context: "GradeGenContext") -> list[str]:
         for check_id in trial.get("target_check_ids") or []
         if trial.get("check_results", {}).get(check_id) is False
     }
-    return [check.id for check in context.spec.checks if check.id not in covered]
+    exempt = covered | set(getattr(context, "env_refused_checks", ()) or ())
+    return [check.id for check in context.spec.checks if check.id not in exempt]
 
 
 def audit_cases_used(context: "GradeGenContext") -> int:

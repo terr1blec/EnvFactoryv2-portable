@@ -25,6 +25,7 @@ from src.gen.task_contract import render_checks
 from src.tools.tool_template import render_tools
 from src.utils.decorator import ModelOutputError, provider_failure_kind, retry
 from src.utils.parser import truncate
+from src.utils.tool_result import is_tool_error
 
 from . import evidence
 
@@ -39,10 +40,11 @@ NO_EDITS = {"near_misses": {}, "rejected": {}}
 class ContrastCaseError(ValueError):
     """A case that was not admitted, carrying the trial it produced for diagnosis."""
 
-    def __init__(self, message: str, case: dict, repairable: bool = False):
+    def __init__(self, message: str, case: dict, repairable: bool = False, env_refused: bool = False):
         super().__init__(message)
         self.case = case
         self.repairable = repairable
+        self.env_refused = env_refused # The edited plan's mistake was refused by the environment itself
 
 
 def _case_brief(case: dict) -> dict:
@@ -205,7 +207,11 @@ async def execute_contrast_case(
             gen, context, task.query, edit["tool_calls"], edit["reply"], f"{context.id}-{prefix}",
         )
         failure = f"{case_id} edited plan failed: {error}" if error else ""
+        last = next((step["tools"][-1].get("result") for step in reversed(attempt.trajectory)
+                     if step.get("role") == "tool" and step.get("tools")), None)
+        refused = bool(error) and is_tool_error(last) and not str(last).startswith("Error calling ")
     else:
+        refused = False
         if repair_attempt:
             prefix += f":repair{repair_attempt}"
         attempt = await rollout_case(
@@ -248,7 +254,7 @@ async def execute_contrast_case(
         # An exhausted Judge contract is a labeling failure, not a case defect: the case gets its repair
         raise ContrastCaseError(
             message, {**unverified, "judge_decision": None},
-            repairable=unfinished or isinstance(exc, ModelOutputError),
+            repairable=unfinished or isinstance(exc, ModelOutputError), env_refused=refused,
         ) from exc
     case = evidence.trial(
         attempt, case_id, provenance, label_source="contract_audit",
@@ -336,6 +342,9 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
                 raise
             failed = {**record_failure(case_id, exc, case), "executor": "edit"}
             failures[check_id] = failed["error"]
+            if getattr(exc, "env_refused", False):
+                refused = task.construction.setdefault("env_refused_checks", [])
+                refused.extend([check_id] if check_id not in refused else [])
             task.construction.setdefault("contrast_repairs", []).append(failed)
             return None
 

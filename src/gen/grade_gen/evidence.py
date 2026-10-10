@@ -251,6 +251,7 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         noop_check_results=deepcopy(task.construction["noop_check_results"]),
         noop_evidence=task.construction.get("noop_evidence", ""),
         input_identity=deepcopy(task.construction["input_identity"]),
+        env_refused_checks=list(task.construction.get("env_refused_checks") or []),
         review=deepcopy(
             (task.construction.get("judges") or {}).get("review") or {}
         ),
