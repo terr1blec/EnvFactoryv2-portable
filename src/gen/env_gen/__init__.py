@@ -49,6 +49,7 @@ load_dotenv()
 set_tracing_disabled(True)
 
 _REGISTRY_LOCK = asyncio.Lock()
+FREE_CHECK_BOUNCES = 2 # Pre-Judge check routes that do not count against max_iterations
 MIN_REPORT_CHARS = 8000 # Reports that specify every entity and tool ran 15k+ chars; a 5.7k one listed bare names
 EVIDENCE_RETRIES = 2 # Judge re-prompts for omitted calls before the gap is charged to the code
 
@@ -178,6 +179,7 @@ class EnvGenContext:
     tool_calls: Dict[str, int] = field(default_factory=dict)
     unchanged_reminded: bool = False
     check_findings: List[str] = field(default_factory=list)
+    check_bounces: int = 0 # Pre-Judge check routes, which do not spend an iteration up to FREE_CHECK_BOUNCES
 
     # Judge
     judge_prompt: str = ""
@@ -595,6 +597,7 @@ class EnvGen(Gen):
         repeated, context.check_findings = findings == context.check_findings, findings
         if findings and not repeated:
             self.logger.logger.info("🔧 %s failed %d pre-Judge check(s)", env_name, len(findings))
+            context.check_bounces += 1
             return self._route_code_revision(context, self._check_feedback(findings), judged=False)
         if findings: # The coder could not clear them; a false positive must not end the run without a Judge
             self.logger.logger.warning("⚠️  %s repeats its check findings; judging anyway", env_name)
@@ -790,8 +793,9 @@ class EnvGen(Gen):
         context = EnvGenContext(config=self._replace_config(**overrides), id=uuid4().hex)
 
         state = EnvGenState.Researching
+        iteration = 0
         try:
-            for iteration in range(self.config.max_iterations):
+            while iteration < self.config.max_iterations:
                 self.logger.logger.info("🔄 Iter: %d | State: %s | Mode: %s", iteration, state.value, context.config.mode.name)
 
                 if state == EnvGenState.Researching:
@@ -799,11 +803,16 @@ class EnvGen(Gen):
                 elif state == EnvGenState.Drafting:
                     state = await self.draft(context)
                 elif state == EnvGenState.Coding:
+                    bounces = context.check_bounces
                     state = await self.code(context)
+                    # Exact probe feedback without a Judge round must not cost the Judge rounds the budget is for
+                    if context.check_bounces > bounces and context.check_bounces <= FREE_CHECK_BOUNCES:
+                        continue
                 elif state == EnvGenState.Judging:
                     state = await self.judge(context)
                 elif state == EnvGenState.Terminated:
                     break
+                iteration += 1
             else:
                 # Reaching the iteration ceiling is a distinct pipeline outcome
                 # from a Judge rejection or an exception. Record it explicitly so

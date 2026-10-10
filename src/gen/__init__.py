@@ -26,7 +26,7 @@ from agents.items import (
 )
 from agents.result import RunResult
 
-from src.gen.prompts import EMPTY_REPLY_PROMPT, FINALIZING_PROMPT, TOOL_PARSE_ERROR
+from src.gen.prompts import EMPTY_REPLY_PROMPT, FINALIZING_PROMPT, MISSING_TAG_PROMPT, TOOL_PARSE_ERROR
 from src.tools.tool_manager import AUTHOR_ENV
 from src.tools.world_author import WorldAuthor
 from src.tools.tool_template import get_template
@@ -662,38 +662,50 @@ class Gen(ABC):
         # The stage's first prompt (built or pre-seeded) is the contract a fresh-session retry resends
         self.context_manager.remember_prompt_contract(id, sub_id, prompt)
 
+        def fill_bare(output, output_json: dict) -> None:
+            if (
+                bare_json_tag
+                and tags == (bare_json_tag,)
+                and bare_json_tag not in output_json
+            ):
+                try:
+                    bare = strip_code_fences(output.final_output.strip()) # A ```json fence is still bare JSON
+                    bare_payload = json.loads(bare, strict=False)
+                except json.JSONDecodeError as exc:
+                    if bare.startswith("{"):
+                        raise AssertionError(
+                            f"Your {bare_json_tag} packet must contain valid JSON: {exc.msg} at "
+                            f"{json_error_context(bare, exc)}. Check brackets and "
+                            "braces there, and escape quotes and line breaks inside strings."
+                        ) from exc
+                except AttributeError:
+                    pass
+                else:
+                    if isinstance(bare_payload, dict):
+                        output_json[bare_json_tag] = bare_payload
+
+            if bare_code_tag and bare_code_tag not in output_json:
+                blocks = [code for info, code in _FENCED_CODE.findall(str(output.final_output or ""))
+                          if info in ("", "python", "py", bare_code_tag)]
+                if len(blocks) == 1:
+                    output_json[bare_code_tag] = blocks[0]
+
         output = await self._run_agent(
             agent, input=prompt, session=session, context=context,
             max_turns=self.config.max_agent_turns,
         )
         output_json = await self.log(id=id, sub_id=sub_id, agent=agent, output=output)
+        fill_bare(output, output_json)
 
-        if (
-            bare_json_tag
-            and tags == (bare_json_tag,)
-            and bare_json_tag not in output_json
-        ):
-            try:
-                bare = strip_code_fences(output.final_output.strip()) # A ```json fence is still bare JSON
-                bare_payload = json.loads(bare, strict=False)
-            except json.JSONDecodeError as exc:
-                if bare.startswith("{"):
-                    raise AssertionError(
-                        f"Your {bare_json_tag} packet must contain valid JSON: {exc.msg} at "
-                        f"{json_error_context(bare, exc)}. Check brackets and "
-                        "braces there, and escape quotes and line breaks inside strings."
-                    ) from exc
-            except AttributeError:
-                pass
-            else:
-                if isinstance(bare_payload, dict):
-                    output_json[bare_json_tag] = bare_payload
-
-        if bare_code_tag and bare_code_tag not in output_json:
-            blocks = [code for info, code in _FENCED_CODE.findall(str(output.final_output or ""))
-                      if info in ("", "python", "py", bare_code_tag)]
-            if len(blocks) == 1:
-                output_json[bare_code_tag] = blocks[0]
+        missing = [tag for tag in tags if tag not in output_json]
+        if missing and str(getattr(output, "final_output", "") or "").strip():
+            # A reply that reasoned up to its answer but never wrote the block gets one nudge, not a full retry
+            output = await self._run_agent(
+                agent, input=MISSING_TAG_PROMPT.format(tags=", ".join(f"<{tag}>...</{tag}>" for tag in missing)),
+                session=session, context=context, max_turns=self.config.max_agent_turns,
+            )
+            output_json.update(await self.log(id=id, sub_id=sub_id, agent=agent, output=output))
+            fill_bare(output, output_json)
 
         for tag in tags:
             assert tag in output_json, f"Your final output must include the XML tag <{tag}></{tag}>."

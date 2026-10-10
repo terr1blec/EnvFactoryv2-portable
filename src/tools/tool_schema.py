@@ -1,4 +1,6 @@
 import inspect
+import types
+import typing
 from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, Field
@@ -43,6 +45,14 @@ class OpenAIFunctionToolSchema(BaseModel):
     function: OpenAIFunctionSchema
 
 
+def _bare_list(annotation) -> bool:
+    if annotation is list:
+        return True
+    if typing.get_origin(annotation) in (typing.Union, types.UnionType):
+        return any(_bare_list(arg) for arg in typing.get_args(annotation) if arg is not type(None))
+    return False
+
+
 def build_schema_from_fn(fn: Callable, tool_name: Optional[str] = None) -> OpenAIFunctionToolSchema:
     """Infer the OpenAI tool schema for *fn* via ``transformers``.
 
@@ -70,6 +80,14 @@ def build_schema_from_fn(fn: Callable, tool_name: Optional[str] = None) -> OpenA
         )
 
     raw = get_json_schema(fn)
+    # transformers renders a bare `list` as an object; the model must see an array
+    try:
+        hints = typing.get_type_hints(fn)
+    except Exception:
+        hints = {}
+    for name, prop in raw["function"]["parameters"].get("properties", {}).items():
+        if prop.get("type") == "object" and _bare_list(hints.get(name)):
+            prop["type"] = "array"
     if tool_name:
         raw["function"]["name"] = tool_name
     return OpenAIFunctionToolSchema.model_validate(raw)

@@ -503,7 +503,7 @@ Preserve every cross-call invariant during the revision.
 {design_guidelines}
 
 # Improvement Feedback
-Fix the reported issues with `edit_code`, without adding unrelated mechanics, tools, or fields, and preserve behavior not identified as defective. `[Check]` items come from deterministic probes of the code: each names the exact call and outcome to fix.
+Fix the reported issues with `edit_code`, without adding unrelated mechanics, tools, or fields, and preserve behavior not identified as defective. `[Check]` items come from deterministic probes of the code: each names the exact call and outcome to fix. Address every listed item in this revision, and after each fix search the file for other occurrences of the same faulty pattern.
 {feedback}
 """
 
@@ -542,6 +542,7 @@ Each [L*] PASS must be grounded in relevant calls and observations from this att
 [L1] Tool Operability: Every exposed tool must complete at least one legitimate call from a reachable state.
     - Establish required prerequisites through the normal workflow.
     - FAIL a tool that always rejects, crashes, or requires a state that exposed tools cannot reach.
+    - Your own earlier calls may have consumed a prerequisite (the only dismissible record is already resolved); first rebuild it through the workflow, and FAIL only when no exposed tool can.
 [L2] Workflow Safety: Legitimate actions must not create unintended dead ends or bypass required prerequisites.
     - Inspect every lifecycle from source, then live-test its highest-risk one-way or non-canonical transition.
     - From source, name what leaves each non-terminal status (a tool, or a documented external or time-driven event); FAIL a status nothing can leave, or an operator-driven status no tool can enter.
