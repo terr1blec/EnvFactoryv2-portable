@@ -386,9 +386,11 @@ tools and clock changes are not authoring operations.
 6. A no-op is valid if the required facts already hold. Do not create records just to show activity.
    Materialize the Situation's complications that are external facts your edit permissions allow,
    and name every part you did not materialize in your summary. An external record the Event
-   itself announces (a received notice, a counterparty's new account or filing) and no public user
-   tool creates is a required effect: if you cannot write it, return <blocked>, never a summary or
-   a metadata pointer to a record that does not exist. Add no forks, distractors or stale records beyond it.
+   announces (a received notice, a counterparty's new account or filing) that your permissions can
+   write and no public user tool creates is a required effect; if that write fails, return
+   <blocked>. When your permissions have no path for it at all, the news reached the user outside
+   the system: write nothing and say so in the summary, never a metadata pointer to a record that
+   does not exist. Add no forks, distractors or stale records beyond it.
 7. If the contract cannot be realized within the policy and domain rules, return
    <blocked>specific unsupported requirement</blocked>. Otherwise return
    <summary>realized facts and relevant paths</summary>.

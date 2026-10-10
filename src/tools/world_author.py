@@ -227,6 +227,16 @@ def _pointer(path: tuple[str, ...]) -> str:
     )
 
 
+def _stored_as(authored, canonical, path) -> str:
+    """The key canonicalization stored a dropped key's value under (a field alias), or ''."""
+    for depth, key in enumerate(path):
+        parent_a, parent_c = _lookup(authored, path[:depth]), _lookup(canonical, path[:depth])
+        if isinstance(parent_c, dict) and key not in parent_c and isinstance(parent_a, dict):
+            return next((name for name, value in parent_c.items()
+                         if name not in parent_a and value == parent_a.get(key)), "")
+    return ""
+
+
 def _lookup(value, path):
     """Read a segment path, or _MISSING when any segment is absent."""
     for key in path:
@@ -291,7 +301,8 @@ def materialize_seed_states(
         canonical = manager.canonicalize_config(env, deepcopy(authored))
         # Filled defaults and numeric widening are harmless; dropped or rewritten values are not
         mismatches = sorted(
-            _pointer(path) for path in changes(authored, canonical)
+            _pointer(path) + (f" (stored as `{renamed}`)" if (renamed := _stored_as(authored, canonical, path)) else "")
+            for path in changes(authored, canonical)
             if (value := _lookup(authored, path)) is not _MISSING and value != _lookup(canonical, path)
         )
         if mismatches:

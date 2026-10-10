@@ -130,7 +130,8 @@ tasks, goals, answers, tool sequences, or success criteria.
    situation states only what its new event changes and never assumes earlier work is still
    pending or already resolved.
 7. Use natural-language public facts in events. Do not prescribe record ids, edit paths,
-   hidden state, or a specific tool sequence.
+   hidden state, or a specific tool sequence. State every quantity a later event's records need
+   (amounts, counts, dates) in the event itself.
 8. Use 1-{max_phases} phases and at most {max_envs} distinct environments overall.
 {scope_guideline}
 
@@ -192,6 +193,7 @@ do not describe edits, and do not preserve or patch a default fixture.
 1. Return every top-level field of each state schema (the environment's Pydantic models). Every
    record must contain all of its fields. Defaults document values but are not permission to
    omit fields; a default dict lists keys the environment reads, so keep every one of them.
+   Write each field under its Python attribute name, even when it declares an `alias`.
 2. Size the world to the situation's work. Include the persona, current phase event and
    necessary reference data, then build the remaining work as a real record set: the affected
    records the situation describes (5-9 when it gives no size) falling into at least two

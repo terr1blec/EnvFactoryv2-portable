@@ -285,6 +285,24 @@ def probe_judge_calls(manager, env: str, default_state: dict, ledger: List[Dict[
     return _probe(manager, env, cases)
 
 
+def check_aliases(manager, env: str) -> List[str]:
+    """State is stored under field names, so an alias makes Seed and the tools disagree on a key."""
+    module = manager._servers[env]["module"]
+    aliased = [
+        f"{model.__name__}.{name} (alias `{field.alias}`)"
+        for model in getattr(module, "DATABASE_SCHEMA", [])
+        for name, field in getattr(model, "model_fields", {}).items()
+        if field.alias and field.alias != name
+    ]
+    if not aliased:
+        return []
+    return [
+        "These state fields declare an alias, but state is stored and authored under the field name, "
+        "so a world written with the alias is rejected; rename the field to its key and drop the alias: "
+        + "; ".join(aliased[:MAX_REPORTED])
+    ]
+
+
 def run_checks(manager, env: str) -> List[str]:
     """Findings of the pre-Judge checks, as feedback for the CodeAgent."""
-    return check_clock(manager, env) + probe_default_world(manager, env)
+    return check_aliases(manager, env) + check_clock(manager, env) + probe_default_world(manager, env)

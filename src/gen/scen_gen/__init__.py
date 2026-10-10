@@ -116,6 +116,27 @@ def _manifest_items(value, situation: str) -> list[dict]:
     return items
 
 
+def _nearest(state: dict, pointer) -> tuple[str, object]:
+    """The deepest ancestor of a pointer that resolves, and its value."""
+    parts = str(pointer).split("/")
+    for depth in range(len(parts) - 1, 0, -1):
+        parent = "/".join(parts[:depth])
+        try:
+            return parent, _resolve_pointer(state, parent)
+        except (KeyError, IndexError, TypeError, ValueError):
+            continue
+    return "", None
+
+
+def _unresolved(state: dict, pointer) -> str:
+    """Name where an unresolved pointer stops, so a retry can fix the key instead of guessing."""
+    parent, value = _nearest(state, pointer)
+    if isinstance(value, dict):
+        keys = sorted(map(str, value))
+        return f"{pointer} (stops at {parent or '/'}, which has {keys[:8]}{' ...' if len(keys) > 8 else ''})"
+    return f"{pointer} (stops at {parent or '/'})"
+
+
 def _seed_manifest(value, state: dict, situation: str) -> list[dict]:
     """Check that each claimed complication exists at its `paths` and each undone piece of work is `absent`."""
     manifest = _manifest_items(value, situation)
@@ -126,7 +147,7 @@ def _seed_manifest(value, state: dict, situation: str) -> list[dict]:
             try:
                 values.append(_resolve_pointer(state, pointer))
             except (KeyError, IndexError, TypeError, ValueError):
-                missing.append(str(pointer))
+                missing.append(_unresolved(state, pointer))
         # A null field can be undone work; a claim resting only on empty collections plants nothing
         if values and len(values) == len(item.get("paths", [])) and all(isinstance(v, (dict, list)) and not v for v in values):
             empty.append(item["claim"])
@@ -139,14 +160,10 @@ def _seed_manifest(value, state: dict, situation: str) -> list[dict]:
                 if found not in (None, "", [], {}):
                     present.append(f"{pointer} ({item['claim']})")
                 continue
-            # Every collection is materialized, so only a record or field below one may be missing
-            parent = str(pointer).rsplit("/", 1)[0]
-            try:
-                container = _resolve_pointer(state, parent) if parent.count("/") >= 2 else None
-            except (KeyError, IndexError, TypeError, ValueError):
-                container = None
-            if not isinstance(container, (dict, list)):
-                missing.append(str(pointer))
+            # Every collection is materialized, so a missing record or its field must sit in an existing collection
+            parent, container = _nearest(state, pointer)
+            if parent.count("/") < 2 or not isinstance(container, (dict, list)):
+                missing.append(_unresolved(state, pointer))
     if missing:
         raise ModelOutputValidationError(
             f"Manifest paths do not resolve in the seeded state: {missing[:10]}. Each path is "
@@ -340,21 +357,26 @@ class ScenGen(Gen):
 
     def _planning_notes(self, env_names: Optional[List[str]]) -> dict:
         """Expose only the existing-state paths available to later events."""
+        def scope(path: str) -> str:
+            parts = [part for part in str(path).strip("/").split("/") if part]
+            if "*" not in parts:
+                return f"{' '.join(parts)} (new or changed records)"
+            star = parts.index("*")
+            return f"{' '.join(parts[star + 1:]) or 'any field'} of existing {' '.join(parts[:star])} records only"
+
         notes = {}
         for env in env_names or self.tool_manager.servers:
-            paths = self.tool_manager.authoring_policy(env).get("advance", [])
-            labels = [
-                str(path).strip("/").replace("/*/", " ").replace("/", " ")
-                for path in paths
-                if str(path).strip("/")
+            paths = [
+                path for path in self.tool_manager.authoring_policy(env).get("advance", [])
+                if str(path).strip("/") not in ("", "current_time", "current_date")
             ]
             notes[env] = (
                 "When this environment is new, Seed constructs its complete state. "
                 "Later external events may change: "
-                + (", ".join(labels) if labels else "nothing except runtime clock effects")
-                + ". Every other collection changes only through the user's own task, so a later "
-                "event never states that such a record already exists or was updated: describe the "
-                "external news, and leave recording it to the task."
+                + ("; ".join(scope(path) for path in paths) if paths else "nothing except runtime clock effects")
+                + ". No later event can add or change any other record here, so a later event never "
+                "states that such a record exists or was updated: deliver that news to the user "
+                "outside the system (a call or an email they read), and leave recording it to the task."
             )
         return notes
 
