@@ -416,7 +416,8 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
   collection every row is stored under exactly this field's value, so a composite-keyed dict is
   not a collection) and optional
   `counter` (exact JSON pointer to its numeric ID counter: an int field, or a key of a
-  `Dict[str, int]` field, where a missing key counts as 0). The host assumes a base-10 numeric suffix
+  `Dict[str, int]` field, where a missing key counts as 0). The counter must be a declared state
+  field (`order_seq: int = 0`); omit `counter` when ids are allocated by scanning the collection. The host assumes a base-10 numeric suffix
   and stores the next ID by default. `counter_prefix`, `counter_base`, `counter_offset` and
   `counter_pattern` only qualify a declared `counter`; omit all of them when the collection has no
   counter. Declare `counter_prefix` when only IDs with one exact prefix

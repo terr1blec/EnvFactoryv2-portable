@@ -20,7 +20,8 @@ UNKNOWN_ID = "zz_unknown_404"
 IMPOSSIBLE_DATE = "2025-02-31"
 MAX_REPORTED = 8 # Findings per kind; more add tokens without new information
 
-_READ_VERBS = ("get", "list", "search", "find", "lookup", "view", "describe", "query", "preview")
+_READ_VERBS = ("get", "list", "search", "find", "lookup", "view", "describe", "query", "preview", "check")
+_WRITE_PHRASES = ("check_in", "check_out") # Read verbs that also start a write tool's name
 _DATE_WORDS = {"date", "at", "on", "time", "datetime", "timestamp", "utc", "deadline", "until", "since", "day"}
 _DATE_HINTS = re.compile(r"\bdate\b|iso[- ]?8601|yyyy-mm-dd|timestamp", re.IGNORECASE)
 _TIME_HINTS = re.compile(r"time|_at$|utc|timestamp|hh:mm", re.IGNORECASE)
@@ -160,6 +161,45 @@ def _invalid_values(name: str, spec: dict) -> List[Any]:
     return []
 
 
+def _is_read(short: str) -> bool:
+    return short.split("_", 1)[0] in _READ_VERBS and not short.startswith(_WRITE_PHRASES)
+
+
+def _lazy_reads(manager, env: str, state: dict, ledger: List[Dict[str, Any]]) -> List[str]:
+    """Reads replayed on the Judge's final world after time passes; a read that settles overdue work writes."""
+    clock_field = next((f for f in CLOCK_FIELDS if _parse_clock(state.get(f))), None)
+    if clock_field is None:
+        return []
+    later = (_parse_clock(state[clock_field]) + timedelta(days=400)).isoformat().replace("+00:00", "Z")
+    advanced = manager.advance_state(env, state, later)
+    client_id, writes, seen = f"{env}-lazy", [], set()
+    try:
+        for entry in ledger:
+            tool, args = entry.get("tool_name"), entry.get("arguments")
+            args = json.loads(args) if isinstance(args, str) and args.strip().startswith("{") else args
+            key = json.dumps([tool, args], sort_keys=True, default=str)
+            if not isinstance(tool, str) or not isinstance(args, dict) or key in seen or not _is_read(tool.split("_", 1)[-1]):
+                continue
+            seen.add(key)
+            manager.close_client(client_id)
+            manager.get_or_create_client(client_id, copy.deepcopy(advanced))
+            before = manager.get_config(client_id)
+            if manager.call_tool(client_id, tool, args).startswith("Error calling "):
+                continue
+            after = manager.get_config(client_id)
+            if before != after:
+                writes.append(f"{tool.split('_', 1)[-1]}({json.dumps(args, ensure_ascii=False)}) changed {_changed_paths(before, after)}")
+    finally:
+        manager.close_client(client_id)
+    if not writes:
+        return []
+    return [
+        "Once time had passed, these read tools changed state on the Judge's final world; a read never "
+        "writes, so apply time-driven effects in a module-level `advance(state, new_time)` hook or compute "
+        "them into the returned copy: " + "; ".join(writes[:MAX_REPORTED])
+    ]
+
+
 def _render_call(tool: str, name: str, value: Any, base: dict) -> str:
     others = ", other arguments valid" if set(base) - {name} else ""
     return f"{tool.split('_', 1)[-1]}({name}={json.dumps(value, ensure_ascii=False)}{others})"
@@ -198,7 +238,7 @@ def _probe(manager, env: str, cases: Iterable[Tuple[dict, str, dict]]) -> List[s
                 continue # A crash would be blamed on the probed argument, not the guessed baseline
             after = manager.get_config(client_id)
             short = tool.split("_", 1)[-1]
-            if short.split("_", 1)[0] in _READ_VERBS and before != after:
+            if _is_read(short) and before != after:
                 writes.append(f"{short}({json.dumps(base, ensure_ascii=False)}) changed {_changed_paths(before, after)}")
             for name, spec in properties.get(tool, {}).items():
                 for bad in _invalid_values(name, spec):
@@ -261,7 +301,7 @@ def probe_default_world(manager, env: str) -> List[str]:
 def probe_judge_calls(manager, env: str, default_state: dict, ledger: List[Dict[str, Any]]) -> List[str]:
     """Replay the Judge's calls; probe the first state-changing success of each tool from its own pre-state."""
     client_id = f"{env}-replay"
-    cases, probed = [], set()
+    cases, probed, final = [], set(), None
     try:
         manager.close_client(client_id)
         manager.get_or_create_client(client_id, copy.deepcopy(default_state))
@@ -280,9 +320,10 @@ def probe_judge_calls(manager, env: str, default_state: dict, ledger: List[Dict[
                     and manager.get_config(client_id) != before):
                 probed.add(tool)
                 cases.append((before, tool, args))
+        final = manager.get_config(client_id)
     finally:
         manager.close_client(client_id)
-    return _probe(manager, env, cases)
+    return _probe(manager, env, cases) + (_lazy_reads(manager, env, final, ledger) if final else [])
 
 
 def check_aliases(manager, env: str) -> List[str]:

@@ -35,6 +35,13 @@ def validate_authoring_compatibility(manager, env: str) -> dict:
     for mode in ("seed", "advance"):
         author = WorldAuthor(manager, {env: deepcopy(state)}, [env], mode)
         author.validate()
+    # Seed hands complete states to the same materializer; a default world it rejects cannot be seeded
+    clock = next((state[f] for f in ("current_time", "current_date") if isinstance(state.get(f), str)),
+                 "2025-01-01T00:00:00Z")
+    try:
+        materialize_seed_states(manager, {env: deepcopy(strict_state)}, [env], clock)
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        raise ValueError(f"{env} default world fails Seed materialization: {exc}") from exc
     return {"environment": env, "status": "compatible"}
 
 
