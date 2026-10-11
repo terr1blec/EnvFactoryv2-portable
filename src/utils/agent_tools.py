@@ -460,8 +460,7 @@ _TOOL_BUDGET = {
 
 def _code_path(ctx: RunContextWrapper) -> Path:
     """Resolve the code file path for the env under construction."""
-    context = ctx.context
-    return context.config.temp_folder / f"{context.env_name}_code.py"
+    return ctx.context.code_path # The per-run path EnvGen validates
 
 def _over_budget(ctx: RunContextWrapper, tool: str, guidance: str) -> Optional[str]:
     """Return a refusal message if `tool`'s per-round budget is spent, else None (never records the call itself)."""
