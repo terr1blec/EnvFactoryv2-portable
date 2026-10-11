@@ -251,6 +251,7 @@ class Verdict:
     code_hash: str = ""
     default_state_hash: str = ""
     check_findings: List[str] = field(default_factory=list)
+    incomplete: bool = False # The audit ran out of steps without a usable result
 
 
 def verdict_artifact(verdict: Optional[Verdict]) -> dict:

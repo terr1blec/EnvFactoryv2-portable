@@ -23,6 +23,11 @@ def render_state_diff(initial_state: dict, final_state: dict) -> str:
     return "\n\n".join(blocks) if blocks else "No environment state changed."
 
 
+def current_time_note(current_time: str) -> str:
+    """The system-prompt suffix that gives the assistant the world clock it was validated with."""
+    return f"\n\nCurrent time: {current_time or 'unspecified'}"
+
+
 FINAL_REPLY = "final_reply" # Event name of the attempt's closing message to the user
 
 

@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import traceback
 from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional, Sequence
 
-from src.gen.evidence import FINAL_REPLY, final_reply_text, last_payload, normalize_trajectory
+from src.gen.evidence import FINAL_REPLY, current_time_note, final_reply_text, last_payload, normalize_trajectory
 from src.gen.grade_gen.prompts import (
     CONTRAST_AGENT_PROMPT,
     CONTRAST_EDIT_PROMPT,
@@ -35,6 +36,20 @@ if TYPE_CHECKING:
 
 MAX_CASE_REPAIRS = 1 # A rollout case that misses its label or never finishes is re-run once with that outcome
 NO_EDITS = {"near_misses": {}, "rejected": {}}
+# Refusals of the edit author's own arguments (unknown or stale id, invalid field value), not of the mistake
+AUTHOR_ERROR = re.compile(
+    r"not[ _]found|does not exist|no [a-z ]+ with id"
+    r"|\"(?:message|detail)\":\s*\"invalid (?!state)[a-z _-]*\.?\""
+    r"|invalid or expired|invalid_rate|type_invalid|unselectable|no longer selectable"
+    r"|are required|must be (?:a|an)\b|must be greater|invalid [a-z_]+ '",
+    re.IGNORECASE,
+)
+
+
+def is_business_refusal(result: object) -> bool:
+    """Whether a tool error is the environment refusing the mistaken action, not the author's own arguments."""
+    text = str(result)
+    return is_tool_error(result) and not text.startswith("Error calling ") and not AUTHOR_ERROR.search(text)
 
 
 class ContrastCaseError(ValueError):
@@ -135,7 +150,7 @@ async def rollout_case(gen, context, task, *, case_id, provenance, instruction,
     """Run one case on disposable public-tool clients; a repair continues the case's session."""
     agent = gen.contrast_agent.clone(instructions=(
         gen.template.build_system(CONTRAST_AGENT_PROMPT, context.assistant_tools)
-        + f"\n\nCurrent time: {context.current_time or 'unspecified'}"
+        + current_time_note(context.current_time)
     ))
     if repair_feedback:
         # The session already holds the brief and the failed attempt; only the world restarts
@@ -209,7 +224,7 @@ async def execute_contrast_case(
         failure = f"{case_id} edited plan failed: {error}" if error else ""
         last = next((step["tools"][-1].get("result") for step in reversed(attempt.trajectory)
                      if step.get("role") == "tool" and step.get("tools")), None)
-        refused = bool(error) and is_tool_error(last) and not str(last).startswith("Error calling ")
+        refused = bool(error) and is_business_refusal(last)
     else:
         refused = False
         if repair_attempt:
@@ -273,7 +288,7 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
     own session and world, concurrently with the edits.
     """
     task.construction["input_identity"] = evidence.input_identity(gen, context, task)
-    for key in ("cases", "failed_case", "contrast_repairs", "edit_rejections"):
+    for key in ("cases", "failed_case", "contrast_repairs", "edit_rejections", "env_refused_checks"):
         task.construction.pop(key, None)
     checks = {check.id: check for check in task.spec.checks}
     check_ids = set(checks)
@@ -329,6 +344,14 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
                     "failure": failed["error"],
                 }, ensure_ascii=False, indent=2)
 
+    def set_refused(check_id: str, refused: bool) -> None:
+        # The latest failed attempt decides: a redo the environment accepts clears the exemption
+        listed = task.construction.setdefault("env_refused_checks", [])
+        if refused and check_id not in listed:
+            listed.append(check_id)
+        elif not refused and check_id in listed:
+            listed.remove(check_id)
+
     async def near_miss(check_id: str, edit: dict) -> Optional[dict]:
         case_id, case = f"near_miss_{check_id}", None
         try:
@@ -342,9 +365,7 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
                 raise
             failed = {**record_failure(case_id, exc, case), "executor": "edit"}
             failures[check_id] = failed["error"]
-            if getattr(exc, "env_refused", False):
-                refused = task.construction.setdefault("env_refused_checks", [])
-                refused.extend([check_id] if check_id not in refused else [])
+            set_refused(check_id, getattr(exc, "env_refused", False))
             task.construction.setdefault("contrast_repairs", []).append(failed)
             return None
 

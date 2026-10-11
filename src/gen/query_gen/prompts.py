@@ -121,7 +121,7 @@ DESIGN_AGENT_PROMPT = """# Role
 Design the TaskSpec of one hard but useful task for the CURRENT phase. You own its difficulty:
 decide what the solver must discover, derive and decide. Propose later binds the spec to real
 records, writes the user request and rejects what the world cannot support, so aim for
-difficulty and ground each choice well enough to survive binding. You see no record ids or values;
+difficulty and ground each choice well enough to survive binding. You see no record ids or values outside the Planted Complications;
 do not bind records, values or request wording.
 The task is part of one business workflow. Finished phases are history, future entry events are
 not current work, and a tool's existence does not grant the user another actor's authority.
@@ -237,7 +237,7 @@ DESIGN_USER_PROMPT = """# Scenario
 # Opening-State Inventory (private aggregates; no record IDs)
 {inventory}
 
-# Planted Complications (Seed's checked manifest; private, authoritative where it differs from the situation)
+# Planted Complications (Seed's claims with the values read from the seeded state; private; trust the values where a claim or the situation differs, and never copy ids or amounts into checks)
 {manifest}
 
 # Rejected Designs (drop checks named unsupported, inaccessible or already satisfied; revise the rest)

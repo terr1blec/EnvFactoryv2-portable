@@ -64,6 +64,13 @@ async def propose(
         for call in step.get("tools", [])
     ]
     exploration["tool_calls"] = len(exploration["tools"])
+    # Distinct calls with their arguments, so the host can reuse a read that exposed a record id
+    seen = exploration.setdefault("calls", [])
+    for step in trajectory:
+        for call in step.get("tools", []) if step.get("role") == "assistant" else []:
+            entry = {"tool": call["name"], "arguments": call.get("arguments") or {}}
+            if isinstance(entry["arguments"], dict) and entry not in seen:
+                seen.append(entry)
     if reason != "assistant_final":
         raise ModelOutputValidationError(f"Propose did not finish a valid final reply ({reason}).")
     final_text = trajectory[-1].get("content", "")
@@ -117,3 +124,12 @@ def proposal_feedback(task: Task, failure: str) -> str:
         "# Failed proposal\n"
         f"{json.dumps(proposal, ensure_ascii=False, indent=2)}"
     )
+
+
+_BLOCKING_REASONS = {"unsupported_transition", "no_eligible_option", "inaccessible_evidence"}
+
+
+def repeated_block(rejected: list) -> str:
+    """The shared reason when the last two Design drafts died on the same world block, else empty."""
+    reasons = [failure.partition(": ")[0] for _, failure in rejected[-2:]]
+    return f"{reasons[0]} twice" if len(reasons) == 2 and reasons[0] == reasons[1] in _BLOCKING_REASONS else ""

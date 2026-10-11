@@ -266,6 +266,7 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         task.grade_trustworthy = grade_context.trustworthy
         task.construction["audit_cases"] = deepcopy(grade_context.audit_trials)
         task.construction["audit_rejections"] = deepcopy(grade_context.audit_rejections)
+        task.construction["env_refused_checks"] = list(grade_context.env_refused_checks)
         task.construction["cases"] = deepcopy(grade_context.trials[1:])
         task.construction["grade_feedback"] = deepcopy(grade_context.grade_feedback)
         task.construction["grade_validation_findings"] = deepcopy(grade_context.validation_findings)

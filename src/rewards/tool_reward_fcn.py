@@ -87,6 +87,10 @@ def compute_tool_reward_fcn(
                 "using initial_state as final_state"
             )
         report = grade_fcn.evaluate(trajectory, initial_state, final_state)
+        if report.error:
+            # A crashing grader is not a graded 0: graded stays 0 so the sample can be told apart
+            logger.warning(f"⚠️ compute_tool_reward_fcn: grade function failed: {report.error}")
+            return _reward()
 
         gt_calls = to_JSON(ground_truth)
         sol_calls, n_fail = parse_tool_calls(solution_str, tool_format)

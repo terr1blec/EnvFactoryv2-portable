@@ -1,11 +1,16 @@
 """Persist one lifecycle as a self-contained task folder; layout in src/gen/query_gen/README.md."""
 from copy import deepcopy
 import json
+import re
 from pathlib import Path
+
+from src.utils.provenance import run_id, utc_now
 
 PLAN = "plan.json"
 LIFECYCLE = "lifecycle.json"
+STATUS = "status.json"
 DRAFT_REWARD = "reward_draft.py"
+_EXCEPTION_LINE = re.compile(r"^([A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt|Blocked|Exhausted|Cancelled))\b:?\s*(.*)$")
 
 
 def _write(path: Path, value) -> None:
@@ -20,9 +25,72 @@ def _write(path: Path, value) -> None:
     pending.replace(path)
 
 
+def _error_parts(error: str | None) -> tuple[str, str]:
+    """Exception type and message from a traceback or a one-line error, message cut to 500 chars."""
+    lines = [line.rstrip() for line in (error or "").splitlines() if line.strip()]
+    for index in range(len(lines) - 1, -1, -1):
+        if match := _EXCEPTION_LINE.match(lines[index]):
+            return match[1], " ".join([match[2], *lines[index + 1:]]).strip()[:500]
+    return "", (lines[-1] if lines else "")[:500]
+
+
+def save_status(folder: Path, *, stage: str, outcome: str, reason_code: str = "",
+                error: str | None = None, phases: list | None = None) -> None:
+    """status.json: stage plan|seed|query|done, outcome running|completed|partial|failed|blocked; phases=None keeps the last list.
+
+    run_id is the run that last updated the folder; plan.json keeps the run that planned it.
+    """
+    path = Path(folder) / STATUS
+    try:
+        previous = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        previous = {}
+    error_type, error_message = _error_parts(error)
+    _write(path, {
+        "run_id": run_id(), "stage": stage, "outcome": outcome,
+        "reason_code": reason_code, "error_type": error_type, "error_message": error_message,
+        "phases": previous.get("phases", []) if phases is None else phases, "updated_at": utc_now(),
+    })
+
+
+def skip_code(skip_reason: str) -> str:
+    """The reason category of a ladder block, from its `ladder_blocked:<code>: <evidence>` reason."""
+    head, _, rest = skip_reason.partition(":")
+    return rest.partition(":")[0].strip() if head == "ladder_blocked" and rest else ""
+
+
+def _lifecycle_status(sample: dict) -> dict:
+    """The save_status fields for a lifecycle sample."""
+    phases, qualified = [], {}
+    for scenario in sample["scenarios"]:
+        for turn in scenario["turns"]:
+            task = turn["best_task"]
+            qualified[task["covered"][0]] = task.get("grade_trustworthy") is True
+        phases += [{"phase": phase["id"], "status": phase["status"], "skip_code": skip_code(phase.get("skip_reason", "")),
+                    "qualified": qualified.get(phase["id"])} for phase in scenario["phases"]]
+    if sample["status"] != "finalized":
+        return {"stage": "query", "outcome": "running", "phases": phases}
+    skipped = next((phase["skip_code"] or "ladder_blocked" for phase in phases if phase["status"] == "skipped"), "")
+    done = any(phase["status"] == "done" for phase in phases)
+    if sample.get("error"):
+        outcome, reason = "failed", "pipeline_error"
+    elif sample["outcome"] == "succeeded":
+        outcome, reason = "completed", ""
+    elif skipped:
+        outcome, reason = ("partial" if done else "blocked"), skipped
+    else:
+        outcome, reason = ("partial" if done else "failed"), "incomplete"
+    return {"stage": "done", "outcome": outcome, "reason_code": reason, "error": sample.get("error"), "phases": phases}
+
+
 def save_plan(folder: Path, plan: dict) -> None:
     """The PlanAgent outcome, before Seed or any phase work."""
-    _write(Path(folder) / PLAN, plan)
+    folder = Path(folder)
+    _write(folder / PLAN, {**plan, "run_id": run_id()})
+    if not (folder / STATUS).is_file():
+        phases = [{"phase": f"phase_{i + 1}", "status": "pending", "skip_code": "", "qualified": None}
+                  for i in range(len(plan.get("phases", [])))]
+        save_status(folder, stage="plan", outcome="running", phases=phases)
 
 
 def phase_name(scenario: dict, turn: dict) -> str:
@@ -66,6 +134,7 @@ def save_task(sample: dict, folder: Path, tool_manager) -> Path:
             names.append(previous := name)
         scenario["turns"] = names
     _write(folder / LIFECYCLE, header)
+    save_status(folder, **_lifecycle_status(sample))
     return folder
 
 

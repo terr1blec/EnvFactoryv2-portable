@@ -338,6 +338,7 @@ class QueryGen(Gen):
         repairs = 0
         designs = 0
         mechanical_repaired = False # One extra repair per Design for a plan that failed mechanically
+        blocked = "" # Set when two Designs in a row hit the same world block, which a third cannot fix
 
         # Propose repairs stay within their Design draft, so mechanical failures cannot starve redesign
         while design_spec is not None or designs < self.config.max_designs:
@@ -404,6 +405,8 @@ class QueryGen(Gen):
                 design_spec = None
                 feedback = ""
                 repairs = 0
+                if blocked := propose.repeated_block(rejected):
+                    break
                 continue
 
             if proposal is not None:
@@ -421,7 +424,9 @@ class QueryGen(Gen):
                     )
                     self._reject(task, "unverified", failure)
                     mechanical = True
-                elif underived := execute.underived_identifiers(context, task):
+                elif (underived := execute.underived_identifiers(context, task)) and not execute.insert_missing_reads(
+                    self, context, task,
+                ):
                     # Checked in code so the same plan shape is never both accepted and rejected
                     failure = (
                         "Plan derivability: " + "; ".join(underived) + ". No earlier result in tool_calls, "
@@ -482,9 +487,11 @@ class QueryGen(Gen):
         self._discard_turn(
             context,
             current,
-            "construction_budget_exhausted",
+            "repeated_world_block" if blocked else "construction_budget_exhausted",
             evidence=(
-                current.validity_evidence
+                f"Stopped after two Designs rejected for {blocked}: {current.validity_evidence}"
+                if blocked
+                else current.validity_evidence
                 if current
                 else "No candidate passed Review and both Judges."
             ),

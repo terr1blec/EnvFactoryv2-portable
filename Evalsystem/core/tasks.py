@@ -10,6 +10,7 @@ from ..runtime.manager import EvaluationToolManager
 from ..runtime.prompts import SOLVER_INSTRUCTION
 from .storage import read, write
 from .config import ROOT
+from src.utils.data_root import resolve_data_path
 from src.utils.query_sample import load_query_sample, load_environment_registry, query_sample_paths
 
 
@@ -173,7 +174,7 @@ def _load_query_tasks(selections):
 
 def freeze_tasks(tasks, run_dir):
     for task in tasks:
-        registry = load_environment_registry(ROOT / task.pop('registry_source'))
+        registry = load_environment_registry(resolve_data_path(task.pop('registry_source')))
         frozen = {}
         missing = set(task['envs']) - set(registry)
         if missing:

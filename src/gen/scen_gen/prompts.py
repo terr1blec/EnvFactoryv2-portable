@@ -98,7 +98,9 @@ tasks, goals, answers, tool sequences, or success criteria.
   preferences. Seed can construct complete databases for environments when they first enter
   the lifecycle, so do not bind the persona to a built-in fixture.
 - Environment descriptions and public tools are authoritative capability boundaries. Do not
-  invent tools, integrations, approvals, or cross-system relationships.
+  invent tools, integrations, approvals, or cross-system relationships. A tool's listed
+  parameters are all it accepts: do not plan work (a signature confirmation, an unsupported
+  carrier or type) that no tool parameter or value can perform.
 - Optional web research may improve domain realism but cannot override supplied capabilities.
 
 # Planning Rules
@@ -127,8 +129,11 @@ tasks, goals, answers, tool sequences, or success criteria.
    situation affecting an existing environment must fit that environment's supplied
    later-event change scope: a collection outside that scope gains no new or changed rows, so
    leave such facts out. The earlier turn's outcome is unknown when you plan, so a later
-   situation states only what its new event changes and never assumes earlier work is still
-   pending or already resolved.
+   situation states only what its new event changes. It never says the user or assistant
+   already created, filed, registered, purchased, selected or confirmed anything, never refers
+   to "earlier work" or the first phase, and never assumes earlier work is still pending or
+   already resolved. A later event names only records the preceding situation described or the
+   event itself delivers, never an unseen "Lease 3" or "the earlier APD".
 7. Use natural-language public facts in events. Do not prescribe record ids, edit paths,
    hidden state, or a specific tool sequence. State every quantity a later event's records need
    (amounts, counts, dates) in the event itself.
@@ -215,6 +220,10 @@ do not describe edits, and do not preserve or patch a default fixture.
 5. Useful records must be discoverable through the supplied public tools without hidden ids.
 6. The runtime owns clocks and reconciles declared counters, but those fields must still be
    present with schema-valid values in the complete state.
+7. The host enforces the listed authoring invariants: satisfy their arithmetic exactly (sums,
+   rates, per-unit schedules) and reuse the listed reference keys instead of inventing others.
+   Convert dates to numeric timestamps from the given Unix epoch (N days = N*86400 seconds):
+   a deadline still open lies after it, closed history before it.
 
 # Output
 Return exactly one `<seed>` tag containing strict JSON:
@@ -230,13 +239,21 @@ must be missing, null or empty because the work is undone (cite a false flag in 
 Paths start with the environment name and address records by their key; never cite a counter
 or a child path the schema lacks. Name the specific record or field that is missing, not a whole
 collection that settled history also fills, and never empty a collection or drop a record to
-make a claim true. The host checks that every `paths` entry exists and every
-`absent` entry is empty or missing under an existing collection; the manifest stays private to
-the task author. When the situation's
-complications all lie in existing lifecycle state, the manifest may be [].
+make a claim true. The host reads each cited path from your state and shows the task author
+"claim - path = value", so a claim must match the values. A claim whose `paths` entry does not
+resolve, or whose `absent` record exists, is dropped. The manifest stays private to the task
+author. When the situation's complications all lie in existing lifecycle state, the manifest may be [].
 
 The seed object must contain exactly the environments requested by the host. Emit no tool
-calls, wrapper fields, commentary, patch operations, or tags besides `<seed>` and `<manifest>`.
+calls, wrapper fields, commentary, or tags besides `<seed>`, `<manifest>` and, when correcting, `<fix>`.
+
+# Corrections
+When the host rejects your seed, do not resend it. Reply with only edits to your last `<seed>`:
+<fix>[{"path": "/ExactEnvironmentName/collection/record_key/field", "value": 1.5},
+ {"path": "/ExactEnvironmentName/collection/record_key", "remove": true}]</fix>
+A path sets or adds the value at that pointer (a list takes "-" to append); a missing parent
+fails the edit. Address a list row by its id (`/Env/lines/3`), never by position. Add a corrected `<manifest>` only when a claim changes. Resend a complete
+`<seed>` only when the edits are impractical.
 """
 
 SEED_AGENT_USER_PROMPT = """# Scenario
@@ -247,6 +264,7 @@ SEED_AGENT_USER_PROMPT = """# Scenario
 
 # Phase Time
 {time}
+Unix epoch seconds now: {epoch}
 
 # Current Phase Event
 {opening_event}
@@ -259,6 +277,9 @@ SEED_AGENT_USER_PROMPT = """# Scenario
 
 # Existing lifecycle state (context only; do not return or modify it)
 {existing_state}
+
+# Authoring invariants and default reference data (the host rejects violations)
+{invariants}
 
 # Complete state schemas
 {schema}

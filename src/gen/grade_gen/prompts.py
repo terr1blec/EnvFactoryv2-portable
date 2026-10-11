@@ -142,7 +142,7 @@ AUDIT_AGENT_USER_PROMPT = """# Visible Attempts (including executed audit cases)
 # Checks without a failing case
 {uncovered}
 
-Propose at most {remaining} executable cases.
+Propose at most {remaining} executable cases.{required}
 """
 
 

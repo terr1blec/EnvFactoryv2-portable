@@ -2,11 +2,13 @@
 
 from contextlib import contextmanager
 from copy import deepcopy
+import ast
 import ctypes
 import inspect
 import json
 import logging
 import os
+import re
 import signal
 import threading
 from functools import lru_cache
@@ -25,6 +27,10 @@ logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
 CLOCK_ENV = "Clock"
 # Seed/Advance-only state authoring; hidden from the Solve agent
 AUTHOR_ENV = "Author"
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit - 15] + " ...(truncated)"
+
 
 TOOL_CALL_TIMEOUT = 20.0 # Seconds; a generated tool that loops would otherwise freeze the event loop
 
@@ -249,6 +255,75 @@ class ToolManager:
                 )
             blocks.append(f"## {server_name}\n{body}")
         return "\n\n".join(blocks)
+
+    def seed_context(self, servers: List[str], max_chars: int = 6000) -> str:
+        """Per server, the authoring-hook source and the default world's reference data a Seed author must match."""
+        blocks = []
+        for name in servers:
+            hook = self._hook_source(name, max_chars)
+            reference = self._reference_data(name, max_chars)
+            if hook or reference:
+                blocks.append(f"## {name}\n" + "\n\n".join(filter(None, (
+                    f"Invariants the host enforces (source):\n{hook}" if hook else "",
+                    f"Default reference data (the keys the tools read; reuse them):\n{reference}" if reference else "",
+                ))))
+        return "\n\n".join(blocks)
+
+    def _hook_source(self, server_name: str, max_chars: int) -> str:
+        """Source of the module's validation hooks plus the module-level helpers and constants they use."""
+        try:
+            source = self._servers[server_name]["source_code"].decode("utf-8")
+            tree = ast.parse(source)
+        except (KeyError, SyntaxError, UnicodeDecodeError):
+            return ""
+        top = {}
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                top[node.name] = node
+            elif isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id.lstrip("_").isupper():
+                        top[target.id] = node
+        pending, seen = [n for n in ("validate_authoring", "validate_state") if n in top], []
+        while pending:
+            name = pending.pop(0)
+            if name in seen:
+                continue
+            seen.append(name)
+            pending += [n.id for n in ast.walk(top[name]) if isinstance(n, ast.Name) and n.id in top]
+        pieces = [ast.get_source_segment(source, top[name]) or "" for name in seen if name != "AUTHORING_POLICY"]
+        return _clip("\n\n".join(piece for piece in pieces if piece), max_chars)
+
+    def _reference_data(self, server_name: str, max_chars: int) -> str:
+        """Compact reference/config/rate tables of the default world, one line per entry; bulk records are left out."""
+        try:
+            world = self.default_world(server_name)
+        except Exception:
+            return ""
+
+        def compact(value):
+            if isinstance(value, dict):
+                value = {k: compact(v) for k, v in value.items()}
+                return {k: v for k, v in value.items() if v not in ("", None, {}, [])}
+            return [compact(v) for v in value] if isinstance(value, list) else value
+
+        lines = []
+        for field, value in world.items():
+            if not isinstance(value, (dict, list)) or not value or not re.search(
+                    r"refer|catalog|rate|schedul|table|lookup|polic|config|setting|constant|fee|tax|threshold", field, re.I):
+                continue
+            groups = {}
+            for key, item in (value.items() if isinstance(value, dict) else [("", value)]):
+                groups.setdefault(str(key).split("|")[0] if "|" in str(key) else None, []).append((key, item))
+            for group, entries in groups.items():
+                # A table spread over `table|code` keys shows a few rows, since the rest repeat their shape
+                shown = entries[:3] if group is not None and len(entries) > 5 else entries
+                for key, item in shown:
+                    dumped = json.dumps(compact(item), ensure_ascii=False, separators=(",", ":"), default=str)
+                    lines.append(f"/{field}" + (f"/{key}" if key != "" else "") + f" = {_clip(dumped, 400)}")
+                if len(shown) < len(entries):
+                    lines.append(f"/{field}/{group}|... (+{len(entries) - len(shown)} more rows of the same shape)")
+        return _clip("\n".join(lines), max_chars)
 
     def _value_domains(self, server_name: str, max_chars: int = 2000) -> str:
         """Render a server module's ALL-CAPS string collections as reference constants."""

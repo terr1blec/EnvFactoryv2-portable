@@ -65,6 +65,8 @@ def _retry_prompt(error: BaseException, contract: str, *, fresh_session: bool, o
         return f"A previous attempt at this task was rejected: {failure}\nAvoid that failure.\n\n{contract}"
     if out_of_turns:
         return "⚠️ Maximum turns reached. Stop and finalize your output now."
+    if "Reply with only" in str(error): # The error already names the reply format
+        return str(error)
     return f"{error}\n\nCorrect the issue above. The task and its output format are unchanged."
 
 

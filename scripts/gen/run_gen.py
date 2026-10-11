@@ -10,6 +10,7 @@ from src.gen import Gen
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
 from src.gen.scen_gen import ScenGen, ScenGenConfig
+from src.utils.provenance import recorded
 
 logger = logging.getLogger(__name__)
 
@@ -39,20 +40,23 @@ async def run_scengen() -> None:
     if environment_config := os.getenv("ENVIRONMENT_CONFIG_PATH"):
         shared_overrides["environment_config_path"] = environment_config
         scen_overrides.update(shared_overrides)
-    scen_gen = ScenGen(
-        Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml", **scen_overrides),
-        query_gen_config=Gen.load_config(
-            QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml", **shared_overrides
-        ),
-        grade_gen_config=Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml"),
-    )
+    scen_config = Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml", **scen_overrides)
+    query_config = Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml", **shared_overrides)
+    grade_config = Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml")
+    scen_gen = ScenGen(scen_config, query_gen_config=query_config, grade_gen_config=grade_config)
+    with recorded("scengen", scen_config, query_config, grade_config, seed=getattr(scen_config, "seed", None)) as record:
+        await _run_batches(scen_gen, record)
 
-    failures = []
+
+async def _run_batches(scen_gen: ScenGen, record: dict) -> None:
+    failures, batches = [], record.setdefault("batches", [])
     for batch in range(NUM_BATCHES):
         logger.info("🚀 Starting batch %d", batch)
         try:
             await scen_gen.gen()
             summary = scen_gen.last_batch_summary
+            batches.append({key: summary.get(key) for key in (
+                "id", "lifecycles_attempted", "lifecycles_completed", "valid_tasks", "qualified_graders")})
             logger.info(
                 "Batch %d ended | completed lifecycles %d/%d | valid tasks %d | qualified graders %d",
                 batch,
@@ -68,6 +72,7 @@ async def run_scengen() -> None:
             failures.append((batch, exc))
             logger.exception("❌ Batch %d failed", batch)
     if failures:
+        record["outcome"] = "partial" if len(failures) < NUM_BATCHES else "failed"
         raise RuntimeError(
             f"{len(failures)}/{NUM_BATCHES} ScenGen batch(es) failed."
         ) from failures[-1][1]
@@ -114,11 +119,16 @@ async def run_querygen() -> None:
                 failures.append((index, exc))
                 logger.exception("❌ Run %d failed", index)
 
-    await asyncio.gather(*(run_one(i, path) for i, path in enumerate(CKPT_PATHS)))
-    if failures:
-        raise RuntimeError(
-            f"{len(failures)}/{len(CKPT_PATHS)} QueryGen run(s) failed."
-        ) from failures[-1][1]
+    query_config = Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml")
+    grade_config = Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml")
+    with recorded("querygen", query_config, grade_config, checkpoints=list(CKPT_PATHS)) as record:
+        await asyncio.gather(*(run_one(i, path) for i, path in enumerate(CKPT_PATHS)))
+        record.update(runs=len(CKPT_PATHS), failed_runs=len(failures))
+        if failures:
+            record["outcome"] = "partial" if len(failures) < len(CKPT_PATHS) else "failed"
+            raise RuntimeError(
+                f"{len(failures)}/{len(CKPT_PATHS)} QueryGen run(s) failed."
+            ) from failures[-1][1]
 
 
 async def main():

@@ -239,10 +239,22 @@ _HOST_START = "# --- Host-provided helpers and frozen checks (injected; do not e
 _HOST_END = "# --- End of host-provided definitions ---"
 
 
+def parse_module(source: str) -> ast.Module:
+    """Parse a module; a syntax error quotes the failing line and the one before it."""
+    try:
+        return ast.parse(source)
+    except SyntaxError as exc:
+        lines, row = source.splitlines(), exc.lineno or 0
+        if not 1 <= row <= len(lines):
+            raise
+        shown = "\n".join(f"{n:>5} | {lines[n - 1]}" for n in range(max(1, row - 1), row + 1))
+        raise SyntaxError(f"{exc.msg} at line {row}:\n{shown}") from exc
+
+
 def bind_grade_spec(spec: GradeSpec, code: str) -> str:
     """Prepend the host helpers and canonical frozen-spec definitions to the model's module."""
     validate_grade_spec(spec)
-    tree = ast.parse(implementation_source(code))
+    tree = parse_module(implementation_source(code))
     replaced = {"CONSTRAINTS", "SUBGOALS"}
     imported = {
         alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names

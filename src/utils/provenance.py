@@ -1,0 +1,121 @@
+"""Run provenance: one record per process, shared by every Gen that saves artifacts."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import re
+import signal
+import subprocess
+import sys
+import uuid
+from contextlib import contextmanager
+from dataclasses import asdict
+from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
+
+from src.utils.data_root import ROOT
+from src.utils.mapping import PROVIDER_MAPPING
+
+logger = logging.getLogger(__name__)
+
+RUN_FOLDER = ROOT / "log_v5" / "runs"
+_ENV_PREFIXES = (
+    "GEN_", "SCENGEN_", "ENVGEN_", "QUERYGEN_", "GRADEGEN_", "DEEPSEEK_MODEL", "DEEPSEEK_BASE_URL",
+    "ENVIRONMENT_CONFIG", "ECOSYSTEM_", "TOOLAGENT_", "VLLM_MODEL", "VLLM_BASE_URL",
+)
+_SECRET = re.compile(r"(KEY|_TOKEN|SECRET|PASSWORD|AUTH)$", re.IGNORECASE) # GEN_MAX_TOKENS_CAP is not a secret
+_RECORDS: dict[str, dict] = {} # What this process wrote per stage; another run under the same id starts clean
+
+
+def _git(*args: str) -> str | None:
+    try:
+        result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, timeout=20)
+    except Exception:
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+@lru_cache(maxsize=1)
+def run_record() -> dict:
+    """GEN_RUN_ID lets the EnvGen, EcosystemGen and run_gen processes of one batch share an id."""
+    diff = _git("diff", "HEAD") or ""
+    return {
+        "run_id": os.environ.get("GEN_RUN_ID") or f"{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:8]}",
+        "started_at": utc_now(),
+        "argv": list(sys.argv),
+        "commit": _git("rev-parse", "HEAD"), # None outside a git checkout
+        "dirty_files": (_git("diff", "--name-only", "HEAD") or "").splitlines(),
+        "untracked_files": (_git("ls-files", "--others", "--exclude-standard") or "").splitlines(),
+        "diff_sha256": hashlib.sha256(diff.encode()).hexdigest() if diff else "",
+        "env": {
+            key: value for key, value in sorted(os.environ.items())
+            if key.startswith(_ENV_PREFIXES) and not _SECRET.search(key)
+        },
+    }
+
+
+def run_id() -> str:
+    return run_record()["run_id"]
+
+
+def save_run_record(stage: str, folder: Path | str = RUN_FOLDER, **extra) -> Path:
+    """Write `<run_id>.<stage>.json`; call again with `finished_at`/outcome fields to update it."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{run_id()}.{stage}.json"
+    record = _RECORDS[stage] = {**_RECORDS.get(stage, {}), **run_record(), "stage": stage, **extra}
+    path.write_text(json.dumps(record, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    return path
+
+
+def config_models(*configs) -> dict:
+    """Each model alias the configs use, with the model id it resolves to in the environment."""
+    return {
+        alias: os.environ.get(PROVIDER_MAPPING[alias][0], alias) if alias in PROVIDER_MAPPING else alias
+        for config in configs for name, alias in asdict(config).items() if name.endswith("_model")
+    }
+
+
+def _terminate(signum, _frame):
+    raise SystemExit(128 + signum) # scancel and timeout send SIGTERM; exit through the record's finally
+
+
+@contextmanager
+def recorded(stage: str, *configs, **extra):
+    """Write the run record now and again at exit with finished_at, the summary and any error type."""
+    def save(**fields) -> None:
+        try:
+            save_run_record(stage, **fields)
+        except Exception:
+            logger.exception("Run record %s was not saved", stage)
+
+    try:
+        described = {"configs": {type(c).__name__: asdict(c) for c in configs}, "models": config_models(*configs)}
+    except Exception:
+        logger.exception("Run record %s could not describe its configs", stage)
+        described = {}
+    save(**described, **extra)
+    try:
+        previous = signal.signal(signal.SIGTERM, _terminate)
+    except ValueError: # Not the main thread
+        previous = None
+    summary = {}
+    try:
+        yield summary
+        summary.setdefault("outcome", "completed")
+    except BaseException as exc:
+        summary.setdefault("outcome", "interrupted" if isinstance(exc, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)) else "failed")
+        summary.update(error_type=type(exc).__name__, error_message=str(exc)[:500])
+        raise
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+        save(finished_at=utc_now(), **summary)

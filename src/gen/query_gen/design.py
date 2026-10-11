@@ -95,6 +95,11 @@ def _phase_manifest(context: QueryGenContext) -> list:
     return list(advance.seed_manifest) if advance else []
 
 
+def _manifest_line(item: dict) -> str:
+    """One planted complication as `claim - path = resolved value`, so Design reads the seeded truth."""
+    return f"- {item['claim']}" + (" - " + "; ".join(item["resolved"][:4]) if item.get("resolved") else "")
+
+
 @retry("design_agent")
 async def design(
     gen,
@@ -140,8 +145,7 @@ async def design(
                 if past.best_task and past.best_task.spec
             ) or "No earlier task.",
             inventory=render_opening_inventory(opening_state),
-            # Claims only: the paths name records, which Design must leave to Propose
-            manifest="\n".join(f"- {item['claim']}" for item in _phase_manifest(context)) or "None",
+            manifest="\n".join(_manifest_line(item) for item in _phase_manifest(context)) or "None",
             # Goal and checks only: the full spec invites copying the rejected design back
             rejected="\n".join(
                 f"- {reason}\n" + json.dumps({

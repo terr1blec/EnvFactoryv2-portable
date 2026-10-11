@@ -199,6 +199,9 @@ class GradeGen(Gen):
                 uncovered=render_json(uncovered) if uncovered else "None",
                 attempts=render_attempts(context),
                 remaining=remaining,
+                required="" if context.audit_trials else (
+                    " No audit case has been executed yet: an empty list is rejected, so propose at least one."
+                ),
             )
 
         check_ids = [check.id for check in context.spec.checks]

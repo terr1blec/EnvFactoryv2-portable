@@ -1,10 +1,12 @@
 import asyncio
 import hashlib
 import json
+import logging
 import random
 import re
 import traceback
 from copy import deepcopy
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
@@ -14,7 +16,7 @@ from dotenv import load_dotenv
 
 from agents import Agent, set_tracing_disabled
 
-from src.data.task_bundle import save_plan
+from src.data.task_bundle import save_plan, save_status
 from src.gen import Gen, GenConfig
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig, QueryGenContext
@@ -36,16 +38,25 @@ from src.gen.scen_gen.prompts import (
 )
 from src.tools.tool_manager import ToolManager
 from src.tools.world_author import (
+    apply_edits,
     materialize_seed_states,
+    resolve_pointer,
     validate_authoring_compatibility,
 )
-from src.utils.decorator import ModelOutputValidationError, retry
+from src.utils.decorator import ContextOverflowError, ModelOutputValidationError, retry
 from src.utils.agent_tools import search, extract, web_tools
 from src.utils.parser import json_error_context, parse_iso_time, truncate, utc_time
 from src.utils.sketch import load_sketches_from_config
 
 load_dotenv()
 set_tracing_disabled(True)
+logger = logging.getLogger(__name__)
+
+# A later phase may not lean on the user's earlier work, which is unknown when the plan is written
+# Planner meta only; "a previously filed claim" can be a counterparty's record, so the prompt rule covers that
+_PRIOR_WORK = re.compile(r"\b(?:(?:earlier|previous|prior|first)[ -](?:phase|turn)s?|earlier work(?! order))(?![-\w])", re.IGNORECASE)
+_TIME_FIELDS = ("_at", "_by", "_date", "_time", "timestamp", "_ts")
+_FIX_HINT = " Reply with only a <fix> (see Corrections)."
 
 def _seed_proposal(value) -> dict:
     """Select the final Seed tag and parse its strict JSON object."""
@@ -63,58 +74,41 @@ def _seed_proposal(value) -> dict:
     return value
 
 
-def _resolve_pointer(state: dict, pointer: str):
-    """Resolve /Env/collection/key/...; a list row is addressed by its id field or index."""
-    if not isinstance(pointer, str) or not pointer.startswith("/"):
-        raise KeyError(pointer)
-    value = state
-    for token in pointer[1:].split("/"):
-        token = token.replace("~1", "/").replace("~0", "~")
-        if isinstance(value, dict):
-            value = value[token]
-        elif isinstance(value, list):
-            keyed = (row for row in value if isinstance(row, dict) and any(
-                (name == "id" or name.endswith("_id")) and str(row[name]) == token for name in row
-            ))
-            # A record key wins over a list index of the same spelling
-            value = next(keyed, None) or value[int(token)]
-        else:
-            raise KeyError(pointer)
-    return value
-
-
-def _manifest_items(value, situation: str) -> list[dict]:
-    """Parse the <manifest> tag and check each item's shape; no state is read."""
-    # A repeated tag parses into a list whose last item is the final manifest
+def _fix_edits(value) -> list:
+    """The final <fix> tag as a JSON list of pointer edits."""
     if isinstance(value, list) and value and isinstance(value[-1], list):
         value = value[-1]
     if isinstance(value, str):
         try:
             value = json.loads(value, strict=False)
         except json.JSONDecodeError as exc:
-            raise ModelOutputValidationError(
-                f"<manifest> must contain a valid JSON list: {exc.msg} at {json_error_context(value, exc)}"
-            ) from exc
-    if value is None:
-        value = []
-    if not isinstance(value, list):
-        raise ModelOutputValidationError("<manifest> must contain a JSON list.")
-    if situation.strip() and not value:
-        raise ModelOutputValidationError(
-            "<manifest> must list each complication of the situation with the record paths that realize it."
-        )
+            raise ValueError(f"<fix> must contain valid JSON: {exc.msg} at {json_error_context(value, exc)}") from exc
+    return value
+
+
+def _epoch(time: str):
+    """Unix epoch seconds of an ISO timestamp (naive counts as UTC)."""
+    stamp = utc_time(time)
+    return int(datetime.fromisoformat(stamp[:-1]).replace(tzinfo=timezone.utc).timestamp()) if stamp else "unknown"
+
+
+def _manifest_items(value) -> list[dict]:
+    """Parse the <manifest> tag; what the host cannot read is dropped, as the manifest only informs Design."""
+    # A repeated tag parses into a list whose last item is the final manifest
+    if isinstance(value, list) and value and isinstance(value[-1], list):
+        value = value[-1]
+    if isinstance(value, str):
+        try:
+            value = json.loads(value, strict=False)
+        except json.JSONDecodeError:
+            return []
     items = []
-    for item in value:
-        lists = {key: item.get(key) for key in ("paths", "absent")} if isinstance(item, dict) else {}
-        if (not isinstance(item, dict) or not set(item) - {"claim"} or not set(item) <= {"claim", "paths", "absent"}
-                or not isinstance(item.get("claim"), str) or not item["claim"].strip()
-                or any(v is not None and not isinstance(v, list) for v in lists.values())
-                or not any(lists.values())):
-            raise ModelOutputValidationError(
-                'Each manifest item needs a non-empty "claim" and a non-empty "paths" (records that realize '
-                'it), "absent" (records that must not exist yet), or both.'
-            )
-        items.append({"claim": item["claim"].strip(), **{key: list(v) for key, v in lists.items() if v}})
+    for item in value if isinstance(value, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("claim"), str) or not item["claim"].strip():
+            continue
+        lists = {key: [p for p in item[key] if isinstance(p, str)] for key in ("paths", "absent") if isinstance(item.get(key), list)}
+        if any(lists.values()):
+            items.append({"claim": item["claim"].strip(), **{key: v for key, v in lists.items() if v}})
     return items
 
 
@@ -124,65 +118,51 @@ def _nearest(state: dict, pointer) -> tuple[str, object]:
     for depth in range(len(parts) - 1, 0, -1):
         parent = "/".join(parts[:depth])
         try:
-            return parent, _resolve_pointer(state, parent)
+            return parent, resolve_pointer(state, parent)
         except (KeyError, IndexError, TypeError, ValueError):
             continue
     return "", None
 
 
-def _unresolved(state: dict, pointer) -> str:
-    """Name where an unresolved pointer stops, so a retry can fix the key instead of guessing."""
-    parent, value = _nearest(state, pointer)
-    if isinstance(value, dict):
-        keys = sorted(map(str, value))
-        return f"{pointer} (stops at {parent or '/'}, which has {keys[:8]}{' ...' if len(keys) > 8 else ''})"
-    return f"{pointer} (stops at {parent or '/'})"
+def _show(value, field: str, limit: int = 80) -> str:
+    """A resolved value for Design, with a UTC date beside epoch seconds in a time-named field."""
+    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+    if type(value) is int and 10**9 <= value < 4 * 10**9 and field.endswith(_TIME_FIELDS):
+        text += f" ({datetime.fromtimestamp(value, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')})"
+    return text if len(text) <= limit else text[:limit - 3] + "..."
 
 
-def _seed_manifest(value, state: dict, situation: str) -> list[dict]:
-    """Check that each claimed complication exists at its `paths` and each undone piece of work is `absent`."""
-    manifest = _manifest_items(value, situation)
-    missing, empty, present = [], [], []
-    for item in manifest:
-        values = []
+def _seed_manifest(value, state: dict) -> tuple[list[dict], list[dict]]:
+    """The claims whose cited records hold in the state, with their resolved values, and the dropped ones with their problems."""
+    manifest, dropped = [], []
+    for item in _manifest_items(value):
+        facts, problems = [], []
         for pointer in item.get("paths", []):
             try:
-                values.append(_resolve_pointer(state, pointer))
+                facts.append(f"{pointer} = {_show(resolve_pointer(state, pointer), pointer.rsplit("/", 1)[-1])}")
             except (KeyError, IndexError, TypeError, ValueError):
-                missing.append(_unresolved(state, pointer))
-        # A null field can be undone work; a claim resting only on empty collections plants nothing
-        if values and len(values) == len(item.get("paths", [])) and all(isinstance(v, (dict, list)) and not v for v in values):
-            empty.append(item["claim"])
+                problems.append(f"{pointer} does not resolve")
         for pointer in item.get("absent", []):
             try:
-                found = _resolve_pointer(state, pointer)
+                found = resolve_pointer(state, pointer)
             except (KeyError, IndexError, TypeError, ValueError):
-                found = KeyError
-            if found is not KeyError:
-                if found not in (None, "", [], {}):
-                    present.append(f"{pointer} ({item['claim']})")
+                # Every collection is materialized, so a missing record or its field must sit in an existing collection
+                parent, container = _nearest(state, pointer)
+                if parent.count("/") < 2 or not isinstance(container, (dict, list)):
+                    problems.append(f"{pointer} sits in no existing collection")
+                else:
+                    facts.append(f"{pointer} = absent")
                 continue
-            # Every collection is materialized, so a missing record or its field must sit in an existing collection
-            parent, container = _nearest(state, pointer)
-            if parent.count("/") < 2 or not isinstance(container, (dict, list)):
-                missing.append(_unresolved(state, pointer))
-    if missing:
-        raise ModelOutputValidationError(
-            f"Manifest paths do not resolve in the seeded state: {missing[:10]}. Each path is "
-            "/Environment/collection/record_key[/field] in the state you return; realize the claimed "
-            "complication in records or drop the claim. An absent record needs an existing collection."
-        )
-    if present:
-        raise ModelOutputValidationError(
-            f"These absence claims cite records that exist, so that work is already done: {present[:5]}. "
-            "Remove the record from the seed if the work is undone, or drop the claim."
-        )
-    if empty:
-        raise ModelOutputValidationError(
-            f"Manifest claims cite only empty collections in paths: {empty[:5]}. Name work that has not "
-            'started in "absent"; point "paths" at the records that realize a complication.'
-        )
-    return manifest
+            if found in (None, "", [], {}):
+                facts.append(f"{pointer} = {_show(found, pointer.rsplit('/', 1)[-1])}")
+            else:
+                problems.append(f"{pointer} exists")
+        if problems:
+            logger.warning("Manifest claim dropped (%s): %s", "; ".join(problems[:3]), item["claim"])
+            dropped.append({"claim": item["claim"], "problems": problems})
+            continue
+        manifest.append({**item, "resolved": facts})
+    return manifest, dropped
 
 
 @dataclass
@@ -251,6 +231,7 @@ class ScenGen(Gen):
         self.ecosystem = {}
         self.last_batch_summary = {}
         self._stages = {}
+        self._seed_drafts = {} # (chain id, stage) -> last parsed <seed>/<manifest> that a <fix> edits
         self._target_envs = {}
 
     def load_models(self):
@@ -343,6 +324,12 @@ class ScenGen(Gen):
                     f"Phase '{item.id}' removes environments "
                     f"{sorted(previous - current)}; phase envs must grow monotonically."
                 )
+        for item in phases[1:]:
+            claim = _PRIOR_WORK.search(f"{item.event.description} {item.event.situation}")
+            assert not claim, (
+                f"Phase '{item.id}' leans on the user's earlier work ('{claim.group(0)}'). The earlier "
+                "turn's outcome is unknown when you plan: state only what this phase's new event changes."
+            )
         union = {env for item in phases for env in item.envs}
         assert len(union) <= self.config.max_lifecycle_envs, (
             f"The ladder uses {len(union)} distinct environments; at most {self.config.max_lifecycle_envs}."
@@ -394,14 +381,19 @@ class ScenGen(Gen):
         return f"{brief}\n\n{catalog}" if brief else catalog
 
     def _tool_capabilities(self, env_names: Optional[List[str]]) -> str:
-        """One line per public tool (its first sentence), so situations rest on enforced behavior."""
+        """One line per public tool: its parameters and first sentence, so plans rest on enforced behavior."""
         if not env_names:
             return "See the environment capability above."
         lines = []
         for tool in self.tool_manager.filter_tools(env_names):
             fn = tool.get("function", tool)
+            schema = fn.get("parameters") or {}
+            required = set(schema.get("required") or [])
+            params = []
+            for name in schema.get("properties") or {}:
+                params.append(name + ("" if name in required else "?"))
             summary = " ".join((fn.get("description") or "").split()).split(". ")[0]
-            lines.append(f"- {fn.get('name', '')}: {truncate(summary, 200)}")
+            lines.append(f"- {fn.get('name', '')}({', '.join(params)}): {truncate(summary, 200)}")
         return "\n".join(lines) or "No public tools."
 
     @retry("plan_agent")
@@ -474,38 +466,48 @@ class ScenGen(Gen):
         assert scenario is not None, "Seed requires a planned Scenario."
         assert envs, "Seed requires at least one new environment."
         chain.world_prompt = SEED_AGENT_PROMPT
-        output = await self._run_stage(
-            self.seed_agent, id=chain.id, sub_id=sub_id, context=chain,
-            build_prompt=lambda: SEED_AGENT_USER_PROMPT.format(
-                scenario=scenario.narrative, persona=chain.persona,
-                time=effective_at,
-                opening_event=phase.event.description,
-                situation=phase.event.situation,
-                envs=json.dumps(envs, ensure_ascii=False),
-                existing_state=json.dumps(existing_state or {}, ensure_ascii=False, indent=2),
-                schema=self.tool_manager.get_config_schema(envs),
-                public_tools=json.dumps(self.tool_manager.filter_tools(envs), ensure_ascii=False, indent=2),
-            ),
-        )
-        if "seed" not in output:
+        drafts = self._seed_drafts
+        key = (chain.id, sub_id)
+        try:
+            output = await self._run_stage(
+                self.seed_agent, id=chain.id, sub_id=sub_id, context=chain,
+                build_prompt=lambda: SEED_AGENT_USER_PROMPT.format(
+                    scenario=scenario.narrative, persona=chain.persona,
+                    time=effective_at, epoch=_epoch(effective_at),
+                    opening_event=phase.event.description,
+                    situation=phase.event.situation,
+                    envs=json.dumps(envs, ensure_ascii=False),
+                    existing_state=json.dumps(existing_state or {}, ensure_ascii=False, indent=2),
+                    invariants=self.tool_manager.seed_context(envs) or "None",
+                    schema=self.tool_manager.get_config_schema(envs),
+                    public_tools=json.dumps(self.tool_manager.filter_tools(envs), ensure_ascii=False, indent=2),
+                ),
+            )
+        except ContextOverflowError:
+            drafts.pop(key, None) # The restarted session never saw the draft
+            raise
+        draft = drafts.get(key)
+        if "seed" in output:
+            proposal = _seed_proposal(output["seed"])
+        elif draft and "fix" in output:
+            try:
+                proposal = apply_edits(draft["seed"], _fix_edits(output["fix"]))
+            except ValueError as exc:
+                raise ModelOutputValidationError(
+                    f"Your <fix> could not be applied: {exc}. Check each path against your last <seed>. "
+                    "Reply with only a corrected <fix> or a complete <seed>."
+                ) from exc
+        else:
             raise ModelOutputValidationError("Your final output must include exactly one <seed></seed> block")
-        proposal = _seed_proposal(output["seed"])
-        situation = "" if existing_state else phase.event.situation
+        manifest = output["manifest"] if "manifest" in output else (draft or {}).get("manifest")
+        drafts[key] = {"seed": proposal, "manifest": manifest}
         try:
             state, receipt = materialize_seed_states(self.tool_manager, proposal, envs, effective_at)
         except (ValueError, KeyError, TypeError, IndexError) as exc:
-            problems = f"Complete Seed state is invalid: {exc}."
-            try: # Report manifest shape defects in the same round; its paths need the materialized state
-                _manifest_items(output.get("manifest"), situation)
-            except ModelOutputValidationError as manifest_exc:
-                problems += f" Also: {manifest_exc}"
-            raise ModelOutputValidationError(
-                f"{problems} Emit the complete corrected states for the same environments, not a patch."
-            ) from exc
+            raise ModelOutputValidationError(f"Complete Seed state is invalid: {exc}." + _FIX_HINT) from exc
         # A later situation may rest on existing environments, which Advance edits after Seed
-        receipt["manifest"] = _seed_manifest(
-            output.get("manifest"), {**(existing_state or {}), **state}, situation,
-        )
+        receipt["manifest"], receipt["manifest_dropped"] = _seed_manifest(manifest, {**(existing_state or {}), **state})
+        drafts.pop(key, None)
         return state, receipt
 
     async def seed(self, chain: QueryGenContext) -> None:
@@ -543,7 +545,20 @@ class ScenGen(Gen):
             if isinstance(result, Exception):
                 chain.error = "".join(traceback.format_exception(result))
                 self.logger.logger.warning("⚠️ Chain %s failed at %s: %s", chain.id[:8], stage, result)
+                # A failure before the plan was accepted has no folder, only the batch file
+                if folder := self.query_gen._task_folders.get(chain.id):
+                    save_status(folder, stage="seed" if stage == "seeding" else "query", outcome="failed",
+                                reason_code=f"{stage.lower()}_failed", error=chain.error)
         return [chain for chain, result in zip(chains, results) if not isinstance(result, Exception)]
+
+    async def _seed_chain(self, chain: QueryGenContext) -> None:
+        """Seed one chain, with its status showing seed while it runs and query once it succeeds."""
+        folder = self.query_gen._task_folders.get(chain.id)
+        if folder:
+            save_status(folder, stage="seed", outcome="running")
+        await self.seed(chain)
+        if folder:
+            save_status(folder, stage="query", outcome="running")
 
     async def _run_batch(self, context: ScenGenContext, chains: List[QueryGenContext]) -> List[QueryGenContext]:
         """Plan and execute isolated lifecycles; never build systems during production."""
@@ -556,7 +571,7 @@ class ScenGen(Gen):
         seedable = [chain for chain in planned if chain.error is None and chain.envs]
         self._stages.update({chain.id: "seeding" for chain in seedable})
         seed_results = await asyncio.gather(
-            *(self.seed(chain) for chain in seedable), return_exceptions=True,
+            *(self._seed_chain(chain) for chain in seedable), return_exceptions=True,
         )
         ready = self._survivors(seedable, seed_results, "seeding")
 
@@ -673,6 +688,7 @@ class ScenGen(Gen):
         active: List[QueryGenContext] = []
         batch_error = None
         self._stages = {}
+        self._seed_drafts = {}
         self._target_envs = {}
         self.ecosystem = {}
         self._ecosystem_source = None

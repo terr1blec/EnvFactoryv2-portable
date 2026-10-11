@@ -57,6 +57,75 @@ def read(value, path: str):
     return value
 
 
+def _row_id(row):
+    """The first id-like field value of a list row."""
+    return next((str(v) for k, v in row.items() if k == "id" or k.endswith("_id")), "?") if isinstance(row, dict) else "?"
+
+
+def _slot(container, token: str):
+    """The key or index a pointer token addresses; a list row may be named by its id field."""
+    if isinstance(container, dict):
+        return token
+    if isinstance(container, list):
+        named = next((i for i, row in enumerate(container) if isinstance(row, dict) and any(
+            (name == "id" or name.endswith("_id")) and str(row[name]) == token for name in row)), None)
+        if named is None:
+            index = int(token)
+            if index < 0:
+                raise ValueError(f"negative list index {token}")
+            return index
+        if token.isdigit() and int(token) != named and int(token) < len(container):
+            raise ValueError(
+                f"/{token} is ambiguous: row id '{token}' is index {named} while index {token} is id "
+                f"'{_row_id(container[int(token)])}'; address the row by its id")
+        return named # A record key wins over a list index of the same spelling
+    raise KeyError(token)
+
+
+def resolve_pointer(state, pointer: str):
+    """Resolve /Env/collection/key/... through dicts, list indexes and list rows named by id."""
+    if not isinstance(pointer, str) or not pointer.startswith("/"):
+        raise KeyError(pointer)
+    value = state
+    for token in pointer[1:].split("/"):
+        token = token.replace("~1", "/").replace("~0", "~")
+        value = value[_slot(value, token)]
+    return value
+
+
+def apply_edits(state: dict, edits) -> dict:
+    """A copy of `state` with pointer edits {path, value} (set or add) or {path, remove: true} applied in order."""
+    if not isinstance(edits, list) or not edits or not all(isinstance(e, dict) for e in edits):
+        raise ValueError('<fix> must be a non-empty JSON list of {"path": ..., "value": ...} or {"path": ..., "remove": true}')
+    result = deepcopy(state)
+    for edit in edits:
+        path = edit.get("path")
+        if set(edit) - {"path", "value", "remove"} or ("value" in edit) == bool(edit.get("remove")):
+            raise ValueError(f'edit {edit!r} needs "path" plus exactly one of "value" or "remove": true')
+        tokens = parts(path) if isinstance(path, str) else []
+        if not tokens:
+            raise ValueError(f"edit path {path!r} must be a non-root JSON pointer")
+        if "" in tokens:
+            raise ValueError(f"edit path {path!r} has an empty token")
+        try:
+            parent = result
+            for token in tokens[:-1]:
+                parent = parent[_slot(parent, token)]
+            if tokens[-1] == "-" and isinstance(parent, dict):
+                raise ValueError("'-' appends to a list only")
+            if isinstance(parent, list) and tokens[-1] == "-" and "value" in edit:
+                parent.append(deepcopy(edit["value"]))
+            elif edit.get("remove"):
+                del parent[_slot(parent, tokens[-1])]
+            elif isinstance(parent, list):
+                parent[_slot(parent, tokens[-1])] = deepcopy(edit["value"])
+            else:
+                parent[tokens[-1]] = deepcopy(edit["value"])
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise ValueError(f"edit path {path} does not apply to your last <seed> (stops at {type(exc).__name__} {exc})") from exc
+    return result
+
+
 def matches(path: tuple, prefix: str) -> bool:
     expected = parts(prefix)
     return len(path) >= len(expected) and all(a == "*" or a == b for a, b in zip(expected, path))

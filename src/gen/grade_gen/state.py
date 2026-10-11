@@ -122,14 +122,23 @@ def parse_json_object(value: object, label: str) -> dict:
     if isinstance(value, str):
         text = unwrap_payload(value)
         text = text[text.find("{"):] if "{" in text else text
+        decoder = json.JSONDecoder(strict=False)
         try:
             # Raw newlines inside strings and trailing text after the object are harmless
-            value, _ = json.JSONDecoder(strict=False).raw_decode(text)
+            value, _ = decoder.raw_decode(text)
         except json.JSONDecodeError as exc:
-            raise AssertionError(
-                f"Your {label} must contain valid JSON: {exc.msg} at {json_error_context(text, exc)}. "
-                "Check brackets and braces there, and escape quotes inside strings."
-            ) from exc
+            for tail in ("}", "]}", "}]}"):
+                try:
+                    # A packet that only lost its closing brackets is still the packet
+                    value, _ = decoder.raw_decode(text.rstrip() + tail)
+                    break
+                except json.JSONDecodeError:
+                    continue
+            else:
+                raise AssertionError(
+                    f"Your {label} must contain valid JSON: {exc.msg} at {json_error_context(text, exc)}. "
+                    "Check brackets and braces there, and escape quotes inside strings."
+                ) from exc
     assert isinstance(value, dict), f"Your {label} must contain a JSON object."
     return value
 

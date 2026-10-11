@@ -14,7 +14,7 @@ from src.gen.task_contract import (
     resolve_path,
     validate_check_results,
 )
-from src.gen.evidence import FINAL_REPLY, final_reply_text, last_payload, normalize_trajectory, render_state_diff
+from src.gen.evidence import FINAL_REPLY, current_time_note, final_reply_text, last_payload, normalize_trajectory, render_state_diff
 from src.utils.tool_result import is_tool_error
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
@@ -337,8 +337,8 @@ def _literal_strings(value) -> List[str]:
     return []
 
 
-def underived_identifiers(context: QueryGenContext, task: Task) -> List[str]:
-    """Record ids a reference call passes literally that no earlier public evidence exposed.
+def _underived_by_id(context: QueryGenContext, task: Task) -> Dict[str, str]:
+    """Record ids a reference call passes literally that no earlier public evidence exposed, with a description each.
 
     A deterministic floor under the Forward Judge: ids are the keys of keyed collections in the
     opening state; evidence is the request, the conversation, the tool docs and earlier results.
@@ -363,7 +363,60 @@ def underived_identifiers(context: QueryGenContext, task: Task) -> List[str]:
         if index < len(results):
             result = results[index]
             known += "\n" + (result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, default=str))
-    return list(problems.values())
+    return problems
+
+
+def underived_identifiers(context: QueryGenContext, task: Task) -> List[str]:
+    """One description per record id a reference call passes literally without earlier public evidence."""
+    return list(_underived_by_id(context, task).values())
+
+
+def _read_only_result(gen, context: QueryGenContext, call: dict, prefix: str) -> str:
+    """The call's result on a disposable opening, or "" when it errors or changes state."""
+    init_state = context.current_turn.init_state
+    clients: Dict[str, str] = {}
+    result = _call_public_tool(
+        gen.tool_manager, clients, init_state, set(gen._active_envs(context)), prefix, call["tool"], call["arguments"],
+    )
+    after = {env: gen.tool_manager.close_client(client_id) for env, client_id in clients.items()}
+    for env, state in after.items():
+        # Closing an untouched client yields the opening in the normalized form a changed one is compared in
+        gen.tool_manager.get_or_create_client(f"{env}-{prefix}:base", init_state[env])
+        if state != gen.tool_manager.close_client(f"{env}-{prefix}:base"):
+            return ""
+    return "" if is_tool_error(result) else result
+
+
+def insert_missing_reads(gen, context: QueryGenContext, task: Task) -> bool:
+    """Prepend the exploration reads that exposed each underived id; keep the plan only if that makes it derivable."""
+    problems = _underived_by_id(context, task)
+    calls = task.construction["tool_calls"]
+    prefix = f"{context.id}-reads:{len(context.turns)}:{task.candidate_index}"
+    prepended: List[dict] = []
+    covered: set = set()
+    for call in task.construction.get("exploration", {}).get("calls", []):
+        if covered >= set(problems):
+            break
+        result = _read_only_result(gen, context, call, prefix)
+        found = {value for value in problems if value in result and value not in _literal_strings(call["arguments"])}
+        if found - covered:
+            taken = {step["id"] for step in calls}
+            call_id = next(f"read_{n}" for n in range(1, 100) if f"read_{n}" not in taken | {c["id"] for c in prepended})
+            prepended.append({"id": call_id, **deepcopy(call)})
+            covered |= found
+    if covered < set(problems) or len(calls) + len(prepended) > gen.config.max_plan_calls:
+        return False
+    original = (calls, task.reference, task.construction.get("execution"))
+    task.construction["tool_calls"] = prepended + calls
+    task.reference = execute_plan(gen, context, task)
+    if task.reference.termination_reason == "assistant_final" and not underived_identifiers(context, task):
+        gen.logger.logger.info(
+            "🔧 Derivability | candidate %d | prepended %s", task.candidate_index,
+            ", ".join(f"{step['id']} ({step['tool']})" for step in prepended),
+        )
+        return True
+    task.construction["tool_calls"], task.reference, task.construction["execution"] = original
+    return False
 
 
 def replay_attempt(gen, context: QueryGenContext, attempt: Attempt, prefix: str) -> str:
@@ -916,7 +969,7 @@ async def solver_probe(gen, context: QueryGenContext, task: Task) -> None:
         name="SolverAgent", model_settings=gen.agent_model_settings("solver"),
         instructions=(
             gen.template.build_system(REFERENCE_ASSISTANT_PROMPT, context.assistant_tools)
-            + f"\n\nCurrent time: {context.current_time or 'unspecified'}"
+            + current_time_note(context.current_time)
         ),
     )
     prefix = f"{len(context.turns)}:{task.candidate_index}:solver"

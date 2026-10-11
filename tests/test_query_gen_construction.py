@@ -659,24 +659,51 @@ def test_plan_ids_must_come_from_public_evidence():
     assert underived_identifiers(context, task([listing, ref], ['["VR-2026-0039"]', "{}"])) == []
 
 
-def test_seed_manifest_paths_must_resolve_in_the_seeded_state():
+def test_seed_manifest_keeps_claims_with_resolved_values_and_drops_unresolved_ones():
     from src.gen.scen_gen import _seed_manifest
-    from src.utils.decorator import ModelOutputValidationError
 
-    state = {"Desk": {"reports": {"R1": {"status": "open"}}, "advisories": [{"advisory_id": "A-7", "date": "x"}]}}
-    claims = [{"claim": "stale advisory date", "paths": ["/Desk/advisories/A-7/date", "/Desk/reports/R1"]}]
-    assert _seed_manifest(json.dumps(claims), state, "A stale advisory") == claims
-    with pytest.raises(ModelOutputValidationError, match="do not resolve"):
-        _seed_manifest([{"claim": "missing", "paths": ["/Desk/reports/R9"]}], state, "x")
-    with pytest.raises(ModelOutputValidationError, match="each complication"):
-        _seed_manifest(None, state, "A stated complication")
-    # Empty collections plant nothing; a null field can still mark undone work
-    empty = {"Desk": {"advisories": {}, "reports": {"R1": {"acknowledged_at": None}}}}
-    with pytest.raises(ModelOutputValidationError, match="only empty collections"):
-        _seed_manifest([{"claim": "nothing downstream exists", "paths": ["/Desk/advisories"]}], empty, "x")
-    undone = [{"claim": "R1 is not acknowledged", "paths": ["/Desk/reports/R1/acknowledged_at"]}]
-    assert _seed_manifest(undone, empty, "x") == undone
-    assert _seed_manifest(None, state, "") == []
+    state = {"Desk": {"reports": {"R1": {"status": "open", "due_by": 1781740800, "cents": 1500000000}},
+                      "advisories": [{"advisory_id": "A-7", "date": "x"}]}}
+    claims = [{"claim": "stale advisory date", "paths": ["/Desk/advisories/A-7/date", "/Desk/reports/R1/due_by"]}]
+    kept, dropped = _seed_manifest(json.dumps(claims), state)
+    assert kept[0]["claim"] == "stale advisory date" and dropped == []
+    assert kept[0]["resolved"] == ['/Desk/advisories/A-7/date = "x"', "/Desk/reports/R1/due_by = 1781740800 (2026-06-18T00:00:00Z)"]
+    # Only a time-named field gets a date beside an epoch-sized integer
+    assert _seed_manifest([{"claim": "fee", "paths": ["/Desk/reports/R1/cents"]}], state)[0][0]["resolved"] == ["/Desk/reports/R1/cents = 1500000000"]
+    # An unresolved path makes the claim unverifiable, so it is dropped and recorded while the state stays accepted
+    missing = {"claim": "missing", "paths": ["/Desk/reports/R9"]}
+    kept, dropped = _seed_manifest([missing] + claims, state)
+    assert kept[0]["claim"] == "stale advisory date" and dropped == [{"claim": "missing", "problems": ["/Desk/reports/R9 does not resolve"]}]
+    assert _seed_manifest([missing], state)[0] == []
+    # Malformed items and unreadable manifests are dropped, never rejected
+    assert _seed_manifest([{"claim": "nothing cited"}, "junk", {"claim": "bad", "absent": "/Desk/claims"}] + claims, state)[0][0]["claim"] == "stale advisory date"
+    for bad in (None, "not json", {"claim": "x"}, [], [{"claim": "x"}]):
+        assert _seed_manifest(bad, state) == ([], [])
+
+
+def test_seed_manifest_absent_is_advisory_and_resolved():
+    from src.gen.scen_gen import _seed_manifest
+
+    state = {"Desk": {"claims": {}, "vendors": {"V1": {"name": "ApexBox", "active": True, "note": None}}}}
+    undone = [{"claim": "no claim has been filed", "absent": ["/Desk/claims"]},
+              {"claim": "V2 is not onboarded", "absent": ["/Desk/vendors/V2"]},
+              {"claim": "V1 has no note", "absent": ["/Desk/vendors/V1/note"]}]
+    kept, _ = _seed_manifest(undone, state)
+    assert [item["resolved"] for item in kept] == [["/Desk/claims = {}"], ["/Desk/vendors/V2 = absent"], ["/Desk/vendors/V1/note = null"]]
+    # A record the seed contradicts, or one outside any collection, drops the claim without rejecting the world
+    dropped = [{"claim": "ApexBox is not onboarded", "absent": ["/Desk/vendors/V1"]},
+               {"claim": "typo", "absent": ["/Desk/claimz/C1"]},
+               {"claim": "scalar parent", "absent": ["/Desk/vendors/V1/active/x"]}]
+    assert _seed_manifest(dropped, state)[0] == []
+    assert _seed_manifest([{"claim": "no label", "absent": ["/Desk/claims/C9/label_id"]}], state)[0][0]["resolved"] == [
+        "/Desk/claims/C9/label_id = absent"]
+
+
+def test_design_renders_manifest_claims_with_resolved_values():
+    line = design_stage._manifest_line({"claim": "deadline about a week out", "paths": ["/E/d/due"],
+                                        "resolved": ["/E/d/due = 1781740800 (2026-06-18T00:00:00Z)"]})
+    assert line == "- deadline about a week out - /E/d/due = 1781740800 (2026-06-18T00:00:00Z)"
+    assert design_stage._manifest_line({"claim": "old checkpoint"}) == "- old checkpoint"
 
 
 def test_design_sees_the_manifest_of_its_own_phase():
@@ -1831,9 +1858,9 @@ def test_task_folder_holds_one_snapshot_and_runnable_phases_that_load_back(tmp_p
     sample = gen._save_sample(context, status="finalized", outcome="succeeded")
     folder = gen.task_folder(context)
     assert folder == tmp_path / "task" / f"requests_{folder.name.split('_')[1]}_abcdef01"
-    assert sorted(path.name for path in folder.iterdir()) == ["envs", "lifecycle.json", "phase_0", "phase_1", "plan.json"]
+    assert sorted(path.name for path in folder.iterdir()) == ["envs", "lifecycle.json", "phase_0", "phase_1", "plan.json", "status.json"]
     assert sorted(path.name for path in (folder / "envs").iterdir()) == ["Clock.py", "Requests.py"]
-    assert json.loads((folder / "plan.json").read_text()) == context.plan
+    assert json.loads((folder / "plan.json").read_text()) == {**context.plan, "run_id": json.loads((folder / "status.json").read_text())["run_id"]}
     # Runnable material is split from diagnostics; text keeps its exact line endings
     assert (folder / "phase_1" / "task.md").read_bytes() == b"Handle p1\r\n"
     assert sorted(json.loads((folder / "phase_1" / "state.json").read_text())) == ["final_state", "init_state", "next_state"]
@@ -1843,7 +1870,7 @@ def test_task_folder_holds_one_snapshot_and_runnable_phases_that_load_back(tmp_p
     assert [task["query"] for task in json.loads((folder / "phase_1" / "construction.json").read_text())["candidates"]] == ["rejected"]
 
     assert sample["scenarios"] == [asdict(scenario) for scenario in context.scenarios]
-    assert sample["plan"] == context.plan and sample["environment_config_path"] == str((folder / "lifecycle.json").resolve())
+    assert sample["plan"] == {**context.plan, "run_id": json.loads((folder / "status.json").read_text())["run_id"]} and sample["environment_config_path"] == str((folder / "lifecycle.json").resolve())
     assert load_environment_registry(folder / "lifecycle.json")["Requests"]["path"] == str((folder / "envs/Requests.py").resolve())
     phase = load_query_sample(folder / "phase_0")
     assert phase["task_selection"] == {"scenario": 0, "turn": 0} and len(phase["scenarios"][0]["turns"]) == 1
@@ -1874,3 +1901,187 @@ async def test_lifecycle_logs_move_into_its_task_folder(tmp_path):
     assert name.endswith("_design.json")
     assert json.loads((tmp_path / "task/t/logs/QueryGen" / name).read_text())["PlanAgent"] == [{"output": "plan"}]
     assert not list(tmp_path.rglob("in_progress/*.json"))
+
+
+def test_phase_times_are_normalized_to_utc():
+    from src.utils.parser import utc_time
+
+    # Env clocks parse `Z`; a Plan offset written verbatim broke every Parcel date parser
+    assert utc_time("2026-08-04T09:00:00-04:00") == "2026-08-04T13:00:00Z"
+    assert utc_time("2026-08-04T09:00:00") == "2026-08-04T09:00:00Z"
+    assert utc_time("not a time") is None
+
+
+def test_a_mechanical_plan_failure_gets_one_repair_without_a_redesign(monkeypatch):
+    context = QueryGenContext(
+        config=None, id="test",
+        scenarios=[Scenario(
+            start_time="2026-01-01T00:00:00",
+            phases=[Phase(id="phase", event=Event(description="Start"))],
+            state={"Env": {"items": {"Alice": "pending"}}},
+        )],
+    )
+    gen = SimpleNamespace(
+        config=SimpleNamespace(max_designs=1, max_repairs=0),
+        logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
+        design_agent=SimpleNamespace(name="DesignAgent"),
+        propose_agent=SimpleNamespace(name="ProposeAgent"),
+        _discard_turn=lambda *args: pytest.fail("A repairable plan was discarded"),
+        _grade_for_commit=AsyncMock(),
+        _commit_turn=AsyncMock(),
+    )
+    design_mock = AsyncMock(side_effect=lambda *a, **k: _design())
+    monkeypatch.setattr(design_stage, "design", design_mock)
+    propose_mock = AsyncMock(return_value=_proposal())
+    monkeypatch.setattr(propose_stage, "propose", propose_mock)
+    monkeypatch.setattr(propose_stage, "proposal_feedback", lambda task, failure: failure)
+    outcomes = iter(["max_step", "assistant_final"])
+
+    def execute(_gen, _context, task):
+        reason = next(outcomes)
+        task.construction["execution"] = {"error": "call 2 failed"}
+        return Attempt(termination_reason=reason)
+
+    monkeypatch.setattr(execute_stage, "execute_plan", execute)
+    monkeypatch.setattr(execute_stage, "underived_identifiers", lambda *_: [])
+    monkeypatch.setattr(execute_stage, "judge_candidate", AsyncMock(
+        return_value={"accepted": True, "route": "", "reason": "", "feedback": []}))
+    monkeypatch.setattr(execute_stage, "solver_probe", AsyncMock())
+    gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
+    result = asyncio.run(QueryGen.construct(gen, context))
+    assert result.candidate_index == 1 and design_mock.await_count == 1 and propose_mock.await_count == 2
+
+
+def test_propose_packet_survives_prose_fences_and_quoted_tags():
+    from src.gen.query_gen.propose import _proposal_payload
+
+    packet = {"rejection": {"reason": "unsupported_transition", "evidence": "x"}}
+    fenced = "The plan cannot work.\n```json\n" + json.dumps(packet) + "\n```"
+    quoted = "I return a <proposal> packet as asked.\n<proposal>" + json.dumps(packet) + "</proposal>"
+    assert _proposal_payload(fenced) == packet
+    assert _proposal_payload(quoted) == packet
+    assert _proposal_payload("no packet here") == "no packet here"
+
+
+class _DeskTools:
+    """Env with a read-only list, a state-changing ack, and an ack that rejects unknown ids."""
+
+    def __init__(self):
+        self.clients = {}
+
+    def resolve_server(self, _name):
+        return "Desk"
+
+    def get_or_create_client(self, client_id, state):
+        self.clients[client_id] = deepcopy(state)
+
+    def call_tool(self, client_id, name, arguments):
+        state = self.clients[client_id]
+        if name == "Desk_list":
+            return json.dumps(list(state["reports"]))
+        if arguments["report_id"] not in state["reports"]:
+            return json.dumps({"error": "NOT_FOUND"})
+        state["acked"].append(arguments["report_id"])
+        return json.dumps({"ok": True})
+
+    def close_client(self, client_id):
+        return self.clients.pop(client_id)
+
+
+def _desk_case(explored, max_plan_calls=4):
+    opening = {"Desk": {"reports": {"VR-2026-0039": {"status": "new"}}, "acked": []}}
+    gen = SimpleNamespace(
+        tool_manager=_DeskTools(), logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
+        config=SimpleNamespace(max_repeated_results=3, max_plan_calls=max_plan_calls),
+        _active_envs=lambda _context: ["Desk"],
+    )
+    context = SimpleNamespace(
+        id="test", turns=[], assistant_tools=[], current_turn=SimpleNamespace(init_state=opening),
+    )
+    ack = {"id": "ack", "tool": "Desk_ack", "arguments": {"report_id": "VR-2026-0039"}}
+    task = Task(
+        query="Handle the new report.", spec=_design(), candidate_index=0,
+        construction={"tool_calls": [ack], "reference_reply": "Done.", "exploration": {"calls": explored}},
+    )
+    task.reference = execute_plan(gen, context, task)
+    return gen, context, task, ack
+
+
+def test_host_prepends_the_exploration_read_that_exposed_an_underived_id():
+    mutating = {"tool": "Desk_ack", "arguments": {"report_id": "VR-2026-0039"}}
+    listing = {"tool": "Desk_list", "arguments": {}}
+    gen, context, task, ack = _desk_case([mutating, listing])
+    assert execute_stage.underived_identifiers(context, task)
+    assert execute_stage.insert_missing_reads(gen, context, task)
+    assert task.construction["tool_calls"] == [{"id": "read_1", **listing}, ack]
+    assert task.reference.termination_reason == "assistant_final" and not execute_stage.underived_identifiers(context, task)
+    assert context.current_turn.init_state["Desk"]["acked"] == []
+
+
+def test_host_leaves_the_plan_alone_without_a_read_only_source_or_room():
+    mutating = {"tool": "Desk_ack", "arguments": {"report_id": "VR-2026-0039"}}
+    gen, context, task, ack = _desk_case([mutating])
+    reference = task.reference
+    assert not execute_stage.insert_missing_reads(gen, context, task)
+    assert task.construction["tool_calls"] == [ack] and task.reference is reference
+
+    gen, context, task, ack = _desk_case([{"tool": "Desk_list", "arguments": {}}], max_plan_calls=1)
+    assert not execute_stage.insert_missing_reads(gen, context, task)
+    assert task.construction["tool_calls"] == [ack]
+
+
+def test_propose_records_the_distinct_exploration_calls(monkeypatch):
+    context = QueryGenContext(
+        config=None, id="test",
+        scenarios=[Scenario(start_time="2026-01-01T00:00:00", phases=[Phase(id="phase", event=Event(description="Start"))])],
+        assistant_tools=[{"function": {"name": "Env_mark"}}],
+    )
+    context.start_turn()
+    call = {"name": "Env_mark", "arguments": {"name": "Alice"}}
+    trace = [{"role": "assistant", "content": "", "tools": [call]}, {"role": "assistant", "content": "", "tools": [call]},
+             {"role": "assistant", "content": f"<proposal>{json.dumps(_proposal())}</proposal>"}]
+
+    async def loop(gen, context, agent, prompt, *, sub_id, **_kwargs):
+        gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
+        return trace, {}, "assistant_final", {}
+
+    monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
+    gen = SimpleNamespace(
+        propose_agent=SimpleNamespace(name="ProposeAgent"),
+        config=SimpleNamespace(max_plan_calls=3, max_retries=1), context_manager=GenContextManager(),
+    )
+    task = Task(spec=_design())
+    asyncio.run(propose_stage.propose(gen, context, task, sub_id="proposal"))
+    assert task.construction["exploration"]["calls"] == [{"tool": "Env_mark", "arguments": {"name": "Alice"}}]
+
+
+@pytest.mark.parametrize("reasons, stops", [
+    (["unsupported_transition", "unsupported_transition", "unsupported_transition"], True),
+    (["no_eligible_option", "no_eligible_option", "unsupported_transition"], True),
+    (["unsupported_transition", "no_eligible_option", "unsupported_transition"], False),
+    (["underivable", "underivable", "underivable"], False),
+])
+def test_construct_stops_after_two_designs_blocked_for_the_same_reason(monkeypatch, reasons, stops):
+    context = QueryGenContext(
+        config=None, id="test",
+        scenarios=[Scenario(
+            start_time="2026-01-01T00:00:00", phases=[Phase(id="phase", event=Event(description="Start"))],
+            state={"Env": {"items": {"Alice": "pending"}}},
+        )],
+    )
+    discarded = []
+    gen = SimpleNamespace(
+        config=SimpleNamespace(max_designs=3, max_repairs=2),
+        logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
+        design_agent=SimpleNamespace(name="DesignAgent"), propose_agent=SimpleNamespace(name="ProposeAgent"),
+        _discard_turn=lambda _context, _task, reason, evidence="": discarded.append((reason, evidence)),
+    )
+    design_mock = AsyncMock(side_effect=lambda *a, **k: _design())
+    reasons = iter(reasons)
+    propose_mock = AsyncMock(side_effect=lambda *a, **k: {"rejection": {"reason": next(reasons), "evidence": "some evidence"}})
+    monkeypatch.setattr(design_stage, "design", design_mock)
+    monkeypatch.setattr(propose_stage, "propose", propose_mock)
+    gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
+    assert asyncio.run(QueryGen.construct(gen, context)) is None
+    assert design_mock.await_count == (2 if stops else 3)
+    assert discarded[0][0] == ("repeated_world_block" if stops else "construction_budget_exhausted")

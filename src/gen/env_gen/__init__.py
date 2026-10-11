@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 from agents import Agent, set_tracing_disabled
 
 from src.gen import Gen, GenConfig
-from src.utils.decorator import ModelOutputValidationError, retry
+from src.utils.decorator import ContextOverflowError, ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
 from src.utils.diff import unified_text_diff
 from src.gen.evidence import last_payload
 from src.utils.agent_tools import (
@@ -41,9 +41,10 @@ from src.tools.tool_manager import ToolManager
 from src.tools.tool_validation import ToolValidationError, validate_env_file
 from src.tools.world_author import validate_authoring_compatibility
 from src.utils.mapping import AVAILABLE_DOMAINS
+from src.utils.provenance import run_id, utc_now
 from src.utils.sketch import load_sketches_from_config
 from src.utils.tool_result import is_tool_error
-from src.utils.parser import json_error_context, to_JSON, strip_code_fences
+from src.utils.parser import json_error_context, to_JSON, strip_code_fences, truncate
 
 load_dotenv()
 set_tracing_disabled(True)
@@ -52,6 +53,8 @@ _REGISTRY_LOCK = asyncio.Lock()
 FREE_CHECK_BOUNCES = 2 # Pre-Judge check routes that do not count against max_iterations
 MIN_REPORT_CHARS = 8000 # Reports that specify every entity and tool ran 15k+ chars; a 5.7k one listed bare names
 EVIDENCE_RETRIES = 2 # Judge re-prompts for omitted calls before the gap is charged to the code
+CODE_RESTARTS = 2 # Fresh-session restarts per run for a revision stuck on rejected outputs
+REASON_CHARS = 500
 
 
 def _json_hash(value: dict) -> str:
@@ -72,6 +75,32 @@ def _tool_outcome(result: str) -> str:
     if is_tool_error(result):
         return "rejected"
     return "success"
+
+
+JUDGE_OVERFLOW_NOTE = (
+    "\n\n# Evidence you gathered before your context ran out\nYour live audit filled the context, so it ends here. "
+    "These are the tool calls you made and their results, in order. Write the complete <results> block from this "
+    "evidence alone; do not call tools.\n{evidence}"
+)
+LEDGER_DIGEST_CHARS = 60000 # About 15k tokens next to the code and the audit prompt
+PROMPT_CHARS = 300000 # Audit prompt plus digest that leaves room in a 131k-token context for system prompt and answer
+
+
+def _ledger_digest(tool_ledger: List[Dict[str, Any]], budget: int = LEDGER_DIGEST_CHARS) -> str:
+    """The Judge's calls as compact JSON lines, newest kept when the whole ledger does not fit."""
+    lines = [
+        json.dumps({"tool": entry["tool_name"], "arguments": entry["arguments"], "outcome": entry["outcome"],
+                    "result": truncate(str(entry["result"]), 600)}, ensure_ascii=False, default=str)
+        for entry in tool_ledger
+    ]
+    kept, size = [], 0
+    for line in reversed(lines):
+        if size + len(line) > budget:
+            kept.append(f"... {len(lines) - len(kept)} earlier calls omitted")
+            break
+        kept.append(line)
+        size += len(line) + 1
+    return "\n".join(reversed(kept))
 
 
 class EnvGenState(Enum):
@@ -133,6 +162,7 @@ class EnvGenConfig(GenConfig):
     sketch_folder: str = "envs/sketches"
     tool_folder: str = "envs/tools"
     judge_folder: str = "envs/judges"
+    rejected_folder: str = "envs/rejected"
     environment_config_path: str = "configs/environment_config.json"
 
     # Extra Info
@@ -147,6 +177,7 @@ class EnvGenConfig(GenConfig):
         self.sketch_folder = Path(self.sketch_folder)
         self.tool_folder = Path(self.tool_folder)
         self.judge_folder = Path(self.judge_folder)
+        self.rejected_folder = Path(self.rejected_folder)
         self.environment_config_path = Path(self.environment_config_path)
 
         self.temp_folder.mkdir(parents=True, exist_ok=True)
@@ -180,6 +211,8 @@ class EnvGenContext:
     unchanged_reminded: bool = False
     check_findings: List[str] = field(default_factory=list)
     check_bounces: int = 0 # Pre-Judge check routes, which do not spend an iteration up to FREE_CHECK_BOUNCES
+    code_restarts: int = 0 # Code-stage restarts on a fresh session after exhausted output retries
+    iterations: int = 0
 
     # Judge
     judge_prompt: str = ""
@@ -187,6 +220,12 @@ class EnvGenContext:
     default_state: dict = field(default_factory=dict)
     judge_attempts: List[Dict[str, Any]] = field(default_factory=list)
     verdict: Optional[Verdict] = None
+    judge_incomplete: bool = False # The latest judge round was incomplete
+
+    @property
+    def code_path(self) -> Path:
+        """Scratch file of this run's code; runs that share an env name must not share it."""
+        return self.config.temp_folder / f"{self.env_name}.{self.id[:8]}_code.py"
 
     @property
     def draft_guidelines(self) -> Optional[str]:
@@ -370,43 +409,76 @@ class EnvGen(Gen):
         # Run the tool agentic loop
         step = 0
         self.logger.reset_run(context.id, sub_id, agent)
+        final_session, overflow, error = session, None, None
         try:
-            while step < self.config.max_interaction_steps:
-                output = await self._run_agent(
-                    agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
-                )
-                output_json = await self.log(
-                    id=context.id, sub_id=sub_id, agent=agent, output=output, aggregate=True,
-                )
-                reasoning_content = output_json["reasoning_content"]
-                prompt, _ = self._handle_agent_output(trajectory, output.final_output, reasoning_content, call_tool)
-                step += 1
-                if prompt:
-                    continue
-                try:
-                    verdict = validate_output(output_json)
-                except ValueError as e:
-                    prompt = (
-                        f"Your audit is invalid: {e}. Please check or continue the judge and return a complete correct <results> block. Continue this audit in the current world."
+            try:
+                while step < self.config.max_interaction_steps:
+                    output = await self._run_agent(
+                        agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
                     )
-                    trajectory.append({"role": "user", "content": prompt})
-                    continue
-                record_attempt(True, "")
-                return verdict
-            else:
-                output_json = await self._finalize(
-                    trajectory, agent, prompt,
-                    session=session, context=context,
-                    sub_id=sub_id, max_turns=self.config.max_agent_turns, aggregate=True,
-                )
-                verdict = validate_output(output_json, can_retry=False)
-                record_attempt(True, "")
-                return verdict
+                    output_json = await self.log(
+                        id=context.id, sub_id=sub_id, agent=agent, output=output, aggregate=True,
+                    )
+                    reasoning_content = output_json["reasoning_content"]
+                    prompt, _ = self._handle_agent_output(trajectory, output.final_output, reasoning_content, call_tool)
+                    step += 1
+                    if prompt:
+                        continue
+                    try:
+                        verdict = validate_output(output_json)
+                    except ValueError as e:
+                        prompt = (
+                            f"Your audit is invalid: {e}. Please check or continue the judge and return a complete correct <results> block. Continue this audit in the current world."
+                        )
+                        trajectory.append({"role": "user", "content": prompt})
+                        continue
+                    record_attempt(True, "")
+                    return verdict
+            except ContextOverflowError as exc:
+                overflow = exc
+            for _ in range(2): # The final answer gets one correction, or one move to the ledger digest
+                if overflow is not None and final_session is session:
+                    # The audit outgrew the context: finish on a fresh session from the evidence it gathered
+                    self.logger.logger.warning("⚠️  %s overflowed after %d steps (%s); finalizing from its tool ledger", sub_id, step, overflow)
+                    final_session = self.context_manager.get_session(id=context.id, sub_id=f"{sub_id}:final")
+                    audit = trajectory[0]["content"]
+                    budget = min(LEDGER_DIGEST_CHARS, max(10000, PROMPT_CHARS - len(audit)))
+                    prompt = audit + JUDGE_OVERFLOW_NOTE.format(evidence=_ledger_digest(tool_ledger, budget))
+                try:
+                    output_json = await self._finalize(
+                        trajectory, agent, prompt,
+                        session=final_session, context=context,
+                        sub_id=sub_id, max_turns=self.config.max_agent_turns, aggregate=True,
+                    )
+                    verdict = validate_output(output_json, can_retry=False)
+                except ContextOverflowError as exc:
+                    if final_session is not session:
+                        error = exc
+                        break
+                    overflow = error = exc
+                except ValueError as exc:
+                    error = exc
+                    prompt = f"Your audit is invalid: {exc}. Return the complete corrected <results> block; do not call tools."
+                else:
+                    record_attempt(True, "")
+                    return verdict
+            # Out of steps or context without a usable audit: that says nothing about the code
+            record_attempt(False, f"incomplete audit: {error}")
+            return Verdict(
+                feedback=(
+                    f"The Judge's audit was incomplete: it ran out of steps or context without a usable result ({error}). "
+                    "No item is charged to the implementation; keep what works."
+                ),
+                trajectory=trajectory, tool_ledger=tool_ledger,
+                code_hash=code_hash, default_state_hash=default_state_hash, incomplete=True,
+            )
         except Exception as exc:
             record_attempt(False, repr(exc))
             raise
         finally:
             self.tool_manager.close_client(client_id)
+            if final_session is not session:
+                self.context_manager.close_session(id=context.id, sub_id=f"{sub_id}:final")
             self.logger.flush_run(context.id, sub_id)
 
     @retry("research_agent")
@@ -533,7 +605,7 @@ class EnvGen(Gen):
     async def code(self, context: EnvGenContext) -> EnvGenState:
         """Generate or revise the environment code (schema + tool class) from the sketch."""
         agent = self.code_agent
-        code_path = self.config.temp_folder / f"{context.env_name}_code.py"
+        code_path = context.code_path
 
         def build_prompt() -> str:
             return self._with_guidance(CODE_AGENT_USER_PROMPT.format(
@@ -685,6 +757,13 @@ class EnvGen(Gen):
             )
 
         context.default_state = default_state
+        context.judge_incomplete = verdict.incomplete
+        if verdict.incomplete: # Not a verdict: the last real one stays the rejudge baseline
+            self.context_manager.close_session(id=context.id, sub_id=judge_sub_id)
+            self.logger.logger.warning("⚠️  %s judge round %d was incomplete", env_name, context.judge_round)
+            if not verdict.check_findings:
+                return EnvGenState.Judging
+            return self._route_code_revision(context, verdict.feedback, client_id=client_id, judged=False)
         context.verdict = verdict
 
         # Refresh the judge session every verdict; each judge round starts from the current code and default state.
@@ -700,51 +779,62 @@ class EnvGen(Gen):
             client_id=client_id,
         )
 
-    async def terminate(self, context: EnvGenContext, success: bool = False) -> None:
+    async def terminate(
+        self, context: EnvGenContext, success: bool = False, outcome: str = "", reason: str = "",
+    ) -> None:
         """Persist final artifacts, dump the run log, and close sessions."""
         env_name = context.env_name or context.id
-        report_path = self.config.research_folder / f"{env_name}.md"
-        sketch_path = self.config.sketch_folder / f"{env_name}.json"
-        tool_path = self.config.tool_folder / f"{env_name}.py"
-        judge_path = self.config.judge_folder / f"{env_name}.json"
+        run = run_id()
+        stem = f"{env_name}.{run}.{context.id[:8]}" # One process builds several envs; the id also names its log
+        outcome = outcome or ("admitted" if success else "aborted")
+        finished_at = utc_now()
 
-        # 1. Save artifacts. A rejected run never overwrites the bundle a registered name may already point to
-        publish = success or not tool_path.exists()
-        if not publish:
-            self.logger.logger.warning("⏭️  Rejected %s keeps the existing artifacts at %s", env_name, tool_path)
+        # 1. Save artifacts. Only an admitted env publishes; a rejected run keeps its evidence apart
+        if success:
+            report_path = self.config.research_folder / f"{env_name}.md"
+            sketch_path = self.config.sketch_folder / f"{env_name}.json"
+            tool_path = self.config.tool_folder / f"{env_name}.py"
+            judge_path = self.config.judge_folder / f"{env_name}.json"
+        else:
+            self.config.rejected_folder.mkdir(parents=True, exist_ok=True)
+            report_path = self.config.rejected_folder / f"{stem}.md"
+            sketch_path = self.config.rejected_folder / f"{stem}.json"
+            tool_path = self.config.rejected_folder / f"{stem}.py"
+            judge_path = self.config.rejected_folder / f"{stem}.judge.json"
 
-        if context.research_report and context.env_name and publish:
+        if context.research_report and context.env_name:
             report_path.write_text(context.research_report, encoding="utf-8")
             self.logger.logger.info("✅ Research report saved to %s", report_path)
-        elif context.research_report and not context.env_name:
-            # Pipeline died before Draft named the env (context.env_name still empty).
-            # Skip writing under research_folder — a report keyed by context.id can never
-            # be matched back to an intended env name, so it would just be dead clutter.
+        elif context.research_report:
+            # Pipeline died before Draft named the env; a report keyed by context.id can never be matched back
             self.logger.logger.warning(
                 "⏭️  Dropping research report for run %s: pipeline ended before an env name was assigned",
                 context.id,
             )
 
-        if context.sketch and publish:
+        if context.sketch:
             sketch_path.write_text(
                 json.dumps(context.sketch, ensure_ascii=False, indent=2), encoding="utf-8"
             )
             self.logger.logger.info("✅ Sketch saved to %s", sketch_path)
 
-        if context.code and publish:
+        code_sha256 = hashlib.sha256(context.code.encode("utf-8")).hexdigest() if context.code else ""
+        if context.code:
             tool_path.write_text(context.code, encoding="utf-8")
             self.logger.logger.info("✅ Tool saved to %s", tool_path)
-        elif context.code and not success:
-            diagnostic_path = self.config.research_folder / (
-                f"{env_name}.rejected.{context.id}.py"
-            )
-            diagnostic_path.write_text(context.code, encoding="utf-8")
-            self.logger.logger.info("🧪 Rejected tool candidate saved to %s", diagnostic_path)
 
-        if (context.verdict or context.default_state) and publish:
+        if context.env_name:
             payload = {
                 "env_name": env_name,
                 "registered": success,
+                "run_id": run,
+                "outcome": outcome,
+                "reason": reason,
+                "iterations": context.iterations,
+                "judge_rounds": context.judge_round,
+                "incomplete": context.judge_incomplete,
+                "code_sha256": code_sha256,
+                "finished_at": finished_at,
                 "guidelines": context.guidelines,
                 "scenarios": [
                     {
@@ -754,9 +844,7 @@ class EnvGen(Gen):
                     }
                 ],
             }
-            judge_path.write_text(
-                json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
-            )
+            judge_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
             self.logger.logger.info("✅ Judge artifacts saved to %s", judge_path)
 
         # 2. On success, register the environment in the config with lock
@@ -773,6 +861,9 @@ class EnvGen(Gen):
                     "mode": self.config.mode.value,
                     "version": "v3",
                     "path": tool_path.as_posix(),
+                    "code_sha256": code_sha256,
+                    "run_id": run,
+                    "admitted_at": finished_at,
                 }
                 config_path.write_text(
                     json.dumps(registry, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -781,7 +872,7 @@ class EnvGen(Gen):
 
         # 3. Clean up temp files
         self.tool_manager.unregister_server(env_name)
-        (self.config.temp_folder / f"{env_name}_code.py").unlink(missing_ok=True)
+        context.code_path.unlink(missing_ok=True)
 
         # 4. Dump log
         await self.dump_log(context.id, env_name)
@@ -789,43 +880,90 @@ class EnvGen(Gen):
         # 5. Close sessions
         self.context_manager.close_session(context.id)
 
+    async def _enter(self, stage, context: EnvGenContext, sub_id: str) -> EnvGenState:
+        """Run a stage; a provider failure restarts it once on a fresh session from the saved context.
+
+        A Code stage stuck on rejected outputs restarts the same way: a revision from its last valid code,
+        a first implementation by revising its last candidate against the error that rejected it.
+        """
+        manager = self.context_manager
+        pending = list(manager.prompts.get(manager._key(context.id, sub_id), []))
+        base_code = context.code
+        coding = sub_id == self.code_agent.name
+        try:
+            return await stage(context)
+        except Exception as exc:
+            transient = provider_failure_kind(exc) in ("provider", "rate_limit")
+            stuck = coding and bool(context.code) and not transient and isinstance(exc, ModelOutputError) and context.code_restarts < CODE_RESTARTS
+            if not (transient or stuck):
+                raise
+            if stuck:
+                context.code_restarts += 1
+            self.logger.logger.warning("🔌 %s failed with %r; restarting it once on a fresh session", sub_id, exc)
+            manager.close_session(context.id, sub_id)
+            if pending:
+                manager.set_prompt(context.id, sub_id, pending[-1])
+            if coding and base_code: # A rejected candidate must not become the base of a revision
+                context.code_path.write_text(base_code, encoding="utf-8")
+                context.code, context.unchanged_reminded = base_code, False
+            elif stuck and context.code:
+                context.unchanged_reminded = False
+                self._route_code_revision(context, str(exc.__cause__ or exc), judged=False)
+            return await stage(context)
+
     async def gen(self, **overrides) -> Optional[str]:
         context = EnvGenContext(config=self._replace_config(**overrides), id=uuid4().hex)
 
         state = EnvGenState.Researching
         iteration = 0
+        error = None
+        exhausted = False
         try:
             while iteration < self.config.max_iterations:
                 self.logger.logger.info("🔄 Iter: %d | State: %s | Mode: %s", iteration, state.value, context.config.mode.name)
 
                 if state == EnvGenState.Researching:
-                    state = await self.research(context)
+                    state = await self._enter(self.research, context, self.research_agent.name)
                 elif state == EnvGenState.Drafting:
-                    state = await self.draft(context)
+                    state = await self._enter(self.draft, context, self.draft_agent.name)
                 elif state == EnvGenState.Coding:
                     bounces = context.check_bounces
-                    state = await self.code(context)
+                    state = await self._enter(self.code, context, self.code_agent.name)
                     # Exact probe feedback without a Judge round must not cost the Judge rounds the budget is for
                     if context.check_bounces > bounces and context.check_bounces <= FREE_CHECK_BOUNCES:
                         continue
                 elif state == EnvGenState.Judging:
-                    state = await self.judge(context)
+                    state = await self._enter(self.judge, context, f"{self.judge_agent.name}:r{context.judge_round + 1}")
                 elif state == EnvGenState.Terminated:
                     break
                 iteration += 1
             else:
+                if state == EnvGenState.Judging: # A written revision is audited rather than discarded unjudged
+                    self.logger.logger.info("⚖️  Budget spent with an unjudged revision; running one last Judge round")
+                    state = await self._enter(self.judge, context, f"{self.judge_agent.name}:r{context.judge_round + 1}")
                 # Reaching the iteration ceiling is a distinct pipeline outcome
                 # from a Judge rejection or an exception. Record it explicitly so
                 # the final run log explains why no environment was registered.
-                if state != EnvGenState.Terminated: # A PASS on the last iteration is admitted
+                exhausted = state != EnvGenState.Terminated
+                if exhausted: # A PASS on the last iteration is admitted
                     self.logger.logger.error(
                         "❌ EnvGen exhausted max_iterations=%d in state=%s; environment was not admitted",
                         self.config.max_iterations,
                         state.value,
                     )
-        except Exception:
+        except Exception as exc:
+            error = exc
             self.logger.logger.exception("❌ Pipeline aborted, saving generated artifacts and logs")
         finally:
             success = state == EnvGenState.Terminated
-            await self.terminate(context, success=success)
+            context.iterations = iteration
+            outcome = "admitted" if success else "max_iterations" if exhausted else "aborted" # Cancelled runs abort too
+            if error:
+                reason = f"{type(error).__name__}: {error}"
+            elif exhausted:
+                reason = f"ended in state={state.value}" + (f"; last verdict: {context.verdict.feedback}" if context.verdict else "")
+            else:
+                reason = ""
+            reason = reason[:REASON_CHARS]
+            await self.terminate(context, success=success, outcome=outcome, reason=reason)
         return (context.env_name or context.id) if success else None

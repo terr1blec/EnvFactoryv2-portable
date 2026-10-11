@@ -223,7 +223,7 @@ The sketch must faithfully reproduce the real-world API documented in the resear
 - Tool: define its distinct `goal` and exact `behavior`. State where every required identifier comes from, its preconditions, state changes, side effects, result, and refusal behavior. Every mutation must be observable through its result or an existing read/search tool, and every meaningful parameter must affect behavior.
 - Outcome: a completed negative business outcome is a successful call that returns the resulting domain object with its failure status. An error/refusal response means the request was not accepted and leaves the complete state unchanged. Time-driven transitions must be explicit successful effects.
 - Access: the user is already signed in as the account owner; ship no login, session, token, or password tools or state, and no inbound record (a message, a notice) that no tool can read.
-- Time: the environment has one clock, the main model's `current_time`. A profile may show today's date, but only as a value computed from `current_time`, never a stored field. Windows, deadlines, and expiry are measured from `current_time`.
+- Time: the environment has one clock, the main model's `current_time`. Declare no entity field that holds today's date; an output may show one computed from `current_time`. Windows, deadlines, and expiry are measured from `current_time`.
 - Self-containment: every workflow completes with this environment's own tools and state. Counterparties (customers, banks, carriers, regulators) are records in its state whose responses arrive as new or updated records, and the reference data its rules need ships with it; nothing depends on another environment, a live service, or a callback.
 - Counterparty discovery: every table that can receive new inbound messages, notices, postings,
   or decisions needs list/search or an existing related-record navigation route returning their
@@ -390,7 +390,7 @@ CODE_AGENT_PROMPT = f"""# Role
 You are an expert Python developer implementing a tool-use environment as one Pydantic v2 state module and one tool class.
 
 # Authority
-1. The sketch defines the exact initial entities, fields, public tools, parameters, outputs, and behaviors. Implement each listed tool once and expose no additional `@tool`. One exception: a current date in the sketch (`today`, `as_of_date`) is never stored; compute it from `current_time` wherever a tool reads or returns it.
+1. The sketch defines the exact initial entities, fields, public tools, parameters, outputs, and behaviors. Implement each listed tool once and expose no additional `@tool`. An output that shows today's date computes it from `current_time`.
 2. The guidelines define cross-call invariants that every implementation and revision must preserve.
 3. The research report supplies grounded details only where the sketch is silent; it must not expand or contradict the sketch.
 Use each tool's `goal` to preserve workflow connectivity, never to invent public surface or behavior.

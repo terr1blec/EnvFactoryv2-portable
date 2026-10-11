@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from src.gen import Gen
 from src.gen.scen_gen import ScenGenConfig
 from src.gen.scen_gen.ecosystem_gen import EcosystemGen
+from src.utils.provenance import recorded
 
 
 async def main(args):
@@ -23,10 +24,13 @@ async def main(args):
         if option is not None:
             overrides[field] = option
     config = Gen.load_config(ScenGenConfig, args.config, **overrides)
-    report = await EcosystemGen(config).gen(flush=args.flush)
-    print(f"Maintenance report: {config.log_folder}/maintenance_{report['id']}.json")
-    if report["admission_errors"]:
-        raise RuntimeError(f"{len(report['admission_errors'])} registered env(s) excluded; inspect the report")
+    with recorded("ecosystemgen", config, seed=config.seed, flush=args.flush) as record:
+        report = await EcosystemGen(config).gen(flush=args.flush)
+        record.update(report_id=report["id"], admission_errors=len(report["admission_errors"]))
+        print(f"Maintenance report: {config.log_folder}/maintenance_{report['id']}.json")
+        if report["admission_errors"]:
+            record["outcome"] = "partial"
+            raise RuntimeError(f"{len(report['admission_errors'])} registered env(s) excluded; inspect the report")
 
 
 if __name__ == "__main__":

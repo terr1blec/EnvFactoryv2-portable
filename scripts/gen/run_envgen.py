@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from src.gen import Gen
 from src.gen.env_gen import EnvGen, EnvGenConfig
 from src.gen.scen_gen.ecosystem import load_ecosystems, render_ecosystem
+from src.utils.provenance import recorded
 from src.tools.tool_manager import ToolManager
 from src.tools.world_author import validate_authoring_compatibility
 
@@ -56,14 +57,22 @@ async def main(mode: str, guidance: str | None, num_envs: int, concurrency: int)
     if num_envs < 1 or concurrency < 1:
         raise ValueError("--num-envs and --concurrency must be positive.")
     semaphore = asyncio.Semaphore(concurrency)
-    succeeded = await asyncio.gather(
-        *(run_one(i, mode, guidance, semaphore) for i in range(num_envs))
-    )
-    if not all(succeeded):
-        raise RuntimeError(f"{succeeded.count(False)} EnvGen run(s) failed.")
+    with recorded("envgen", build_config(mode, guidance), num_envs=num_envs, concurrency=concurrency) as record:
+        succeeded = await asyncio.gather(
+            *(run_one(i, mode, guidance, semaphore) for i in range(num_envs))
+        )
+        record.update(admitted=succeeded.count(True), failed=succeeded.count(False))
+        if not all(succeeded):
+            record["outcome"] = "partial" if any(succeeded) else "failed"
+            raise RuntimeError(f"{succeeded.count(False)} EnvGen run(s) failed.")
 
 
 async def run_ecosystem(path: str, name: str, mode: str, concurrency: int) -> None:
+    with recorded("envgen", build_config(mode, None), ecosystem=name, mode=mode, concurrency=concurrency) as record:
+        await _run_ecosystem(path, name, mode, concurrency, record)
+
+
+async def _run_ecosystem(path: str, name: str, mode: str, concurrency: int, record: dict) -> None:
     """Build missing systems from one shared ecosystem brief."""
     if concurrency < 1:
         raise ValueError("--concurrency must be positive.")
@@ -118,7 +127,9 @@ async def run_ecosystem(path: str, name: str, mode: str, concurrency: int) -> No
     if cancellation is not None:
         raise cancellation
     results = [False if isinstance(result, Exception) else result for result in results]
+    record.update(missing=missing, admitted=results.count(True), failed=results.count(False))
     if not all(results):
+        record["outcome"] = "partial" if any(results) else "failed"
         raise RuntimeError(f"{results.count(False)} ecosystem system(s) failed or returned an unexpected name.")
     logger.info("✅ Ecosystem development built %d missing system(s); registered systems passed compatibility preflight", len(missing))
 

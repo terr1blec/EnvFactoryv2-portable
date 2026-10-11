@@ -16,7 +16,7 @@ import aiofiles
 import litellm
 import yaml
 from dotenv import load_dotenv
-from openai import APIConnectionError, AsyncOpenAI, InternalServerError, RateLimitError
+from openai import APIConnectionError, APITimeoutError, AsyncOpenAI, InternalServerError, RateLimitError
 from openai.types.shared import Reasoning
 
 from agents import Agent, ModelSettings, Runner, SQLiteSession, set_tracing_disabled
@@ -49,6 +49,10 @@ def runtime_overrides() -> dict:
         overrides["max_tokens_cap"] = int(cap)
     if concurrency := os.getenv("GEN_MAX_CONCURRENT_REQUESTS"):
         overrides["max_concurrent_requests"] = int(concurrency)
+    # Seconds: total cap per request (raised to max_tokens / 15) and longest silence between streamed chunks
+    for env, name in (("GEN_REQUEST_TIMEOUT", "request_timeout"), ("GEN_IDLE_TIMEOUT", "idle_timeout")):
+        if (value := os.getenv(env)) is not None:
+            overrides[name] = float(value)
     return overrides
 
 
@@ -59,6 +63,19 @@ set_tracing_disabled(True)
 litellm.drop_params = True
 
 ConfigT = TypeVar("ConfigT", bound="GenConfig")
+
+
+_BLOCKED_PLACEHOLDER = "specific unsupported requirement"  # The prompt's example reason, never a real one
+
+
+def _final_blocked_reason(final_output, parsed: dict) -> str:
+    """The reason of a <blocked> that ends the reply, else ''; a quoted instruction or a later <summary> is no block."""
+    text = str(final_output or "")
+    if "blocked" not in parsed or text.rfind("<blocked>") < text.rfind("<summary>"):
+        return ""
+    reason = parsed["blocked"]
+    reason = str(reason[-1] if isinstance(reason, list) and reason else reason).strip()
+    return "" if reason.lower() == _BLOCKED_PLACEHOLDER else reason or "no reason given"
 
 
 class WorldBlocked(Exception):
@@ -359,7 +376,8 @@ class GenConfig:
     frequency_penalty: float = 0.3
     max_tokens: int = 131072
     max_tokens_cap: Optional[int] = None  # Serving limit: prompt plus completion must fit the server context
-    request_timeout: float = 900.0
+    request_timeout: float = 900.0  # Total cap per request, floor of max_tokens / 15
+    idle_timeout: float = 300.0  # Longest silence between streamed chunks
     connection_retry_delay: float = 10.0
     connection_max_retries: int = 5
     max_concurrent_requests: int = 4
@@ -519,6 +537,7 @@ class Gen(ABC):
                 base_url = base_url,
                 should_replay_reasoning_content = None if replay_reasoning else (lambda ctx: False),
             )
+        loaded.idle_timeout = self.config.idle_timeout
         self.logger.track_model(loaded)
         return loaded
 
@@ -553,7 +572,8 @@ class Gen(ABC):
             frequency_penalty = self.config.frequency_penalty,
             max_tokens = max_tokens,
             extra_body = extra_body,
-            extra_args = {"timeout": self.config.request_timeout},
+            # Transport retries off: _run_agent_attempts is the only retry layer
+            extra_args = {"timeout": self.config.request_timeout, "num_retries": 0, "max_retries": 0},
         )
 
     @abstractmethod
@@ -607,6 +627,7 @@ class Gen(ABC):
     async def _run_agent_attempts(self, agent: Agent, baseline: Optional[int], **kwargs) -> RunResult:
         """The retry loop behind `_run_agent`; `session` stays in kwargs for Runner.run."""
         session = kwargs.get("session")
+        timeouts = 0
         for attempt in range(self.config.connection_max_retries + 1):
             try:
                 # Bound case/Judge fan-out as well as task concurrency. Release before backoff.
@@ -617,14 +638,12 @@ class Gen(ABC):
                 InternalServerError,
                 RateLimitError,
                 ConnectionError,
-                litellm.APIConnectionError,
                 litellm.APIError, # Unparseable or empty provider responses; request errors are not subclasses
-                litellm.InternalServerError,
-                litellm.RateLimitError,
                 litellm.ServiceUnavailableError,
-                litellm.Timeout,
             ) as e:
-                if attempt == self.config.connection_max_retries:
+                # An identical request that timed out once will time out again
+                timeouts += isinstance(e, APITimeoutError)
+                if attempt == self.config.connection_max_retries or timeouts > 1:
                     raise
 
                 resume = baseline is not None and len(await session.get_items()) > baseline
@@ -688,7 +707,10 @@ class Gen(ABC):
                 blocks = [code for info, code in _FENCED_CODE.findall(str(output.final_output or ""))
                           if info in ("", "python", "py", bare_code_tag)]
                 if len(blocks) == 1:
-                    output_json[bare_code_tag] = blocks[0]
+                    # A fence that carries the stage tags keeps the code between them
+                    output_json[bare_code_tag] = re.sub(
+                        rf"\A\s*<{bare_code_tag}>[ \t]*\n?|\n?[ \t]*</{bare_code_tag}>\s*\Z", "", blocks[0],
+                    )
 
         output = await self._run_agent(
             agent, input=prompt, session=session, context=context,
@@ -872,8 +894,8 @@ class Gen(ABC):
                 )
                 if prompt is not None:
                     continue
-                if "blocked" in output_json:
-                    raise WorldBlocked(str(output_json["blocked"]).strip() or "no reason given")
+                if reason := _final_blocked_reason(output.final_output, output_json):
+                    raise WorldBlocked(reason)
                 try:
                     author.validate()
                 except ValueError as exc:

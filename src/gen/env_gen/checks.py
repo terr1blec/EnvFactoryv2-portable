@@ -27,8 +27,14 @@ _DATE_HINTS = re.compile(r"\bdate\b|iso[- ]?8601|yyyy-mm-dd|timestamp", re.IGNOR
 _TIME_HINTS = re.compile(r"time|_at$|utc|timestamp|hh:mm", re.IGNORECASE)
 # A second clock is named like one; an event date that happens to equal today is not
 _CLOCK_NAMES = re.compile(
-    r"today|^now$|as_of|^(current|business|system|demo|workspace|reference|sim(ulated|ulation)?)_(date|time)$",
+    r"today|now|as_of(_date|_time)?|(current|business|system|demo|workspace|reference|sim(ulated|ulation)?)_(date|time)",
     re.IGNORECASE,
+)
+# A baseline crash with one of these messages is the code's own bug, not a guessed argument's (the text omits the exception type)
+_CODE_BUGS = re.compile(
+    r"has no attribute|name '[^']+' is not defined|unexpected keyword argument|missing \d+ required|not subscriptable|"
+    r"not supported between|unsupported operand|offset-naive|not associated with a value|"
+    r"not enough values to unpack|object is not callable|object is not iterable"
 )
 
 
@@ -86,7 +92,7 @@ def check_clock(manager, env: str) -> List[str]:
         f"from `{clock_field}` wherever it is used (or move it in a module-level `advance(state, new_time)` hook)."
         for path, value in _scalar_fields(state)
         if path != (clock_field,) and isinstance(value, str) and _parse_clock(value)
-        and _CLOCK_NAMES.search(path[-1])
+        and _CLOCK_NAMES.fullmatch(path[-1])
         and value[:10] == clock[:10] and _get(advanced, path) == value
     ]
     return findings
@@ -222,7 +228,7 @@ def _probe(manager, env: str, cases: Iterable[Tuple[dict, str, dict]]) -> List[s
         for schema in manager.filter_tools([env])
     }
     client_id = f"{env}-checks"
-    crashes, partial, accepted, writes, seen = [], [], [], [], set()
+    crashes, broken, partial, accepted, writes, seen = [], [], [], [], [], set()
 
     def fresh(state: dict) -> None:
         manager.close_client(client_id)
@@ -234,8 +240,12 @@ def _probe(manager, env: str, cases: Iterable[Tuple[dict, str, dict]]) -> List[s
                 continue # A snapshot the schema rejects is the Judge's finding, not a probe's
             fresh(state)
             before = manager.get_config(client_id)
-            if manager.call_tool(client_id, tool, base).startswith("Error calling "):
-                continue # A crash would be blamed on the probed argument, not the guessed baseline
+            baseline = manager.call_tool(client_id, tool, base)
+            if baseline.startswith("Error calling "):
+                # A guessed argument can cause a value error, so only messages that name a code bug are reported
+                if _CODE_BUGS.search(baseline):
+                    broken.append(f"{tool.split('_', 1)[-1]}({json.dumps(base, ensure_ascii=False)}) raised: {_crash_message(baseline)}")
+                continue # Any other crash would be blamed on the probed argument, not the guessed baseline
             after = manager.get_config(client_id)
             short = tool.split("_", 1)[-1]
             if _is_read(short) and before != after:
@@ -267,6 +277,12 @@ def _probe(manager, env: str, cases: Iterable[Tuple[dict, str, dict]]) -> List[s
             "These read tools changed state on a successful call; a read never writes, not even a "
             "request counter or a recomputed field, so compute into the returned copy: "
             + "; ".join(writes[:MAX_REPORTED])
+        )
+    if broken:
+        findings.append(
+            "These tools crashed on a valid call from the default world, which is a defect in the "
+            "implementation (a missing attribute or helper, a wrong signature or type): "
+            + "; ".join(broken[:MAX_REPORTED])
         )
     if crashes:
         findings.append(

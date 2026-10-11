@@ -3,8 +3,11 @@ import hashlib
 import json
 import random
 import re
+from collections import Counter
 from pathlib import Path
 
+from src.data.task_bundle import LIFECYCLE
+from src.gen.evidence import current_time_note
 from src.gen.query_gen.prompts import REFERENCE_ASSISTANT_PROMPT as INSTRUCTION
 from src.gen.grade_gen.evidence import (
     _sha256_json,
@@ -14,6 +17,7 @@ from src.gen.grade_gen.evidence import (
 from src.gen.query_gen.execute import probe_outcome
 from src.gen.query_gen.query import load_turn, render_turns
 from src.tools.tool_manager import ToolManager
+from src.utils.data_root import portable_path
 from src.utils.parser import to_JSON
 from src.utils.query_sample import (
     is_query_sample, sample_turns, load_query_sample, query_sample_paths, selected_task_turn,
@@ -172,10 +176,12 @@ def _task_and_attempts(
     *,
     require_trust: bool,
     input_identity: dict | None = None,
+    reject=lambda reason: None,
 ) -> tuple[dict, list[dict]] | None:
-    """Return the current committed task and its reference."""
+    """Return the current committed task and its reference; `reject` gets the reason a turn is dropped."""
     task = turn.get("best_task")
     if not isinstance(task, dict):
+        reject("no_task")
         return None
     reference = task.get("reference")
     if (
@@ -183,17 +189,27 @@ def _task_and_attempts(
         or task.get("validity_status") != "valid"
         or not (reference.get("judge") or {}).get("decision")
     ):
+        reject("invalid_reference")
         return None
     if require_trust:
-        qualification = (task.get("construction") or {}).get("qualification") or {}
+        construction = task.get("construction") or {}
+        qualification = construction.get("qualification") or {}
+        stored = construction.get("input_identity") or {}
         if (
             task.get("grade_status") != "successful"
             or task.get("grade_trustworthy") is not True
             or qualification.get("status") != "qualified"
-            or not input_identity
-            or input_identity != (task.get("construction") or {}).get("input_identity")
-            or qualification.get("input_sha256") != input_identity.get("digest")
-            or not task.get("grade_fcn")
+        ):
+            reject("untrusted")
+            return None
+        if not input_identity or input_identity != stored or qualification.get("input_sha256") != input_identity.get("digest"):
+            # Name the drifted components, e.g. tools when an env changed after qualification
+            current, saved = (input_identity or {}).get("component_hashes") or {}, stored.get("component_hashes") or {}
+            drifted = sorted(name for name in {*current, *saved} if current.get(name) != saved.get(name))
+            reject(f"identity_mismatch:{','.join(drifted) or 'digest'}")
+            return None
+        if (
+            not task.get("grade_fcn")
             or qualification.get("grade_fcn_sha256") != hashlib.sha256(task["grade_fcn"].encode("utf-8")).hexdigest()
             or not task.get("spec")
             or qualification.get("contract_sha256") != _sha256_json(task["spec"])
@@ -201,15 +217,35 @@ def _task_and_attempts(
             or not task.get("grade_spec")
             or qualification.get("grade_spec_sha256") != _sha256_json(task["grade_spec"])
         ):
+            reject("hash_mismatch")
             return None
     return task, [reference]
 
 
-def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None) -> list:
+class ExportLog:
+    """Filter counts and the dropped (task folder, phase, reason) of one export."""
+
+    def __init__(self):
+        self.counts, self.excluded = Counter(), []
+
+    def reject(self, sample: dict, turn: dict, reason: str) -> None:
+        self.counts[f"rejected_{reason.partition(':')[0]}"] += 1
+        covered = (turn.get("best_task") or {}).get("covered") or [None]
+        self.excluded.append({"task": _task_folder(sample), "phase": covered[0], "reason": reason})
+
+
+def _task_folder(sample: dict) -> str | None:
+    registry = Path(sample.get("environment_config_path") or "")
+    return registry.parent.name if registry.name == LIFECYCLE else sample.get("id")
+
+
+def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log: ExportLog | None = None) -> list:
     """Every turn in order with its exportable task; rejected turns still carry history."""
     result = []
     committed = []
     for turn, phases in turns_with_phases(sample):
+        if log is not None:
+            log.counts["turns_seen"] += 1
         identity = None
         task = turn.get("best_task") or {}
         if require_trust and task.get("grade_trustworthy") is True:
@@ -226,8 +262,14 @@ def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None) -> 
                 opening_time=turn.get("start_time", ""),
                 active_envs=[env for env in sample.get("envs", []) if env in active],
             )
-        admitted = _task_and_attempts(turn, require_trust=require_trust, input_identity=identity)
-        exportable = [admitted] if admitted is not None and selected_task_turn(sample, turn) else []
+        admitted = _task_and_attempts(
+            turn, require_trust=require_trust, input_identity=identity,
+            reject=(lambda reason: log.reject(sample, turn, reason)) if log is not None else (lambda reason: None),
+        )
+        selected = selected_task_turn(sample, turn)
+        if admitted is not None and not selected and log is not None:
+            log.counts["skipped_not_selected_phase"] += 1
+        exportable = [admitted] if admitted is not None and selected else []
         result.append((turn, phases, exportable))
         if require_trust:
             committed.append(load_turn(turn))
@@ -264,7 +306,9 @@ def split_raw_data(samples: list, train_val_split_ratio: float = 0.9):
     samples = list(samples)
     if not samples:
         return [], []
-    groups = list(dict.fromkeys(sample.get("id") or path for path, sample in samples))
+    # A hash of the lifecycle id, not folder order: sorted names put one domain's last folders in val
+    groups = sorted(dict.fromkeys(sample.get("id") or path for path, sample in samples),
+                    key=lambda group: hashlib.sha256(str(group).encode()).hexdigest())
     train_ids = set(groups[:int(len(groups) * train_val_split_ratio)])
     train = [item for item in samples if (item[1].get("id") or item[0]) in train_ids]
     val = [item for item in samples if (item[1].get("id") or item[0]) not in train_ids]
@@ -283,6 +327,24 @@ def _task_metrics(task: dict, reference: dict) -> dict:
     }
 
 
+def _row_identity(sample: dict, turn: dict, task: dict, environment_config_path: str | None) -> dict:
+    """Who a row is: `<lifecycle id>:<phase id>`, its opening clock and the hashes it was qualified under."""
+    phase_id = (task.get("covered") or [None])[0]
+    qualification = (task.get("construction") or {}).get("qualification") or {}
+    return {
+        "id": f"{sample.get('id')}:{phase_id}",
+        "phase_id": phase_id,
+        "start_time": turn.get("start_time", ""),
+        "environment_config_path": portable_path(environment_config_path or sample.get("environment_config_path")),
+        "qualification": {key: qualification.get(key) for key in ("input_sha256", "grade_fcn_sha256")},
+    }
+
+
+def _system_message(turn: dict) -> dict:
+    """The assistant prompt with the clock the task was validated under."""
+    return {"role": "system", "content": INSTRUCTION.strip() + current_time_note(turn.get("start_time", ""))}
+
+
 def convert_to_verl_format(
     sample: dict,
     data_source: str = "tool_agent",
@@ -290,13 +352,14 @@ def convert_to_verl_format(
     *,
     tool_manager=None,
     environment_config_path: str | None = None,
+    log: ExportLog | None = None,
 ) -> list:
     """Convert one sample into verl RL rows, one per solvable task, with prior turns as frozen history."""
     if tool_manager is None and environment_config_path:
         tool_manager = ToolManager(environment_config_path, check_determinism=False)
     rows = []
     history = []
-    for turn, phases, exportable in _training_turns(sample, require_trust=True, tool_manager=tool_manager):
+    for turn, phases, exportable in _training_turns(sample, require_trust=True, tool_manager=tool_manager, log=log):
         init_state = turn.get("init_state") or {}
         initial_state = json.dumps(init_state, ensure_ascii=False)
         envs = json.dumps(unlocked_envs(phases, turn, init_state), ensure_ascii=False)
@@ -307,14 +370,20 @@ def convert_to_verl_format(
                 continue
             gold_calls = _gold_tool_calls(reference.get("trajectory") or [])
             if not gold_calls:  # nothing for the trace reward to match against
+                if log is not None:
+                    log.reject(sample, turn, "no_gold_calls")
                 continue
             query = task.get("query", "")
+            identity = _row_identity(sample, turn, task, environment_config_path)
 
-            prompt = [{"role": "system", "content": INSTRUCTION}]
+            prompt = [_system_message(turn)]
             prompt.extend(history)
             prompt.append({"role": "user", "content": query})
 
+            if log is not None:
+                log.counts["exported"] += 1
             rows.append({
+                "id": identity["id"],
                 "data_source": data_source,
                 "agent_name": agent_name,
                 "prompt": prompt,
@@ -322,9 +391,7 @@ def convert_to_verl_format(
                 "reward_model": {"style": "rule", "ground_truth": json.dumps(gold_calls, ensure_ascii=False)},
                 "extra_info": {
                     "need_tools_kwargs": False,
-                    "environment_config_path": (
-                        environment_config_path or sample.get("environment_config_path")
-                    ),
+                    **{key: value for key, value in identity.items() if key != "id"},
                     "initial_state": initial_state,
                     "final_state": json.dumps(reference.get("final_state") or {}, ensure_ascii=False),
                     "grade_fcn": task.get("grade_fcn") or "",
@@ -347,6 +414,7 @@ def convert_to_slime_format(
     *,
     tool_manager=None,
     environment_config_path: str | None = None,
+    log: ExportLog | None = None,
 ) -> list:
     """Convert one sample into slime RL rows, one per solvable task, with prior turns as frozen history.
 
@@ -359,7 +427,7 @@ def convert_to_slime_format(
         tool_manager = ToolManager(environment_config_path, check_determinism=False)
     rows = []
     history = []
-    for turn, phases, exportable in _training_turns(sample, require_trust=True, tool_manager=tool_manager):
+    for turn, phases, exportable in _training_turns(sample, require_trust=True, tool_manager=tool_manager, log=log):
         init_state = turn.get("init_state") or {}
         unlocked = unlocked_envs(phases, turn, init_state)
 
@@ -369,22 +437,25 @@ def convert_to_slime_format(
                 continue
             gold_calls = _gold_tool_calls(reference.get("trajectory") or [])
             if not gold_calls:  # nothing for the trace reward to match against
+                if log is not None:
+                    log.reject(sample, turn, "no_gold_calls")
                 continue
             query = task.get("query", "")
+            identity = _row_identity(sample, turn, task, environment_config_path)
 
-            prompt = [{"role": "system", "content": INSTRUCTION}]
+            prompt = [_system_message(turn)]
             prompt.extend(history)
             prompt.append({"role": "user", "content": query})
 
+            if log is not None:
+                log.counts["exported"] += 1
             rows.append({
-                "id": None,  # assigned by convert_to_slime_data once every row exists
+                "id": identity["id"],
                 "prompt": prompt,
                 "label": {"ground_truth": gold_calls},
                 "metadata": {
                     "scenario": scenario,
-                    "environment_config_path": (
-                        environment_config_path or sample.get("environment_config_path")
-                    ),
+                    **{key: value for key, value in identity.items() if key != "id"},
                     "envs": unlocked,
                     "initial_state": init_state,
                     "final_state": reference.get("final_state") or {},
@@ -509,7 +580,7 @@ def convert_to_swift_format(
                 if not _is_trainable(attempt):
                     continue
                 messages = (
-                    [{"role": "system", "content": INSTRUCTION}]
+                    [_system_message(turn)]
                     + history
                     + _trajectory_to_swift_messages(trajectory=attempt["trajectory"])
                 )
@@ -528,7 +599,7 @@ def convert_to_swift_format(
 
 
 def convert_to_rl_data(samples: list, output_path, shuffle: bool = False, seed: int = 42,
-                       environment_config_path: str | None = None) -> list:
+                       environment_config_path: str | None = None, log: ExportLog | None = None) -> list:
     """Convert a split to verl RL rows, write them as JSONL, and return them."""
     rows = []
     tool_manager = (
@@ -541,6 +612,7 @@ def convert_to_rl_data(samples: list, output_path, shuffle: bool = False, seed: 
                 sample,
                 tool_manager=tool_manager,
                 environment_config_path=environment_config_path,
+                log=log,
             ))
         except Exception as e:
             print(f"⚠️ RL conversion error ({path}): {e}")
@@ -558,7 +630,7 @@ def convert_to_rl_data(samples: list, output_path, shuffle: bool = False, seed: 
 def convert_to_slime_data(
     samples: list, output_path, shuffle: bool = False, seed: int = 42,
     scenario: str = SLIME_SCENARIO, image: str = None,
-    environment_config_path: str | None = None,
+    environment_config_path: str | None = None, log: ExportLog | None = None,
 ) -> list:
     """Convert a split to slime RL rows, write them as JSONL, and return them."""
     rows = []
@@ -574,13 +646,10 @@ def convert_to_slime_data(
                 image=image,
                 tool_manager=tool_manager,
                 environment_config_path=environment_config_path,
+                log=log,
             ))
         except Exception as e:
             print(f"⚠️ slime conversion error ({path}): {e}")
-
-    # A stable id per row, independent of the order they end up written in.
-    for i, row in enumerate(rows):
-        row["id"] = i
 
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -685,6 +754,43 @@ def print_stats(path, samples: list, rows: list) -> None:
     print(stats)
 
 
+def _file_sha256(path) -> str | None:
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None # No eligible rows, so no file
+
+
+def _source_runs(samples: list) -> list:
+    """The generation runs behind the loaded task folders, from their plan.json."""
+    runs = set()
+    for _, sample in samples:
+        runs.add((sample.get("plan") or {}).get("run_id"))
+    return sorted(run for run in runs if run)
+
+
+def write_manifest(path, samples: list, outputs: list, logs: dict) -> None:
+    """Each file with its rows and hash, the filter counts, the dropped phases, and the runs behind them."""
+    from src.utils.provenance import run_record, utc_now
+
+    record = run_record()
+    first = next(iter(logs.values()), None)
+    manifest = {
+        "created_at": utc_now(),
+        "exporter": {key: record[key] for key in ("commit", "dirty_files", "diff_sha256")},
+        "source_runs": _source_runs(samples),
+        "samples_loaded": len(samples),
+        "files": {str(file): {"kind": kind, "split": split, "rows": len(rows), "sha256": _file_sha256(file)}
+                  for kind, split, file, rows in outputs},
+        "filters": {kind: dict(sorted(log.counts.items())) for kind, log in logs.items()},
+        "excluded": first.excluded if first else [], # Every RL format applies the same filters
+    }
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    print(f"✅ Manifest ({len(manifest['excluded'])} excluded phases) -> {path}")
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description="Process raw data samples into training samples.")
     parser.add_argument("--raw_data_folder", type=str, nargs="+", default=["task"])
@@ -707,6 +813,8 @@ def parse_args():
             "recorded environment_config_path is used."
         ),
     )
+    parser.add_argument("--manifest_path", type=str, default=None,
+                        help="Where to write manifest.json; default: next to the first output file.")
     parser.add_argument("--train_val_split_ratio", type=float, default=0.9)
     parser.add_argument("--shuffle", action="store_true", default=False, help="Shuffle the rows of each written file.")
     parser.add_argument("--seed", type=int, default=42)
@@ -719,10 +827,15 @@ def main():
     samples = load_raw_data(args.raw_data_folder)
     print(f"✅ Load {len(samples)} raw data samples.")
 
+    outputs, logs = [], {}
     if args.rl_output_train_path:
         train, val = split_raw_data(samples, args.train_val_split_ratio)
-        train_rows = convert_to_rl_data(train, args.rl_output_train_path, shuffle=args.shuffle, seed=args.seed, environment_config_path=args.environment_config_path)
-        val_rows = convert_to_rl_data(val, args.rl_output_val_path, shuffle=args.shuffle, seed=args.seed, environment_config_path=args.environment_config_path)
+        logs["rl"] = ExportLog()
+        rl_kwargs = {"shuffle": args.shuffle, "seed": args.seed,
+                     "environment_config_path": args.environment_config_path, "log": logs["rl"]}
+        train_rows = convert_to_rl_data(train, args.rl_output_train_path, **rl_kwargs)
+        val_rows = convert_to_rl_data(val, args.rl_output_val_path, **rl_kwargs)
+        outputs += [("rl", "train", args.rl_output_train_path, train_rows), ("rl", "val", args.rl_output_val_path, val_rows)]
         print_stats(args.rl_output_train_path, train, train_rows)
         print_stats(args.rl_output_val_path, val, val_rows)
 
@@ -731,8 +844,11 @@ def main():
         slime_kwargs = {"shuffle": args.shuffle, "seed": args.seed,
                         "environment_config_path": args.environment_config_path,
                         "scenario": args.slime_scenario, "image": args.slime_image}
+        logs["slime"] = slime_kwargs["log"] = ExportLog()
         train_rows = convert_to_slime_data(train, args.slime_output_train_path, **slime_kwargs)
         val_rows = convert_to_slime_data(val, args.slime_output_val_path, **slime_kwargs)
+        outputs += [("slime", "train", args.slime_output_train_path, train_rows),
+                    ("slime", "val", args.slime_output_val_path, val_rows)]
         print_stats(args.slime_output_train_path, train, train_rows)
         print_stats(args.slime_output_val_path, val, val_rows)
 
@@ -742,6 +858,11 @@ def main():
             shuffle=args.shuffle, seed=args.seed,
         )
         print_stats(args.swift_sft_output_path, samples, swift_rows)
+        outputs.append(("sft", "all", args.swift_sft_output_path, swift_rows))
+
+    if outputs:
+        manifest_path = args.manifest_path or Path(outputs[0][2]).parent / "manifest.json"
+        write_manifest(manifest_path, samples, outputs, logs)
 
 
 if __name__ == "__main__":

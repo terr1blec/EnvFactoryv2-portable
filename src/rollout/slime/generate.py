@@ -19,6 +19,7 @@ from slime.utils.trace_utils import build_sglang_meta_trace_attrs, trace_span
 from slime.utils.types import Sample
 
 from src.tools.tool_manager import get_tool_manager
+from src.utils.data_root import resolve_data_path
 from src.tools.tool_parser import get_tool_parser
 from src.utils.parser import to_JSON
 
@@ -339,7 +340,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
             or _cfg(args, "environment_config_path")
         )
         assert environment_config_path, "The `environment_config_path` must be set for tool-agent rollout."
-        tool_manager = get_tool_manager(environment_config_path)
+        tool_manager = get_tool_manager(resolve_data_path(environment_config_path))
 
     # Validate the envs and states
     initial_state = copy.deepcopy(to_JSON(metadata.get("initial_state"), force_return_dict=True))
