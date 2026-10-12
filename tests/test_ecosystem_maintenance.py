@@ -1,7 +1,6 @@
 """Offline regression checks for durable queue transitions and ecosystem selection."""
 
 import asyncio
-import json
 import logging
 import random
 import tempfile
@@ -202,7 +201,8 @@ class MaintenanceTests(unittest.TestCase):
         gen.config = ScenGenConfig(log_folder=str(self.root))
         gen._rng = random.Random(30)
         gen._admitted_envs = ["EnvA", "EnvB"]
-        write_ecosystem_json(self.root / "batch_old.json", {
+        gen.batch_folder = self.root / "task" / "new"
+        write_ecosystem_json(self.root / "task" / "old" / "run.json", {
             "chains": [{"target_env": "EnvA"}, {"target_env": "EnvA"}],
         })
         registry = {"One": spec("One", "EnvA"), "Two": spec("Two", "EnvB")}

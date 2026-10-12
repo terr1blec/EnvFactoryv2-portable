@@ -2,7 +2,9 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
-from src.data.task_bundle import DRAFT_REWARD, LIFECYCLE, PLAN
+from src.data.task_bundle import DRAFT_REWARD, LIFECYCLE, PLAN, RUN, STATUS
+
+_BATCH_METADATA = {PLAN, RUN, STATUS}
 
 
 def _read(path: Path):
@@ -12,6 +14,8 @@ def _read(path: Path):
 def load_query_sample(path: str | Path) -> dict:
     """Read a task folder, one of its phase folders, or a raw sample JSON."""
     path = Path(path)
+    if path.is_file() and path.name in _BATCH_METADATA:
+        raise ValueError(f"{path} is batch metadata, not a generated task or sample.")
     if path.is_file() and path.name in {LIFECYCLE, "task.json"}:
         path = path.parent
     if path.is_file():
@@ -66,9 +70,11 @@ def _load_phase(folder: Path) -> dict:
 def query_sample_paths(folder: str | Path) -> list[Path]:
     """Each lifecycle once: task folders under a root, or raw sample JSON files."""
     folder = Path(folder)
-    if folder.is_file() or (folder / LIFECYCLE).is_file() or (folder.parent / LIFECYCLE).is_file():
+    if folder.is_file():
+        return [] if folder.name in _BATCH_METADATA else [folder]
+    if (folder / LIFECYCLE).is_file() or (folder.parent / LIFECYCLE).is_file():
         return [folder]
-    if (folder / PLAN).is_file():  # Planned, but QueryGen never ran
+    if any((folder / name).is_file() for name in _BATCH_METADATA):  # Failed or planned without committed tasks
         return []
     return sorted([*(path.parent for path in folder.glob(f"*/{LIFECYCLE}")), *folder.glob("*.json")])
 

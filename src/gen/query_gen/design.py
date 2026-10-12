@@ -128,7 +128,7 @@ async def design(
                 "\n\nBoundary author's note on what was actually materialized (authoritative "
                 f"where it differs from the situation):\n{advance.summary}"
             )
-        return DESIGN_USER_PROMPT.format(
+        prompt = DESIGN_USER_PROMPT.format(
             scenario=context.current_scenario.narrative,
             persona=context.persona,
             ladder=render_ladder(context.current_scenario),
@@ -156,6 +156,9 @@ async def design(
             ) or "None",
             max_plan_calls=gen.config.max_plan_calls,
         )
+        if context.evolution_feedback:
+            prompt += "\n\n# Sibling evolution (private guidance, not rejected goals)\n" + context.evolution_feedback
+        return prompt
 
     output_json = await gen._run_stage(
         agent,

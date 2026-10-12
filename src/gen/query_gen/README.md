@@ -20,13 +20,16 @@ After acceptance, GradeGen constructs independent positive and negative cases an
 
 ## Saved tasks
 
-`save_folder` is the task root (production: `task`) and `data_folder` the training export
-root (production: `data_v5`). Each planned lifecycle owns one self-contained task folder,
-named `<first-two-envs>_<date>_<id8>`; the full lifecycle id stays in `lifecycle.json`,
-logs and training rows. Each fact is stored once:
+`save_folder` is the task root (production: `task`). `run_gen.py` allocates one direct
+folder per batch before constructing generators, named `<run_id>_<batch_index>`.
+Each batch has one scenario and may have several phase tasks. Ten batches produce ten
+folders, without an outer run folder or a `batches/` layer. The full lifecycle id stays
+in `lifecycle.json`, logs and explicitly exported training rows.
 
 ```text
-task/<task_name>/
+task/<batch_id>/
+├── run.json             # Local provenance, batch summary and optional evolution result
+├── status.json          # Progress and failure information, including early Plan failures
 ├── plan.json            # PlanAgent outcome (persona, scenario, phases), never rewritten by later stages
 ├── lifecycle.json       # Resume state: id, status/outcome, persona, envs, phase statuses, Seed receipt,
 │                        #   opening state, current turn, metrics, judge prompts, environment bindings
@@ -41,17 +44,19 @@ task/<task_name>/
     └── construction.json  # Diagnostics: the selected task's construction record and rejected candidates
 ```
 
-ScenGen opens the folder once the Plan is accepted, so Plan and Seed logs already land in
-it; a lifecycle that fails before that keeps its logs in `log_v5/ScenGen/`. QueryGen rewrites
-the phases and `lifecycle.json` (last, so it never names a missing phase) at every commit and
-at termination, and exports the cumulative training rows to `data_v5/{sft,rl}/query_<id>_*.jsonl`.
-The batch summary `log_v5/ScenGen/batch_<id>.json` lists each lifecycle's task folder.
+ScenGen binds the preallocated folder before Plan and freezes the loaded environment
+source before execution. Early failure logs stay in that folder. QueryGen rewrites the
+phases and `lifecycle.json` (last, so it never names a missing phase) at every commit and
+at termination. Generation does not export training rows automatically; run the separate
+data conversion CLI when a training export is needed. Batch summaries live in `run.json`.
 
 `lifecycle.json` doubles as the task's environment registry: ToolManager resolves its
 bindings to `envs/`, so a copied task replays, regrades and trains on the code it was built
 with. ToolManager captures source bytes and the original source path at registration, so the
 input-identity check still detects a changed implementation. Saving refuses to overwrite a
-snapshot whose code changed within a lifecycle.
+snapshot whose code changed within a lifecycle. Optional EnvEvo runs between batches,
+publishing validated edits to the shared `envs/` library. The next batch reloads it, while
+evaluation and resume of an old task continue using that task's own frozen files.
 
 `load_query_sample()` reads a task folder (the whole lifecycle), a phase folder (the lifecycle
 as it stood when that phase committed, exporting only that phase) or a raw sample JSON from
@@ -74,6 +79,67 @@ enter the Solver prompt.
 
 Each check assesses its own requested outcome; one check's failure does not propagate to the others.
 
+## Optional task evolution
+
+`evolve.py` measures already-qualified tasks with the policy being trained, and can build a
+harder sibling of a task that policy finds easy. It is a separate job over finalized
+`task/<batch_id>/` folders; ordinary `gen()` never calls it and nothing in
+`configs/gen/query_gen.yaml` enables it.
+
+```bash
+# Measure every qualified phase in several folders under one budget
+python scripts/gen/run_task_evo.py task/<a> task/<b> --model vllm --model-family Qwen3.5 --assess-only
+# Also build siblings of easy parents, with a dollar cap on the generator side
+python scripts/gen/run_task_evo.py task/<a> --model vllm --model-family Qwen3.5 --max-cost 2
+# Release (keep) or exclude (drop) a parent quarantined by a disputed trial
+python scripts/gen/run_task_evo.py task/<a> --phase phase_0 --review keep --note "grader too strict"
+```
+
+**Policy.** `--model` must be a `PROVIDER_MAPPING` key whose model variable is set (for a
+served checkpoint, `vllm` with `VLLM_MODEL`); anything else raises before a model call.
+`--model-family` builds the solver's own chat template, so a Qwen policy is measured in the
+Qwen format while Design, Propose and the Judges keep QueryGen's `model_family`. Sampling
+and effort come from `agent_settings.solver`; the protocol records policy, model, family,
+settings and step budgets, and its digest identifies the measurement.
+
+**Measurement.** Each parent gets `--trials` (default 4) fresh trials, run concurrently under
+the request gate, scored by its own qualified grader. A failed check is corroborated by the
+public Backward Judge; disagreement is `disputed`. Provider, tool and grader errors are
+`unknown`. Only a complete run gets a band: easy (≥ 3/4), mixed, or very_hard (0/4). Each
+trial records its tool-name route. Tool exceptions are kept verbatim, and EnvEvo's evidence
+reads them as environment findings.
+
+**Siblings.** An easy parent can get one sibling through the ordinary Design/Propose/Review/
+Judges and GradeGen path (`construct_task()`, without commit or Advance), from the same
+opening, clock, earlier history and frozen environment sources. Design receives the parent's
+goal, levers and one successful tool route, never arguments or answers. A qualified child
+is measured beside a fresh parent rerun (`confirm`), and the result records the raw paired
+counts. The job summary pools them (totals, harder/easier pairs, two-sided sign test); four
+trials do not label a single sibling harder. A sibling attempt that failed on infrastructure
+or the budget may be retried; any other attempt is final.
+
+**Budget.** `--max-tasks` parents and `--max-calls` agent invocations are shared across all
+folders. `--max-cost` caps the priced (generator) spend; a self-hosted policy is listed as
+unpriced with its token counts. Exhaustion ends the job with `budget_exhausted`, which is
+not a failure.
+
+**Storage.** Everything lands in the phase's `construction.json`:
+- `assessments`: an append-only list of runs (`label` screen/confirm, protocol, counts,
+  trials). Another policy's measurement or an earlier dispute is never overwritten.
+- `assessment_review`: a reviewer's `{verdict: keep|drop, note, at}`.
+- tagged sibling candidates (`construction.evolution.kind: sibling`).
+
+Traces go to `logs/QueryGen` and `logs/GradeGen` with a `task_evolution` tag. Parent
+task/reward/state, lifecycle and run files never change; resume retains these records and
+refuses conflicting parent changes. Run one writer per folder at a time.
+
+**Export.** A parent with any disputed trial is quarantined (`assessment_disputed`) until a
+review keeps it; `drop` excludes it (`assessment_drop`). Unknown trials do not revoke trust.
+A sibling exports only if its own screen is complete and not easy (`sibling_easy`), and it
+passes the same identity checks as parents (`qualification_problem`, shared with the
+measurement). Child row IDs add `:sibling:<candidate_index>`; only parent dialogue enters
+later history.
+
 ```text
 query_gen/
 ├── run.py           # Construction, feedback routing, lifecycle commit, persistence
@@ -81,6 +147,7 @@ query_gen/
 ├── propose.py       # Public exploration and task/call/goal mapping
 ├── review.py        # Goal alignment review and feedback ownership
 ├── execute.py       # Public execution, replay, Forward and Backward Judges
+├── evolve.py        # Saved-task assessment job, sibling coordinator, budget and summary
 ├── query.py         # Task, Attempt, Turn, Scenario, and strict checkpoint loaders
 ├── prompts.py       # QueryGen prompt contracts
 ├── instructions.py  # Agent instruction builders

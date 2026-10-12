@@ -580,6 +580,7 @@ def test_construct_redesigns_only_for_design_owned_failures(monkeypatch):
             "proposal_feedback",
             lambda task, failure: failure,
         )
+        gen.construct_task = QueryGen.construct_task.__get__(gen)
         gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
         result = asyncio.run(QueryGen.construct(gen, context))
         assert result is context.current_turn.best_task
@@ -627,6 +628,7 @@ def test_solver_probe_labels_difficulty_beside_grading_without_redesign(monkeypa
                                              "failed_checks": [], "calls": 3, "evidence": "trivial"}
 
     monkeypatch.setattr(execute_stage, "solver_probe", probe)
+    gen.construct_task = QueryGen.construct_task.__get__(gen)
     gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
     result = asyncio.run(QueryGen.construct(gen, context))
     # The probe only labels: the first accepted task is graded and kept either way
@@ -1372,7 +1374,7 @@ def test_grade_adapter_reuses_public_contrast_runner_and_persists_audit_evidence
     gen = SimpleNamespace(grade_gen=grade, tool_manager=tool_manager,
                           logger=SimpleNamespace(logger=logging.getLogger("adapter-test")))
     context = SimpleNamespace(id="adapter-test", turns=[], envs=["Env"], current_scenario=SimpleNamespace(phases=[]),
-                              current_turn=SimpleNamespace(init_state=fixture.initial_state))
+                              current_turn=SimpleNamespace(init_state=fixture.initial_state), evolution_feedback="")
     asyncio.run(evidence_stage.generate_grader(gen, context, task))
     assert runner.await_args.kwargs["target_check_ids"] == ["finish"]
     assert runner.await_args.kwargs["baseline"]["provenance"] == "reference"
@@ -1956,6 +1958,7 @@ def test_a_mechanical_plan_failure_gets_one_repair_without_a_redesign(monkeypatc
     monkeypatch.setattr(execute_stage, "judge_candidate", AsyncMock(
         return_value={"accepted": True, "route": "", "reason": "", "feedback": []}))
     monkeypatch.setattr(execute_stage, "solver_probe", AsyncMock())
+    gen.construct_task = QueryGen.construct_task.__get__(gen)
     gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
     result = asyncio.run(QueryGen.construct(gen, context))
     assert result.candidate_index == 1 and design_mock.await_count == 1 and propose_mock.await_count == 2
@@ -2097,6 +2100,7 @@ def test_construct_stops_after_two_designs_blocked_for_the_same_reason(monkeypat
     propose_mock = AsyncMock(side_effect=lambda *a, **k: {"rejection": {"reason": next(reasons), "evidence": "some evidence"}})
     monkeypatch.setattr(design_stage, "design", design_mock)
     monkeypatch.setattr(propose_stage, "propose", propose_mock)
+    gen.construct_task = QueryGen.construct_task.__get__(gen)
     gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
     assert asyncio.run(QueryGen.construct(gen, context)) is None
     assert design_mock.await_count == (2 if stops else 3)
@@ -2271,6 +2275,7 @@ def test_construct_stops_when_two_plans_die_on_the_same_tool_exception(monkeypat
     monkeypatch.setattr(design_stage, "design", AsyncMock(side_effect=lambda *a, **k: _design()))
     monkeypatch.setattr(propose_stage, "propose", propose)
     monkeypatch.setattr(execute_stage, "execute_plan", execute)
+    gen.construct_task = QueryGen.construct_task.__get__(gen)
     gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
     assert asyncio.run(QueryGen.construct(gen, context)) is None
     assert len(feedbacks) == 2 and "broken in this world" in feedbacks[1]

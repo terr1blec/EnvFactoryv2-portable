@@ -72,8 +72,7 @@ async def run(args) -> int:
     output = args.output or ROOT / "data_v5" / "rollouts" / (
         f"{datetime.now():%Y%m%d_%H%M%S}_reference_{run_id[:8]}.json"
     )
-    overrides = {"log_folder": output.parent / "logs", "save_folder": output.parent,
-                 "data_folder": output.parent}
+    overrides = {"log_folder": output.parent / "logs", "save_folder": output.parent}
     registry = args.environment_config or sample.get("environment_config_path")
     if not registry:
         raise ValueError("Checkpoint needs environment_config_path or --environment-config.")

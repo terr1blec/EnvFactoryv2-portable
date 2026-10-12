@@ -83,7 +83,7 @@ A phase folder selects its scenario and turn (`--scenario` / `--turn` select wit
 Rebuild the Contrast packet and rerun GradeGen for every valid committed task of saved runs:
 
 ```bash
-python scripts/gen/resume_gradegen.py --batch log_v5/ScenGen/batch_<id>.json --tag <name>
+python scripts/gen/resume_gradegen.py --batch task/<batch_id>/run.json --tag <name>
 python scripts/gen/resume_gradegen.py task/<task_name> --only 0:1
 python scripts/gen/resume_gradegen.py task/<task_name>/phase_1 --keep-cases
 ```
@@ -103,14 +103,13 @@ Default production paths come from the stage YAML files:
 | Artifact | Default location |
 |---|---|
 | One planned lifecycle: Plan, resume state, environment snapshot, agent logs, phases | `task/<task_name>/` ([layout](query_gen/README.md#saved-tasks)) |
-| Batch accounting, with each lifecycle's task folder | `log_v5/ScenGen/batch_<id>.json` |
-| Logs of lifecycles that failed before their Plan was accepted | `log_v5/ScenGen/` |
+| Batch accounting and provenance | `task/<batch_id>/run.json` |
 | GradeGen resume experiments | `log_v5/GradeGenResume/<tag>/` |
-| SFT and RL exports | `data_v5/sft/` and `data_v5/rl/` |
+| SFT and RL exports | written explicitly by `process_data.py` |
 
-Use the batch summary's chain IDs and artifact paths to collect one cohort.
-During a run, inspect console milestones and `task/<task_name>/logs/*/in_progress/`; the batch
-summary is written at scheduling and completion, so its initial zero counts are
+Use `run.json`'s chain IDs and artifact paths to collect one cohort.
+During a run, inspect console milestones and `task/<batch_id>/logs/*/in_progress/`; the batch
+summary in `run.json` is written at scheduling and completion, so its initial zero counts are
 not a live progress meter. Inspect the final process exit status and final summary.
 
 Count `lifecycles_completed`, `valid_tasks`, and `qualified_graders` separately.

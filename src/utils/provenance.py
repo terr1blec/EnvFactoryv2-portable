@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import logging
 import os
 import re
@@ -19,6 +18,7 @@ from pathlib import Path
 
 from src.utils.data_root import ROOT
 from src.utils.mapping import PROVIDER_MAPPING
+from src.utils.run_metadata import RUN, atomic_write, merge_run_metadata, read_run_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +28,8 @@ _ENV_PREFIXES = (
     "ENVIRONMENT_CONFIG", "ECOSYSTEM_", "TOOLAGENT_", "VLLM_MODEL", "VLLM_BASE_URL",
 )
 _SECRET = re.compile(r"(KEY|_TOKEN|SECRET|PASSWORD|AUTH)$", re.IGNORECASE) # GEN_MAX_TOKENS_CAP is not a secret
-_RECORDS: dict[str, dict] = {} # What this process wrote per stage; another run under the same id starts clean
+_RECORDS: dict[tuple[str, str], dict] = {} # Isolate stages and destinations within this process
+_INVOCATION = ("stage", "configs", "models", "outcome", "generation_outcome", "error_type", "error_message", "finished_at")
 
 
 def _git(*args: str) -> str | None:
@@ -66,13 +67,26 @@ def run_id() -> str:
     return run_record()["run_id"]
 
 
-def save_run_record(stage: str, folder: Path | str = RUN_FOLDER, **extra) -> Path:
-    """Write `<run_id>.<stage>.json`; call again with `finished_at`/outcome fields to update it."""
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{run_id()}.{stage}.json"
-    record = _RECORDS[stage] = {**_RECORDS.get(stage, {}), **run_record(), "stage": stage, **extra}
-    path.write_text(json.dumps(record, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+def save_run_record(stage: str, folder: Path | str = RUN_FOLDER, *, record_path: Path | None = None,
+                    **extra) -> Path:
+    """Write `<run_id>.<stage>.json`, or merge into a batch's run.json; call again with `finished_at`/outcome to update it."""
+    path = Path(record_path) if record_path is not None else Path(folder) / f"{run_id()}.{stage}.json"
+    if record_path is not None and path.name != RUN:
+        raise ValueError("Batch provenance record_path must name run.json.")
+    key = (str(path.resolve()), stage)
+    fresh = key not in _RECORDS
+    record = _RECORDS[key] = {**_RECORDS.get(key, {}), **run_record(), "stage": stage, **extra}
+    if record_path is None:
+        atomic_write(path, record, default=str)
+        return path
+    previous = read_run_metadata(path.parent)
+    attempts = previous.get("attempts", [])
+    if fresh and previous.get("started_at"):
+        # A resume keeps the earlier invocation's provenance instead of overwriting it
+        attempts = [*attempts, {k: previous[k] for k in (*run_record(), *_INVOCATION) if k in previous}]
+    # A running invocation carries no outcome, error or finish time from an earlier one
+    merge_run_metadata(path.parent, remove=[k for k in _INVOCATION if k not in record],
+                       **({"attempts": attempts} if attempts else {}), **record)
     return path
 
 
@@ -84,16 +98,16 @@ def config_models(*configs) -> dict:
     }
 
 
-def _terminate(signum, _frame):
+def terminate(signum, _frame):
     raise SystemExit(128 + signum) # scancel and timeout send SIGTERM; exit through the record's finally
 
 
 @contextmanager
-def recorded(stage: str, *configs, **extra):
+def recorded(stage: str, *configs, record_path: Path | None = None, **extra):
     """Write the run record now and again at exit with finished_at, the summary and any error type."""
     def save(**fields) -> None:
         try:
-            save_run_record(stage, **fields)
+            save_run_record(stage, record_path=record_path, **fields)
         except Exception:
             logger.exception("Run record %s was not saved", stage)
 
@@ -104,7 +118,7 @@ def recorded(stage: str, *configs, **extra):
         described = {}
     save(**described, **extra)
     try:
-        previous = signal.signal(signal.SIGTERM, _terminate)
+        previous = signal.signal(signal.SIGTERM, terminate)
     except ValueError: # Not the main thread
         previous = None
     summary = {}

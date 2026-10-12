@@ -83,7 +83,6 @@ class QueryGenConfig(GenConfig):
     # File management
     environment_config_path: str = "configs/environment_config.json"
     save_folder: str = "task"
-    data_folder: str = "data_v5"
 
     def __post_init__(self):
         super().__post_init__()
@@ -104,8 +103,6 @@ class QueryGenConfig(GenConfig):
         self.environment_config_path = Path(self.environment_config_path)
         self.save_folder = Path(self.save_folder)
         self.save_folder.mkdir(parents=True, exist_ok=True)
-        self.data_folder = Path(self.data_folder)
-        self.data_folder.mkdir(parents=True, exist_ok=True)
 
 
 @dataclass
@@ -133,6 +130,7 @@ class QueryGenContext:
 
     # In-progress turn; committed turns belong to their Scenario.
     current_turn: Optional[Turn] = None
+    evolution_feedback: str = "" # Private Design guidance, separate from rejected designs
 
     @property
     def current_scenario(self) -> Optional[Scenario]:
@@ -213,6 +211,8 @@ class QueryGen(Gen):
         config: QueryGenConfig,
         grade_gen_config: GradeGenConfig,
         tool_manager: Optional[ToolManager] = None,
+        *,
+        batch_folder: Optional[str | Path] = None,
     ):
         self.tool_manager = tool_manager or ToolManager(str(config.environment_config_path))
         self.grade_gen_config = grade_gen_config
@@ -225,6 +225,7 @@ class QueryGen(Gen):
         # One id -> logs map for both stages; ScenGen joins it too
         self.grade_gen.logger.task_logs = self.logger.task_logs
         self._task_folders: Dict[str, Path] = {}
+        self.batch_folder = Path(batch_folder) if batch_folder is not None else None
 
     def task_folder(self, context: QueryGenContext) -> Path:
         """Each lifecycle owns one folder, named on first use; its logs are written there."""
@@ -331,6 +332,15 @@ class QueryGen(Gen):
 
     async def construct(self, context: QueryGenContext) -> Optional[Task]:
         """Run Design -> Propose -> reference -> Review and two Judges with repair."""
+        task = await self.construct_task(context, qualify=False)
+        if task is not None:
+            # Legacy diagnostic remains unchanged for ordinary base generation.
+            await asyncio.gather(self._grade_for_commit(context, task), execute.solver_probe(self, context, task))
+            await self._commit_turn(context, len(context.turns))
+        return task
+
+    async def construct_task(self, context: QueryGenContext, *, qualify: bool = True) -> Optional[Task]:
+        """Build and qualify a candidate without committing, advancing or saving it."""
         turn = context.start_turn()
         rejected: List[Tuple[TaskSpec, str]] = []
         design_spec: Optional[TaskSpec] = None
@@ -454,9 +464,8 @@ class QueryGen(Gen):
                             "the executed proposal."
                         )
                         turn.best_task = task
-                        # The solver probe labels difficulty; it decides nothing, so it runs beside grading
-                        await asyncio.gather(self._grade_for_commit(context, task), execute.solver_probe(self, context, task))
-                        await self._commit_turn(context, len(context.turns))
+                        if qualify:
+                            await self._grade_for_commit(context, task)
                         return task
                     failure = json.dumps(review_result["feedback"], ensure_ascii=False)
                     self._reject(task, review_result["reason"], failure)
@@ -652,12 +661,10 @@ class QueryGen(Gen):
         turn.end_time = advance.effective_at if advance is not None else turn.start_time
 
         context.commit_turn()
-        sample = self._save_sample(
+        self._save_sample(
             context,
             status="generating", outcome="incomplete", error=context.error,
         )
-        from src.data.process_data import export_query_sample
-        export_query_sample(sample, self.config.data_folder, self.tool_manager)
         self.context_manager.close_session(context.id)
 
     async def _commit_turn(self, context: QueryGenContext, turn_idx: int) -> None:
@@ -943,9 +950,7 @@ class QueryGen(Gen):
             outcome = "incomplete"
         context.outcome = outcome
 
-        sample = self._save_sample(context, status="finalized", outcome=outcome, error=error)
-        from src.data.process_data import export_query_sample
-        export_query_sample(sample, self.config.data_folder, self.tool_manager)
+        self._save_sample(context, status="finalized", outcome=outcome, error=error)
         context.status = "finalized"
 
         # Close session
@@ -961,6 +966,9 @@ class QueryGen(Gen):
     ) -> QueryGenContext:
         self._replace_config(**overrides)
         context = context or QueryGenContext(config=self.config, id=uuid4().hex)
+        batch_folder = self.batch_folder
+        if batch_folder is not None:
+            self.use_task_folder(context.id, batch_folder)
         context.status = "generating"
         if not finalize:
             context.error = None
@@ -973,9 +981,14 @@ class QueryGen(Gen):
                 registry = Path(ckpt["environment_config_path"])
                 # A whole task resumes in place; a selected phase branches into a new task
                 if not ckpt.get("task_selection"):
+                    if batch_folder is not None: # The checkpoint id replaces the fresh one registered above
+                        self._task_folders.pop(context.id, None)
+                        self.logger.task_logs.pop(context.id, None)
                     context.id = ckpt["id"]
                     if registry.name == "lifecycle.json":
                         self.use_task_folder(context.id, registry.parent)
+                    elif batch_folder is not None:
+                        self.use_task_folder(context.id, batch_folder)
                 if ckpt["environment_config_path"] != str(self.config.environment_config_path):
                     from src.gen.lifecycle import LifecycleRuntime
                     self.tool_manager = ToolManager(ckpt["environment_config_path"])

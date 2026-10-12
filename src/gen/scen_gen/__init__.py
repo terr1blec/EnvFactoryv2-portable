@@ -16,7 +16,8 @@ from dotenv import load_dotenv
 
 from agents import Agent, set_tracing_disabled
 
-from src.data.task_bundle import save_plan, save_status
+from src.data.task_bundle import RUN, save_environment_snapshots, save_plan, save_status
+from src.utils.run_metadata import merge_run_metadata
 from src.gen import Gen, GenConfig
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig, QueryGenContext
@@ -220,13 +221,22 @@ class ScenGenContext:
     id: str
 
 
+def _status_stage(stage: str) -> str:
+    return {"planning": "plan", "seeding": "seed"}.get(stage, "query")
+
+
 class ScenGen(Gen):
     def __init__(
         self,
         config: ScenGenConfig,
         query_gen_config: QueryGenConfig,
         grade_gen_config: GradeGenConfig,
+        *,
+        batch_folder: Path,
     ):
+        if config.num_lifecycles != 1:
+            raise ValueError("A flat batch folder holds exactly one lifecycle; set num_lifecycles=1.")
+        self.batch_folder = Path(batch_folder)
         self.tool_manager = ToolManager(str(config.environment_config_path))
         self.query_gen = QueryGen(query_gen_config, grade_gen_config, tool_manager=self.tool_manager)
         self.query_gen.seed_environments = self._seed_environment_states
@@ -452,7 +462,6 @@ class ScenGen(Gen):
             phases=phases,
         ))
         self._commit_phases(chain, phases)
-        # From here on the lifecycle's logs, including this Plan, belong to its task folder
         save_plan(self.query_gen.task_folder(chain), chain.plan)
 
     @retry("seed_agent")
@@ -555,10 +564,8 @@ class ScenGen(Gen):
             if isinstance(result, Exception):
                 chain.error = "".join(traceback.format_exception(result))
                 self.logger.logger.warning("⚠️ Chain %s failed at %s: %s", chain.id[:8], stage, result)
-                # A failure before the plan was accepted has no folder, only the batch file
-                if folder := self.query_gen._task_folders.get(chain.id):
-                    save_status(folder, stage="seed" if stage == "seeding" else "query", outcome="failed",
-                                reason_code=f"{stage.lower()}_failed", error=chain.error)
+                save_status(self.batch_folder, stage=_status_stage(stage), outcome="failed",
+                            reason_code=f"{stage.lower()}_failed", error=chain.error)
         return [chain for chain, result in zip(chains, results) if not isinstance(result, Exception)]
 
     async def _seed_chain(self, chain: QueryGenContext) -> None:
@@ -620,7 +627,7 @@ class ScenGen(Gen):
     async def _prepare_ecosystem(self, context: ScenGenContext, registry: dict) -> None:
         """Select a maintained ecosystem; each batch keeps this loaded definition."""
         choices = usable_ecosystems(registry, self._admitted_envs, self.config.max_ecosystem_envs)
-        self._target_counts = read_target_counts(self.config.log_folder)
+        self._target_counts = read_target_counts(self.batch_folder.parent)
         requested = self.config.ecosystem_name
         if requested is not None:
             if requested not in choices:
@@ -680,11 +687,9 @@ class ScenGen(Gen):
             "valid_tasks": sum(row["valid_tasks"] for row in rows),
             "qualified_graders": sum(row["qualified_graders"] for row in rows),
         }
-        path = self.config.log_folder / f"batch_{context.id}.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(self.last_batch_summary, ensure_ascii=False, indent=2), encoding="utf-8")
+        merge_run_metadata(self.batch_folder, **self.last_batch_summary, batch_id=self.batch_folder.name)
         self.logger.logger.info("📊 Batch summary: %s | valid tasks %d | qualified graders %d",
-                                path, self.last_batch_summary["valid_tasks"],
+                                self.batch_folder / RUN, self.last_batch_summary["valid_tasks"],
                                 self.last_batch_summary["qualified_graders"])
 
     async def gen(self, **overrides) -> List[QueryGenContext]:
@@ -692,9 +697,12 @@ class ScenGen(Gen):
                 and Path(overrides["environment_config_path"]) != self.config.environment_config_path):
             raise ValueError("Construct a new ScenGen to change its loaded environment registry.")
         self._replace_config(**overrides)
+        folder = self.batch_folder
         if "seed" in overrides:
             self._rng = random.Random(self.config.seed)
-        context = ScenGenContext(config=self.config, id=uuid4().hex)
+        context = ScenGenContext(config=self.config, id=folder.name)
+        self.logger.task_logs[context.id] = folder / "logs"
+        save_status(folder, stage="plan", outcome="running")
         active: List[QueryGenContext] = []
         batch_error = None
         self._stages = {}
@@ -708,24 +716,26 @@ class ScenGen(Gen):
             registry = load_ecosystems(self.config.ecosystem_config_path)
             self._validate_setup()
             await self._prepare_ecosystem(context, registry)
-            active = [
-                QueryGenContext(config=self.query_gen.config, id=uuid4().hex,
-                                planning_envs=list(self.ecosystem["environments"]))
-                for _ in range(self.config.num_lifecycles)
-            ]
-            for index, chain in enumerate(active):
-                target = self._first_target if index == 0 else least_scheduled(
-                    list(self.ecosystem["environments"]), self._target_counts, self._rng,
-                )
-                self._target_envs[chain.id] = target
-                self._target_counts[target] = self._target_counts.get(target, 0) + 1
+            chain = QueryGenContext(config=self.query_gen.config, id=uuid4().hex,
+                                    planning_envs=list(self.ecosystem["environments"]))
+            active = [chain]
+            self.query_gen.use_task_folder(chain.id, folder)
+            self._target_envs[chain.id] = self._first_target
             # Persist scheduling before model work so failed/interrupted batches still
             # count as attempts; envs alone includes unexecuted future phases.
+            # No await since read_target_counts: concurrent run_gen batches each see earlier targets.
             self._write_batch_summary(context, active)
-            self.logger.logger.info("🗺️ Plan %d isolated lifecycle(s).", len(active))
+            # Freeze every ecosystem environment before Plan; later phases are a subset.
+            bindings = save_environment_snapshots(folder, self.tool_manager,
+                                                  {*chain.planning_envs, *self.tool_manager.builtin_servers})
+            merge_run_metadata(folder, environment_bindings=bindings)
+            self.logger.logger.info("🗺️ Plan one isolated lifecycle.")
             await self._run_batch(context, active)
         except BaseException as exc:
             batch_error = f"{type(exc).__name__}: {exc}"
+            current = self._stages.get(active[0].id) if active else "planning"
+            save_status(folder, stage=_status_stage(current), outcome="failed",
+                        reason_code="batch_failed", error=batch_error)
             raise
         finally:
             # Preserve committed prefixes even if orchestration was interrupted.

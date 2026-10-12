@@ -60,6 +60,31 @@ def qualification_evidence_digest(task: Task | dict) -> str:
     })
 
 
+def qualification_problem(task: Task | dict, identity: dict | None) -> str:
+    """Why a saved qualification no longer covers this task and its current inputs, or ""."""
+    value = asdict(task) if is_dataclass(task) else task
+    construction = value.get("construction") or {}
+    qualification = construction.get("qualification") or {}
+    stored = construction.get("input_identity") or {}
+    if (value.get("grade_status") != "successful" or value.get("grade_trustworthy") is not True
+            or qualification.get("status") != "qualified"):
+        return "untrusted"
+    if not identity or identity != stored or qualification.get("input_sha256") != identity.get("digest"):
+        # Name the drifted components, e.g. tools when an env changed after qualification
+        current, saved = (identity or {}).get("component_hashes") or {}, stored.get("component_hashes") or {}
+        drifted = sorted(name for name in {*current, *saved} if current.get(name) != saved.get(name))
+        return f"identity_mismatch:{','.join(drifted) or 'digest'}"
+    grade_fcn = value.get("grade_fcn") or ""
+    if (
+        not grade_fcn or qualification.get("grade_fcn_sha256") != hashlib.sha256(grade_fcn.encode("utf-8")).hexdigest()
+        or not value.get("spec") or qualification.get("contract_sha256") != _sha256_json(value["spec"])
+        or qualification.get("evidence_sha256") != qualification_evidence_digest(value)
+        or not value.get("grade_spec") or qualification.get("grade_spec_sha256") != _sha256_json(value["grade_spec"])
+    ):
+        return "hash_mismatch"
+    return ""
+
+
 def candidate_input_identity(
     tool_manager: ToolManager,
     *,
@@ -238,7 +263,9 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
     grade_context = GradeGenContext(
         config=gen.grade_gen.config,
         id=context.id,
-        run_id=f"{len(context.turns)}:{task.candidate_index}",
+        run_id=f"{len(context.turns)}:{task.candidate_index}" + (
+            f":evo-{context.id[:8]}" if getattr(context, "evolution_feedback", "") else ""
+        ),
         query=task.query,
         spec=task.spec,
         evidence=deepcopy(task.construction.get("evidence") or {}),

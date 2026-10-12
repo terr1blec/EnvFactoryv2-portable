@@ -1,17 +1,18 @@
 import asyncio
 import hashlib
 import json
-from dataclasses import dataclass, field
+from copy import copy, deepcopy
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 from uuid import uuid4
 
 from dotenv import load_dotenv
 
 from agents import Agent, set_tracing_disabled
 
-from src.gen import Gen, GenConfig
+from src.gen import Gen, GenConfig, GenContextManager
 from src.utils.decorator import ContextOverflowError, ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
 from src.utils.diff import unified_text_diff
 from src.gen.evidence import last_payload
@@ -197,10 +198,21 @@ class EnvGenConfig(GenConfig):
 
 
 @dataclass
+class CandidateRevision:
+    """An audited in-memory revision; only EnvEvo may publish it to the library."""
+
+    env_name: str
+    source: bytes
+    sketch: dict
+    admission: dict
+
+
+@dataclass
 class EnvGenContext:
     """Context during environment generation."""
     config: EnvGenConfig
     id: str
+    state: EnvGenState = EnvGenState.Researching
 
     # Research & Draft
     research_report: str = ""
@@ -216,6 +228,9 @@ class EnvGenContext:
     check_bounces: int = 0 # Pre-Judge check routes since the last verdict, free up to FREE_CHECK_BOUNCES
     code_restarts: int = 0 # Code-stage restarts on a fresh session after exhausted output retries
     iterations: int = 0
+    strict_checks: bool = False # Revisions cannot be admitted when a required checker fails
+    accepted_findings: List[str] = field(default_factory=list) # A revision's baseline findings do not block it
+    baseline_probe: Optional[Callable] = None # Judge-call probe on the published source, for a revision
 
     # Judge
     judge_prompt: str = ""
@@ -237,32 +252,41 @@ class EnvGenContext:
 
 
 class EnvGen(Gen):
-    def __init__(self, config: EnvGenConfig):
-        self.tool_manager = ToolManager(check_determinism=False)
+    revision_only = False # Instances from for_revision() edit sources and never publish
+    def __init__(self, config: EnvGenConfig, *, revision_only: bool = False):
+        self.revision_only = revision_only
+        self.tool_manager = None if revision_only else ToolManager(check_determinism=False)
         super().__init__(config)
+
+    @classmethod
+    def for_revision(cls, config: EnvGenConfig) -> "EnvGen":
+        """Load only the Code/Judge editor; revise creates its private runtime."""
+        return cls(config, revision_only=True)
 
     def load_models(self):
         """Load models and settings through litellm interface."""
-        self.research_model = self._load_model(self.config.research_model)
-        self.draft_model = self._load_model(self.config.draft_model, replay_reasoning=False)
+        if not self.revision_only:
+            self.research_model = self._load_model(self.config.research_model)
+            self.draft_model = self._load_model(self.config.draft_model, replay_reasoning=False)
         self.code_model = self._load_model(self.config.code_model, replay_reasoning=False)
         self.judge_model = self._load_model(self.config.judge_model)
 
     def load_agents(self):
         """Load and initialize agents using OpenAI Agent SDK."""
-        self.research_agent = Agent(
-            name="ResearchAgent",
-            model=self.research_model,
-            model_settings=self.model_settings,
-            instructions=get_research_agent_instructions,
-            tools=[*web_tools(search, batch_search, extract, get_sub_domains), read_sketch],
-        )
-        self.draft_agent = Agent(
-            name="DraftAgent",
-            model=self.draft_model,
-            model_settings=self.model_settings,
-            instructions=get_draft_agent_instructions,
-        )
+        if not self.revision_only:
+            self.research_agent = Agent(
+                name="ResearchAgent",
+                model=self.research_model,
+                model_settings=self.model_settings,
+                instructions=get_research_agent_instructions,
+                tools=[*web_tools(search, batch_search, extract, get_sub_domains), read_sketch],
+            )
+            self.draft_agent = Agent(
+                name="DraftAgent",
+                model=self.draft_model,
+                model_settings=self.model_settings,
+                instructions=get_draft_agent_instructions,
+            )
         self.code_agent = Agent(
             name="CodeAgent",
             model=self.code_model,
@@ -677,7 +701,11 @@ class EnvGen(Gen):
             ) from exc
 
         # Mechanical defects go back with exact feedback before a Judge audit is spent
-        findings = await self._checks(run_checks, self.tool_manager, env_name, declared_writers(context.sketch))
+        findings = await self._checks(
+            run_checks, self.tool_manager, env_name, declared_writers(context.sketch),
+            strict=context.strict_checks,
+        )
+        findings = [finding for finding in findings if finding not in context.accepted_findings]
         repeated, context.check_findings = findings == context.check_findings, findings
         if findings and not repeated:
             self.logger.logger.info("🔧 %s failed %d pre-Judge check(s)", env_name, len(findings))
@@ -687,11 +715,13 @@ class EnvGen(Gen):
             self.logger.logger.warning("⚠️  %s repeats its check findings; judging anyway", env_name)
         return EnvGenState.Judging
 
-    async def _checks(self, check, *args) -> List[str]:
+    async def _checks(self, check, *args, strict: bool = False) -> List[str]:
         """Run a deterministic check off the event loop; a failure of the check itself is not the code's."""
         try:
             return await asyncio.to_thread(check, *args)
         except Exception:
+            if strict:
+                raise
             self.logger.logger.exception("⚠️  %s failed; continuing without its findings", check.__name__)
             return []
 
@@ -762,7 +792,12 @@ class EnvGen(Gen):
         verdict.check_findings = await self._checks(
             probe_judge_calls, self.tool_manager, env_name, default_state, verdict.tool_ledger,
             declared_writers(context.sketch),
+            strict=context.strict_checks,
         )
+        if verdict.check_findings and context.baseline_probe is not None:
+            known = await self._checks(context.baseline_probe, default_state, verdict.tool_ledger,
+                                       declared_writers(context.sketch))
+            verdict.check_findings = [item for item in verdict.check_findings if item not in known]
         if verdict.check_findings:
             verdict.decision = False
             verdict.feedback = "\n".join(
@@ -792,6 +827,102 @@ class EnvGen(Gen):
             verdict.feedback,
             client_id=client_id,
         )
+
+    async def revise(
+        self, *, env_name: str, source: bytes, sketch: dict, feedback: str,
+        staging_folder: Path, research_report: str = "",
+        guidelines: Optional[List[str]] = None, accepted_findings: Optional[List[str]] = None,
+        baseline_probe: Optional[Callable] = None,
+    ) -> CandidateRevision:
+        """Revise existing source with Code/Judge without publishing any library artifacts.
+
+        Source, tool registrations, sessions and every EnvGen output path belong
+        to an isolated worker. Stage logs still go to this generator's configured
+        log folder. Admission is returned separately from source, including failed
+        and incomplete audits; the caller decides whether to publish a candidate.
+        """
+        if not isinstance(env_name, str) or not env_name.isidentifier():
+            raise ValueError("env_name must be a Python identifier.")
+        if not isinstance(source, bytes):
+            raise TypeError("source must contain UTF-8 bytes.")
+        original_code = source.decode("utf-8")
+        if not isinstance(sketch, dict) or sketch.get("name") != env_name:
+            raise ValueError("The revision sketch must name the existing environment.")
+        if not isinstance(feedback, str) or not feedback.strip():
+            raise ValueError("A revision needs actionable feedback.")
+        guidelines = [] if guidelines is None else list(guidelines)
+        if not all(isinstance(item, str) and item.strip() for item in guidelines):
+            raise ValueError("Revision guidelines must be non-empty strings.")
+
+        # Reusing models and agents keeps transport/settings identical to EnvGen,
+        # while a private worker prevents a revision from altering its caller.
+        worker = copy(self)
+        revision_id = uuid4().hex
+        staging = Path(staging_folder) / f"revision-{revision_id}"
+        worker.config = replace(
+            self.config,
+            temp_folder=staging / "temp", research_folder=staging / "research",
+            sketch_folder=staging / "sketches", tool_folder=staging / "tools",
+            judge_folder=staging / "judges", rejected_folder=staging / "rejected",
+            environment_config_path=staging / "environment_config.json",
+            expected_name=env_name,
+        )
+        worker.context_manager = GenContextManager()
+        worker.tool_manager = ToolManager(check_determinism=False, builtin_config_path="")
+        context = EnvGenContext(
+            config=worker.config, id=revision_id, env_name=env_name,
+            research_report=research_report, sketch=deepcopy(sketch),
+            guidelines=guidelines, code=original_code, code_prev=original_code,
+            strict_checks=True, accepted_findings=list(accepted_findings or []), baseline_probe=baseline_probe,
+            state=EnvGenState.Coding,
+        )
+        error = None
+        try:
+            context.code_path.write_bytes(source)
+            worker._route_code_revision(context, feedback, judged=False)
+            await worker._drive(context)
+        except Exception as exc:
+            error = exc
+            worker.logger.logger.exception("Environment revision was not admitted")
+        finally:
+            # This path deliberately never invokes terminate(), which publishes
+            # successful runs and writes rejected runs to envs/rejected.
+            try:
+                worker.tool_manager.unregister_server(env_name)
+            finally:
+                try:
+                    context.code_path.unlink(missing_ok=True)
+                    await worker.dump_log(context.id, env_name, "revision")
+                finally:
+                    worker.context_manager.close_session(context.id)
+
+        passed = (
+            error is None and context.state == EnvGenState.Terminated
+            and context.verdict is not None and context.verdict.decision
+            and not context.verdict.incomplete and not context.judge_incomplete
+            and not context.verdict.check_findings and not context.check_findings
+        )
+        changed = context.code.encode("utf-8") != source
+        admitted = passed and changed
+        outcome = "admitted" if admitted else "unchanged" if passed else "aborted" if error else "max_iterations"
+        reason = (
+            f"{type(error).__name__}: {error}" if error else
+            "The candidate did not change the implementation." if passed and not changed else
+            "" if admitted else
+            f"ended in state={context.state.value}" + (f"; last verdict: {context.verdict.feedback}" if context.verdict else "")
+        )
+        admission = {
+            "env_name": env_name, "admitted": admitted, "registered": False,
+            "outcome": outcome, "reason": reason[:REASON_CHARS],
+            "iterations": context.iterations, "judge_rounds": context.judge_round,
+            "incomplete": context.judge_incomplete,
+            "code_sha256": hashlib.sha256(context.code.encode("utf-8")).hexdigest(),
+            "finished_at": utc_now(), "guidelines": guidelines,
+            "check_findings": context.check_findings,
+            "scenarios": [{"schema": context.default_state, **verdict_artifact(context.verdict),
+                           "attempts": context.judge_attempts}],
+        }
+        return CandidateRevision(env_name, context.code.encode("utf-8"), context.sketch, admission)
 
     async def terminate(
         self, context: EnvGenContext, success: bool = False, outcome: str = "", reason: str = "",
@@ -924,57 +1055,61 @@ class EnvGen(Gen):
                 self._route_code_revision(context, str(exc.__cause__ or exc), judged=False)
             return await stage(context)
 
-    async def gen(self, **overrides) -> Optional[str]:
-        context = EnvGenContext(config=self._replace_config(**overrides), id=uuid4().hex)
+    async def _drive(self, context: EnvGenContext) -> None:
+        """Run bounded stages, including a final audit of the last written revision."""
+        while context.iterations < context.config.max_iterations:
+            state = context.state
+            self.logger.logger.info(
+                "🔄 Iter: %d | State: %s | Mode: %s",
+                context.iterations, state.value, context.config.mode.name,
+            )
+            if state == EnvGenState.Researching:
+                context.state = await self._enter(self.research, context, self.research_agent.name)
+            elif state == EnvGenState.Drafting:
+                context.state = await self._enter(self.draft, context, self.draft_agent.name)
+            elif state == EnvGenState.Coding:
+                bounces = context.check_bounces
+                context.state = await self._enter(self.code, context, self.code_agent.name)
+                # Pre-Judge check feedback gets the same free repair routes in both entry points.
+                if context.check_bounces > bounces and context.check_bounces <= FREE_CHECK_BOUNCES:
+                    continue
+            elif state == EnvGenState.Judging:
+                context.state = await self._enter(
+                    self.judge, context, f"{self.judge_agent.name}:r{context.judge_round + 1}",
+                )
+            elif state == EnvGenState.Terminated:
+                return
+            context.iterations += 1
+        if context.state == EnvGenState.Judging:
+            self.logger.logger.info("⚖️  Budget spent with an unjudged revision; running one last Judge round")
+            context.state = await self._enter(
+                self.judge, context, f"{self.judge_agent.name}:r{context.judge_round + 1}",
+            )
 
-        state = EnvGenState.Researching
-        iteration = 0
+    async def gen(self, **overrides) -> Optional[str]:
+        if self.revision_only:
+            raise RuntimeError("A revision-only EnvGen supports revise(), not gen().")
+        context = EnvGenContext(config=self._replace_config(**overrides), id=uuid4().hex)
         error = None
         exhausted = False
         try:
-            while iteration < self.config.max_iterations:
-                self.logger.logger.info("🔄 Iter: %d | State: %s | Mode: %s", iteration, state.value, context.config.mode.name)
-
-                if state == EnvGenState.Researching:
-                    state = await self._enter(self.research, context, self.research_agent.name)
-                elif state == EnvGenState.Drafting:
-                    state = await self._enter(self.draft, context, self.draft_agent.name)
-                elif state == EnvGenState.Coding:
-                    bounces = context.check_bounces
-                    state = await self._enter(self.code, context, self.code_agent.name)
-                    # Exact check feedback without a Judge round must not cost the Judge rounds the budget is for
-                    if context.check_bounces > bounces and context.check_bounces <= FREE_CHECK_BOUNCES:
-                        continue
-                elif state == EnvGenState.Judging:
-                    state = await self._enter(self.judge, context, f"{self.judge_agent.name}:r{context.judge_round + 1}")
-                elif state == EnvGenState.Terminated:
-                    break
-                iteration += 1
-            else:
-                if state == EnvGenState.Judging: # A written revision is audited rather than discarded unjudged
-                    self.logger.logger.info("⚖️  Budget spent with an unjudged revision; running one last Judge round")
-                    state = await self._enter(self.judge, context, f"{self.judge_agent.name}:r{context.judge_round + 1}")
-                # Reaching the iteration ceiling is a distinct pipeline outcome
-                # from a Judge rejection or an exception. Record it explicitly so
-                # the final run log explains why no environment was registered.
-                exhausted = state != EnvGenState.Terminated
-                if exhausted: # A PASS on the last iteration is admitted
-                    self.logger.logger.error(
-                        "❌ EnvGen exhausted max_iterations=%d in state=%s; environment was not admitted",
-                        self.config.max_iterations,
-                        state.value,
-                    )
+            await self._drive(context)
+            exhausted = context.state != EnvGenState.Terminated
+            if exhausted:
+                self.logger.logger.error(
+                    "❌ EnvGen exhausted max_iterations=%d in state=%s; environment was not admitted",
+                    context.config.max_iterations, context.state.value,
+                )
         except Exception as exc:
             error = exc
             self.logger.logger.exception("❌ Pipeline aborted, saving generated artifacts and logs")
         finally:
-            success = state == EnvGenState.Terminated
-            context.iterations = iteration
+            success = context.state == EnvGenState.Terminated
             outcome = "admitted" if success else "max_iterations" if exhausted else "aborted" # Cancelled runs abort too
             if error:
                 reason = f"{type(error).__name__}: {error}"
             elif exhausted:
-                reason = f"ended in state={state.value}" + (f"; last verdict: {context.verdict.feedback}" if context.verdict else "")
+                reason = f"ended in state={context.state.value}" + (f"; last verdict: {context.verdict.feedback}" if context.verdict else "")
             else:
                 reason = ""
             reason = reason[:REASON_CHARS]

@@ -144,12 +144,15 @@ def load_pending(path: str | Path) -> dict:
     return state
 
 
-def read_target_counts(log_folder: str | Path) -> dict[str, int]:
-    """Count scheduling attempts, not the union of unexecuted future phases."""
+def read_target_counts(task_root: str | Path) -> dict[str, int]:
+    """Count scheduling attempts across batch folders, not the union of unexecuted future phases."""
     counts = {}
-    for path in Path(log_folder).glob("batch_*.json"):
-        batch = json.loads(path.read_text(encoding="utf-8"))
-        for chain in batch.get("chains", []):
+    for path in Path(task_root).glob("*/run.json"):
+        try:
+            batch = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for chain in batch.get("chains", []) if isinstance(batch, dict) else []:
             target = chain.get("target_env")
             if isinstance(target, str) and target:
                 counts[target] = counts.get(target, 0) + 1

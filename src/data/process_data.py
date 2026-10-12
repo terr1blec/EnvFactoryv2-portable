@@ -6,14 +6,10 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from src.data.task_bundle import LIFECYCLE
+from src.data.task_bundle import LIFECYCLE, assessment_verdict, is_sibling, sibling_problem
 from src.gen.evidence import current_time_note
 from src.gen.query_gen.prompts import REFERENCE_ASSISTANT_PROMPT as INSTRUCTION
-from src.gen.grade_gen.evidence import (
-    _sha256_json,
-    candidate_input_identity,
-    qualification_evidence_digest,
-)
+from src.gen.grade_gen.evidence import candidate_input_identity, qualification_problem
 from src.gen.query_gen.execute import probe_outcome
 from src.gen.query_gen.query import load_turn, render_turns
 from src.tools.tool_manager import ToolManager
@@ -27,25 +23,6 @@ from src.utils.query_sample import (
 # The uni-agent scenario these rows are executed by, written into every row so
 # routing is visible in the data instead of depending on the launcher's shell.
 SLIME_SCENARIO = "toolagent"
-
-
-def export_query_sample(sample: dict, data_root: str | Path, tool_manager) -> dict:
-    """Replace cumulative exports; a result with zero rows has no file at its path."""
-    from src.data.process_judge_sft import convert_querygen_sample_to_rows
-
-    data_root = Path(data_root)
-    outputs = {
-        "sft": ("sft", convert_to_swift_format(sample, tool_manager)),
-        "judge_sft": ("sft", convert_querygen_sample_to_rows(sample, tool_manager=tool_manager)),
-        "rl": ("rl", convert_to_verl_format(sample, tool_manager=tool_manager)),
-        "slime_rl": ("rl", convert_to_slime_format(sample, tool_manager=tool_manager)),
-    }
-    result = {}
-    for kind, (folder, rows) in outputs.items():
-        path = data_root / folder / f"query_{sample['id']}_{kind}.jsonl"
-        _write_jsonl(path, rows)
-        result[kind] = {"path": str(path), "rows": len(rows)}
-    return result
 
 
 def _sample_tool_manager(sample: dict, tool_manager=None):
@@ -193,31 +170,20 @@ def _task_and_attempts(
         return None
     if require_trust:
         construction = task.get("construction") or {}
-        qualification = construction.get("qualification") or {}
-        stored = construction.get("input_identity") or {}
-        if (
-            task.get("grade_status") != "successful"
-            or task.get("grade_trustworthy") is not True
-            or qualification.get("status") != "qualified"
-        ):
-            reject("untrusted")
+        if (verdict := assessment_verdict(construction)) in {"disputed", "drop"}:
+            reject(f"assessment_{verdict}")
             return None
-        if not input_identity or input_identity != stored or qualification.get("input_sha256") != input_identity.get("digest"):
-            # Name the drifted components, e.g. tools when an env changed after qualification
-            current, saved = (input_identity or {}).get("component_hashes") or {}, stored.get("component_hashes") or {}
-            drifted = sorted(name for name in {*current, *saved} if current.get(name) != saved.get(name))
-            reject(f"identity_mismatch:{','.join(drifted) or 'digest'}")
-            return None
-        if (
-            not task.get("grade_fcn")
-            or qualification.get("grade_fcn_sha256") != hashlib.sha256(task["grade_fcn"].encode("utf-8")).hexdigest()
-            or not task.get("spec")
-            or qualification.get("contract_sha256") != _sha256_json(task["spec"])
-            or qualification.get("evidence_sha256") != qualification_evidence_digest(task)
-            or not task.get("grade_spec")
-            or qualification.get("grade_spec_sha256") != _sha256_json(task["grade_spec"])
-        ):
-            reject("hash_mismatch")
+        if is_sibling(task):
+            # A sibling's last run is its own screen; one the policy still always solves adds no signal
+            screen = (construction.get("assessments") or [{}])[-1]
+            if screen.get("status") != "complete":
+                reject("assessment_incomplete")
+                return None
+            if screen.get("band") == "easy":
+                reject("sibling_easy")
+                return None
+        if problem := qualification_problem(task, input_identity):
+            reject(problem)
             return None
     return task, [reference]
 
@@ -240,36 +206,47 @@ def _task_folder(sample: dict) -> str | None:
 
 
 def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log: ExportLog | None = None) -> list:
-    """Every turn in order with its exportable task; rejected turns still carry history."""
+    """Export parents and trusted siblings; only original parents carry later history."""
     result = []
     committed = []
     for turn, phases in turns_with_phases(sample):
         if log is not None:
             log.counts["turns_seen"] += 1
-        identity = None
-        task = turn.get("best_task") or {}
-        if require_trust and task.get("grade_trustworthy") is True:
-            tool_manager = _sample_tool_manager(sample, tool_manager)
-            active = set(unlocked_envs(phases, turn, turn.get("init_state") or {}))
-            identity = candidate_input_identity(
-                tool_manager,
-                opening=turn.get("init_state") or {},
-                query=task.get("query", ""),
-                spec=task.get("spec"),
-                evidence=(task.get("construction") or {}).get("evidence") or {},
-                tool_calls=(task.get("construction") or {}).get("tool_calls") or [],
-                history=render_turns(committed),
-                opening_time=turn.get("start_time", ""),
-                active_envs=[env for env in sample.get("envs", []) if env in active],
-            )
-        admitted = _task_and_attempts(
-            turn, require_trust=require_trust, input_identity=identity,
-            reject=(lambda reason: log.reject(sample, turn, reason)) if log is not None else (lambda reason: None),
-        )
         selected = selected_task_turn(sample, turn)
-        if admitted is not None and not selected and log is not None:
-            log.counts["skipped_not_selected_phase"] += 1
-        exportable = [admitted] if admitted is not None and selected else []
+        parent = turn.get("best_task") or {}
+        siblings = [task for task in turn.get("tasks") or [] if is_sibling(task)] if require_trust else []
+        indices = Counter(task.get("candidate_index") for task in [parent, *siblings])
+        exportable = []
+        for task in [parent, *siblings]:
+            candidate_turn = turn if task is parent else {**turn, "best_task": task}
+            reject = (lambda reason, candidate_turn=candidate_turn: log.reject(sample, candidate_turn, reason)) if log is not None else (lambda reason: None)
+            construction = task.get("construction") or {}
+            if task is not parent and (construction["evolution"].get("status") != "qualified"
+                                       or sibling_problem(task, parent) or indices[task["candidate_index"]] != 1):
+                reject("invalid_sibling")
+                continue
+            identity = None
+            if require_trust and task.get("grade_trustworthy") is True:
+                tool_manager = _sample_tool_manager(sample, tool_manager)
+                active = set(unlocked_envs(phases, turn, turn.get("init_state") or {}))
+                identity = candidate_input_identity(
+                    tool_manager,
+                    opening=turn.get("init_state") or {},
+                    query=task.get("query", ""),
+                    spec=task.get("spec"),
+                    evidence=construction.get("evidence") or {},
+                    tool_calls=construction.get("tool_calls") or [],
+                    history=render_turns(committed),
+                    opening_time=turn.get("start_time", ""),
+                    active_envs=[env for env in sample.get("envs", []) if env in active],
+                )
+            admitted = _task_and_attempts(candidate_turn, require_trust=require_trust,
+                                          input_identity=identity, reject=reject)
+            if admitted is not None:
+                if selected:
+                    exportable.append(admitted)
+                elif log is not None:
+                    log.counts["skipped_not_selected_phase"] += 1
         result.append((turn, phases, exportable))
         if require_trust:
             committed.append(load_turn(turn))
@@ -324,6 +301,9 @@ def _task_metrics(task: dict, reference: dict) -> dict:
         # Older checkpoints carry the Forward Judge's rating; newer ones only the probe
         "difficulty": (construction.get("difficulty") or {}).get("level"),
         "solver_probe": probe_outcome(construction.get("solver_probe")),
+        **({"assessments": [{key: value for key, value in run.items() if key != "trials"}
+                            for run in construction["assessments"]]} if construction.get("assessments") else {}),
+        **({"evolution": construction["evolution"]} if construction.get("evolution") else {}),
     }
 
 
@@ -331,8 +311,9 @@ def _row_identity(sample: dict, turn: dict, task: dict, environment_config_path:
     """Who a row is: `<lifecycle id>:<phase id>`, its opening clock and the hashes it was qualified under."""
     phase_id = (task.get("covered") or [None])[0]
     qualification = (task.get("construction") or {}).get("qualification") or {}
+    suffix = f":sibling:{task['candidate_index']}" if is_sibling(task) else ""
     return {
-        "id": f"{sample.get('id')}:{phase_id}",
+        "id": f"{sample.get('id')}:{phase_id}{suffix}",
         "phase_id": phase_id,
         "start_time": turn.get("start_time", ""),
         "environment_config_path": portable_path(environment_config_path or sample.get("environment_config_path")),

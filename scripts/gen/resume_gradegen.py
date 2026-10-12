@@ -4,7 +4,7 @@ Fast iteration on GradeGen without a full run: each selected task reruns the pro
 `_grade_for_commit` (Contrast -> Grade -> Audit) from its saved opening world, reference
 and Judge labels. Nothing is written back to the task folders; logs go to log_v5/GradeGenResume/<tag>.
 
-    python scripts/gen/resume_gradegen.py --batch log_v5/ScenGen/batch_<id>.json [--batch ...]
+    python scripts/gen/resume_gradegen.py --batch task/<batch_id>/run.json [--batch ...]
     python scripts/gen/resume_gradegen.py task/<task_name> --only 0:1
     python scripts/gen/resume_gradegen.py task/<task_name>/phase_1
 
@@ -41,9 +41,7 @@ def _checkpoints(args) -> list[str]:
     paths = list(args.checkpoints)
     for batch in args.batch:
         for chain in json.loads(Path(batch).read_text(encoding="utf-8"))["chains"]:
-            # Task folders, or raw samples from batches before task folders existed
-            paths += [path for path in chain["artifacts"]
-                      if (Path(path) / "lifecycle.json").is_file() or path.startswith("data_v5/")]
+            paths += [path for path in chain["artifacts"] if (Path(path) / "lifecycle.json").is_file()]
     return paths
 
 
@@ -170,7 +168,7 @@ def _summary(task, context_id: str, label: str, log_folder: Path) -> dict:
 async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("checkpoints", nargs="*")
-    parser.add_argument("--batch", action="append", default=[])
+    parser.add_argument("--batch", action="append", default=[], help="A batch's task/<batch_id>/run.json.")
     parser.add_argument("--only", action="append", default=[], help="scenario:turn within one checkpoint")
     parser.add_argument("--concurrency", type=int, default=2)
     parser.add_argument("--tag", default=datetime.now().strftime("%Y%m%d_%H%M%S"))
