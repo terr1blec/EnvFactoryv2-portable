@@ -8,6 +8,7 @@ from uuid import uuid4
 from agents import Agent
 
 from src.gen import Gen
+from src.gen.evidence import last_payload
 from src.gen.scen_gen.ecosystem import (
     covered_environments, load_ecosystems, load_pending, save_ecosystems,
     usable_ecosystems, validate_ecosystem, write_ecosystem_json,
@@ -55,7 +56,7 @@ class EcosystemGen(Gen):
                 f"Existing ecosystems:\n{json.dumps(registry, ensure_ascii=False)}"
             ),
         )
-        decision = output["match"]
+        decision = last_payload(output["match"])
         assert isinstance(decision, dict), "match must be an object"
         assert isinstance(decision.get("reason"), str) and decision["reason"].strip(), "reason required"
         assert isinstance(decision.get("matches"), list), "matches must be a list (empty if none fit)"
@@ -87,7 +88,7 @@ class EcosystemGen(Gen):
                 f"Available capabilities (including reusable supporting systems):\n{self._catalog(available)}"
             ),
         )
-        result = output["ecosystem_batch"]
+        result = last_payload(output["ecosystem_batch"])
         assert isinstance(result, dict), "ecosystem_batch must be an object"
         assert isinstance(result.get("ecosystems"), list), "ecosystems must be a list"
         remaining = result.get("remaining")

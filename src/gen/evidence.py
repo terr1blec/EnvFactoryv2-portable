@@ -10,8 +10,10 @@ from src.utils.tool_result import is_tool_error
 
 
 def last_payload(value: object) -> object:
-    """Return the final payload when a tag was emitted multiple times."""
-    return value[-1] if isinstance(value, list) and value else value
+    """Return the final payload when a tag was emitted multiple times; a parsed JSON block beats prose mentions."""
+    if not isinstance(value, list) or not value:
+        return value
+    return next((item for item in reversed(value) if not isinstance(item, str)), value[-1])
 
 
 def render_state_diff(initial_state: dict, final_state: dict) -> str:
