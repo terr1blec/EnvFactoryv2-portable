@@ -198,6 +198,17 @@ def _collection_ids(rows, key: str, label: str) -> list[str]:
     return ids
 
 
+def collection_errors(policy: dict, state: dict) -> list[str]:
+    """Why the state's keyed collections break the policy that Seed and Advance enforce, one line each."""
+    errors = []
+    for pointer, spec in (policy.get("collections") or {}).items() if isinstance(policy, dict) else ():
+        try:
+            _collection_ids(read(state, pointer), spec["key"], pointer)
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            errors.append(str(exc))
+    return errors
+
+
 def _counter_floor(ids: list[str], spec: dict) -> int:
     """Derive the minimum safe counter from an environment's ID convention."""
     base = spec.get("counter_base", 10)
@@ -445,6 +456,11 @@ class WorldAuthor:
                     )
                 if any(not parts(p) for p in prefixes):
                     raise ValueError(f"{env} policy {kind} must contain non-root JSON pointers")
+                if glob := next((p for p in prefixes if any("*" in s and s != "*" for s in parts(p))), None):
+                    raise ValueError(
+                        f"{env} policy {kind} prefix {glob}: '*' matches one whole path segment, never part of a name; "
+                        "list each path instead"
+                    )
                 if kind != "protected":
                     for prefix in prefixes:
                         _validate_writable_prefix(

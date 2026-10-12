@@ -61,13 +61,15 @@ def skip_code(skip_reason: str) -> str:
 
 def _lifecycle_status(sample: dict) -> dict:
     """The save_status fields for a lifecycle sample."""
-    phases, qualified = [], {}
+    phases, qualified, grade_errors = [], {}, {}
     for scenario in sample["scenarios"]:
         for turn in scenario["turns"]:
             task = turn["best_task"]
             qualified[task["covered"][0]] = task.get("grade_trustworthy") is True
+            grade_errors[task["covered"][0]] = task.get("grade_error") or ""
         phases += [{"phase": phase["id"], "status": phase["status"], "skip_code": skip_code(phase.get("skip_reason", "")),
-                    "qualified": qualified.get(phase["id"])} for phase in scenario["phases"]]
+                    "qualified": qualified.get(phase["id"]), "grade_error": grade_errors.get(phase["id"], "")[:300]}
+                   for phase in scenario["phases"]]
     if sample["status"] != "finalized":
         return {"stage": "query", "outcome": "running", "phases": phases}
     skipped = next((phase["skip_code"] or "ladder_blocked" for phase in phases if phase["status"] == "skipped"), "")
@@ -88,7 +90,7 @@ def save_plan(folder: Path, plan: dict) -> None:
     folder = Path(folder)
     _write(folder / PLAN, {**plan, "run_id": run_id()})
     if not (folder / STATUS).is_file():
-        phases = [{"phase": f"phase_{i + 1}", "status": "pending", "skip_code": "", "qualified": None}
+        phases = [{"phase": f"phase_{i + 1}", "status": "pending", "skip_code": "", "qualified": None, "grade_error": ""}
                   for i in range(len(plan.get("phases", [])))]
         save_status(folder, stage="plan", outcome="running", phases=phases)
 

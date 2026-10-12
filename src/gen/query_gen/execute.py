@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from copy import deepcopy
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
@@ -115,6 +116,7 @@ def shown_tool_result(result: str, max_len: int) -> str:
     )
 
 
+BUDGET_HINT_ROUNDS = 4 # Tool rounds left at which a budgeted loop tells the model it must wrap up
 _ELIDED_RESULT = "[Earlier result omitted to fit the context; repeat the call if you still need it.]"
 _KEPT_TEXT = 4000 # Characters an old long message keeps: its opening and the tool calls at its end
 
@@ -237,6 +239,15 @@ def _resolve_argument(value, results: dict, label: str):
     return deepcopy(value)
 
 
+def unopenable_world(tool_manager: ToolManager, state: Dict[str, dict], envs) -> str:
+    """Why a state cannot be reopened as a world (a tool wrote what the state model rejects), or empty."""
+    for env in sorted(envs):
+        message = tool_manager.validate_config(env, state[env]) if env in state else ""
+        if message and not message.startswith("Successfully"):
+            return truncate(message.split("For further information")[0].strip(), 400)
+    return ""
+
+
 def execute_calls(
     gen, context: QueryGenContext, query: str, calls: List[dict], reply: str, prefix: str,
 ) -> Tuple[Attempt, str]:
@@ -299,6 +310,13 @@ def execute_calls(
         for env, client_id in clients.items():
             final_state[env] = gen.tool_manager.close_client(client_id)
 
+    if not error and (unopenable := unopenable_world(gen.tool_manager, final_state, active)):
+        termination_reason = "plan_error"
+        error = (
+            f"The calls leave a world the environment cannot reopen ({unopenable}). A call pushed a record "
+            "outside its valid range; use amounts, targets and order the records support."
+        )
+
     if not error:
         divergence = replay_public_calls(
             gen.tool_manager, init_state, list(active), f"{prefix}:replay",
@@ -309,6 +327,20 @@ def execute_calls(
             error = f"Replay diverged: {divergence}"
 
     return make_attempt((trajectory, final_state, termination_reason), init_state), error
+
+
+_CRASH = re.compile(r"\) failed: (Error calling \S+: .*)$", re.S)
+CRASH_NOTE = (
+    "\nThe tool raised an exception instead of refusing the arguments. If the same call also fails with "
+    "valid arguments in your exploration, the tool is broken in this world: plan without it, or reject "
+    "with unsupported_transition naming the tool."
+)
+
+
+def crashed_call(task: Task) -> str:
+    """The exception text of the plan call that died inside a tool ("Error calling <tool>: ..."), or empty."""
+    match = _CRASH.search(task.construction.get("execution", {}).get("error", ""))
+    return match.group(1) if match else ""
 
 
 def execute_plan(gen, context: QueryGenContext, task: Task) -> Attempt:
@@ -387,34 +419,52 @@ def _read_only_result(gen, context: QueryGenContext, call: dict, prefix: str) ->
     return "" if is_tool_error(result) else result
 
 
+MAX_READ_DEPTH = 3 # Rounds of prepending reads: a get call may itself need the list call that exposes its id
+
+
 def insert_missing_reads(gen, context: QueryGenContext, task: Task) -> bool:
-    """Prepend the exploration reads that exposed each underived id; keep the plan only if that makes it derivable."""
-    problems = _underived_by_id(context, task)
+    """Prepend the exploration reads that expose each underived id; keep the plan only if that makes it derivable."""
     calls = task.construction["tool_calls"]
+    original = (calls, task.reference, task.construction.get("execution"))
+    explored = task.construction.get("exploration", {}).get("calls", [])
     prefix = f"{context.id}-reads:{len(context.turns)}:{task.candidate_index}"
     prepended: List[dict] = []
-    covered: set = set()
-    for call in task.construction.get("exploration", {}).get("calls", []):
-        if covered >= set(problems):
+    used: set = set()
+    outputs: Dict[int, str] = {}
+    problems = _underived_by_id(context, task)
+    for _ in range(MAX_READ_DEPTH):
+        fresh: List[dict] = []
+        covered: set = set()
+        for index, call in enumerate(explored):
+            if covered >= set(problems):
+                break
+            if index in used:
+                continue
+            if index not in outputs:
+                outputs[index] = _read_only_result(gen, context, call, prefix)
+            result = outputs[index]
+            found = {value for value in problems if value in result and value not in _literal_strings(call["arguments"])}
+            if found - covered:
+                taken = {step["id"] for step in [*calls, *prepended, *fresh]}
+                call_id = next(f"read_{n}" for n in range(1, 100) if f"read_{n}" not in taken)
+                fresh.append({"id": call_id, **deepcopy(call)})
+                used.add(index)
+                covered |= found
+        # Reads found for the ids a first read passes go before it
+        prepended = fresh + prepended
+        if not fresh or len(calls) + len(prepended) > gen.config.max_plan_calls:
             break
-        result = _read_only_result(gen, context, call, prefix)
-        found = {value for value in problems if value in result and value not in _literal_strings(call["arguments"])}
-        if found - covered:
-            taken = {step["id"] for step in calls}
-            call_id = next(f"read_{n}" for n in range(1, 100) if f"read_{n}" not in taken | {c["id"] for c in prepended})
-            prepended.append({"id": call_id, **deepcopy(call)})
-            covered |= found
-    if covered < set(problems) or len(calls) + len(prepended) > gen.config.max_plan_calls:
-        return False
-    original = (calls, task.reference, task.construction.get("execution"))
-    task.construction["tool_calls"] = prepended + calls
-    task.reference = execute_plan(gen, context, task)
-    if task.reference.termination_reason == "assistant_final" and not underived_identifiers(context, task):
-        gen.logger.logger.info(
-            "🔧 Derivability | candidate %d | prepended %s", task.candidate_index,
-            ", ".join(f"{step['id']} ({step['tool']})" for step in prepended),
-        )
-        return True
+        task.construction["tool_calls"] = prepended + calls
+        task.reference = execute_plan(gen, context, task)
+        if task.reference.termination_reason != "assistant_final":
+            break
+        problems = _underived_by_id(context, task)
+        if not problems:
+            gen.logger.logger.info(
+                "🔧 Derivability | candidate %d | prepended %s", task.candidate_index,
+                ", ".join(f"{step['id']} ({step['tool']})" for step in prepended),
+            )
+            return True
     task.construction["tool_calls"], task.reference, task.construction["execution"] = original
     return False
 
@@ -495,7 +545,7 @@ def gate_reason(gen, attempt: Attempt) -> str:
 async def run_public_tool_loop(
     gen, context: QueryGenContext, agent: Agent, prompt: str, *, sub_id: str,
     shown: Optional[str] = None,
-    use_mailbox: bool = False, raise_on_error: bool = False,
+    use_mailbox: bool = False, raise_on_error: bool = False, budget_hint: bool = False,
 ) -> Tuple[List[dict], Dict[str, dict], str, dict]:
     """Run an agent on disposable public-tool clients of the frozen opening."""
     if use_mailbox:
@@ -556,6 +606,9 @@ async def run_public_tool_loop(
             if prompt is None:
                 termination_reason = reason
                 break
+            left = gen.config.max_interaction_steps - interaction_step
+            if budget_hint and isinstance(prompt, str) and left <= BUDGET_HINT_ROUNDS:
+                prompt += f"\n\n[{left} tool rounds remain. When they are used up you must give your final reply, so finish exploring now.]"
             if max(repeat_counts.values(), default=0) >= 2 * fuse_limit:
                 # The warnings went unheeded; force one final reply and stop the attempt
                 await fit_context(prompt)

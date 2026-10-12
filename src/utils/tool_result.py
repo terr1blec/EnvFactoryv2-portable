@@ -14,7 +14,7 @@ _ENVELOPE_KEYS = {
     "code", "message", "type", "status", "statuscode", "title", "detail", "details", "instance",
     "more_info", "request_id", "documentation_url", "target", "errors", "error_code", "error_type",
     "error_message", "display_message", "causes", "suggested_action", "returncode", "returnstatus",
-    "errorcode", "errorsource", "errorreason", "status_code",
+    "errorcode", "errorsource", "errorreason", "status_code", "param", "parameter", "field", "doc_url", "object", "meta", "elements", "usermessage", "additional_data",
 }
 _ERROR_CODE = re.compile(
     r"error|invalid|not_?found|fail|denied|forbidden|conflict|unauthori[sz]ed|exceed|missing|"
@@ -29,11 +29,12 @@ def _http_error(value: Any) -> bool:
 
 def _error_envelope(fields: dict) -> bool:
     """A refusal body in a real API's native shape: only envelope keys and an error marker."""
-    if not set(fields) <= _ENVELOPE_KEYS:
+    if not all(key in _ENVELOPE_KEYS or key.startswith("error") for key in fields): # errorNumber, errorMessage, ...
         return False
     code = fields.get("code")
     return bool(
-        any(fields.get(key) for key in ("errors", "error_code", "error_type", "error_message", "errorcode", "errorreason"))
+        any(value for key, value in fields.items() if key.startswith("error"))
+        or fields.get("object") == "error" # Stripe
         or any(_http_error(fields.get(key)) for key in ("status", "statuscode", "status_code"))
         or _http_error(code)
         or isinstance(code, str) and _ERROR_CODE.search(code)

@@ -8,9 +8,10 @@ EDIT_TAG = "edits"
 
 TRAJECTORY_CONTRACT = """# Trajectory Format
 evaluate() receives the attempt's tool use only, a flat list of tool events in execution order:
-{"call_id": int, "name": str, "arguments": value, "result": value, "ok": bool}
+{"call_id": int, "name": str, "arguments": object, "result": value, "ok": bool}
 - ok is the host's verdict on whether the call succeeded; a failed call changed nothing.
-- arguments and result keep their recorded values and may be serialized JSON strings.
+- arguments is the call's argument object (text that is not a JSON object appears as {"_raw": text});
+  result keeps its recorded value and may be a serialized JSON string.
 - The final reply and every other assistant message are not available: prose is never graded.
 
 # Host Helpers

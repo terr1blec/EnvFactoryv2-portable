@@ -5,6 +5,7 @@ import json
 from typing import List
 
 from src.utils.diff import diff_dict
+from src.utils.parser import json_object
 from src.utils.tool_result import is_tool_error
 
 
@@ -31,6 +32,12 @@ def current_time_note(current_time: str) -> str:
 FINAL_REPLY = "final_reply" # Event name of the attempt's closing message to the user
 
 
+def decode_arguments(value):
+    """A call's arguments as an object: JSON text is decoded, other text is kept under `_raw`."""
+    decoded = json_object(value)
+    return {"_raw": decoded} if isinstance(decoded, str) else decoded
+
+
 def normalize_trajectory(trajectory: list) -> list:
     """Pair tool calls with their results and mark each `ok`; only the final reply survives of the prose."""
     if trajectory and all(
@@ -43,7 +50,7 @@ def normalize_trajectory(trajectory: list) -> list:
             {
                 "call_id": event["call_id"],
                 "name": event["name"],
-                "arguments": event["arguments"],
+                "arguments": decode_arguments(event["arguments"]),
                 "result": event["result"],
                 "ok": _succeeded(event["name"], event["result"]),
             }
@@ -69,7 +76,7 @@ def normalize_trajectory(trajectory: list) -> list:
                     {
                         "call_id": next_call_id,
                         "name": tool.get("name", ""),
-                        "arguments": tool.get("arguments"),
+                        "arguments": decode_arguments(tool.get("arguments")),
                         "result": None,
                     }
                 )

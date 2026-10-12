@@ -62,6 +62,11 @@ def load_module_from_path(server_name: str, path: str):
     spec.loader.exec_module(module)
     return module
 
+def _where(error: Exception, path: str) -> str:
+    """The innermost line of the generated file on an exception's traceback."""
+    frames = [f for f in traceback.extract_tb(error.__traceback__) if f.filename == str(path)]
+    return f" at line {frames[-1].lineno} in `{frames[-1].name}`: `{frames[-1].line}`" if frames else ""
+
 def _require_attrs(module):
     """Required module-level attributes must be present."""
     required = {"TOOL_CLASS", "DATABASE_SCHEMA"}
@@ -210,13 +215,14 @@ def _check_tool_determinism(tool_class) -> List[str]:
     return errors
 
 def _dotted_name(node) -> str:
-    """Dotted path for an attribute/name chain (e.g. `np.random.rand`)."""
+    """Dotted path for an attribute/name chain (e.g. `np.random.rand`); empty when it is not rooted in a name."""
     parts: List[str] = []
     while isinstance(node, ast.Attribute):
         parts.append(node.attr)
         node = node.value
-    if isinstance(node, ast.Name):
-        parts.append(node.id)
+    if not isinstance(node, ast.Name):
+        return "" # `datetime.fromisoformat(x).time()` is a method on a value, not `time.time()`
+    parts.append(node.id)
     return ".".join(reversed(parts))
 
 def _check_determinism(tool_class, path: str) -> List[str]:
@@ -285,9 +291,7 @@ def validate_env_file(
     try:
         module = load_module_from_path(server_name, path)
     except Exception as e:
-        frames = [f for f in traceback.extract_tb(e.__traceback__) if f.filename == str(path)]
-        where = f" at line {frames[-1].lineno}: `{frames[-1].line}`" if frames else ""
-        raise ToolValidationError([f"Importing the module raised {type(e).__name__}: {e}{where}"]) from e
+        raise ToolValidationError([f"Importing the module raised {type(e).__name__}: {e}{_where(e, path)}"]) from e
     tool_class, database_schema = _require_attrs(module)
 
     # Check consistency
@@ -298,7 +302,10 @@ def validate_env_file(
     try:
         instance = tool_class({})
     except Exception as e:
-        raise ToolValidationError(errors + [f"Cannot instantiate TOOL_CLASS with empty config {{}}: {e!r}"])
+        raise ToolValidationError(errors + [
+            f"Cannot instantiate TOOL_CLASS with empty config {{}}{_where(e, path)}: {e!r}\n"
+            "The default world is built there: give a required field a default, or pass it where the record is created."
+        ])
 
     # The host builds worlds through the main model, not only through TOOL_CLASS.__init__
     try:

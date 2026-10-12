@@ -32,7 +32,7 @@ from src.tools.world_author import WorldAuthor
 from src.tools.tool_template import get_template
 from src.utils.litellm import DegenGuardLitellmModel, DegenGuardResponsesModel
 from src.utils.mapping import PROVIDER_MAPPING
-from src.utils.parser import json_error_context, parse_structured_output, strip_code_fences
+from src.utils.parser import json_error_context, json_object, parse_structured_output, strip_code_fences
 from src.utils.pricing import estimate_cost
 
 # Fences open and close at line starts, so each block pairs with its own closing fence
@@ -794,7 +794,7 @@ class Gen(ABC):
                 "role": "assistant",
                 "content": parser.strip_tool_calls(source),
                 "reasoning_content": reasoning_content,
-                "tools": [{"name": tc.name, "arguments": tc.arguments} for tc in tool_calls],
+                "tools": [{"name": tc.name, "arguments": json_object(tc.arguments)} for tc in tool_calls],
             })
             tool_responses = [{"name": tc.name, "result": call_tool(tc)} for tc in tool_calls]
 

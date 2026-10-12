@@ -566,6 +566,7 @@ and argument from the user query, committed conversation, public tool schemas, a
 - A value computed from earlier results in this plan (a sum, a filter, a date offset) is derivable
   when the computation is ordinary and unambiguous.
   Whether the plan covers the whole request is not your concern.
+- The closing final_reply is neither a call nor graded: do not judge its wording.
 - Reject with the exact call ID and argument when a provenance link is missing, circular, private,
   semantically unrelated, or dependent on a later result.
 

@@ -812,6 +812,9 @@ def test_public_tool_exploration_uses_disposable_state():
         def close_client(self, client_id):
             return self.clients.pop(client_id)
 
+        def validate_config(self, env, state):
+            return f"Successfully validate config for {env}."
+
     tools = Tools()
     outputs = iter(["call", "done"])
 
@@ -880,6 +883,9 @@ def test_reference_plan_must_replay_from_the_frozen_opening():
         def close_client(self, client_id):
             return self.clients.pop(client_id)
 
+        def validate_config(self, env, state):
+            return f"Successfully validate config for {env}."
+
     tools = NondeterministicTools()
     task = Task(
         query="Advance the count", spec=_design(),
@@ -925,6 +931,9 @@ def test_reference_resolves_nested_result_values_and_stops_on_tool_errors():
 
         def close_client(self, client_id):
             return self.clients.pop(client_id)
+
+        def validate_config(self, env, state):
+            return f"Successfully validate config for {env}."
 
     calls = [
         {"id": "lookup", "tool": "Env_lookup", "arguments": {}},
@@ -1960,7 +1969,11 @@ def test_propose_packet_survives_prose_fences_and_quoted_tags():
     quoted = "I return a <proposal> packet as asked.\n<proposal>" + json.dumps(packet) + "</proposal>"
     assert _proposal_payload(fenced) == packet
     assert _proposal_payload(quoted) == packet
-    assert _proposal_payload("no packet here") == "no packet here"
+    with pytest.raises(ModelOutputValidationError, match="no <proposal> block"):
+        _proposal_payload("no packet here")
+    with pytest.raises(ModelOutputValidationError, match=r"valid JSON object: .* at .*<<HERE>>"):
+        _proposal_payload('<proposal>{"task": {"request": "say "hi" now"}}</proposal>')
+    assert _proposal_payload(json.dumps(packet)) == packet
 
 
 class _DeskTools:
@@ -1986,6 +1999,9 @@ class _DeskTools:
 
     def close_client(self, client_id):
         return self.clients.pop(client_id)
+
+    def validate_config(self, env, state):
+        return f"Successfully validate config for {env}."
 
 
 def _desk_case(explored, max_plan_calls=4):
@@ -2085,3 +2101,228 @@ def test_construct_stops_after_two_designs_blocked_for_the_same_reason(monkeypat
     assert asyncio.run(QueryGen.construct(gen, context)) is None
     assert design_mock.await_count == (2 if stops else 3)
     assert discarded[0][0] == ("repeated_world_block" if stops else "construction_budget_exhausted")
+
+
+def test_quote_check_allows_case_and_ellipsis_spans_and_names_every_miss():
+    from src.gen.task_contract import quotes_request, validate_evidence
+
+    request = "Please  put all four travelers\non one order, then settle it with the corporate Visa before the offer expires."
+    assert quotes_request("Put all four travelers on one order", request)
+    assert quotes_request("put all four travelers ... settle it with the corporate visa", request)
+    assert quotes_request("put all four travelers… before the offer expires.", request)
+    assert not quotes_request("settle it ... put all four travelers", request)  # spans keep their order
+    assert not quotes_request("book it for Luca", request) and not quotes_request("...", request)
+
+    design = parse_task_spec({
+        "goal": "g", "rationale": "r", "levers": _LEVERS,
+        "checks": [{"id": cid, "evidence_kind": "state", "intent": "i", "mistake": "m"} for cid in ("first", "second", "third")],
+    })
+    evidence = {
+        "first": {"task_description": "carry it through"},
+        "second": {"task_description": "put all four travelers ... corporate Visa"},
+        "third": {"task_description": "his ticket is issued today", "basis": "policy"},
+    }
+    with pytest.raises(ModelOutputValidationError) as caught:
+        validate_evidence(evidence, design, request)
+    message = str(caught.value)
+    assert "evidence.first" in message and "evidence.third" in message and "evidence.second" not in message
+
+
+def test_a_path_that_does_not_resolve_says_what_it_met():
+    from src.gen.task_contract import resolve_path
+
+    with pytest.raises(ModelOutputValidationError, match=r"'id' meets a list of 2 items"):
+        resolve_path({"data": [{"id": 1}, {"id": 2}]}, ["data", "id"])
+    with pytest.raises(ModelOutputValidationError, match=r"'statements' meets an object with keys \['accounts'\]"):
+        resolve_path({"accounts": []}, ["statements"])
+
+
+def test_trajectory_arguments_reach_graders_and_exploration_as_objects():
+    from src.utils.parser import json_object
+    from src.gen.evidence import normalize_trajectory
+
+    assert json_object('{"account_id": "A1"}') == {"account_id": "A1"}
+    assert json_object({"account_id": "A1"}) == {"account_id": "A1"}
+    assert json_object("not json") == "not json" and json_object("[1]") == "[1]"
+
+    trajectory = [
+        {"role": "assistant", "content": "", "tools": [
+            {"name": "Env_a", "arguments": '{"account_id": "A1"}'}, {"name": "Env_b", "arguments": "oops"},
+        ]},
+        {"role": "tool", "content": "", "tools": [{"name": "Env_a", "result": "{}"}, {"name": "Env_b", "result": "{}"}]},
+    ]
+    events = normalize_trajectory(trajectory)
+    assert [event["arguments"] for event in events] == [{"account_id": "A1"}, {"_raw": "oops"}]
+    assert normalize_trajectory(events)[0]["arguments"] == {"account_id": "A1"}
+
+
+class _ChainTools:
+    """list -> get -> act: the act call's id is only exposed by a get call whose own id comes from the list."""
+
+    def __init__(self, broken=False):
+        self.clients = {}
+        self.broken = broken
+
+    def resolve_server(self, _name):
+        return "Desk"
+
+    def get_or_create_client(self, client_id, state):
+        self.clients[client_id] = deepcopy(state)
+
+    def validate_config(self, env, state):
+        bad = self.broken and state["acted"]
+        return f"Fail to validate config for {env}: acted must be empty." if bad else f"Successfully validate config for {env}."
+
+    def call_tool(self, client_id, name, arguments):
+        state = self.clients[client_id]
+        if name == "Desk_list":
+            return json.dumps(["LC-0001"])
+        if name == "Desk_get":
+            return json.dumps({"presentations": ["pres_0042"]} if arguments["lc"] == "LC-0001" else {"error": "not_found"})
+        state["acted"].append(arguments["presentation"])
+        return json.dumps({"ok": True})
+
+    def close_client(self, client_id):
+        return self.clients.pop(client_id)
+
+
+def _chain_case(explored, broken=False):
+    gen = SimpleNamespace(
+        tool_manager=_ChainTools(broken), logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
+        config=SimpleNamespace(max_repeated_results=3, max_plan_calls=6), _active_envs=lambda _context: ["Desk"],
+    )
+    context = SimpleNamespace(
+        id="test", turns=[], assistant_tools=[],
+        current_turn=SimpleNamespace(init_state={"Desk": {
+            "credits": {"LC-0001": {"s": 1}}, "presentations": {"pres_0042": {"s": 1}}, "acted": [],
+        }}),
+    )
+    act = {"id": "act", "tool": "Desk_act", "arguments": {"presentation": "pres_0042"}}
+    task = Task(
+        query="Handle the new presentation.", spec=_design(), candidate_index=0,
+        construction={"tool_calls": [act], "reference_reply": "Done.", "exploration": {"calls": explored}},
+    )
+    return gen, context, task, act
+
+
+def test_host_prepends_the_whole_chain_of_reads_behind_an_underived_id():
+    get = {"tool": "Desk_get", "arguments": {"lc": "LC-0001"}}
+    listing = {"tool": "Desk_list", "arguments": {}}
+    gen, context, task, act = _chain_case([get, listing])
+    task.reference = execute_plan(gen, context, task)
+    assert execute_stage.underived_identifiers(context, task)
+    assert execute_stage.insert_missing_reads(gen, context, task)
+    assert [step["tool"] for step in task.construction["tool_calls"]] == ["Desk_list", "Desk_get", "Desk_act"]
+    assert not execute_stage.underived_identifiers(context, task)
+
+    # Without the list call in the exploration nothing exposes the get call's id: the plan is left alone
+    gen, context, task, act = _chain_case([get])
+    task.reference = execute_plan(gen, context, task)
+    assert not execute_stage.insert_missing_reads(gen, context, task)
+    assert task.construction["tool_calls"] == [act]
+
+
+def test_a_plan_leaving_a_world_the_environment_cannot_reopen_is_a_plan_error():
+    gen, context, task, _ = _chain_case([], broken=True)
+    attempt = execute_plan(gen, context, task)
+    assert attempt.termination_reason == "plan_error"
+    assert "cannot reopen" in task.construction["execution"]["error"] and "acted must be empty" in task.construction["execution"]["error"]
+    assert context.current_turn.init_state["Desk"]["acted"] == []
+
+    gen, context, task, _ = _chain_case([])
+    assert execute_plan(gen, context, task).termination_reason == "assistant_final"
+
+
+def test_crashed_call_reads_only_exceptions_raised_inside_a_tool():
+    crashed = Task(construction={"execution": {"error": "close (Desk_close) failed: Error calling Desk_close: ''"}})
+    refused = Task(construction={"execution": {"error": 'close (Desk_close) failed: {"error": {"code": "invalid"}}'}})
+    assert execute_stage.crashed_call(crashed) == "Error calling Desk_close: ''"
+    assert execute_stage.crashed_call(refused) == "" and execute_stage.crashed_call(Task()) == ""
+
+
+def test_construct_stops_when_two_plans_die_on_the_same_tool_exception(monkeypatch):
+    context = QueryGenContext(
+        config=None, id="test",
+        scenarios=[Scenario(
+            start_time="2026-01-01T00:00:00", phases=[Phase(id="phase", event=Event(description="Start"))],
+            state={"Env": {"items": {}}},
+        )],
+    )
+    discarded = []
+    gen = SimpleNamespace(
+        config=SimpleNamespace(max_designs=3, max_repairs=2),
+        logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
+        design_agent=SimpleNamespace(name="DesignAgent"), propose_agent=SimpleNamespace(name="ProposeAgent"),
+        _discard_turn=lambda _context, _task, reason, evidence="": discarded.append((reason, evidence)),
+    )
+    feedback = []
+
+    async def propose(_gen, _context, _task, *, sub_id, feedback=""):
+        feedbacks.append(feedback)
+        return _proposal()
+
+    feedbacks = feedback
+    crash = "close (Env_mark) failed: Error calling Env_mark: ''"
+
+    def execute(_gen, _context, task):
+        task.construction["execution"] = {"termination_reason": "plan_error", "error": crash}
+        return Attempt(termination_reason="plan_error")
+
+    monkeypatch.setattr(design_stage, "design", AsyncMock(side_effect=lambda *a, **k: _design()))
+    monkeypatch.setattr(propose_stage, "propose", propose)
+    monkeypatch.setattr(execute_stage, "execute_plan", execute)
+    gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
+    assert asyncio.run(QueryGen.construct(gen, context)) is None
+    assert len(feedbacks) == 2 and "broken in this world" in feedbacks[1]
+    assert discarded[0][0] == "repeated_world_block" and "same tool exception" in discarded[0][1]
+
+
+def test_unclosed_tag_leaves_no_dangling_fence_in_the_grader_source():
+    import ast
+
+    from src.gen.grade_gen.state import unwrap_payload
+
+    code = "def evaluate(trajectory, initial_state, final_state):\n    return verdict({})"
+    assert unwrap_payload(code + "\n```") == code
+    assert unwrap_payload(f"```python\n{code}\n```") == code
+    assert unwrap_payload(code) == code
+    ast.parse(unwrap_payload(code + "\n```"))
+
+
+def test_propose_loop_announces_the_last_tool_rounds(monkeypatch):
+    prompts = []
+
+    async def run_agent(agent, input, **kwargs):
+        prompts.append(input)
+        return SimpleNamespace(final_output="call")
+
+    async def log(*args, **kwargs):
+        return {"reasoning_content": ""}
+
+    def handle(trajectory, output, reasoning, call_tool, **_kwargs):
+        return "<tool_result>ok</tool_result>", None
+
+    gen = SimpleNamespace(
+        tool_manager=None,
+        config=SimpleNamespace(
+            max_interaction_steps=8, max_repeated_results=3, max_agent_turns=3,
+            max_shown_tool_response_len=0, max_history_chars=0,
+        ),
+        context_manager=SimpleNamespace(get_session=lambda **kwargs: object()),
+        logger=SimpleNamespace(
+            reset_run=lambda *args: None, flush_run=lambda *args: None,
+            logger=logging.getLogger("query-gen-test"),
+        ),
+        _active_envs=lambda context: [], _run_agent=run_agent, log=log, _handle_agent_output=handle,
+        _finalize=AsyncMock(), template=SimpleNamespace(tool_parser=SimpleNamespace(
+            extract_tool_calls=lambda text: [], is_tool_call_attempt=lambda text: False)),
+    )
+    context = SimpleNamespace(id="test", current_turn=SimpleNamespace(init_state={}))
+    for hint in (True, False):
+        prompts.clear()
+        asyncio.run(run_public_tool_loop(
+            gen, context, SimpleNamespace(name="ProposeAgent"), "inspect", sub_id="proposal", budget_hint=hint,
+        ))
+        announced = [prompt for prompt in prompts[1:] if "tool rounds remain" in prompt]
+        assert len(announced) == (execute_stage.BUDGET_HINT_ROUNDS if hint else 0)
+        assert (hint is False) or "1 tool rounds remain" in prompts[-1]

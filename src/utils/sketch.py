@@ -8,22 +8,6 @@ from typing import Dict, List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 
-def load_sketch(env_name: str, sketch_folder: Path) -> dict:
-    """Load a single environment's sketch (name/description/domain/...) from disk.
-
-    Returns an empty sketch (with ``name`` filled in) when the file is missing or
-    unreadable, so callers can render a placeholder rather than crash.
-    """
-    sketch_path = Path(sketch_folder) / f"{env_name}.json"
-    try:
-        sketch = json.loads(sketch_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        logger.warning("Sketch not found for %s at %s", env_name, sketch_path)
-        sketch = {}
-    sketch.setdefault("name", env_name)
-    return sketch
-
-
 def _render_sketches_by_domain(sketches: List[dict], notes: Optional[Dict[str, str]] = None) -> str:
     """Render a list of sketch dicts as a domain-grouped Markdown summary, with one optional extra line per env."""
     by_domain: Dict[str, List[Tuple[str, str, str, str]]] = {}

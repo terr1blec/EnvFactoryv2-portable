@@ -8,7 +8,7 @@ from src.gen.evidence import FINAL_REPLY, normalize_trajectory
 from src.gen.task_contract import OUTCOME_CONTRACT, TaskSpec, render_task_spec
 from src.tools.tool_template import render_tools
 from src.utils.decorator import ModelOutputValidationError, retry
-from src.utils.parser import strip_code_fences, truncate
+from src.utils.parser import json_error_context, strip_code_fences, truncate
 
 from .query import Task, render_ladder, render_turns
 from .prompts import REVIEW_AGENT_PROMPT, REVIEW_AGENT_USER_PROMPT, REVIEW_TAG
@@ -71,11 +71,12 @@ def parse_review(value: object, spec) -> dict:
         raw = value.strip()
         if raw.startswith("<![CDATA[") and raw.endswith("]]>"):
             raw = raw[len("<![CDATA["):-len("]]>")].strip()
+        raw = strip_code_fences(raw)
         try:
-            value = json.loads(strip_code_fences(raw))
+            value = json.loads(raw)
         except json.JSONDecodeError as exc:
             raise ModelOutputValidationError(
-                f"Review must contain valid JSON: {exc.msg}."
+                f"Review must contain valid JSON: {exc.msg} at {json_error_context(raw, exc)}."
             ) from exc
     assert isinstance(value, dict), "Review must return a JSON object."
     assert set(value) == {"accepted", "feedback"}, (

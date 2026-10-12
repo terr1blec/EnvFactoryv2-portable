@@ -238,9 +238,6 @@ class ResponsesToolTemplate(ToolTemplate):
         return ToolsToFinalOutputResult(is_final_output=True, final_output="")
 
 
-GPT6Template = ResponsesToolTemplate
-
-
 class Qwen35_Template(ToolTemplate):
     tool_template = QWEN35_TOOL_TEMPLATE
     tool_parser = Qwen35ToolParser()

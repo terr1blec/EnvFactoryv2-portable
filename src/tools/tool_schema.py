@@ -91,15 +91,3 @@ def build_schema_from_fn(fn: Callable, tool_name: Optional[str] = None) -> OpenA
     if tool_name:
         raw["function"]["name"] = tool_name
     return OpenAIFunctionToolSchema.model_validate(raw)
-
-
-def build_schema_from_dict(schema_dict: dict) -> OpenAIFunctionToolSchema:
-    """Build OpenAI tool schema from a dictionary.
-
-    Args:
-        schema_dict: Dictionary matching OpenAIFunctionToolSchema shape.
-
-    Returns:
-        OpenAIFunctionToolSchema validated from the dict.
-    """
-    return OpenAIFunctionToolSchema.model_validate(schema_dict)

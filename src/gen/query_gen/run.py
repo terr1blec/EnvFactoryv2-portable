@@ -338,7 +338,8 @@ class QueryGen(Gen):
         repairs = 0
         designs = 0
         mechanical_repaired = False # One extra repair per Design for a plan that failed mechanically
-        blocked = "" # Set when two Designs in a row hit the same world block, which a third cannot fix
+        blocked = "" # Set when the world defeats two candidates the same way, which a third cannot fix
+        last_crash = "" # The tool exception the previous plan died on, if any
 
         # Propose repairs stay within their Design draft, so mechanical failures cannot starve redesign
         while design_spec is not None or designs < self.config.max_designs:
@@ -417,13 +418,20 @@ class QueryGen(Gen):
                     "reference_reply": proposal["task"]["reference_reply"],
                 })
                 task.reference = execute.execute_plan(self, context, task)
+                crash = execute.crashed_call(task)
+                if crash and crash == last_crash:
+                    blocked = f"two plans dying on the same tool exception ({crash[:120]})"
+                last_crash = crash
                 if task.reference.termination_reason != "assistant_final":
                     failure = (
                         "Plan execution: "
                         + task.construction["execution"]["error"]
                     )
                     self._reject(task, "unverified", failure)
+                    failure += execute.CRASH_NOTE if crash else ""
                     mechanical = True
+                    if blocked:
+                        break
                 elif (underived := execute.underived_identifiers(context, task)) and not execute.insert_missing_reads(
                     self, context, task,
                 ):
@@ -431,7 +439,8 @@ class QueryGen(Gen):
                     failure = (
                         "Plan derivability: " + "; ".join(underived) + ". No earlier result in tool_calls, "
                         "the request or the conversation exposes these record ids. Add the list or get call "
-                        "that returns each one before its first use and take it from that result."
+                        "that returns each one before its first use and pass the id as a $from reference "
+                        "to that result, not as a literal."
                     )
                     self._reject(task, "non_derivable_plan", failure)
                     mechanical = True
@@ -489,7 +498,7 @@ class QueryGen(Gen):
             current,
             "repeated_world_block" if blocked else "construction_budget_exhausted",
             evidence=(
-                f"Stopped after two Designs rejected for {blocked}: {current.validity_evidence}"
+                f"Stopped after {blocked}: {current.validity_evidence}"
                 if blocked
                 else current.validity_evidence
                 if current

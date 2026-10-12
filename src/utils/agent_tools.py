@@ -3,14 +3,11 @@
 import asyncio
 import json
 import os
-import subprocess
-import sys
 from pathlib import Path
 from typing import Annotated, Any, Dict, List, Optional
 
 import requests
 from agents import function_tool, RunContextWrapper
-from ddgs import DDGS
 from dotenv import load_dotenv
 from pydantic import Field
 
@@ -293,160 +290,6 @@ async def read_sketch(
     if len(text) > SKETCH_READ_LIMIT:
         text = text[:SKETCH_READ_LIMIT] + "\n[Truncated: read fewer environments per call]"
     return text
-
-# ═══════════════════════════════════════════════════════════════════════════
-# File I/O Tools
-# ═══════════════════════════════════════════════════════════════════════════
-
-@function_tool(timeout=10.0)
-async def read_file(
-    file_path: Annotated[str, Field(description="Path to the file to read.")],
-) -> str:
-    """Read the content of a file.
-
-    Args:
-        file_path: Absolute or relative path of the file to read.
-    """
-    path = Path(file_path)
-    if not path.exists():
-        return f"Error: File not found: {file_path}"
-    if not path.is_file():
-        return f"Error: Path is not a file: {file_path}"
-    try:
-        content = path.read_text(encoding="utf-8")
-        return content
-    except Exception as e:
-        return f"Error reading {file_path}: {e}"
-
-@function_tool(timeout=10.0)
-async def write_file(
-    file_path: Annotated[str, Field(description="Path to write to.")],
-    content: Annotated[str, Field(description="Content to write to.")],
-) -> str:
-    """Write content to a file. Creates the file if it doesn't exist, overwrites if it does.
-
-    Args:
-        file_path: Absolute or relative path of the file to write.
-        content: The content to write.
-    """
-    try:
-        path = Path(file_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-        return f"Successfully wrote to {file_path}"
-    except Exception as e:
-        return f"Error writing to {file_path}: {e}"
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Web Search Tools
-# ═══════════════════════════════════════════════════════════════════════════
-
-@function_tool(timeout=10.0)
-async def ddgs_search(
-    query: Annotated[str, Field(description="The search query")],
-    max_results: Annotated[int, Field(description="Maximum number of results to return", ge=1, le=10)] = 3,
-) -> str:
-    """Search the web using DuckDuckGo.
-
-    Args:
-        query: The search query.
-        max_results: Maximum number of search results to return (default 3).
-    """
-    try:
-        with DDGS() as ddgs:
-            results = list(ddgs.text(query, max_results=max_results))
-
-            if not results:
-                return f"No results found for: '{query}'"
-
-            formatted = []
-            for i, result in enumerate(results, 1):
-                title = result.get("title", "No title")
-                body = result.get("body", "No description")
-                href = result.get("href", "")
-                formatted.append(f"{i}. {title}\n   {body}\n   URL: {href}")
-
-            return f"Found {len(results)} results for '{query}':\n\n" + "\n\n".join(formatted)
-
-    except Exception as e:
-        return f"Search failed for '{query}': {e}"
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Code Execution Tools
-# ═══════════════════════════════════════════════════════════════════════════
-
-# Force child Python processes to emit UTF-8 on stdio
-_SUBPROCESS_ENV = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
-
-async def _run_python(cmd: List[str], stdin: Optional[str] = None) -> subprocess.CompletedProcess:
-    """Run a Python child process off the event loop and capture its output.
-
-    Child stdio is pinned to UTF-8 and decoded with `errors="replace"`, so output
-    is consistent and a stray non-UTF-8 byte can never crash a reader thread —
-    identical behavior on Windows, macOS, and Linux.
-    """
-    return await asyncio.to_thread(
-        subprocess.run,
-        cmd,
-        input=stdin,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=_SUBPROCESS_ENV,
-    )
-
-@function_tool(timeout=60.0)
-async def execute_python(
-    code: Annotated[str, Field(description="The Python source code to execute.")],
-) -> str:
-    """Execute Python code in an isolated subprocess and return its output.
-    The code runs in a fresh Python interpreter, so it cannot read or mutate the agent's own process state.
-    Standard output, standard error, and the process exit code are captured and returned.
-    Use this to run scripts, check computations, or validate code.
-    """
-    try:
-        result = await _run_python([sys.executable, "-c", code])
-    except Exception as e:
-        return f'<execution>\nError: {e}\n</execution>'
-
-    stdout = result.stdout.strip() or "(no standard output)"
-    stderr = result.stderr.strip() or "(no standard error)"
-    return (
-        f'<execution exit_code="{result.returncode}">\n'
-        f'<stdout>\n{stdout}\n</stdout>\n'
-        f'<stderr>\n{stderr}\n</stderr>\n'
-        f'</execution>'
-    )
-
-@function_tool(timeout=60.0)
-async def execute_python_file(
-    file_path: Annotated[str, Field(description="Path to the Python file to execute.")],
-) -> str:
-    """Execute a Python file in an isolated subprocess and return its output.
-
-    Args:
-        file_path: Absolute or relative path of the Python file to execute.
-    """
-    path = Path(file_path)
-    if not path.exists():
-        return f'<execution>\nError: File not found: {file_path}\n</execution>'
-    if not path.is_file():
-        return f'<execution>\nError: Path is not a file: {file_path}\n</execution>'
-
-    try:
-        result = await _run_python([sys.executable, str(path)])
-    except Exception as e:
-        return f'<execution>\nError: {e}\n</execution>'
-
-    stdout = result.stdout.strip() or "(no standard output)"
-    stderr = result.stderr.strip() or "(no standard error)"
-    return (
-        f'<execution exit_code="{result.returncode}">\n'
-        f'<stdout>\n{stdout}\n</stdout>\n'
-        f'<stderr>\n{stderr}\n</stderr>\n'
-        f'</execution>'
-    )
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Agent Helper Tools

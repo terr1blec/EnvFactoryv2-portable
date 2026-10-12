@@ -62,6 +62,47 @@ def json_error_context(text: str, error: json.JSONDecodeError, width: int = 160)
     return f"...{text[start:error.pos]}<<HERE>>{text[error.pos:error.pos + 40]}..."
 
 
+def json_object(value):
+    """JSON text of an object as a dict; anything else, including other JSON, is returned unchanged."""
+    if not isinstance(value, str):
+        return value
+    try:
+        decoded = json.loads(value)
+    except json.JSONDecodeError:
+        return value
+    return decoded if isinstance(decoded, dict) else value
+
+
+_JSON_TAILS = ("}", "]}", "}]}", "}}")
+
+
+def loads_lenient(text: str):
+    """json.loads that also accepts raw line breaks in strings, a comma lost at a line break, and lost closers.
+
+    A failure raises the error of the original text, so its context quotes what the model wrote.
+    """
+    original, repaired = None, text
+    for _ in range(64):
+        try:
+            return json.loads(repaired, strict=False)
+        except json.JSONDecodeError as exc:
+            original = original or exc
+            if exc.msg != "Expecting ',' delimiter":
+                break
+            head = repaired[:exc.pos].rstrip()
+            if not repaired[exc.pos:].strip(): # The text ended inside an open object or list
+                for tail in _JSON_TAILS:
+                    try:
+                        return json.loads(head + tail, strict=False)
+                    except json.JSONDecodeError:
+                        continue
+                break
+            if "\n" not in repaired[len(head):exc.pos]: # Only a line break marks where a comma was lost
+                break
+            repaired = head + "," + repaired[len(head):]
+    raise original
+
+
 def to_bool(text) -> bool:
     if isinstance(text, bool):
         return text

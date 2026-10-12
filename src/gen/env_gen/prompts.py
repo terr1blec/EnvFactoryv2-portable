@@ -455,7 +455,10 @@ Use each tool's `goal` to preserve workflow connectivity, never to invent public
   sketch's list/search or related-record navigation over current state, never hardcoded seed ids.
 - Input semantics: every meaningful parameter affects behavior. Validate the complete request before the first write, including ID allocation; malformed nested inputs and impossible dates (`2025-02-31`) must return a controlled refusal rather than crash, be stored, or be silently ignored.
 - Read tools (get, list, search, check and similar) never write state, not even a recomputed
-  derived field on a live `self.config` object: compute it into the returned copy.
+  derived field on a live `self.config` object: compute it into the returned copy. The one exception is a tool whose
+  sketched behavior says it writes. A search whose results a later call consumes returns self-describing identifiers
+  that call re-derives from its arguments; it never persists quotes. A read never applies a time-driven effect;
+  the runtime applies it through an optional module-level `advance(state: dict, new_time: str) -> dict` hook.
 - Outcome semantics: a completed negative business outcome returns the resulting domain object and counts as success. Reserve error/refusal responses for requests that are not accepted; they and caught exceptions leave the complete state unchanged. Repeating a commit-style call must not duplicate its effect.
 - Refusals use the sketch's native error envelope, which must carry a top-level `error` key, `success: false`, or a body of only error fields (`code`, `message`, `errors`, `status`, ...) with an error-like `code` or a 400-599 `status` so the host can tell it from a success.
 - Closure: every field and reachable status is produced, observable when needed, and consumed by a workflow. Remove dead declarations; implement time-driven transitions only as explicit successful tool effects.
@@ -504,8 +507,10 @@ Preserve every cross-call invariant during the revision.
 {design_guidelines}
 
 # Improvement Feedback
-Fix the reported issues with `edit_code`, without adding unrelated mechanics, tools, or fields, and preserve behavior not identified as defective. `[Check]` items come from deterministic probes of the code: each names the exact call and outcome to fix. Address every listed item in this revision, and after each fix search the file for other occurrences of the same faulty pattern. Start with an `edit_code` call: plan inside your edits, not in prose.
+Fix the reported issues with `edit_code`, without adding unrelated mechanics, tools, or fields, and preserve behavior not identified as defective. `[Check]` items come from deterministic probes of the code: each names the exact call and outcome to fix. Address every listed item in this revision, and after each fix search the file for other occurrences of the same faulty pattern.
 {feedback}
+
+Start with an `edit_code` call: plan inside your edits, not in prose.
 """
 
 # =============================================================================
@@ -544,6 +549,7 @@ Each [L*] PASS must be grounded in relevant calls and observations from this att
     - Establish required prerequisites through the normal workflow.
     - FAIL a tool that always rejects, crashes, or requires a state that exposed tools cannot reach.
     - Your own earlier calls may have consumed a prerequisite (the only dismissible record is already resolved); first rebuild it through the workflow, and FAIL only when no exposed tool can.
+    - A prerequisite that only the passage of time creates (an overdue bill, an expired window) arises when the runtime advances `current_time`, which you cannot do: review that branch from source and do not FAIL L1 or L2 because no tool creates it.
 [L2] Workflow Safety: Legitimate actions must not create unintended dead ends or bypass required prerequisites.
     - Inspect every lifecycle from source, then live-test its highest-risk one-way or non-canonical transition.
     - From source, name what leaves each non-terminal status (a tool, or a documented external or time-driven event); FAIL a status nothing can leave, or an operator-driven status no tool can enter.

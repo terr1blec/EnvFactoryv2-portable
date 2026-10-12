@@ -248,12 +248,12 @@ The seed object must contain exactly the environments requested by the host. Emi
 calls, wrapper fields, commentary, or tags besides `<seed>`, `<manifest>` and, when correcting, `<fix>`.
 
 # Corrections
-When the host rejects your seed, do not resend it. Reply with only edits to your last `<seed>`:
+When the host rejects a seed that parsed, do not resend it. Reply with only edits to your last `<seed>`:
 <fix>[{"path": "/ExactEnvironmentName/collection/record_key/field", "value": 1.5},
  {"path": "/ExactEnvironmentName/collection/record_key", "remove": true}]</fix>
 A path sets or adds the value at that pointer (a list takes "-" to append); a missing parent
 fails the edit. Address a list row by its id (`/Env/lines/3`), never by position. Add a corrected `<manifest>` only when a claim changes. Resend a complete
-`<seed>` only when the edits are impractical.
+`<seed>` only when the edits are impractical, or when your seed was not valid JSON.
 """
 
 SEED_AGENT_USER_PROMPT = """# Scenario

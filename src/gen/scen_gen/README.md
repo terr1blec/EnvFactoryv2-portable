@@ -13,7 +13,7 @@ ScenGen creates personas, phase plans, and initial environment states within a m
 
 `__init__.py` coordinates the batch. Plan, Seed, and QueryGen run concurrently across independent lifecycles within their respective stages; a failed chain does not prevent successful peers from continuing. Each lifecycle uses a subset of one ecosystem, even when an environment belongs to several ecosystems.
 
-Plan and Seed use the shared output-retry decorator with the configured retry budget. Both keep their producer session, so rejected output and validation feedback remain available for correction. Seed corrects a rejected state with a `<fix>` edit list against its last `<seed>`, or resends a complete `<seed>`. Ecosystem matching and batch planning use fresh sessions for output retries.
+Plan and Seed use the shared output-retry decorator with the configured retry budget. Both keep their producer session, so rejected output and validation feedback remain available for correction. Seed corrects a rejected state with a `<fix>` edit list against its last parsed `<seed>`, or resends a complete `<seed>`; the host repairs a comma lost at a line break and missing closing brackets before rejecting a seed as invalid JSON. Ecosystem matching and batch planning use fresh sessions for output retries.
 
 ## Ecosystem maintenance
 

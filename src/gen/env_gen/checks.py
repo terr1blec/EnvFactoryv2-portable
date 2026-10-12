@@ -1,18 +1,28 @@
 """Deterministic checks a generated environment must pass around the Judge's audit.
 
-They cover what a stochastic audit samples unevenly: the runtime clock contract, and that
-invalid input is refused without a crash or a partial write. Before the Judge, each tool is
+They cover what a stochastic audit samples unevenly: the runtime clock contract, that no
+attribute read misspells a declared field, and that invalid input is refused without a crash or a partial write. Before the Judge, each tool is
 probed from the default world; after it, each state-changing call the Judge made is replayed
 with one argument made invalid, which reaches branches the default world cannot.
 """
 
+import ast
 import copy
+import datetime as datetime_module
+import difflib
+import inspect
 import json
 import re
-from datetime import datetime, timedelta
+from collections import Counter, OrderedDict, defaultdict, deque
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from enum import Enum
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from src.tools.world_author import changes
+from pydantic import BaseModel
+
+from src.tools.world_author import changes, collection_errors
+from src.utils.parser import json_object, truncate
 from src.utils.tool_result import is_tool_error
 
 CLOCK_FIELDS = ("current_time", "current_date")
@@ -22,6 +32,16 @@ MAX_REPORTED = 8 # Findings per kind; more add tokens without new information
 
 _READ_VERBS = ("get", "list", "search", "find", "lookup", "view", "describe", "query", "preview", "check")
 _WRITE_PHRASES = ("check_in", "check_out") # Read verbs that also start a write tool's name
+# A sketch that says a read-named tool writes (or that it changes nothing) outranks the name
+_DECLARES_WRITE = re.compile(
+    r"\b(?:assigns?|assess(?:es)?|persists?|writes?|materiali[sz]es?|transitions?|stores?|saves?)\b|\bsets? [\w.\[\]]+\s*=",
+    re.IGNORECASE,
+)
+_DECLARES_READ = re.compile(
+    r"\bno (state |side[- ]?effects?|mutations?|writes?)|state (is )?unchanged|pure(ly)? (a )?read|read-only|"
+    r"never (writes|mutates|modifies)|(does|do) not (write|modify|mutate|change|persist|store)|leaves? (the )?state unchanged",
+    re.IGNORECASE,
+)
 _DATE_WORDS = {"date", "at", "on", "time", "datetime", "timestamp", "utc", "deadline", "until", "since", "day"}
 _DATE_HINTS = re.compile(r"\bdate\b|iso[- ]?8601|yyyy-mm-dd|timestamp", re.IGNORECASE)
 _TIME_HINTS = re.compile(r"time|_at$|utc|timestamp|hh:mm", re.IGNORECASE)
@@ -30,6 +50,11 @@ _CLOCK_NAMES = re.compile(
     r"today|now|as_of(_date|_time)?|(current|business|system|demo|workspace|reference|sim(ulated|ulation)?)_(date|time)",
     re.IGNORECASE,
 )
+# Attribute names of the builtin and stdlib types generated code calls methods on
+_STDLIB_ATTRS = set().union(*(dir(t) for t in (
+    str, bytes, int, float, bool, list, dict, set, frozenset, tuple, datetime, date, time, timedelta, Decimal,
+    BaseModel, Enum, re.Match, re.Pattern, Counter, OrderedDict, defaultdict, deque, datetime_module, json, re,
+)))
 # A baseline crash with one of these messages is the code's own bug, not a guessed argument's (the text omits the exception type)
 _CODE_BUGS = re.compile(
     r"has no attribute|name '[^']+' is not defined|unexpected keyword argument|missing \d+ required|not subscriptable|"
@@ -167,11 +192,21 @@ def _invalid_values(name: str, spec: dict) -> List[Any]:
     return []
 
 
-def _is_read(short: str) -> bool:
-    return short.split("_", 1)[0] in _READ_VERBS and not short.startswith(_WRITE_PHRASES)
+def _is_read(short: str, writers: frozenset = frozenset()) -> bool:
+    return short.split("_", 1)[0] in _READ_VERBS and not short.startswith(_WRITE_PHRASES) and short not in writers
 
 
-def _lazy_reads(manager, env: str, state: dict, ledger: List[Dict[str, Any]]) -> List[str]:
+def declared_writers(sketch: dict) -> frozenset:
+    """Read-named tools whose sketched behavior says they write; the name must not overrule the design."""
+    return frozenset(
+        tool["name"]
+        for tool in sketch.get("tools") or []
+        if isinstance(tool, dict) and isinstance(tool.get("name"), str) and isinstance(tool.get("behavior"), str)
+        and _is_read(tool["name"]) and _DECLARES_WRITE.search(tool["behavior"]) and not _DECLARES_READ.search(tool["behavior"])
+    )
+
+
+def _lazy_reads(manager, env: str, state: dict, ledger: List[Dict[str, Any]], writers: frozenset) -> List[str]:
     """Reads replayed on the Judge's final world after time passes; a read that settles overdue work writes."""
     clock_field = next((f for f in CLOCK_FIELDS if _parse_clock(state.get(f))), None)
     if clock_field is None:
@@ -182,9 +217,9 @@ def _lazy_reads(manager, env: str, state: dict, ledger: List[Dict[str, Any]]) ->
     try:
         for entry in ledger:
             tool, args = entry.get("tool_name"), entry.get("arguments")
-            args = json.loads(args) if isinstance(args, str) and args.strip().startswith("{") else args
+            args = json_object(args)
             key = json.dumps([tool, args], sort_keys=True, default=str)
-            if not isinstance(tool, str) or not isinstance(args, dict) or key in seen or not _is_read(tool.split("_", 1)[-1]):
+            if not isinstance(tool, str) or not isinstance(args, dict) or key in seen or not _is_read(tool.split("_", 1)[-1], writers):
                 continue
             seen.add(key)
             manager.close_client(client_id)
@@ -221,14 +256,30 @@ def _changed_paths(before: dict, after: dict) -> str:
     return ", ".join(paths[:4]) + (f", +{len(paths) - 4} more" if len(paths) > 4 else "")
 
 
-def _probe(manager, env: str, cases: Iterable[Tuple[dict, str, dict]]) -> List[str]:
+def _unrecognized_refusal(result: str) -> bool:
+    """A JSON object with a filled error field that the host still cannot tell from a success."""
+    if is_tool_error(result):
+        return False
+    try:
+        payload = json.loads(result)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(payload, dict) and any(
+        re.match(r"error|exception|fault", str(key), re.IGNORECASE) and value not in (None, "", [], {}, False, 0)
+        for key, value in payload.items()
+    )
+
+
+def _probe(manager, env: str, cases: Iterable[Tuple[dict, str, dict]], writers: frozenset = frozenset()) -> List[str]:
     """Each case is (state, tool, valid args); every argument is made invalid once, from that state."""
     properties = {
         schema["function"]["name"]: schema["function"]["parameters"].get("properties", {})
         for schema in manager.filter_tools([env])
     }
     client_id = f"{env}-checks"
-    crashes, broken, partial, accepted, writes, seen = [], [], [], [], [], set()
+    policy = manager.authoring_policy(env)
+    crashes, broken, partial, accepted, writes, unrecognized, seen = [], [], [], [], [], {}, set()
+    unkeyed: Dict[str, str] = {} # Policy collection error -> the call whose write produced it
 
     def fresh(state: dict) -> None:
         manager.close_client(client_id)
@@ -248,8 +299,11 @@ def _probe(manager, env: str, cases: Iterable[Tuple[dict, str, dict]]) -> List[s
                 continue # Any other crash would be blamed on the probed argument, not the guessed baseline
             after = manager.get_config(client_id)
             short = tool.split("_", 1)[-1]
-            if _is_read(short) and before != after:
+            if _is_read(short, writers) and before != after:
                 writes.append(f"{short}({json.dumps(base, ensure_ascii=False)}) changed {_changed_paths(before, after)}")
+            if before != after and not is_tool_error(baseline):
+                for error in set(collection_errors(policy, after)) - set(collection_errors(policy, before)):
+                    unkeyed.setdefault(error, f"{short}({json.dumps(base, ensure_ascii=False)}): {error}")
             for name, spec in properties.get(tool, {}).items():
                 for bad in _invalid_values(name, spec):
                     args = {**base, name: bad}
@@ -264,6 +318,8 @@ def _probe(manager, env: str, cases: Iterable[Tuple[dict, str, dict]]) -> List[s
                     call = _render_call(tool, name, bad, base)
                     if result.startswith("Error calling "):
                         crashes.append(f"{call} raised: {_crash_message(result)}")
+                    if _unrecognized_refusal(result):
+                        unrecognized.setdefault(tuple(sorted(json.loads(result))), f"{call} returned {truncate(result, 160)}")
                     if before != after and is_tool_error(result):
                         partial.append(f"{call} was refused but changed {_changed_paths(before, after)}")
                     elif bad == IMPOSSIBLE_DATE and before != after and IMPOSSIBLE_DATE in json.dumps(after):
@@ -300,10 +356,22 @@ def _probe(manager, env: str, cases: Iterable[Tuple[dict, str, dict]]) -> List[s
             "These calls accepted an impossible calendar date; parse dates strictly and refuse "
             "invalid ones: " + "; ".join(accepted[:MAX_REPORTED])
         )
+    if unkeyed:
+        findings.append(
+            "These calls stored rows that break the AUTHORING_POLICY collections, so Seed and Advance can never "
+            "write a valid world: store each row under its key field's value, or declare the key the tools use: "
+            + "; ".join(list(unkeyed.values())[:MAX_REPORTED])
+        )
+    if unrecognized:
+        findings.append(
+            "These refusal bodies carry an error field but the host reads them as successes; keep the native "
+            "fields and add a top-level `\"success\": false` to every refusal body: "
+            + "; ".join(list(unrecognized.values())[:MAX_REPORTED])
+        )
     return findings
 
 
-def probe_default_world(manager, env: str) -> List[str]:
+def probe_default_world(manager, env: str, writers: frozenset = frozenset()) -> List[str]:
     """Probe every tool from the default world with plausible arguments."""
     state = manager.default_world(env)
     cases = []
@@ -311,35 +379,42 @@ def probe_default_world(manager, env: str) -> List[str]:
         parameters = schema["function"]["parameters"]
         base = _default_args(parameters.get("properties", {}), parameters.get("required", []), state)
         cases.append((state, schema["function"]["name"], base))
-    return _probe(manager, env, cases)
+    return _probe(manager, env, cases, writers)
 
 
-def probe_judge_calls(manager, env: str, default_state: dict, ledger: List[Dict[str, Any]]) -> List[str]:
+def probe_judge_calls(
+    manager, env: str, default_state: dict, ledger: List[Dict[str, Any]], writers: frozenset = frozenset(),
+) -> List[str]:
     """Replay the Judge's calls; probe the first state-changing success of each tool from its own pre-state."""
     client_id = f"{env}-replay"
-    cases, probed, final = [], set(), None
+    cases, probed, refused, final = [], set(), [], None
     try:
         manager.close_client(client_id)
         manager.get_or_create_client(client_id, copy.deepcopy(default_state))
         for entry in ledger:
             tool, args = entry.get("tool_name"), entry.get("arguments")
-            if isinstance(args, str):
-                try:
-                    args = json.loads(args)
-                except json.JSONDecodeError:
-                    continue
+            args = json_object(args)
             if not isinstance(args, dict):
                 continue
             before = manager.get_config(client_id)
             result = manager.call_tool(client_id, tool, args)
-            if (tool not in probed and not is_tool_error(result)
-                    and manager.get_config(client_id) != before):
+            after = manager.get_config(client_id)
+            if after != before and is_tool_error(result):
+                refused.append(f"{tool.split('_', 1)[-1]}({truncate(json.dumps(args, ensure_ascii=False), 200)}) changed {_changed_paths(before, after)}")
+            elif tool not in probed and after != before:
                 probed.add(tool)
                 cases.append((before, tool, args))
         final = manager.get_config(client_id)
     finally:
         manager.close_client(client_id)
-    return _probe(manager, env, cases) + (_lazy_reads(manager, env, final, ledger) if final else [])
+    findings = _probe(manager, env, cases, writers) + (_lazy_reads(manager, env, final, ledger, writers) if final else [])
+    if refused:
+        findings.append(
+            "These calls from the Judge's audit were refused or crashed but changed state; a refusal must leave "
+            "the complete state unchanged, so validate the whole request before the first write: "
+            + "; ".join(refused[:MAX_REPORTED])
+        )
+    return findings
 
 
 def check_aliases(manager, env: str) -> List[str]:
@@ -360,6 +435,61 @@ def check_aliases(manager, env: str) -> List[str]:
     ]
 
 
-def run_checks(manager, env: str) -> List[str]:
+def _defined_names(tree: ast.AST) -> Tuple[set, set, set]:
+    """Every name the module binds (all roles), the fields declared in its classes, and the imported names."""
+    names, members, imported = set(), set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.arg):
+            names.add(node.arg)
+        elif isinstance(node, ast.keyword) and node.arg:
+            names.add(node.arg)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            names.add(node.id)
+        elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
+            names.add(node.attr)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            imported.update((alias.asname or alias.name).split(".")[0] for alias in node.names)
+        if isinstance(node, ast.ClassDef):
+            members.update(
+                stmt.target.id for stmt in node.body if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)
+            )
+    return names | members | imported, members, imported
+
+
+def check_attributes(manager, env: str) -> List[str]:
+    """An attribute read that no class declares but that misspells one that it does would only crash at run time."""
+    try:
+        return misspelled_attributes(inspect.getsource(manager._servers[env]["module"]))
+    except (OSError, TypeError, SyntaxError):
+        return []
+
+
+def misspelled_attributes(source: str) -> List[str]:
+    """Findings for attribute reads absent from the module that misspell a declared field."""
+    tree = ast.parse(source)
+    known, members, imported = _defined_names(tree)
+    lines: Dict[str, List[int]] = {}
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and not node.attr.startswith("_")
+                and node.attr not in known and node.attr not in _STDLIB_ATTRS
+                and not (isinstance(node.value, ast.Name) and node.value.id in imported)):
+            lines.setdefault(node.attr, []).append(node.lineno)
+    findings = []
+    for attr, where in lines.items():
+        close = difflib.get_close_matches(attr, members, n=1, cutoff=0.8)
+        if close:
+            findings.append(
+                f"`.{attr}` is read at line {', '.join(map(str, sorted(set(where))[:5]))} but nothing in the file "
+                f"defines it; the closest declared field is `{close[0]}`. Rename every misspelled reference."
+            )
+    return findings[:MAX_REPORTED]
+
+
+def run_checks(manager, env: str, writers: frozenset = frozenset()) -> List[str]:
     """Findings of the pre-Judge checks, as feedback for the CodeAgent."""
-    return check_aliases(manager, env) + check_clock(manager, env) + probe_default_world(manager, env)
+    return (
+        check_aliases(manager, env) + check_attributes(manager, env) + check_clock(manager, env)
+        + probe_default_world(manager, env, writers)
+    )

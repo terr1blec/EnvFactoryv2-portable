@@ -290,9 +290,6 @@ class ResponsesToolParser(ToolParser):
         return trajectory
 
 
-GPT6Parser = ResponsesToolParser
-
-
 class DeepSeek_V4ToolParser(ToolParser):
     """Tool call support for DeepSeek-V4.
     Adapted from https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash/blob/main/encoding/README.md
@@ -438,7 +435,7 @@ class DeepSeek_V4ToolParser(ToolParser):
                             arguments[key] = json.loads(raw)
                         except Exception:
                             if is_str == "false":
-                                logger.error(f"⚠️ Parameter '{key}' is not valid JSON, keeping raw string")
+                                logger.warning(f"⚠️ Parameter '{key}' is not valid JSON, keeping raw string")
                             arguments[key] = raw
             else:
                 # No <parameter> tags: either a parameter-less call (empty body

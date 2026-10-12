@@ -45,7 +45,7 @@ from src.tools.world_author import (
 )
 from src.utils.decorator import ContextOverflowError, ModelOutputValidationError, retry
 from src.utils.agent_tools import search, extract, web_tools
-from src.utils.parser import json_error_context, parse_iso_time, truncate, utc_time
+from src.utils.parser import json_error_context, loads_lenient, parse_iso_time, truncate, utc_time
 from src.utils.sketch import load_sketches_from_config
 
 load_dotenv()
@@ -64,10 +64,11 @@ def _seed_proposal(value) -> dict:
         value = value[-1]
     if isinstance(value, str):
         try:
-            value = json.loads(value, strict=False) # Raw line breaks inside strings are harmless
+            value = loads_lenient(value)
         except json.JSONDecodeError as exc:
             raise ModelOutputValidationError(
-                f"<seed> must contain valid JSON: {exc.msg} at {json_error_context(value, exc)}"
+                f"<seed> must contain valid JSON: {exc.msg} at {json_error_context(value, exc)}. "
+                "Reply with only the complete corrected <seed>; a <fix> can only edit a <seed> that parsed."
             ) from exc
     if not isinstance(value, dict):
         raise ModelOutputValidationError("<seed> must contain one JSON object")
@@ -80,10 +81,14 @@ def _fix_edits(value) -> list:
         value = value[-1]
     if isinstance(value, str):
         try:
-            value = json.loads(value, strict=False)
+            value = loads_lenient(value)
         except json.JSONDecodeError as exc:
-            raise ValueError(f"<fix> must contain valid JSON: {exc.msg} at {json_error_context(value, exc)}") from exc
-    return value
+            body = value.strip()
+            try: # Edit objects listed without the opening bracket, or without both
+                value = loads_lenient(f"[{body.removesuffix(']') if body.startswith('{') else body}]")
+            except json.JSONDecodeError:
+                raise ValueError(f"<fix> must contain valid JSON: {exc.msg} at {json_error_context(value, exc)}") from exc
+    return [value] if isinstance(value, dict) else value
 
 
 def _epoch(time: str):
@@ -99,7 +104,7 @@ def _manifest_items(value) -> list[dict]:
         value = value[-1]
     if isinstance(value, str):
         try:
-            value = json.loads(value, strict=False)
+            value = loads_lenient(value)
         except json.JSONDecodeError:
             return []
     items = []
@@ -489,7 +494,12 @@ class ScenGen(Gen):
         draft = drafts.get(key)
         if "seed" in output:
             proposal = _seed_proposal(output["seed"])
-        elif draft and "fix" in output:
+        elif "fix" in output:
+            if not draft:
+                raise ModelOutputValidationError(
+                    "No <seed> of yours has parsed yet, so a <fix> has nothing to edit. "
+                    "Reply with only the complete corrected <seed>."
+                )
             try:
                 proposal = apply_edits(draft["seed"], _fix_edits(output["fix"]))
             except ValueError as exc:

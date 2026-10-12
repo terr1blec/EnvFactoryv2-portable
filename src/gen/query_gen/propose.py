@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from src.gen.task_contract import parse_proposal, render_design_brief
 from src.utils.decorator import ModelOutputValidationError, retry
-from src.utils.parser import parse_structured_output
+from src.utils.parser import json_error_context, loads_lenient, parse_structured_output
 from src.gen.query_gen.query import Task, render_ladder, render_turns
 from src.gen.query_gen.prompts import PROPOSE_CONTEXT_USER_PROMPT, PROPOSE_USER_PROMPT
 
@@ -54,7 +54,7 @@ async def propose(
     )
     trajectory, _, reason, _ = await run_public_tool_loop(
         gen, context, agent, prompt, sub_id=sub_id,
-        use_mailbox=True, raise_on_error=True,
+        use_mailbox=True, raise_on_error=True, budget_hint=True,
     )
     # Recorded on the task so a kept-session retry keeps the exploration of its earlier run
     exploration = task.construction.setdefault("exploration", {"tools": [], "log_sub_id": sub_id})
@@ -92,19 +92,30 @@ async def propose(
 _FENCED_JSON = re.compile(r"```(?:json)?[^\S\n]*\n(.*?)\n?```", re.DOTALL)
 
 
-def _proposal_payload(final_text: str):
+def _proposal_payload(final_text: str) -> dict:
     """The <proposal> packet; a tag quoted in prose or a fenced block after prose still yields the last object."""
     tagged = parse_structured_output(final_text).get("proposal")
     candidates = tagged if isinstance(tagged, list) else [tagged] if tagged is not None else []
     candidates += _FENCED_JSON.findall(final_text) if not candidates else []
+    if not candidates and final_text.lstrip().startswith("{"):
+        candidates = [final_text.strip()] # The object returned directly, without the tag
+    failure = ""
     for item in reversed(candidates):
         try:
-            value = json.loads(item) if isinstance(item, str) else item
-        except json.JSONDecodeError:
+            value = loads_lenient(item) if isinstance(item, str) else item
+        except json.JSONDecodeError as exc:
+            failure = failure or (
+                f"<proposal> must contain one valid JSON object: {exc.msg} at {json_error_context(item, exc)}. "
+                "Check brackets there, and escape or avoid double quotes inside strings."
+            )
             continue
         if isinstance(value, dict):
             return value
-    return final_text
+        failure = failure or f"<proposal> must contain one JSON object, not a {type(value).__name__}."
+    raise ModelOutputValidationError(failure or (
+        "Your final reply contains no <proposal> block. Reply with the <proposal> object itself, "
+        "never an announcement of it."
+    ))
 
 
 def proposal_feedback(task: Task, failure: str) -> str:
@@ -132,4 +143,4 @@ _BLOCKING_REASONS = {"unsupported_transition", "no_eligible_option", "inaccessib
 def repeated_block(rejected: list) -> str:
     """The shared reason when the last two Design drafts died on the same world block, else empty."""
     reasons = [failure.partition(": ")[0] for _, failure in rejected[-2:]]
-    return f"{reasons[0]} twice" if len(reasons) == 2 and reasons[0] == reasons[1] in _BLOCKING_REASONS else ""
+    return f"two Designs rejected for {reasons[0]}" if len(reasons) == 2 and reasons[0] == reasons[1] in _BLOCKING_REASONS else ""

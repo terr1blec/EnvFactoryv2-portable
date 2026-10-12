@@ -116,7 +116,7 @@ def convert_envgen_judge_file(
     system_prompt = ENVGEN_AGENT_JUDGE_PROMPT.strip()
 
     rows = []
-    for scenario_index, scenario in enumerate(judge_data.get("scenarios") or []):
+    for scenario in judge_data.get("scenarios") or []:
         if not scenario.get("checklist_items") or not scenario.get("tool_ledger"):
             continue
         trajectory = scenario.get("trajectory") or []

@@ -88,6 +88,15 @@ def json_payload(value):
         raise ModelOutputValidationError(f"Expected valid JSON: {exc.msg}.") from exc
 
 
+def _container_hint(value) -> str:
+    """What a failed path step found instead, so one correction suffices."""
+    if isinstance(value, dict):
+        return f"an object with keys {sorted(value)[:12]}"
+    if isinstance(value, list):
+        return f"a list of {len(value)} items (index it with an integer)"
+    return f"a {type(value).__name__} value"
+
+
 def resolve_path(value, path: list):
     """Resolve a JSON path without confusing dictionary keys with list offsets."""
     for token in path:
@@ -98,7 +107,9 @@ def resolve_path(value, path: list):
         elif isinstance(value, list) and type(token) is int and 0 <= token < len(value):
             value = value[token]
         else:
-            raise ModelOutputValidationError(f"Evidence path does not resolve: {path!r}")
+            raise ModelOutputValidationError(
+                f"Evidence path does not resolve: {path!r}; step {token!r} meets {_container_hint(value)}."
+            )
     return value
 
 
@@ -280,6 +291,22 @@ def parse_tool_calls(value, *, tool_names: set[str], max_steps: int) -> list[dic
     return result
 
 
+_ELLIPSIS = re.compile(r"\.{3}|\u2026")
+
+
+def quotes_request(quote: str, request: str) -> bool:
+    """Whether `quote` is a span of `request`, or ordered spans joined by an ellipsis; whitespace and case are free."""
+    haystack, start = " ".join(request.split()).casefold(), 0
+    segments = [" ".join(part.split()).casefold() for part in _ELLIPSIS.split(quote)]
+    segments = [part for part in segments if part]
+    for part in segments:
+        found = haystack.find(part, start)
+        if found < 0:
+            return False
+        start = found + len(part)
+    return bool(segments)
+
+
 def validate_evidence(value, spec: TaskSpec, request: str, *, authoring: bool = True) -> dict:
     """Ground every Design check in a request quote, a public basis, or both."""
     check_ids = {check.id for check in spec.checks}
@@ -288,6 +315,7 @@ def validate_evidence(value, spec: TaskSpec, request: str, *, authoring: bool = 
             f"evidence must contain exactly Design goal IDs {sorted(check_ids)}."
         )
     result = {}
+    unquoted = []
     for check in spec.checks:
         item = value[check.id]
         if not authoring and isinstance(item, dict):
@@ -300,17 +328,19 @@ def validate_evidence(value, spec: TaskSpec, request: str, *, authoring: bool = 
         entry = {}
         if "task_description" in item:
             quote = _text(item["task_description"], f"evidence.{check.id}.task_description")
-            # Line wrapping in a natural request must not break an otherwise exact span.
-            if " ".join(quote.split()) not in " ".join(request.split()):
-                raise ModelOutputValidationError(
-                    f"evidence.{check.id}.task_description must quote task.request (ignoring "
-                    f"whitespace), but {quote[:200]!r} is not a span of the request. Copy the span "
-                    "exactly or reword the request so it contains it."
-                )
+            if not quotes_request(quote, request):
+                unquoted.append(f"evidence.{check.id}.task_description {quote[:200]!r}")
             entry["task_description"] = quote
         if "basis" in item:
             entry["basis"] = _text(item["basis"], f"evidence.{check.id}.basis")
         result[check.id] = entry
+    if unquoted:
+        # Every offender at once: a single retry must be able to fix them all
+        raise ModelOutputValidationError(
+            "task_description must quote task.request (ignoring whitespace and letter case; '...' may "
+            "join separate spans in order). These are not spans of the request: " + "; ".join(unquoted)
+            + ". Copy each span exactly, reword the request so it contains it, or give a basis instead."
+        )
     return result
 
 

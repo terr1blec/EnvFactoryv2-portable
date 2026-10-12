@@ -31,7 +31,7 @@ from src.gen.env_gen.instructions import (
     get_draft_agent_instructions,
     get_agent_judge_instructions,
 )
-from src.gen.env_gen.checks import probe_judge_calls, run_checks
+from src.gen.env_gen.checks import declared_writers, probe_judge_calls, run_checks
 from src.gen.env_gen.state import (
     JudgeEvidenceError, Verdict,
     expected_checklist_ids, render_guidelines,
@@ -50,7 +50,11 @@ load_dotenv()
 set_tracing_disabled(True)
 
 _REGISTRY_LOCK = asyncio.Lock()
-FREE_CHECK_BOUNCES = 2 # Pre-Judge check routes that do not count against max_iterations
+FREE_CHECK_BOUNCES = 2 # Pre-Judge check routes after each Judge verdict that do not count against max_iterations
+CODE_NUDGE = (
+    "You replied without changing the implementation, and text outside tool calls is discarded. "
+    "Call `edit_code` (or `write_code`) now."
+)
 MIN_REPORT_CHARS = 8000 # Reports that specify every entity and tool ran 15k+ chars; a 5.7k one listed bare names
 EVIDENCE_RETRIES = 2 # Judge re-prompts for omitted calls before the gap is charged to the code
 CODE_RESTARTS = 2 # Fresh-session restarts per run for a revision stuck on rejected outputs
@@ -208,9 +212,8 @@ class EnvGenContext:
     code: str = ""
     code_prev: str = ""
     tool_calls: Dict[str, int] = field(default_factory=dict)
-    unchanged_reminded: bool = False
     check_findings: List[str] = field(default_factory=list)
-    check_bounces: int = 0 # Pre-Judge check routes, which do not spend an iteration up to FREE_CHECK_BOUNCES
+    check_bounces: int = 0 # Pre-Judge check routes since the last verdict, free up to FREE_CHECK_BOUNCES
     code_restarts: int = 0 # Code-stage restarts on a fresh session after exhausted output retries
     iterations: int = 0
 
@@ -514,7 +517,7 @@ class EnvGen(Gen):
         context.research_report = report
         return EnvGenState.Drafting
 
-    @retry("draft_agent", fresh_session=True)
+    @retry("draft_agent")
     async def draft(self, context: EnvGenContext) -> EnvGenState:
         """Generate a sketch from the research report."""
         research_report = context.research_report
@@ -575,8 +578,19 @@ class EnvGen(Gen):
         ), "Every sketch tool must be an object with a non-empty string name."
         assert len(tool_names) == len(set(tool_names)), "Sketch tool names must be unique."
         assert len(tools) <= self.config.max_tools, (
-            f"Too many tools ({len(tools)} > {self.config.max_tools}). "
+            f"Too many tools ({len(tools)} > {self.config.max_tools}): remove at least {len(tools) - self.config.max_tools}. "
             "Keep the coherent core workflow and cut peripheral endpoints (admin variants, bulk mirrors of single-item tools, thin per-field getters). "
+            "Reissue BOTH the <sketch> and <guidelines> blocks."
+        )
+
+        unmarked = [
+            f"{tool['name']} {sorted(body)}" for tool in tools for output in tool.get("outputs") or []
+            if isinstance(output, dict) and str(output.get("label", "")).lower().startswith("refus")
+            and isinstance(body := output.get("return"), dict) and not is_tool_error(json.dumps(body))
+        ]
+        assert not unmarked, (
+            f"{len(unmarked)} refusal bodies read as successes to the host, e.g. {'; '.join(unmarked[:3])}. "
+            "Keep the native fields and add a top-level `\"success\": false` (or an `error` key) to every refusal return. "
             "Reissue BOTH the <sketch> and <guidelines> blocks."
         )
 
@@ -620,22 +634,20 @@ class EnvGen(Gen):
             agent, id=context.id, sub_id=agent.name, context=context, build_prompt=build_prompt,
         )
 
+        # Prose without an edit gets one nudge on the same session, not a spent retry
+        if not code_path.exists() or code_path.read_text(encoding="utf-8") == context.code:
+            nudge = await self._run_agent(
+                agent, input=CODE_NUDGE, session=self.context_manager.get_session(id=context.id, sub_id=agent.name),
+                context=context, max_turns=self.config.max_agent_turns,
+            )
+            await self.log(id=context.id, sub_id=agent.name, agent=agent, output=nudge)
+
         # Validate the code implementation
         assert code_path.exists(), "You must call `write_code` with the complete implementation."
         env_name = context.env_name
         # Retain the candidate in context before validation so bounded repair
         # receives the actual rejected source, not the previous revision.
         candidate_code = code_path.read_text(encoding="utf-8")
-        # One reminder until the code changes; a second unchanged reply goes on, so it cannot end the run
-        unchanged = candidate_code == context.code
-        if unchanged and not context.unchanged_reminded:
-            context.unchanged_reminded = True
-            raise AssertionError(
-                "The implementation is unchanged. Apply the fix with `edit_code` (or `write_code`); "
-                "describing it in prose does not change the file."
-            )
-        if not unchanged:
-            context.unchanged_reminded = False
         # code_prev remains the last judged revision, not an invalid retry draft.
         # Rejudge's carried evidence must be compared against that exact revision.
         context.code = candidate_code
@@ -665,7 +677,7 @@ class EnvGen(Gen):
             ) from exc
 
         # Mechanical defects go back with exact feedback before a Judge audit is spent
-        findings = await self._checks(run_checks, self.tool_manager, env_name)
+        findings = await self._checks(run_checks, self.tool_manager, env_name, declared_writers(context.sketch))
         repeated, context.check_findings = findings == context.check_findings, findings
         if findings and not repeated:
             self.logger.logger.info("🔧 %s failed %d pre-Judge check(s)", env_name, len(findings))
@@ -749,6 +761,7 @@ class EnvGen(Gen):
         # Replay the Judge's calls with one argument made invalid, reaching branches the default world cannot
         verdict.check_findings = await self._checks(
             probe_judge_calls, self.tool_manager, env_name, default_state, verdict.tool_ledger,
+            declared_writers(context.sketch),
         )
         if verdict.check_findings:
             verdict.decision = False
@@ -765,6 +778,7 @@ class EnvGen(Gen):
                 return EnvGenState.Judging
             return self._route_code_revision(context, verdict.feedback, client_id=client_id, judged=False)
         context.verdict = verdict
+        context.check_bounces = 0 # Each verdict earns the Code stage its free check bounces again
 
         # Refresh the judge session every verdict; each judge round starts from the current code and default state.
         self.context_manager.close_session(id=context.id, sub_id=judge_sub_id)
@@ -905,9 +919,8 @@ class EnvGen(Gen):
                 manager.set_prompt(context.id, sub_id, pending[-1])
             if coding and base_code: # A rejected candidate must not become the base of a revision
                 context.code_path.write_text(base_code, encoding="utf-8")
-                context.code, context.unchanged_reminded = base_code, False
+                context.code = base_code
             elif stuck and context.code:
-                context.unchanged_reminded = False
                 self._route_code_revision(context, str(exc.__cause__ or exc), judged=False)
             return await stage(context)
 
@@ -929,7 +942,7 @@ class EnvGen(Gen):
                 elif state == EnvGenState.Coding:
                     bounces = context.check_bounces
                     state = await self._enter(self.code, context, self.code_agent.name)
-                    # Exact probe feedback without a Judge round must not cost the Judge rounds the budget is for
+                    # Exact check feedback without a Judge round must not cost the Judge rounds the budget is for
                     if context.check_bounces > bounces and context.check_bounces <= FREE_CHECK_BOUNCES:
                         continue
                 elif state == EnvGenState.Judging:

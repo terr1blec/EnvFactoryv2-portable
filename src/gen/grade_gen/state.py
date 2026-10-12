@@ -73,7 +73,10 @@ def unwrap_payload(value: object) -> str:
     text = str(last_payload(value)).strip()
     if text.startswith("<![CDATA[") and text.endswith("]]>"):
         text = text[len("<![CDATA["):-len("]]>")].strip()
-    return strip_code_fences(text)
+    text = strip_code_fences(text)
+    if text.endswith("```") and text.count("```") % 2:
+        text = text[:-3].rstrip() # The fence opened before the tag and closes where the unclosed tag ended
+    return text
 
 
 def render_json(value: object) -> str:

@@ -11,6 +11,8 @@ from agents.models.openai_responses import OpenAIResponsesModel
 
 from src.utils.decorator import ContextOverflowError
 
+# Server-reported model names carry no provider prefix, so litellm's usage lookup prints a banner on every stream
+litellm.suppress_debug_info = True
 
 _DEGEN_MIN_SCAN_LEN = 5000
 _DEGEN_MIN_RUN_LEN = 2000
