@@ -5,12 +5,12 @@ import json
 from dataclasses import dataclass
 
 from src.gen.evidence import FINAL_REPLY, normalize_trajectory
-from src.gen.task_contract import OUTCOME_CONTRACT, TaskSpec, render_task_spec
+from src.gen.task_contract import TaskSpec, quotes_request, render_design_brief
 from src.tools.tool_template import render_tools
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.parser import json_error_context, strip_code_fences, truncate
 
-from .query import Task, render_ladder, render_turns
+from .query import Task, render_turns
 from .prompts import REVIEW_AGENT_PROMPT, REVIEW_AGENT_USER_PROMPT, REVIEW_TAG
 
 
@@ -21,10 +21,7 @@ class ReviewContext:
     spec: TaskSpec
     evidence: dict
     executed_calls: list
-    state_diff: str
-    reference_reply: str
     history: str
-    phase_scope: str
     tools: str
 
 
@@ -37,14 +34,11 @@ def get_review_agent_instructions(context, agent) -> str:
 # Committed Conversation
 {ctx.history}
 
-# Phase Boundary
-{ctx.phase_scope}
-
 # Public Tools
 {ctx.tools}
 
-# Design Goals
-{render_task_spec(ctx.spec)}
+# Design
+{render_design_brief(ctx.spec)}
 
 # Goal-to-Task Evidence
 {json.dumps(ctx.evidence, ensure_ascii=False, indent=2)}
@@ -52,19 +46,11 @@ def get_review_agent_instructions(context, agent) -> str:
 # Executed Reference Calls
 {json.dumps(ctx.executed_calls, ensure_ascii=False, indent=2)}
 
-# Reference State Diff
-{ctx.state_diff}
-
-# Reference Reply
-{ctx.reference_reply}
-
-{OUTCOME_CONTRACT}
-
 {REVIEW_AGENT_PROMPT}"""
 
 
-def parse_review(value: object, spec) -> dict:
-    """Validate a routed Review verdict against the frozen check identifiers."""
+def parse_review(value: object, spec, request: str) -> dict:
+    """Validate the itemized Review and derive acceptance and routed feedback from it."""
     if isinstance(value, list):
         value = value[-1]
     if isinstance(value, str):
@@ -78,26 +64,68 @@ def parse_review(value: object, spec) -> dict:
             raise ModelOutputValidationError(
                 f"Review must contain valid JSON: {exc.msg} at {json_error_context(raw, exc)}."
             ) from exc
-    assert isinstance(value, dict), "Review must return a JSON object."
-    assert set(value) == {"accepted", "feedback"}, (
-        "Review must contain exactly accepted and feedback."
+    assert isinstance(value, dict) and set(value) == {"checks", "levers", "unchecked_asks"}, (
+        "Review must be a JSON object with exactly checks, levers and unchecked_asks."
     )
-    assert type(value.get("accepted")) is bool, "Review.accepted must be boolean."
-    feedback = value.get("feedback")
-    assert isinstance(feedback, list), "Review.feedback must be a list."
-    assert bool(feedback) != value["accepted"], "Review acceptance and feedback conflict."
-    check_ids = {check.id for check in spec.checks}
-    for item in feedback:
-        assert isinstance(item, dict) and set(item) == {
-            "check_id", "owner", "problem", "suggestion",
-        }, "Review feedback must contain exactly check_id, owner, problem, and suggestion."
-        assert all(isinstance(item.get(key), str) and item[key].strip() for key in
-                   ("check_id", "owner", "problem", "suggestion")), "Review feedback fields must be nonempty strings."
-        assert item["owner"] in {"design", "propose"}, "Review owner must be design or propose."
-        assert item["check_id"] in check_ids | {"task", "evidence", "tool_calls"}, "Review check_id is unknown."
-        if item["check_id"] in {"task", "evidence", "tool_calls"}:
-            assert item["owner"] == "propose", "Task, evidence, and tool-call feedback belongs to Propose."
-    return value
+    checks, levers, asks = value["checks"], value["levers"], value["unchecked_asks"]
+    assert isinstance(checks, list) and all(
+        isinstance(item, dict) and set(item) == {"check_id", "verdict", "problem"} for item in checks
+    ), "Review.checks items need exactly check_id, verdict and problem."
+    assert [item["check_id"] for item in checks] == [check.id for check in spec.checks], (
+        f"Review.checks must list every check once, in order: {[check.id for check in spec.checks]}."
+    )
+    assert isinstance(levers, list) and all(
+        isinstance(item, dict) and set(item) == {"lever", "leak"} and isinstance(item["leak"], str)
+        for item in levers
+    ), "Review.levers items need exactly lever and a string leak."
+    expected = [lever["lever"] for lever in spec.levers]
+    assert [item["lever"] for item in levers] == expected, (
+        f"Review.levers must list every Design lever once, in order: {expected}."
+    )
+    assert isinstance(asks, list) and all(
+        isinstance(item, dict) and set(item) == {"quote", "problem"}
+        and all(isinstance(item[key], str) and item[key].strip() for key in ("quote", "problem"))
+        for item in asks
+    ), "Review.unchecked_asks items need a nonempty quote and problem."
+    feedback, unquoted = [], []
+    for item in checks:
+        assert item["verdict"] in {"ok", "propose", "design"}, "Review verdict must be ok, propose or design."
+        assert isinstance(item["problem"], str) and bool(item["problem"].strip()) == (item["verdict"] != "ok"), (
+            f"Review.checks.{item['check_id']}: a defect needs a problem and ok needs an empty one."
+        )
+        if item["verdict"] != "ok":
+            feedback.append({
+                "check_id": item["check_id"], "owner": item["verdict"], "problem": item["problem"],
+                "suggestion": "Make the request or a cited public basis state this condition."
+                if item["verdict"] == "propose" else "Revise the check so the request decides it.",
+            })
+    for lever, item in zip(spec.levers, levers):
+        if not item["leak"].strip():
+            continue
+        if not quotes_request(item["leak"], request):
+            unquoted.append(f"levers.{item['lever']}.leak {item['leak'][:200]!r}")
+            continue
+        feedback.append({
+            "check_id": "task", "owner": "propose", "lever": item["lever"],
+            "problem": f"The request undoes the {item['lever']} lever ({lever['realization']}) "
+                       f"by stating: {item['leak']!r}",
+            "suggestion": "Reword those words so the solver must still discover or derive this; keep the user's goal.",
+        })
+    for item in asks:
+        if not quotes_request(item["quote"], request):
+            unquoted.append(f"unchecked_asks.quote {item['quote'][:200]!r}")
+            continue
+        feedback.append({
+            "check_id": "task", "owner": "propose",
+            "problem": f"{item['quote']!r} asks for a deliverable no check grades: {item['problem']}",
+            "suggestion": "Remove the ask, or make it a state outcome a check grades.",
+        })
+    if unquoted:
+        raise ModelOutputValidationError(
+            "Each leak and unchecked-ask quote must be an exact span of the request. These are not: "
+            + "; ".join(unquoted) + "."
+        )
+    return {"accepted": not feedback, "feedback": feedback, "items": value}
 
 
 def executed_calls(task: Task, max_len: int) -> list[dict]:
@@ -125,11 +153,8 @@ async def review(gen, context, task: Task, *, sub_id: str) -> dict:
         spec=task.spec,
         evidence=task.construction["evidence"],
         executed_calls=executed_calls(task, gen.config.max_tool_response_len),
-        state_diff=task.reference.state_diff,
-        reference_reply=task.construction["reference_reply"],
         history=render_turns(context.turns),
-        phase_scope=render_ladder(context.current_scenario),
-        # Executed results and the Backward Judge cover state; Review owns wording, basis and leaks
+        # Outcomes, state and phase scope belong to the Backward Judge; Review owns coverage, levers and asks
         tools=render_tools(gen.tool_manager.filter_tools(active), mode="md"),
     )
     result = await gen._run_stage(
@@ -140,4 +165,4 @@ async def review(gen, context, task: Task, *, sub_id: str) -> dict:
         tags=(REVIEW_TAG,),
         build_prompt=lambda: REVIEW_AGENT_USER_PROMPT,
     )
-    return parse_review(result[REVIEW_TAG], task.spec)
+    return parse_review(result[REVIEW_TAG], task.spec, task.query)

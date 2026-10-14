@@ -40,7 +40,13 @@ def main() -> int:
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--critique-only", action="store_true", help="Stop after decision.json; one call per folder")
     modes.add_argument("--dry-run", action="store_true", help="Critique, revise and validate; never publish")
-    return asyncio.run(run(parser.parse_args()))
+    args = parser.parse_args()
+    args.tasks = [str(Path(task).resolve()) for task in args.tasks]
+    if args.environment_config:
+        args.environment_config = str(Path(args.environment_config).resolve())
+    # Registry paths and envs/ folders are relative to the repo root
+    os.chdir(ROOT)
+    return asyncio.run(run(args))
 
 
 if __name__ == "__main__":

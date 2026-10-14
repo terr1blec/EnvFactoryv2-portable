@@ -233,7 +233,7 @@ def validate_grade_implementation(spec: GradeSpec, grade_fcn: GradeFCN) -> None:
         raise ValueError("SUBGOALS must exactly match the frozen GradeSpec")
 
 
-HELPER_NAMES = ("calls", "table", "delta", "day", "verdict")
+HELPER_NAMES = ("calls", "table", "delta", "day", "moment", "verdict")
 TEXT_MATCHING_MODULES = {"re", "regex", "fnmatch", "difflib"} # Graders compare structured values, never solver prose
 _HOST_START = "# --- Host-provided helpers and frozen checks (injected; do not edit) ---"
 _HOST_END = "# --- End of host-provided definitions ---"

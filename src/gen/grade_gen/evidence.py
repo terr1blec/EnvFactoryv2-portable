@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from copy import deepcopy
 from dataclasses import asdict, is_dataclass
 from functools import partial
@@ -14,17 +13,11 @@ from src.gen.evidence import normalize_trajectory, render_state_diff
 from src.gen.grade_gen.state import select_evidence_envs
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
+from src.utils.hashing import sha256_json, sha256_text
 from src.gen.query_gen.query import Task, Attempt, render_ladder, render_turns
 
 if TYPE_CHECKING:
     from src.gen.query_gen.run import QueryGenContext
-
-
-def _sha256_json(value: object) -> str:
-    payload = json.dumps(
-        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str,
-    ).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
 
 
 def qualification_evidence_digest(task: Task | dict) -> str:
@@ -46,7 +39,7 @@ def qualification_evidence_digest(task: Task | dict) -> str:
             )
         }
 
-    return _sha256_json({
+    return sha256_json({
         "evidence": construction.get("evidence"),
         "tool_calls": construction.get("tool_calls"),
         "judges": construction.get("judges"),
@@ -76,10 +69,10 @@ def qualification_problem(task: Task | dict, identity: dict | None) -> str:
         return f"identity_mismatch:{','.join(drifted) or 'digest'}"
     grade_fcn = value.get("grade_fcn") or ""
     if (
-        not grade_fcn or qualification.get("grade_fcn_sha256") != hashlib.sha256(grade_fcn.encode("utf-8")).hexdigest()
-        or not value.get("spec") or qualification.get("contract_sha256") != _sha256_json(value["spec"])
+        not grade_fcn or qualification.get("grade_fcn_sha256") != sha256_text(grade_fcn)
+        or not value.get("spec") or qualification.get("contract_sha256") != sha256_json(value["spec"])
         or qualification.get("evidence_sha256") != qualification_evidence_digest(value)
-        or not value.get("grade_spec") or qualification.get("grade_spec_sha256") != _sha256_json(value["grade_spec"])
+        or not value.get("grade_spec") or qualification.get("grade_spec_sha256") != sha256_json(value["grade_spec"])
     ):
         return "hash_mismatch"
     return ""
@@ -122,9 +115,9 @@ def candidate_input_identity(
     }
     return {
         "algorithm": "sha256",
-        "digest": _sha256_json(components),
+        "digest": sha256_json(components),
         "component_hashes": {
-            name: _sha256_json(value) for name, value in components.items()
+            name: sha256_json(value) for name, value in components.items()
         },
     }
 
@@ -263,9 +256,7 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
     grade_context = GradeGenContext(
         config=gen.grade_gen.config,
         id=context.id,
-        run_id=f"{len(context.turns)}:{task.candidate_index}" + (
-            f":evo-{context.id[:8]}" if getattr(context, "evolution_feedback", "") else ""
-        ),
+        run_id=f"{len(context.turns)}:{task.candidate_index}",
         query=task.query,
         spec=task.spec,
         evidence=deepcopy(task.construction.get("evidence") or {}),

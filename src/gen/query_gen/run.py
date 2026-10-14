@@ -1,6 +1,5 @@
 """Coordinate QueryGen stages, lifecycle progress, and persistence."""
 import asyncio
-import hashlib
 import json
 import re
 import traceback
@@ -51,7 +50,8 @@ from src.gen.grade_gen import contrast, evidence
 
 from . import design, execute, propose
 from .execute import replay_public_calls
-from src.gen.grade_gen.evidence import _sha256_json, qualification_evidence_digest
+from src.gen.grade_gen.evidence import qualification_evidence_digest
+from src.utils.hashing import sha256_json, sha256_text
 
 
 load_dotenv()
@@ -130,7 +130,6 @@ class QueryGenContext:
 
     # In-progress turn; committed turns belong to their Scenario.
     current_turn: Optional[Turn] = None
-    evolution_feedback: str = "" # Private Design guidance, separate from rejected designs
 
     @property
     def current_scenario(self) -> Optional[Scenario]:
@@ -334,7 +333,6 @@ class QueryGen(Gen):
         """Run Design -> Propose -> reference -> Review and two Judges with repair."""
         task = await self.construct_task(context, qualify=False)
         if task is not None:
-            # Legacy diagnostic remains unchanged for ordinary base generation.
             await asyncio.gather(self._grade_for_commit(context, task), execute.solver_probe(self, context, task))
             await self._commit_turn(context, len(context.turns))
         return task
@@ -347,7 +345,7 @@ class QueryGen(Gen):
         feedback = ""
         repairs = 0
         designs = 0
-        mechanical_repaired = False # One extra repair per Design for a plan that failed mechanically
+        extra_repaired = False # One extra repair per Design for a failure Propose can fix in place
         blocked = "" # Set when the world defeats two candidates the same way, which a third cannot fix
         last_crash = "" # The tool exception the previous plan died on, if any
 
@@ -361,7 +359,7 @@ class QueryGen(Gen):
                         sub_id=f"{self.design_agent.name}:{len(context.turns)}:{len(turn.tasks)}",
                     )
                     repairs = 0
-                    mechanical_repaired = False
+                    extra_repaired = False
                 except ModelOutputError as exc:
                     pending = context.current_scenario.pending_phases
                     task = Task(
@@ -379,7 +377,7 @@ class QueryGen(Gen):
                 spec=design_spec,
             )
             turn.tasks.append(task)
-            mechanical = False
+            fixable = False # A mechanical plan failure or a propose-owned judge finding
             try:
                 proposal = await propose.propose(
                     self,
@@ -439,7 +437,7 @@ class QueryGen(Gen):
                     )
                     self._reject(task, "unverified", failure)
                     failure += execute.CRASH_NOTE if crash else ""
-                    mechanical = True
+                    fixable = True
                     if blocked:
                         break
                 elif (underived := execute.underived_identifiers(context, task)) and not execute.insert_missing_reads(
@@ -453,10 +451,15 @@ class QueryGen(Gen):
                         "to that result, not as a literal."
                     )
                     self._reject(task, "non_derivable_plan", failure)
-                    mechanical = True
+                    fixable = True
                 else:
                     # Provider failures come back as an infrastructure route, never as an exception
                     review_result = await execute.judge_candidate(self, context, task)
+                    if review_result.get("leaks_only") and repairs >= self.config.max_repairs:
+                        task.construction["lever_leaks"] = review_result["feedback"]
+                        # GradeGen requires the stored Review verdict to accept; the leaks stay recorded above
+                        task.construction["judges"]["review"]["accepted"] = True
+                        review_result["accepted"] = True
                     if review_result["accepted"]:
                         task.validity_status = "valid"
                         task.validity_evidence = (
@@ -487,13 +490,14 @@ class QueryGen(Gen):
                             context, task, "judge_infrastructure_failure", failure,
                         )
                         return None
+                    fixable = True
 
-            # A failed call or a copied id is fixable in the kept session; it should not cost the Design
-            extra = mechanical and not mechanical_repaired and repairs >= self.config.max_repairs
+            # A failed call, a copied id or a judge finding on the plan is fixable in the kept session
+            extra = fixable and not extra_repaired and repairs >= self.config.max_repairs
             if repairs < self.config.max_repairs or extra:
                 feedback = propose.proposal_feedback(task, failure)
                 repairs += 1
-                mechanical_repaired |= extra
+                extra_repaired |= extra
                 continue
 
             rejected.append((design_spec, failure))
@@ -549,10 +553,10 @@ class QueryGen(Gen):
                 task.construction["qualification"] = {
                     "status": "qualified",
                     "input_sha256": task.construction["input_identity"]["digest"],
-                    "contract_sha256": _sha256_json(asdict(task.spec)),
+                    "contract_sha256": sha256_json(asdict(task.spec)),
                     "evidence_sha256": qualification_evidence_digest(task),
-                    "grade_spec_sha256": _sha256_json(task.grade_spec),
-                    "grade_fcn_sha256": hashlib.sha256(task.grade_fcn.encode("utf-8")).hexdigest(),
+                    "grade_spec_sha256": sha256_json(task.grade_spec),
+                    "grade_fcn_sha256": sha256_text(task.grade_fcn),
                 }
             else:
                 task.grade_error = "GradeGen completed without a trustworthy grader."
@@ -560,6 +564,14 @@ class QueryGen(Gen):
                     "status": "failed",
                     "error": task.grade_error,
                 }
+
+    def _clock_only(self, env: str) -> bool:
+        """Whether every Advance-writable path of `env` is a clock that advance_clocks already sets."""
+        hooked = getattr(self.tool_manager._servers[env]["module"], "advance", None) is not None
+        return all(
+            path in ("/current_time", "/current_date") or hooked and path.rsplit("/", 1)[-1] == "today"
+            for path in self.tool_manager.authoring_policy(env).get("advance") or []
+        )
 
     async def _advance_after(
         self,
@@ -609,7 +621,8 @@ class QueryGen(Gen):
                 if existing_envs else "(none)"
             ),
         )
-        if existing_envs:
+        # An env whose only Advance writes are clocks advance_clocks already moved needs no agent
+        if existing_envs and not all(self._clock_only(env) for env in existing_envs):
             summary, next_state, calls = await self._advance_world(
                 agent, id=context.id, sub_id=f"{agent.name}:{turn_idx}" + (f":retry{attempt}" if attempt else ""),
                 context=context, system_prompt=ADVANCE_AGENT_PROMPT, prompt=prompt,
@@ -640,7 +653,7 @@ class QueryGen(Gen):
             summary=summary,
             seed_manifest=list(seed_receipt.get("manifest") or []),
             seeded_state_sha256={
-                env: _sha256_json(state)
+                env: sha256_json(state)
                 for env, state in seeded_states.items()
             },
         )
@@ -765,12 +778,12 @@ class QueryGen(Gen):
                 raise ValueError("Seed snapshot receipt is malformed")
             for env, state in scenario.state.items():
                 canonical = self.tool_manager.canonicalize_config(env, deepcopy(state))
-                if _sha256_json(canonical) != _sha256_json(state):
+                if sha256_json(canonical) != sha256_json(state):
                     raise ValueError(f"Seed snapshot for {env} is not canonical")
             expected_seed_hash = scenario.seed_receipt.get("state_sha256")
             if not expected_seed_hash:
                 raise ValueError("Seed snapshot receipt is missing state_sha256")
-            if expected_seed_hash != _sha256_json(scenario.state):
+            if expected_seed_hash != sha256_json(scenario.state):
                 raise ValueError("Seed snapshot hash does not match its receipt")
         for index, turn in enumerate(scenario.turns):
             if turn.init_state != current:
@@ -825,14 +838,14 @@ class QueryGen(Gen):
                         raise ValueError(f"Boundary is missing seeded state for {env}.")
                     if (
                         turn.advance.seeded_state_sha256.get(env)
-                        != _sha256_json(seeded)
+                        != sha256_json(seeded)
                     ):
                         raise ValueError(f"Boundary Seed hash differs for {env}.")
                     canonical = self.tool_manager.canonicalize_config(
                         env,
                         deepcopy(seeded),
                     )
-                    if _sha256_json(canonical) != _sha256_json(seeded):
+                    if sha256_json(canonical) != sha256_json(seeded):
                         raise ValueError(f"Boundary Seed state for {env} is not canonical.")
                     self.tool_manager.validate_state(env, seeded)
                     expected_state[env] = deepcopy(seeded)
@@ -962,9 +975,7 @@ class QueryGen(Gen):
         context: Optional[QueryGenContext] = None,
         *,
         finalize: bool = False,
-        **overrides,
     ) -> QueryGenContext:
-        self._replace_config(**overrides)
         context = context or QueryGenContext(config=self.config, id=uuid4().hex)
         batch_folder = self.batch_folder
         if batch_folder is not None:

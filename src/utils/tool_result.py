@@ -9,6 +9,22 @@ _ERROR_PREFIXES = (
     "[Repeated result]",
 )
 _ERROR_STATUSES = {"error", "failed", "rejected"}
+# Refused at the call boundary (the caller's mistake), as opposed to an exception inside the tool
+MALFORMED_CALL = re.compile(
+    r"unknown tool"                                          # name not namespaced, or absent from this env
+    r"|invalid arguments \("                                # arguments were not parsable JSON
+    r"|\d+ validation errors? for "                         # pydantic rejected the argument shape
+    r"|[\w.]+\(\) (got an unexpected keyword argument"     # wrong argument name
+    r"|missing \d+ required|takes \d+ positional argument)"  # wrong argument count
+)
+
+
+def is_tool_crash(result: Any) -> bool:
+    """An "Error calling <tool>: ..." result raised inside the tool's code, not a malformed call."""
+    text = str(result)
+    if not text.startswith("Error calling "):
+        return False
+    return not MALFORMED_CALL.match(text[len("Error calling "):].partition(": ")[2])
 # A body made only of these keys is an error envelope, not a domain object (RFC 7807, Plaid, Twilio, Mambu)
 _ENVELOPE_KEYS = {
     "code", "message", "type", "status", "statuscode", "title", "detail", "details", "instance",
@@ -41,6 +57,10 @@ def _error_envelope(fields: dict) -> bool:
     )
 
 
+# Request-tracing ids that error envelopes carry; they do not make a payload a domain object
+_TRACE_IDS = {"requestid", "traceid", "correlationid", "errorid", "spanid"}
+
+
 def is_tool_error(result: Any) -> bool:
     """Return whether a tool result represents a rejected or failed call."""
     if not isinstance(result, str):
@@ -61,9 +81,10 @@ def is_tool_error(result: Any) -> bool:
         return True
     # A domain object (it carries an id) with a failure status is a completed negative outcome, not a refusal
     status = fields.get("status")
+    # camelCase ids (`transactionId`, `messageSid`) count too; lowercasing alone hides them
     domain_object = any(
-        key in ("id", "sid") or key.endswith(("_id", "_sid")) and key != "request_id" for key in fields
-    )
+        key in ("id", "sid") or key.endswith(("_id", "_sid")) and key.replace("_", "") not in _TRACE_IDS for key in fields
+    ) or any(str(key).endswith(("Id", "Sid")) and str(key).lower() not in _TRACE_IDS for key in payload)
     if not domain_object and isinstance(status, str) and status.lower() in _ERROR_STATUSES:
         return True
     if _error_envelope(fields):

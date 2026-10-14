@@ -93,11 +93,12 @@ def _describe_configs(record: dict, *configs) -> None:
 
 
 def _save_failure_status(folder: Path, reason: str, error: BaseException, *, stage: str = "setup") -> None:
-    """Retain the stage and reason already reported by a generator."""
+    """Retain the stage and reason already reported by a generator; interrupts are not failures."""
     path = folder / "status.json"
     status = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    if status.get("outcome") not in {"failed", "blocked", "partial"}:
-        save_status(folder, stage=status.get("stage", stage), outcome="failed",
+    if status.get("outcome") not in {"failed", "blocked", "partial", "interrupted"}:
+        outcome = "interrupted" if isinstance(error, _INTERRUPTS) else "failed"
+        save_status(folder, stage=status.get("stage", stage), outcome=outcome,
                     reason_code=reason, error=f"{type(error).__name__}: {error}")
 
 

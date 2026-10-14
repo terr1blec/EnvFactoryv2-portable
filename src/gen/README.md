@@ -48,7 +48,7 @@ overrides through `Gen.load_config`: `GEN_MODEL_FAMILY`, `GEN_FREQUENCY_PENALTY`
 `ANYSEARCH_API_KEY`.
 
 The shipped configs use one batch, three lifecycles, and at most two phases.
-`run_scengen.py` delegates to the same production function and continues through
+`run_gen.py` with an empty `CKPT_PATHS` runs ScenGen and continues through
 task generation and grading. To resume standalone QueryGen runs, set `CKPT_PATHS`
 in [run_gen.py](../../scripts/gen/run_gen.py) to task folders: a task continues in place,
 a phase folder starts a new task branched from that phase.

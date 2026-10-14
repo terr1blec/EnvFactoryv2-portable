@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 
 from src.utils.decorator import ModelOutputValidationError
 
@@ -186,15 +186,6 @@ def parse_task_spec(value, *, authoring: bool = False) -> TaskSpec:
         goal=goal, rationale=_text(raw["rationale"], "rationale"), levers=levers,
         checks=checks, required_evidence=list(raw.get("required_evidence") or []),
     )
-
-
-def render_task_spec(spec: TaskSpec | None) -> str:
-    if not spec:
-        return "None"
-    value = asdict(spec)
-    if not value["required_evidence"]:
-        del value["required_evidence"]
-    return json.dumps(value, ensure_ascii=False, indent=2)
 
 
 def render_design_brief(spec: TaskSpec) -> str:

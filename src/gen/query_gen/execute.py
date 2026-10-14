@@ -17,7 +17,7 @@ from src.gen.task_contract import (
     validate_check_results,
 )
 from src.gen.evidence import FINAL_REPLY, current_time_note, final_reply_text, last_payload, normalize_trajectory, render_state_diff
-from src.utils.tool_result import is_tool_error
+from src.utils.tool_result import is_tool_crash, is_tool_error
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
@@ -95,14 +95,15 @@ def _call_public_tool(
 
 
 def _fused_result(repeat_counts: Dict[tuple, int], fuse_limit: int, name: str, arguments, result: str) -> str:
-    """The result the model sees: raw, or the futility warning once an exact call/result repeats `fuse_limit` times."""
+    """The result the model sees: raw, or prefixed with the futility warning once an exact call/result repeats `fuse_limit` times."""
     key = _tool_call_key(name, arguments, result)
     count = repeat_counts[key] = repeat_counts.get(key, 0) + 1
     if count >= fuse_limit:
+        # The whole result stays: a re-read after elision must not lose the record it came for
         return (
             f"[Repeated result] This exact {name} call has returned the same result {count} times; "
             "repeating the call cannot add new information. Change approach or report the blocker.\n"
-            + truncate(result, 200)
+            + result
         )
     return result
 
@@ -140,7 +141,7 @@ def _shrink_texts(value) -> None:
 
 
 async def bound_history(session, parser, pending, budget: int) -> int:
-    """Shrink the oldest results, then long messages, until the request fits `budget` chars; return items changed (text templates only)."""
+    """Drop the oldest reasoning, then shrink results and long messages, until the request fits `budget` chars; return items changed."""
     if not budget or not isinstance(pending, str):
         return 0
     items = await session.get_items()
@@ -153,7 +154,16 @@ async def bound_history(session, parser, pending, budget: int) -> int:
         and item["content"].startswith(opening)
     )
     changed = 0
-    # Results go first: a repeated call recovers them, while the agent's own reasoning is lost
+    # Past thinking goes first: DSV4 drops earlier turns' reasoning itself, and it can crowd out the results
+    for index, item in enumerate(items):
+        if excess <= 0:
+            break
+        if item.get("type") == "reasoning":
+            excess -= _item_size(item)
+            items[index] = None
+            changed += 1
+    items = [item for item in items if item is not None]
+    # Results next: a repeated call recovers them, while the agent's own messages are lost
     for shrink_results in (True, False):
         for item in items:
             if excess <= 0:
@@ -341,7 +351,7 @@ CRASH_NOTE = (
 def crashed_call(task: Task) -> str:
     """The exception text of the plan call that died inside a tool ("Error calling <tool>: ..."), or empty."""
     match = _CRASH.search(task.construction.get("execution", {}).get("error", ""))
-    return match.group(1) if match else ""
+    return match.group(1) if match and is_tool_crash(match.group(1)) else ""
 
 
 def execute_plan(gen, context: QueryGenContext, task: Task) -> Attempt:
@@ -850,6 +860,12 @@ async def judge_noop(gen, context: QueryGenContext, task: Task, *, sub_id: str) 
     return dict(noop.judge.check_results)
 
 
+def _raise_unless_unverified(result) -> None:
+    """Only provider failures and exhausted output contracts leave a candidate unverified; others are bugs."""
+    if isinstance(result, BaseException) and not (provider_failure_kind(result) or isinstance(result, ModelOutputError)):
+        raise result
+
+
 def _error_owner(exc: BaseException) -> str:
     """A provider outage leaves the turn unverified; an exhausted judge contract only costs this candidate."""
     return "infrastructure" if provider_failure_kind(exc) else "propose"
@@ -860,7 +876,7 @@ async def judge_candidate(
     context: QueryGenContext,
     task: Task,
 ) -> dict:
-    """Run Review, both Judges and the no-op labelling in parallel.
+    """Run Review and both Judges in parallel, then the no-op labelling for a candidate they pass.
 
     A subgoal that doing nothing already satisfies rewards no work: it becomes a preservation constraint,
     or, when no other subgoal is left, the design is routed back to Design.
@@ -889,20 +905,14 @@ async def judge_candidate(
         task,
         sub_id=f"{gen.forward_judge_agent.name}:{prefix}",
     )
-    noop_job = judge_noop(gen, context, task, sub_id=f"{gen.backward_judge_agent.name}:{prefix}:noop")
-    review_result, backward_error, forward, noop = await asyncio.gather(
+    review_result, backward_error, forward = await asyncio.gather(
         review_job,
         backward_job,
         forward_job,
-        noop_job,
         return_exceptions=True,
     )
-    for result in (review_result, backward_error, forward, noop):
-        # Only provider failures and exhausted output contracts leave a candidate unverified; others are bugs
-        if isinstance(result, BaseException) and not (
-            provider_failure_kind(result) or isinstance(result, ModelOutputError)
-        ):
-            raise result
+    for result in (review_result, backward_error, forward):
+        _raise_unless_unverified(result)
 
     review_error = review_result if isinstance(review_result, Exception) else None
     if review_error is not None:
@@ -949,6 +959,7 @@ async def judge_candidate(
             "judge": "review", "owner": item["owner"],
             "check_id": item["check_id"],
             "evidence": item["problem"], "suggestion": item["suggestion"],
+            **({"lever": item["lever"]} if "lever" in item else {}),
         } for item in review_result["feedback"])
     if isinstance(backward_error, Exception):
         findings.append({
@@ -976,7 +987,17 @@ async def judge_candidate(
             "judge": "forward", "owner": "propose", "check_id": "tool_calls",
             "evidence": forward["evidence"],
         })
-    if isinstance(noop, Exception):
+    if not all("lever" in item for item in findings):
+        noop = None # A rejected candidate needs no labels; only an accepted or leaks-only one reaches GradeGen
+    else:
+        try:
+            noop = await judge_noop(gen, context, task, sub_id=f"{gen.backward_judge_agent.name}:{prefix}:noop")
+        except BaseException as exc:
+            _raise_unless_unverified(exc)
+            noop = exc
+    if noop is None:
+        pass
+    elif isinstance(noop, Exception):
         findings.append({
             "judge": "noop", "owner": _error_owner(noop), "check_id": "",
             "evidence": f"{type(noop).__name__}: {noop}",
@@ -1007,6 +1028,8 @@ async def judge_candidate(
     )
     result = {
         "accepted": not findings,
+        # A leaked lever makes the task easier but not wrong: run.py accepts it once repairs run out
+        "leaks_only": bool(findings) and all("lever" in item for item in findings),
         "route": route,
         "reason": "unverified" if route == "infrastructure" else "defect" if findings else "",
         "feedback": findings,
@@ -1030,15 +1053,17 @@ class Policy:
 
 
 ASSESSMENT_OUTCOMES = ("success", "confirmed_failure", "disputed", "unknown")
+MIN_RESOLVED_TRIALS = 3  # A band needs this many resolved trials; an unknown trial does not void it
 
 
-async def assess_task(gen, context: QueryGenContext, task: Task, policy: Policy, *, label: str = "screen") -> dict:
+async def assess_task(gen, context: QueryGenContext, task: Task, policy: Policy) -> dict:
     """Measure a frozen qualified task with the policy in its own template; never change its acceptance."""
-    from src.gen.grade_gen.evidence import _sha256_json, input_identity, qualification_problem
+    from src.gen.grade_gen.evidence import input_identity, qualification_problem
+    from src.utils.hashing import sha256_json
     from src.gen.grade_gen.grade import compile_grade_fcn
 
     planned = policy.trials
-    assessment = {"label": label, "status": "skipped", "band": "unknown", "planned": planned,
+    assessment = {"status": "skipped", "band": "unknown", "planned": planned,
                   "resolved": 0, "successes": 0, "trials": []}
     try:
         identity = input_identity(gen, context, task)
@@ -1066,18 +1091,23 @@ async def assess_task(gen, context: QueryGenContext, task: Task, policy: Policy,
                 "max_interaction_steps", "max_agent_turns", "max_repeated_results",
                 "max_shown_tool_response_len", "max_history_chars",
             )},
-            "tools_sha256": _sha256_json(context.assistant_tools),
+            "tools_sha256": sha256_json(context.assistant_tools),
             "implementations_sha256": (identity.get("component_hashes") or {}).get("implementations"),
         }
-        assessment["protocol"] = {**protocol, "digest": _sha256_json(protocol)}
+        assessment["protocol"] = {**protocol, "digest": sha256_json(protocol)}
         assessment["identity"] = {"input_sha256": identity["digest"],
                                   "grade_fcn_sha256": task.construction["qualification"]["grade_fcn_sha256"]}
+        last = (task.construction.get("assessments") or [{}])[-1]
+        if (last.get("status") == "complete" and (last.get("protocol") or {}).get("digest") == assessment["protocol"]["digest"]
+                and last.get("identity") == assessment["identity"]):
+            assessment["reason"] = "A complete assessment with this protocol and identity already exists."
+            return assessment
     except Exception as exc:
         assessment["reason"] = f"{type(exc).__name__}: {exc}"[:500]
         return assessment
 
     prompt = "# Committed Conversation\n" + render_turns(context.turns) + "\n\n# User request\n" + task.query
-    prefix = f"{len(context.turns)}:{task.candidate_index}:assessment:{label}:{uuid4().hex[:8]}"
+    prefix = f"{len(context.turns)}:{task.candidate_index}:assessment:{uuid4().hex[:8]}"
     init_state = context.current_turn.init_state
 
     async def run_trial(index: int) -> dict:
@@ -1097,11 +1127,9 @@ async def assess_task(gen, context: QueryGenContext, task: Task, policy: Policy,
                 trial["error"] = "The solver did not complete a clean protocol execution."
                 return trial
             crash = next((str(event["result"]) for event in normalize_trajectory(attempt.trajectory)
-                          if str(event.get("result", "")).startswith("Error calling ")), "")
+                          if is_tool_crash(event.get("result", ""))), "")
             if crash:
-                # Kept verbatim for EnvEvo: an implementation exception is an environment finding.
-                trial["error"] = f"Tool exception: {crash[:300]}"
-                return trial
+                trial["crash"] = crash[:300]  # Kept verbatim for EnvEvo
             if error := unopenable_world(gen.tool_manager, attempt.final_state, gen._active_envs(context)):
                 trial["error"] = f"Invalid resulting world: {error}"
                 return trial
@@ -1112,7 +1140,9 @@ async def assess_task(gen, context: QueryGenContext, task: Task, policy: Policy,
             if report.error:
                 trial["error"] = report.error
             elif report.success and attempt.termination_reason == "assistant_final":
-                trial["outcome"] = "success"
+                trial["outcome"] = "success"  # Graded first: a passing trial that hit a tool crash still counts
+            elif crash:
+                trial["error"] = f"Tool exception: {crash[:300]}"
             elif attempt.termination_reason in {"max_step", "repeated_failure"}:
                 trial["outcome"] = "confirmed_failure"
                 trial["evidence"] = "Clean protocol budget exhausted without a complete final response."
@@ -1137,12 +1167,13 @@ async def assess_task(gen, context: QueryGenContext, task: Task, policy: Policy,
     assessment["trials"] = list(await asyncio.gather(*(run_trial(index) for index in range(planned))))
     counts = {name: sum(trial["outcome"] == name for trial in assessment["trials"]) for name in ASSESSMENT_OUTCOMES}
     resolved = counts["success"] + counts["confirmed_failure"]
+    enough = resolved >= min(MIN_RESOLVED_TRIALS, planned)
     assessment.update(counts=counts, resolved=resolved, successes=counts["success"],
-                      status="complete" if resolved == planned else "incomplete")
-    if resolved == planned:
-        assessment["band"] = "easy" if counts["success"] / planned >= .75 else "mixed" if counts["success"] else "very_hard"
+                      status="complete" if enough else "incomplete")
+    if enough:
+        assessment["band"] = "easy" if counts["success"] / resolved >= .75 else "mixed" if counts["success"] else "very_hard"
     gen.logger.logger.info("🧪 Qualified assessment | %s | %d/%d solved | %d unresolved",
-                           assessment["band"], counts["success"], planned, planned - resolved)
+                           assessment["band"], counts["success"], resolved, planned - resolved)
     return assessment
 
 

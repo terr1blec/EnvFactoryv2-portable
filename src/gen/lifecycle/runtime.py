@@ -77,14 +77,3 @@ class LifecycleRuntime:
             for env, env_state in state.items()
         }
 
-    def apply_boundary(self, state: State, calls: list[dict], effective_at: str,
-                       *, envs: list[str]) -> State:
-        """Replay one Advance: move the clocks, then re-execute its recorded tool calls."""
-        candidate = self.advance_clocks(state, effective_at)
-        return replay_author_calls(
-            self.tool_manager,
-            candidate,
-            calls,
-            mode="advance",
-            envs=envs,
-        )

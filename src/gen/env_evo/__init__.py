@@ -23,15 +23,16 @@ from uuid import uuid4
 
 from agents import Agent
 
+from src.data.task_bundle import active_attempt
 from src.utils.run_metadata import merge_run_metadata
 from src.gen import Gen, GenConfig
 from src.gen.evidence import last_payload
 from src.gen.env_gen import EnvGen, EnvGenConfig
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.provenance import run_id, utc_now
-from .evidence import build_evidence, cited_tools, environment_context
+from .evidence import assessment_crash, build_evidence, cited_tools, environment_context
 from .prompts import CRITIQUE_PROMPT
-from .validation import baseline_findings, baseline_probe, validate_candidate
+from .validation import baseline_findings, baseline_probe, validate_candidate, witness_problem
 
 logger = logging.getLogger(__name__)
 
@@ -232,6 +233,8 @@ class EnvEvo(Gen):
                 raw = json.loads(raw)
             except ValueError as exc:
                 raise ModelOutputValidationError("Decision must contain valid JSON") from exc
+        if isinstance(raw, dict) and set(raw) == {"decision"}:
+            raw = raw["decision"]
         if not isinstance(raw, dict):
             raise ModelOutputValidationError("Decision must be one JSON object")
         allowed = set(EvolutionDecision.__dataclass_fields__)
@@ -288,7 +291,14 @@ class EnvEvo(Gen):
                                        context=context, tags=("decision",), bare_json_tag="decision",
                                        build_prompt=lambda: json.dumps({"evidence": packet,
                                                                       "environments": descriptions}, ensure_ascii=False))
-        return self._decision(last_payload(output["decision"]), folder, set(descriptions))
+        decision = self._decision(last_payload(output["decision"]), folder, set(descriptions))
+        if decision.action == "repair" and (problem := await asyncio.to_thread(
+                witness_problem, folder, decision.environment,
+                (folder / "envs" / f"{decision.environment}.py").read_bytes(), decision.regression)):
+            raise ModelOutputValidationError(
+                f"The regression initial_state is not a valid state of the published environment: {problem}. "
+                "Return the decision with a schema-valid initial_state, or {} to use the default worlds.")
+        return decision
 
     def _editor(self, staging: Path, logs: Path) -> EnvGen:
         overrides = {"temp_folder": staging, "research_folder": staging / "research",
@@ -362,11 +372,16 @@ class EnvEvo(Gen):
                 recover_pending_publication(self.config.environment_config_path, self.config.tool_folder)
             elif pending_receipt(self.config.tool_folder).exists():
                 raise RuntimeError("An interrupted publication is pending; recover it before a read-only run")
+            if active_attempt(folder):
+                raise ValueError("Cannot evolve from an active or interrupted generation attempt")
             # Folders from before run.json existed keep their outcome in status.json only.
-            for name, key in (("run.json", "generation_outcome"), ("status.json", "outcome")):
-                path = folder / name
-                if path.is_file() and json.loads(path.read_text()).get(key) in {"running", "interrupted"}:
-                    raise ValueError("Cannot evolve from an active or interrupted generation attempt")
+            status = json.loads((folder / "status.json").read_text()) if (folder / "status.json").is_file() else {}
+            clean = status.get("outcome") == "completed" and all(
+                phase.get("qualified") is True for phase in status.get("phases") or []) and not any(
+                assessment_crash(trial)
+                for path in folder.glob("phase_*/construction.json")
+                for run in json.loads(path.read_text()).get("assessments") or []
+                for trial in run.get("trials") or [])
             registry_path = self.config.environment_config_path.resolve()
             registry = json.loads(registry_path.read_bytes())
             environments, entries, baseline_metadata = {}, {}, {}
@@ -384,12 +399,12 @@ class EnvEvo(Gen):
                 entries[env] = deepcopy(registry[env])
                 baseline_metadata[env] = {sketch.resolve(): sketch_bytes, judge: judge.read_bytes() if judge.is_file() else None}
                 environments[env] = {"source": snapshot.read_text(), "sketch": json.loads(sketch_bytes)}
-            packet, failures = build_evidence(folder, self.config.max_evidence_chars) if environments else ({}, 0)
             if not environments:
                 result = EvolutionResult("unchanged", "No current shared environment has a matching frozen source/sketch.")
-            elif not failures:
-                result = EvolutionResult("unchanged", "The batch has no failure evidence to diagnose.")
+            elif clean:
+                result = EvolutionResult("unchanged", "The batch completed with every grader qualified; no failure evidence to diagnose.")
             else:
+                packet = build_evidence(folder, self.config.max_evidence_chars)
                 self._initialize()
                 self.logger.task_logs[folder.name] = folder / "logs"
                 context = EnvEvoContext(id=folder.name)

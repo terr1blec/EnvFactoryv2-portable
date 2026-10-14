@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 import json
 import logging
 import random
@@ -17,6 +16,7 @@ from dotenv import load_dotenv
 from agents import Agent, set_tracing_disabled
 
 from src.data.task_bundle import RUN, save_environment_snapshots, save_plan, save_status
+from src.utils.hashing import sha256_json
 from src.utils.run_metadata import merge_run_metadata
 from src.gen import Gen, GenConfig
 from src.gen.grade_gen import GradeGenConfig
@@ -541,14 +541,7 @@ class ScenGen(Gen):
             scenario.start_time,
             sub_id=f"{self.seed_agent.name}:{scenario.phases[0].id}",
         )
-        receipt["state_sha256"] = hashlib.sha256(
-            json.dumps(
-                state,
-                sort_keys=True,
-                separators=(",", ":"),
-                ensure_ascii=False,
-            ).encode("utf-8")
-        ).hexdigest()
+        receipt["state_sha256"] = sha256_json(state)
         scenario.state = state
         scenario.seed_receipt = receipt
         self.logger.logger.info(
@@ -692,14 +685,8 @@ class ScenGen(Gen):
                                 self.batch_folder / RUN, self.last_batch_summary["valid_tasks"],
                                 self.last_batch_summary["qualified_graders"])
 
-    async def gen(self, **overrides) -> List[QueryGenContext]:
-        if ("environment_config_path" in overrides
-                and Path(overrides["environment_config_path"]) != self.config.environment_config_path):
-            raise ValueError("Construct a new ScenGen to change its loaded environment registry.")
-        self._replace_config(**overrides)
+    async def gen(self) -> List[QueryGenContext]:
         folder = self.batch_folder
-        if "seed" in overrides:
-            self._rng = random.Random(self.config.seed)
         context = ScenGenContext(config=self.config, id=folder.name)
         self.logger.task_logs[context.id] = folder / "logs"
         save_status(folder, stage="plan", outcome="running")
@@ -734,8 +721,10 @@ class ScenGen(Gen):
         except BaseException as exc:
             batch_error = f"{type(exc).__name__}: {exc}"
             current = self._stages.get(active[0].id) if active else "planning"
-            save_status(folder, stage=_status_stage(current), outcome="failed",
-                        reason_code="batch_failed", error=batch_error)
+            # KeyboardInterrupt, SystemExit and CancelledError are not Exceptions.
+            interrupted = not isinstance(exc, Exception)
+            save_status(folder, stage=_status_stage(current), outcome="interrupted" if interrupted else "failed",
+                        reason_code="batch_interrupted" if interrupted else "batch_failed", error=batch_error)
             raise
         finally:
             # Preserve committed prefixes even if orchestration was interrupted.

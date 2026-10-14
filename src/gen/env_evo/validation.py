@@ -5,9 +5,10 @@ import ast
 from copy import deepcopy
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from src.gen.env_gen.checks import declared_writers, probe_judge_calls, run_checks
+from src.gen.env_gen.checks import contract_drift, declared_writers, probe_judge_calls, public_contract, run_checks
 from src.gen.query_gen.execute import replay_public_calls, unopenable_world
 from src.tools.tool_manager import AUTHOR_ENV, ToolManager
 from src.tools.world_author import resolve_pointer, validate_authoring_compatibility
@@ -72,6 +73,39 @@ def baseline_probe(folder: Path, env: str, baseline: bytes, staging: Path):
     return probe
 
 
+def regression_opening(manager: ToolManager, regression: dict) -> dict:
+    """The witness's opening world: omitted environments use their default world; every state must be valid."""
+    initial = regression.get("initial_state", {})
+    if not isinstance(initial, dict) or set(initial) - set(manager._servers):
+        raise ValueError("Regression initial_state has unknown environments")
+    opening = {
+        name: manager.canonicalize_config(name, deepcopy(initial[name] if name in initial else manager.default_world(name)))
+        for name in manager._servers
+    }
+    for name, state in opening.items():
+        try:
+            manager.validate_state(name, deepcopy(state))
+        except Exception as exc:
+            raise ValueError(f"baseline regression opening is invalid for {name}: {exc}") from exc
+    return opening
+
+
+def witness_problem(folder: Path, env: str, baseline: bytes, regression: dict) -> str:
+    """Why the critique's regression opening is not a valid state of the published source, or ""."""
+    with TemporaryDirectory(prefix="toolagent-witness-") as temporary:
+        staging = Path(temporary)
+        path = staging / "baseline.py"
+        path.write_bytes(baseline)
+        manager = _manager(folder, env, path, staging, "witness")
+        try:
+            regression_opening(manager, regression)
+        except Exception as exc:
+            return f"{type(exc).__name__}: {exc}"
+        finally:
+            manager.shutdown()
+    return ""
+
+
 def _witness(manager: ToolManager, regression: dict, initial_state: dict) -> dict:
     calls, assertions = regression.get("calls"), regression.get("assertions")
     if not isinstance(calls, list) or not 1 <= len(calls) <= 20:
@@ -79,7 +113,7 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict) -> dic
     if not isinstance(assertions, list) or not 1 <= len(assertions) <= 20:
         raise ValueError("Regression needs 1..20 intended assertions")
     state = deepcopy(initial_state)
-    clients, results = {}, []
+    clients, results, opened = {}, [], {}
     try:
         for call in calls:
             if not isinstance(call, dict) or not isinstance(call.get("arguments"), dict):
@@ -92,8 +126,8 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict) -> dic
                 client = f"{env}-evo-{uuid4().hex}"
                 manager.get_or_create_client(client, state[env])
                 clients[env] = client
-                if manager.get_config(client) != initial_state[env]:
-                    raise ValueError(f"{env} constructor changes the paired regression opening")
+                # Constructors may fill empty collections; validate_candidate compares both sides' worlds
+                opened[env] = manager.get_config(client)
             raw = manager.call_tool(clients[env], name, deepcopy(call["arguments"]))
             try:
                 results.append(json.loads(raw))
@@ -133,7 +167,7 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict) -> dic
         else:
             # JSON bool is not the number 1.
             passed.append(json.dumps(actual, sort_keys=True) == json.dumps(item["equals"], sort_keys=True))
-    result = {"passed": all(passed) and not world_error, "assertions": passed, "results": results}
+    result = {"passed": all(passed) and not world_error, "assertions": passed, "results": results, "opened": opened}
     if world_error:
         result["world_error"] = world_error
     return result
@@ -159,22 +193,8 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
         managers.append(before)
         after = _manager(folder, env, after_path, staging, "candidate")
         managers.append(after)
-        old_tools, new_tools = before.filter_tools([env]), after.filter_tools([env])
-        def contract(value):
-            if isinstance(value, dict):
-                return {key: contract(item) for key, item in value.items()
-                        if key not in {"description", "title", "examples"}}
-            if isinstance(value, list):
-                return [contract(item) for item in value]
-            return value
-        def interfaces(tools):
-            return [{"name": t["function"]["name"], "parameters": contract(t["function"]["parameters"])} for t in tools]
-        if interfaces(old_tools) != interfaces(new_tools):
-            raise ValueError("Repair changes tool signatures")
-        def state_schema(manager):
-            return [contract(model.model_json_schema()) for model in manager._servers[env]["database_schema"]]
-        if state_schema(before) != state_schema(after):
-            raise ValueError("Repair changes the state schema")
+        if drift := contract_drift(public_contract(before, env), public_contract(after, env)):
+            raise ValueError(drift[0])
         if before.authoring_policy(env) != after.authoring_policy(env):
             raise ValueError("Repair changes state authoring permissions")
         report["checks"]["interface"] = "passed"
@@ -184,25 +204,18 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
             raise ValueError("; ".join(new))
         report["checks"]["runtime"] = "passed"
         if decision.action == "repair":
-            initial = decision.regression.get("initial_state", {})
-            if not isinstance(initial, dict) or set(initial) - set(before._servers):
-                raise ValueError("Regression initial_state has unknown environments")
             # Fill omitted states and schema defaults once, using the frozen baseline.
             # Candidate defaults must not turn an unchanged defect into a passing witness.
-            opening = {
-                name: before.canonicalize_config(
-                    name, deepcopy(initial[name] if name in initial else before.default_world(name))
-                )
-                for name in before._servers
-            }
-            for label, manager in (("baseline", before), ("candidate", after)):
-                for name, state in opening.items():
-                    try:
-                        manager.validate_state(name, deepcopy(state))
-                    except Exception as exc:
-                        raise ValueError(f"{label} regression opening is invalid for {name}: {exc}") from exc
+            opening = regression_opening(before, decision.regression)
+            for name, state in opening.items():
+                try:
+                    after.validate_state(name, deepcopy(state))
+                except Exception as exc:
+                    raise ValueError(f"candidate regression opening is invalid for {name}: {exc}") from exc
             before_result = _witness(before, decision.regression, opening)
             after_result = _witness(after, decision.regression, opening)
+            if after_result.pop("opened") != before_result.pop("opened"):
+                raise ValueError("Candidate constructor changes the regression opening")
             report["regression"] = {"baseline": before_result, "candidate": after_result}
             if before_result["passed"] or not after_result["passed"]:
                 raise ValueError("Repair witness must fail before and pass after")

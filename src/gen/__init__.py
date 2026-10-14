@@ -572,8 +572,12 @@ class Gen(ABC):
             frequency_penalty = self.config.frequency_penalty,
             max_tokens = max_tokens,
             extra_body = extra_body,
-            # Transport retries off: _run_agent_attempts is the only retry layer
-            extra_args = {"timeout": self.config.request_timeout, "num_retries": 0, "max_retries": 0},
+            # Transport retries off: _run_agent_attempts is the only retry layer. The SDK lifts reasoning_effort
+            # to a top-level arg that drop_params strips for openai/* models; sglang only enables thinking from it
+            extra_args = {
+                "timeout": self.config.request_timeout, "num_retries": 0, "max_retries": 0,
+                "allowed_openai_params": ["reasoning_effort"],
+            },
         )
 
     @abstractmethod
@@ -608,7 +612,7 @@ class Gen(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def gen(self, **overrides):
+    def gen(self):
         """Main generation pipeline."""
         raise NotImplementedError
 

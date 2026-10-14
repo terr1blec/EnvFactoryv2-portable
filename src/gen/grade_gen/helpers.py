@@ -17,7 +17,7 @@ def _gg_decode(value):
 
 
 def calls(trajectory, tool=None, ok=True):
-    """Tool events in order as {call_id, name, args, result, ok}; args and result decoded.
+    """Tool events in order as {call_id, name, arguments, result, ok}; arguments and result decoded.
 
     tool filters by exact tool name; ok=True keeps only successful calls, ok=None keeps all.
     """
@@ -31,7 +31,7 @@ def calls(trajectory, tool=None, ok=True):
             continue
         args = _gg_decode(event.get("arguments"))
         out.append({
-            "call_id": event.get("call_id"), "name": name, "args": args if isinstance(args, dict) else {},
+            "call_id": event.get("call_id"), "name": name, "arguments": args if isinstance(args, dict) else {},
             "result": _gg_decode(event.get("result")), "ok": good,
         })
     return out
@@ -101,6 +101,20 @@ def day(value):
         return _gg_dt.date.fromisoformat(str(value or "").strip()[:10])
     except ValueError:
         return None
+
+
+def moment(value):
+    """Timezone-aware UTC datetime of an ISO datetime string or object (naive means UTC), else None."""
+    if isinstance(value, _gg_dt.datetime):
+        parsed = value
+    else:
+        try:
+            parsed = _gg_dt.datetime.fromisoformat(str(value or "").strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=_gg_dt.timezone.utc)
+    return parsed.astimezone(_gg_dt.timezone.utc)
 
 
 def verdict(results):

@@ -221,9 +221,13 @@ class ToolManager:
     ) -> List[dict] | List[OpenAIFunctionToolSchema]:
         """Filter tools by server names."""
         server_names = None if servers is None else {s.lower() for s in servers}
+        # Servers in snapshot-binding (sorted name) order, so a reloaded task hashes the same tool list
+        rank = {name.lower(): name for name in self._servers}
         schemas = [
             schema
-            for full_name, schema in self._tool_schemas.items()
+            for full_name, schema in sorted(
+                self._tool_schemas.items(), key=lambda item: rank.get(item[0].split("_", 1)[0], ""),
+            )
             if server_names is None or full_name.split("_", 1)[0] in server_names
         ]
         if return_dict:

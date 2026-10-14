@@ -66,9 +66,11 @@ are supported. Read-only modes refuse to run while a publication receipt is pend
 
 ## Decision and validation
 
-- A batch with no failure rows in its evidence is `unchanged` without a model call.
-- Task-evolution trials that hit a tool exception (`construction.json` `assessments`) are
-  failure rows; the policy's ordinary failed trials are not.
+- A batch whose `status.json` is `completed` with every phase's grader qualified is
+  `unchanged` without a model call; any other terminal batch is critiqued.
+- Evidence ranks failures first: ladder-block reasons from `lifecycle.json`, construction and
+  grade errors, and task-evolution trials that hit a tool exception (`construction.json`
+  `assessments`); the policy's ordinary failed trials are not failures.
 - The critique sees every environment's tool index (name, signature, docstring summary).
   For tools named in the evidence it also sees their code, the methods and module
   functions they reach, the state schema, and their sketch entries.
@@ -84,7 +86,10 @@ are supported. Read-only modes refuse to run while a publication receipt is pend
 - A checker that crashes rejects the edit instead of passing it.
 
 Capability or schema extensions are out of scope: they need a new reference and grader
-qualification path.
+qualification path. Behaviour-only repairs (constant tables, error-message vocabularies,
+wrongly computed values) are in scope. The critic's code view includes the module-level
+constants the shown code references (15 lines each, 6000 characters in total). A `{"decision": {...}}`
+wrapper is accepted.
 
 Publication and recovery hold an exclusive `flock` on the library directory (`envs/`), so a
 round's recovery in another process waits for a live publication instead of undoing it. The

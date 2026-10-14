@@ -614,6 +614,14 @@ _JUDGE_CONTEXT_PROMPT = """# Environment ({domain} domain)
 
 AGENT_JUDGE_USER_PROMPT = _JUDGE_CONTEXT_PROMPT + JUDGE_RUBRIC
 
+# Appended for EnvEvo repairs of a published environment
+JUDGE_REPAIR_SCOPE = """
+# Repair Scope
+This revision repairs a published environment whose public tools, parameters and state schema are
+frozen. Judge behavior inside the existing tools. An item that only a new tool, parameter or field
+could satisfy is a PASS whose evidence begins `Out of scope:`; never ask for one in feedback.
+"""
+
 AGENT_REJUDGE_USER_PROMPT = _JUDGE_CONTEXT_PROMPT + """# Re-verification Instruction
 Following is the previous results and code diff.
 - Before making calls, classify every item as `must_retest` (previous FAIL), `affected_pass` (the revision may affect it), or `review_only` (unchanged previous PASS).

@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 import json
 from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
@@ -15,6 +14,7 @@ from agents import Agent, set_tracing_disabled
 from src.gen import Gen, GenConfig, GenContextManager
 from src.utils.decorator import ContextOverflowError, ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
 from src.utils.diff import unified_text_diff
+from src.utils.hashing import sha256_json, sha256_text
 from src.gen.evidence import last_payload
 from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains,
@@ -25,14 +25,14 @@ from src.gen.env_gen.prompts import (
     RESEARCH_AGENT_USER_PROMPT,
     DRAFT_AGENT_USER_PROMPT,
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT, CODE_REVISE_PROMPT,
-    AGENT_JUDGE_USER_PROMPT, AGENT_REJUDGE_USER_PROMPT, AGENT_JUDGE_PROMPT,
+    AGENT_JUDGE_USER_PROMPT, AGENT_REJUDGE_USER_PROMPT, AGENT_JUDGE_PROMPT, JUDGE_REPAIR_SCOPE,
 )
 from src.gen.env_gen.instructions import (
     get_research_agent_instructions,
     get_draft_agent_instructions,
     get_agent_judge_instructions,
 )
-from src.gen.env_gen.checks import declared_writers, probe_judge_calls, run_checks
+from src.gen.env_gen.checks import contract_drift, declared_writers, probe_judge_calls, public_contract, run_checks
 from src.gen.env_gen.state import (
     JudgeEvidenceError, Verdict,
     expected_checklist_ids, render_guidelines,
@@ -60,17 +60,6 @@ MIN_REPORT_CHARS = 8000 # Reports that specify every entity and tool ran 15k+ ch
 EVIDENCE_RETRIES = 2 # Judge re-prompts for omitted calls before the gap is charged to the code
 CODE_RESTARTS = 2 # Fresh-session restarts per run for a revision stuck on rejected outputs
 REASON_CHARS = 500
-
-
-def _json_hash(value: dict) -> str:
-    payload = json.dumps(
-        value,
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
 
 
 def _tool_outcome(result: str) -> str:
@@ -231,6 +220,7 @@ class EnvGenContext:
     strict_checks: bool = False # Revisions cannot be admitted when a required checker fails
     accepted_findings: List[str] = field(default_factory=list) # A revision's baseline findings do not block it
     baseline_probe: Optional[Callable] = None # Judge-call probe on the published source, for a revision
+    frozen_contract: Optional[dict] = None # A revision's public interface, which every candidate keeps
 
     # Judge
     judge_prompt: str = ""
@@ -323,8 +313,8 @@ class EnvGen(Gen):
         attempt_id = f"{sub_id}:a{len(attempts) + 1}"
         tool_ledger: List[Dict[str, Any]] = []
         trajectory: List[Dict[str, Any]] = []
-        code_hash = hashlib.sha256(context.code.encode("utf-8")).hexdigest()
-        default_state_hash = _json_hash(state)
+        code_hash = sha256_text(context.code)
+        default_state_hash = sha256_json(state, strict=True)
         current_state_hash: Optional[str] = None
 
         def record_attempt(accepted: bool, error: str) -> None:
@@ -345,13 +335,13 @@ class EnvGen(Gen):
             # The world is built lazily from the canonical state on the first call.
             self.tool_manager.get_or_create_client(client_id, state)
             if current_state_hash is None:
-                current_state_hash = _json_hash(
-                    self.tool_manager.get_config(client_id)
+                current_state_hash = sha256_json(
+                    self.tool_manager.get_config(client_id), strict=True,
                 )
             before_hash = current_state_hash
             result = self.tool_manager.call_tool(client_id, tc.name, tc.arguments)
             after = self.tool_manager.get_config(client_id)
-            after_hash = _json_hash(after)
+            after_hash = sha256_json(after, strict=True)
             current_state_hash = after_hash
             tool_ledger.append({
                 "tool_name": tc.name,
@@ -431,6 +421,8 @@ class EnvGen(Gen):
                 prompt = AGENT_JUDGE_USER_PROMPT.format(**fields)
             else:
                 prompt = AGENT_REJUDGE_USER_PROMPT.format(**fields, **self._rejudge_fields(context))
+            if context.frozen_contract is not None:
+                prompt += JUDGE_REPAIR_SCOPE
         trajectory.append({"role": "user", "content": prompt})
 
         # Run the tool agentic loop
@@ -706,11 +698,16 @@ class EnvGen(Gen):
             strict=context.strict_checks,
         )
         findings = [finding for finding in findings if finding not in context.accepted_findings]
+        drift = [] if context.frozen_contract is None else contract_drift(
+            context.frozen_contract, public_contract(self.tool_manager, env_name))
+        findings += drift
         repeated, context.check_findings = findings == context.check_findings, findings
         if findings and not repeated:
             self.logger.logger.info("🔧 %s failed %d pre-Judge check(s)", env_name, len(findings))
             context.check_bounces += 1
             return self._route_code_revision(context, self._check_feedback(findings), judged=False)
+        if drift: # Deterministic, so a Judge cannot clear it; validation would reject the candidate anyway
+            raise RuntimeError(f"The revision kept its interface changes after a bounce: {drift[0]}")
         if findings: # The coder could not clear them; a false positive must not end the run without a Judge
             self.logger.logger.warning("⚠️  %s repeats its check findings; judging anyway", env_name)
         return EnvGenState.Judging
@@ -879,6 +876,10 @@ class EnvGen(Gen):
         error = None
         try:
             context.code_path.write_bytes(source)
+            if not worker.tool_manager.register_server(env_name, str(context.code_path)):
+                raise RuntimeError(f"Could not load the source being revised: {env_name}")
+            context.frozen_contract = public_contract(worker.tool_manager, env_name)
+            worker.tool_manager.unregister_server(env_name)
             worker._route_code_revision(context, feedback, judged=False)
             await worker._drive(context)
         except Exception as exc:
@@ -916,7 +917,7 @@ class EnvGen(Gen):
             "outcome": outcome, "reason": reason[:REASON_CHARS],
             "iterations": context.iterations, "judge_rounds": context.judge_round,
             "incomplete": context.judge_incomplete,
-            "code_sha256": hashlib.sha256(context.code.encode("utf-8")).hexdigest(),
+            "code_sha256": sha256_text(context.code),
             "finished_at": utc_now(), "guidelines": guidelines,
             "check_findings": context.check_findings,
             "scenarios": [{"schema": context.default_state, **verdict_artifact(context.verdict),
@@ -963,7 +964,7 @@ class EnvGen(Gen):
             )
             self.logger.logger.info("✅ Sketch saved to %s", sketch_path)
 
-        code_sha256 = hashlib.sha256(context.code.encode("utf-8")).hexdigest() if context.code else ""
+        code_sha256 = sha256_text(context.code) if context.code else ""
         if context.code:
             tool_path.write_text(context.code, encoding="utf-8")
             self.logger.logger.info("✅ Tool saved to %s", tool_path)
@@ -1086,10 +1087,10 @@ class EnvGen(Gen):
                 self.judge, context, f"{self.judge_agent.name}:r{context.judge_round + 1}",
             )
 
-    async def gen(self, **overrides) -> Optional[str]:
+    async def gen(self) -> Optional[str]:
         if self.revision_only:
             raise RuntimeError("A revision-only EnvGen supports revise(), not gen().")
-        context = EnvGenContext(config=self._replace_config(**overrides), id=uuid4().hex)
+        context = EnvGenContext(config=self.config, id=uuid4().hex)
         error = None
         exhausted = False
         try:

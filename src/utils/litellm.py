@@ -19,6 +19,8 @@ _DEGEN_MIN_RUN_LEN = 2000
 _DEGEN_MAX_RETRIES = 2
 _DEGEN_PATTERN = re.compile(r'(.{1,32}?)(?:\1){199,}', re.DOTALL)
 _CONTEXT_OVERFLOW = re.compile(r"maximum context length of (\d+) tokens.*?(\d+) tokens from the input", re.DOTALL)
+# sglang, when the input alone exceeds the context
+_INPUT_OVERFLOW = re.compile(r"input \((\d+) tokens\) is longer than the model's context length \((\d+) tokens\)")
 _MIN_COMPLETION = 4096
 _SLOWEST_DECODE_TPS = 15  # a healthy but slow server must still finish a full max_tokens generation
 _INVALID_ARGUMENTS_KEY = "_invalid_arguments"
@@ -27,8 +29,11 @@ _INVALID_ARGUMENTS_KEPT = 500
 
 def _context_usage(message: str) -> Optional[Tuple[int, int]]:
     """(context length, prompt tokens) from a server's context-overflow rejection, or None for other rejections."""
-    match = _CONTEXT_OVERFLOW.search(message)
-    return (int(match.group(1)), int(match.group(2))) if match else None
+    if match := _CONTEXT_OVERFLOW.search(message):
+        return int(match.group(1)), int(match.group(2))
+    if match := _INPUT_OVERFLOW.search(message):
+        return int(match.group(2)), int(match.group(1))
+    return None
 
 
 def _truncate_degenerate(text: str) -> Optional[str]:

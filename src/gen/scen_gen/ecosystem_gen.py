@@ -140,8 +140,7 @@ class EcosystemGen(Gen):
                 admitted.append(name)
         return admitted, errors
 
-    async def gen(self, *, flush=False, **overrides):
-        self._replace_config(**overrides)
+    async def gen(self, *, flush=False):
         registry = load_ecosystems(self.config.ecosystem_config_path)
         state = load_pending(self.config.ecosystem_pending_path)
         admitted, errors = self._admit()

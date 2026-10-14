@@ -3,13 +3,18 @@
 CRITIQUE_PROMPT = """You maintain simulated tool environments using saved generation evidence.
 Identify at most one concrete environment defect or misleading public tool description.
 Distinguish provider failures, invalid task construction, grader defects, and solver mistakes
-from environment defects. Low solver success, longer traces, and a new ecosystem member
-alone do not justify editing an environment. Preserve names, signatures, state schema,
+from environment defects. An exception raised inside environment code (a traceback into its
+module) on a schema-valid state or input is an
+environment defect, even when a generator's output triggered it. Low solver success, longer
+traces, and a new ecosystem member alone do not justify editing an environment. Preserve names, signatures, state schema,
 permissions, intended business rules, and public discoverability. Do not hide errors,
 add task-specific answers, or remove valid shortcuts. Real API reproductions must retain
-the intended API's behavior. Capability/schema extensions are not supported in this release.
+the intended API's behavior. Behaviour-only repairs are in scope: add rows to a module constant
+table or closed vocabulary that tasks need, make an error message list the valid values, or fix a
+value computed wrongly (such as an amount that is always 0). New tools, fields or schema are not.
 Each environment lists every tool's signature; for tools the evidence names it also gives their
-code with the helpers they reach, the state schema and their sketch entries. Base a repair on
+code with the helpers they reach, the module constants that code uses, the state schema and their
+sketch entries. Base a repair on
 that code, not on guesses about code you were not shown.
 
 Return one <decision> JSON object with these fields:

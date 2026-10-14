@@ -2,19 +2,21 @@ import argparse
 import hashlib
 import json
 import random
-import re
+import shutil
 from collections import Counter
 from pathlib import Path
 
-from src.data.task_bundle import LIFECYCLE, assessment_verdict, is_sibling, sibling_problem
+from src.data.task_bundle import LIFECYCLE, assessment_verdict
 from src.gen.evidence import current_time_note
 from src.gen.query_gen.prompts import REFERENCE_ASSISTANT_PROMPT as INSTRUCTION
 from src.gen.grade_gen.evidence import candidate_input_identity, qualification_problem
 from src.gen.query_gen.execute import probe_outcome
 from src.gen.query_gen.query import load_turn, render_turns
 from src.tools.tool_manager import ToolManager
-from src.utils.data_root import portable_path
+from src.utils.data_root import portable_path, resolve_data_path
+from src.utils.hashing import sha256_text
 from src.utils.parser import to_JSON
+from src.utils.tool_result import MALFORMED_CALL
 from src.utils.query_sample import (
     is_query_sample, sample_turns, load_query_sample, query_sample_paths, selected_task_turn,
 )
@@ -38,13 +40,6 @@ def _sample_tool_manager(sample: dict, tool_manager=None):
     return ToolManager(config_path, check_determinism=False)
 
 
-_MALFORMED_CALL_RE = re.compile(
-    r"unknown tool"                                          # name not namespaced, or absent from this env
-    r"|invalid arguments \("                                 # arguments were not parsable JSON
-    r"|\d+ validation errors? for "                          # pydantic rejected the argument shape
-    r"|[\w.]+\(\) (got an unexpected keyword argument"       # wrong argument name
-    r"|missing \d+ required|takes \d+ positional argument)"  # wrong argument count
-)
 
 
 def _trajectory_to_messages(trajectory: list) -> list:
@@ -75,9 +70,9 @@ def _trajectory_to_messages(trajectory: list) -> list:
                 message["tool_calls"] = tool_calls
             messages.append(message)
         elif role == "tool":
-            # New shape: content is a free-text note, tools holds the results; old shape: content is the list
-            responses = list((step.get("tools") if isinstance(content, str) else content) or [])
-            if isinstance(content, str) and content:
+            # `tools` holds the results; `content` is an optional free-text note
+            responses = list(step.get("tools") or [])
+            if content:
                 responses.append({"name": "", "result": content})
             for resp in responses:
                 message = {"role": "tool", "content": resp.get("result", "")}
@@ -173,15 +168,6 @@ def _task_and_attempts(
         if (verdict := assessment_verdict(construction)) in {"disputed", "drop"}:
             reject(f"assessment_{verdict}")
             return None
-        if is_sibling(task):
-            # A sibling's last run is its own screen; one the policy still always solves adds no signal
-            screen = (construction.get("assessments") or [{}])[-1]
-            if screen.get("status") != "complete":
-                reject("assessment_incomplete")
-                return None
-            if screen.get("band") == "easy":
-                reject("sibling_easy")
-                return None
         if problem := qualification_problem(task, input_identity):
             reject(problem)
             return None
@@ -206,47 +192,38 @@ def _task_folder(sample: dict) -> str | None:
 
 
 def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log: ExportLog | None = None) -> list:
-    """Export parents and trusted siblings; only original parents carry later history."""
+    """Each committed turn's selected task, with the history of earlier committed turns."""
     result = []
     committed = []
     for turn, phases in turns_with_phases(sample):
         if log is not None:
             log.counts["turns_seen"] += 1
         selected = selected_task_turn(sample, turn)
-        parent = turn.get("best_task") or {}
-        siblings = [task for task in turn.get("tasks") or [] if is_sibling(task)] if require_trust else []
-        indices = Counter(task.get("candidate_index") for task in [parent, *siblings])
+        task = turn.get("best_task") or {}
+        reject = (lambda reason: log.reject(sample, turn, reason)) if log is not None else (lambda reason: None)
+        construction = task.get("construction") or {}
+        identity = None
+        if require_trust and task.get("grade_trustworthy") is True:
+            tool_manager = _sample_tool_manager(sample, tool_manager)
+            active = set(unlocked_envs(phases, turn, turn.get("init_state") or {}))
+            identity = candidate_input_identity(
+                tool_manager,
+                opening=turn.get("init_state") or {},
+                query=task.get("query", ""),
+                spec=task.get("spec"),
+                evidence=construction.get("evidence") or {},
+                tool_calls=construction.get("tool_calls") or [],
+                history=render_turns(committed),
+                opening_time=turn.get("start_time", ""),
+                active_envs=[env for env in sample.get("envs", []) if env in active],
+            )
+        admitted = _task_and_attempts(turn, require_trust=require_trust, input_identity=identity, reject=reject)
         exportable = []
-        for task in [parent, *siblings]:
-            candidate_turn = turn if task is parent else {**turn, "best_task": task}
-            reject = (lambda reason, candidate_turn=candidate_turn: log.reject(sample, candidate_turn, reason)) if log is not None else (lambda reason: None)
-            construction = task.get("construction") or {}
-            if task is not parent and (construction["evolution"].get("status") != "qualified"
-                                       or sibling_problem(task, parent) or indices[task["candidate_index"]] != 1):
-                reject("invalid_sibling")
-                continue
-            identity = None
-            if require_trust and task.get("grade_trustworthy") is True:
-                tool_manager = _sample_tool_manager(sample, tool_manager)
-                active = set(unlocked_envs(phases, turn, turn.get("init_state") or {}))
-                identity = candidate_input_identity(
-                    tool_manager,
-                    opening=turn.get("init_state") or {},
-                    query=task.get("query", ""),
-                    spec=task.get("spec"),
-                    evidence=construction.get("evidence") or {},
-                    tool_calls=construction.get("tool_calls") or [],
-                    history=render_turns(committed),
-                    opening_time=turn.get("start_time", ""),
-                    active_envs=[env for env in sample.get("envs", []) if env in active],
-                )
-            admitted = _task_and_attempts(candidate_turn, require_trust=require_trust,
-                                          input_identity=identity, reject=reject)
-            if admitted is not None:
-                if selected:
-                    exportable.append(admitted)
-                elif log is not None:
-                    log.counts["skipped_not_selected_phase"] += 1
+        if admitted is not None:
+            if selected:
+                exportable.append(admitted)
+            elif log is not None:
+                log.counts["skipped_not_selected_phase"] += 1
         result.append((turn, phases, exportable))
         if require_trust:
             committed.append(load_turn(turn))
@@ -285,7 +262,7 @@ def split_raw_data(samples: list, train_val_split_ratio: float = 0.9):
         return [], []
     # A hash of the lifecycle id, not folder order: sorted names put one domain's last folders in val
     groups = sorted(dict.fromkeys(sample.get("id") or path for path, sample in samples),
-                    key=lambda group: hashlib.sha256(str(group).encode()).hexdigest())
+                    key=lambda group: sha256_text(str(group)))
     train_ids = set(groups[:int(len(groups) * train_val_split_ratio)])
     train = [item for item in samples if (item[1].get("id") or item[0]) in train_ids]
     val = [item for item in samples if (item[1].get("id") or item[0]) not in train_ids]
@@ -298,12 +275,36 @@ def _task_metrics(task: dict, reference: dict) -> dict:
     construction = task.get("construction") or {}
     return {
         "grade_score": float(reference.get("grade_score") or 0.0),
-        # Older checkpoints carry the Forward Judge's rating; newer ones only the probe
-        "difficulty": (construction.get("difficulty") or {}).get("level"),
         "solver_probe": probe_outcome(construction.get("solver_probe")),
         **({"assessments": [{key: value for key, value in run.items() if key != "trials"}
                             for run in construction["assessments"]]} if construction.get("assessments") else {}),
-        **({"evolution": construction["evolution"]} if construction.get("evolution") else {}),
+    }
+
+
+_BAND_LEVELS = {"easy": "easy", "mixed": "medium", "very_hard": "hard"}
+
+
+def _task_difficulty(task: dict, reference: dict) -> dict:
+    """One difficulty label for curricula: a multi-trial assessment band, else the one-attempt solver probe."""
+    construction = task.get("construction") or {}
+    checks = len((task.get("spec") or {}).get("checks") or [])
+    probe = construction.get("solver_probe") or {}
+    outcome = probe_outcome(probe)
+    bands = [run["band"] for run in construction.get("assessments") or [] if run.get("band") in _BAND_LEVELS]
+    if bands:
+        level, source = _BAND_LEVELS[bands[-1]], "assessment"
+    elif outcome == "solved":
+        level, source = "easy", "solver_probe"
+    elif outcome == "failed":
+        # A probe that still met most checks missed a detail; one that met few found the task hard
+        level, source = "medium" if 2 * len(probe.get("failed_checks") or []) < checks else "hard", "solver_probe"
+    else:
+        level, source = "unknown", None
+    return {
+        "level": level, "source": source, "solver_probe": outcome,
+        "probe_failed_checks": len(probe.get("failed_checks") or []), "probe_calls": probe.get("calls"),
+        "checks": checks, "reference_calls": len(_gold_tool_calls(reference.get("trajectory") or [])),
+        "levers": [lever.get("lever") for lever in (task.get("spec") or {}).get("levers") or []],
     }
 
 
@@ -311,9 +312,8 @@ def _row_identity(sample: dict, turn: dict, task: dict, environment_config_path:
     """Who a row is: `<lifecycle id>:<phase id>`, its opening clock and the hashes it was qualified under."""
     phase_id = (task.get("covered") or [None])[0]
     qualification = (task.get("construction") or {}).get("qualification") or {}
-    suffix = f":sibling:{task['candidate_index']}" if is_sibling(task) else ""
     return {
-        "id": f"{sample.get('id')}:{phase_id}{suffix}",
+        "id": f"{sample.get('id')}:{phase_id}",
         "phase_id": phase_id,
         "start_time": turn.get("start_time", ""),
         "environment_config_path": portable_path(environment_config_path or sample.get("environment_config_path")),
@@ -324,68 +324,6 @@ def _row_identity(sample: dict, turn: dict, task: dict, environment_config_path:
 def _system_message(turn: dict) -> dict:
     """The assistant prompt with the clock the task was validated under."""
     return {"role": "system", "content": INSTRUCTION.strip() + current_time_note(turn.get("start_time", ""))}
-
-
-def convert_to_verl_format(
-    sample: dict,
-    data_source: str = "tool_agent",
-    agent_name: str = "tool_agent",
-    *,
-    tool_manager=None,
-    environment_config_path: str | None = None,
-    log: ExportLog | None = None,
-) -> list:
-    """Convert one sample into verl RL rows, one per solvable task, with prior turns as frozen history."""
-    if tool_manager is None and environment_config_path:
-        tool_manager = ToolManager(environment_config_path, check_determinism=False)
-    rows = []
-    history = []
-    for turn, phases, exportable in _training_turns(sample, require_trust=True, tool_manager=tool_manager, log=log):
-        init_state = turn.get("init_state") or {}
-        initial_state = json.dumps(init_state, ensure_ascii=False)
-        envs = json.dumps(unlocked_envs(phases, turn, init_state), ensure_ascii=False)
-
-        for task, _ in exportable:
-            reference = task.get("reference")
-            if not reference:
-                continue
-            gold_calls = _gold_tool_calls(reference.get("trajectory") or [])
-            if not gold_calls:  # nothing for the trace reward to match against
-                if log is not None:
-                    log.reject(sample, turn, "no_gold_calls")
-                continue
-            query = task.get("query", "")
-            identity = _row_identity(sample, turn, task, environment_config_path)
-
-            prompt = [_system_message(turn)]
-            prompt.extend(history)
-            prompt.append({"role": "user", "content": query})
-
-            if log is not None:
-                log.counts["exported"] += 1
-            rows.append({
-                "id": identity["id"],
-                "data_source": data_source,
-                "agent_name": agent_name,
-                "prompt": prompt,
-                "envs": envs,
-                "reward_model": {"style": "rule", "ground_truth": json.dumps(gold_calls, ensure_ascii=False)},
-                "extra_info": {
-                    "need_tools_kwargs": False,
-                    **{key: value for key, value in identity.items() if key != "id"},
-                    "initial_state": initial_state,
-                    "final_state": json.dumps(reference.get("final_state") or {}, ensure_ascii=False),
-                    "grade_fcn": task.get("grade_fcn") or "",
-                    "metrics": _task_metrics(task, reference),
-                },
-            })
-
-        # Add the best attempt to history
-        best_task = turn.get("best_task") or {}
-        best_traj = (best_task.get("reference") or {}).get("trajectory")
-        if best_traj:
-            history = history + _trajectory_to_messages(best_traj)
-    return rows
 
 
 def convert_to_slime_format(
@@ -442,6 +380,7 @@ def convert_to_slime_format(
                     "final_state": reference.get("final_state") or {},
                     "grade_fcn": task.get("grade_fcn") or "",
                     "metrics": _task_metrics(task, reference),
+                    "difficulty": _task_difficulty(task, reference),
                 },
             })
             if image:
@@ -491,7 +430,7 @@ def convert_to_swift_format(
             # Check tool response
             result, prefix = tr.get("result", ""), f"Error calling {name}: "
             if isinstance(result, str) and result.startswith(prefix):
-                if _MALFORMED_CALL_RE.match(result[len(prefix):]):
+                if MALFORMED_CALL.match(result[len(prefix):]):
                     return True
         return False
 
@@ -576,35 +515,6 @@ def convert_to_swift_format(
             history = history + _trajectory_to_swift_messages(
                 trajectory=reference["trajectory"], think=False, loss=False,
             )
-    return rows
-
-
-def convert_to_rl_data(samples: list, output_path, shuffle: bool = False, seed: int = 42,
-                       environment_config_path: str | None = None, log: ExportLog | None = None) -> list:
-    """Convert a split to verl RL rows, write them as JSONL, and return them."""
-    rows = []
-    tool_manager = (
-        ToolManager(str(environment_config_path), check_determinism=False)
-        if environment_config_path else None
-    )
-    for path, sample in samples:
-        try:
-            rows.extend(convert_to_verl_format(
-                sample,
-                tool_manager=tool_manager,
-                environment_config_path=environment_config_path,
-                log=log,
-            ))
-        except Exception as e:
-            print(f"⚠️ RL conversion error ({path}): {e}")
-
-    # A stable id per row, independent of the order they end up written in.
-    for i, row in enumerate(rows):
-        row["extra_info"]["index"] = i
-
-    output_path = Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    _write_jsonl(output_path, rows, shuffle, seed)
     return rows
 
 
@@ -708,16 +618,10 @@ def print_stats(path, samples: list, rows: list) -> None:
         f"Solvable tasks {solvable_rate:.0%} ({n_solvable}/{n_tasks})"
     )
 
-    # Reward signal, measured on the produced rows (RL rows only; SFT rows lack these fields).
-    # verl rows carry reward_model/extra_info with JSON-encoded values; slime rows
-    # carry label/metadata with the values as real objects.
-    if "reward_model" in rows[0] or "label" in rows[0]:
-        if "label" in rows[0]:
-            gold_calls = [r["label"]["ground_truth"] for r in rows]
-            info = [r["metadata"] for r in rows]
-        else:
-            gold_calls = [to_JSON(r["reward_model"]["ground_truth"]) for r in rows]
-            info = [r["extra_info"] for r in rows]
+    # Reward signal, measured on slime rows (SFT rows lack these fields)
+    if "label" in rows[0]:
+        gold_calls = [r["label"]["ground_truth"] for r in rows]
+        info = [r["metadata"] for r in rows]
         n_calls = [len(calls) for calls in gold_calls]
         graded = sum(1 for i in info if i.get("grade_fcn"))
         metrics = [i.get("metrics") or {} for i in info]
@@ -750,6 +654,33 @@ def _source_runs(samples: list) -> list:
     return sorted(run for run in runs if run)
 
 
+def bundle_environments(rows: list, destination) -> int:
+    """Copy each row's task registry and env snapshots under `destination`; TOOLAGENT_ROOT=destination then runs the rows."""
+    destination = Path(destination)
+    registries = sorted({row["metadata"]["environment_config_path"] for row in rows})
+    loaded = []
+    # Every registry is checked before any file is copied
+    for relative in registries:
+        if Path(relative).is_absolute() or ".." in Path(relative).parts:
+            raise ValueError(f"{relative} is not under the data root and cannot be bundled")
+        source = Path(resolve_data_path(relative))
+        bindings = json.loads(source.read_text(encoding="utf-8")).get("environment_bindings")
+        if not isinstance(bindings, dict) or any(".." in Path(info["path"]).parts for info in bindings.values()):
+            raise ValueError(f"{relative} has no task-local environment_bindings to bundle")
+        loaded.append((relative, source, bindings))
+    for relative, source, bindings in loaded:
+        target = destination / relative
+        for info in bindings.values():
+            snapshot = target.parent / info["path"]
+            snapshot.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source.parent / info["path"], snapshot)
+            # Older folders never recorded the hash; the copied snapshot is the code the task was qualified on
+            info.setdefault("sha256", hashlib.sha256(snapshot.read_bytes()).hexdigest())
+        # The rollout reads only the bindings, not the lifecycle's scenarios and trajectories
+        target.write_text(json.dumps({"environment_bindings": bindings}, ensure_ascii=False, indent=1), encoding="utf-8")
+    return len(registries)
+
+
 def write_manifest(path, samples: list, outputs: list, logs: dict) -> None:
     """Each file with its rows and hash, the filter counts, the dropped phases, and the runs behind them."""
     from src.utils.provenance import run_record, utc_now
@@ -775,8 +706,6 @@ def write_manifest(path, samples: list, outputs: list, logs: dict) -> None:
 def parse_args():
     parser = argparse.ArgumentParser(description="Process raw data samples into training samples.")
     parser.add_argument("--raw_data_folder", type=str, nargs="+", default=["task"])
-    parser.add_argument("--rl_output_train_path", type=str, default=None)
-    parser.add_argument("--rl_output_val_path", type=str, default=None)
     parser.add_argument("--slime_output_train_path", type=str, default=None)
     parser.add_argument("--slime_output_val_path", type=str, default=None)
     parser.add_argument("--slime_scenario", type=str, default=SLIME_SCENARIO,
@@ -794,6 +723,8 @@ def parse_args():
             "recorded environment_config_path is used."
         ),
     )
+    parser.add_argument("--bundle_envs", action="store_true", default=False,
+                        help="Copy every referenced task registry and env snapshot next to the outputs.")
     parser.add_argument("--manifest_path", type=str, default=None,
                         help="Where to write manifest.json; default: next to the first output file.")
     parser.add_argument("--train_val_split_ratio", type=float, default=0.9)
@@ -809,17 +740,6 @@ def main():
     print(f"✅ Load {len(samples)} raw data samples.")
 
     outputs, logs = [], {}
-    if args.rl_output_train_path:
-        train, val = split_raw_data(samples, args.train_val_split_ratio)
-        logs["rl"] = ExportLog()
-        rl_kwargs = {"shuffle": args.shuffle, "seed": args.seed,
-                     "environment_config_path": args.environment_config_path, "log": logs["rl"]}
-        train_rows = convert_to_rl_data(train, args.rl_output_train_path, **rl_kwargs)
-        val_rows = convert_to_rl_data(val, args.rl_output_val_path, **rl_kwargs)
-        outputs += [("rl", "train", args.rl_output_train_path, train_rows), ("rl", "val", args.rl_output_val_path, val_rows)]
-        print_stats(args.rl_output_train_path, train, train_rows)
-        print_stats(args.rl_output_val_path, val, val_rows)
-
     if args.slime_output_train_path:
         train, val = split_raw_data(samples, args.train_val_split_ratio)
         slime_kwargs = {"shuffle": args.shuffle, "seed": args.seed,
@@ -843,6 +763,11 @@ def main():
 
     if outputs:
         manifest_path = args.manifest_path or Path(outputs[0][2]).parent / "manifest.json"
+        # Bundle first, so a registry that cannot be bundled leaves no manifest claiming a finished export
+        if args.bundle_envs:
+            rl_rows = [row for kind, _, _, rows in outputs if kind == "slime" for row in rows]
+            count = bundle_environments(rl_rows, Path(manifest_path).parent)
+            print(f"✅ Bundled {count} task environment snapshot(s) -> {Path(manifest_path).parent}")
         write_manifest(manifest_path, samples, outputs, logs)
 
 

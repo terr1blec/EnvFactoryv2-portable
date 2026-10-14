@@ -198,6 +198,41 @@ def _collection_ids(rows, key: str, label: str) -> list[str]:
     return ids
 
 
+_ID_FIELD = re.compile(r"(?:^|_)[iI][dD]$|[a-z]Id$") # `user_id`, `ID`, `userId`; never `paid` or `valid`
+_SERIAL_ID = re.compile(r"^(.*[A-Za-z][-_]?)(\d+)$")
+
+
+def dangling_references(state: dict, policy: dict) -> list[str]:
+    """Id fields whose value has a collection's own id pattern (Unit-12 beside Unit-1..6) but no row."""
+    known = {}
+    for pointer, spec in (policy.get("collections") or {}).items():
+        rows = read(state, pointer)
+        ids = {str(row.get(spec["key"])) for row in (rows.values() if isinstance(rows, dict) else rows or [])
+               if isinstance(row, dict)}
+        prefixes = {match.group(1) for value in ids if (match := _SERIAL_ID.match(value))}
+        if len(prefixes) == 1 and len(ids) == sum(bool(_SERIAL_ID.match(value)) for value in ids):
+            known.setdefault(prefixes.pop(), (pointer, set()))[1].update(ids)
+    counters = {spec["counter"] for spec in (policy.get("collections") or {}).values() if spec.get("counter")}
+    found = []
+
+    def walk(value, path: str) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                child = f"{path}/{key}"
+                if (isinstance(item, str) and _ID_FIELD.search(str(key)) and child not in counters
+                        and (match := _SERIAL_ID.match(item)) and match.group(1) in known
+                        and item not in known[match.group(1)][1]):
+                    found.append(f"{child} = {item!r} has no row in {known[match.group(1)][0]}")
+                else:
+                    walk(item, child)
+        elif isinstance(value, list):
+            for index, item in enumerate(value):
+                walk(item, f"{path}/{index}")
+
+    walk(state, "")
+    return found
+
+
 def collection_errors(policy: dict, state: dict) -> list[str]:
     """Why the state's keyed collections break the policy that Seed and Advance enforce, one line each."""
     errors = []
@@ -422,6 +457,9 @@ def materialize_seed_states(
                 }
 
         candidate = manager.canonicalize_config(env, candidate)
+        if dangling := dangling_references(candidate, policy):
+            raise ValueError(f"{env} references records that do not exist (create them or reference existing ids): "
+                             + "; ".join(dangling[:8]))
         manager.validate_state(env, candidate)
         result[env] = candidate
 

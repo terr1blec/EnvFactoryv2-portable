@@ -212,7 +212,11 @@ def _lazy_reads(manager, env: str, state: dict, ledger: List[Dict[str, Any]], wr
     if clock_field is None:
         return []
     later = (_parse_clock(state[clock_field]) + timedelta(days=400)).isoformat().replace("+00:00", "Z")
-    advanced = manager.advance_state(env, state, later)
+    try:
+        advanced = manager.advance_state(env, state, later)
+    except Exception as exc:
+        return [f"Advancing the Judge's final world to {later} raised {type(exc).__name__}: {exc}; "
+                "`advance` must handle every value the tools themselves write."]
     client_id, writes, seen = f"{env}-lazy", [], set()
     try:
         for entry in ledger:
@@ -485,6 +489,32 @@ def misspelled_attributes(source: str) -> List[str]:
                 f"defines it; the closest declared field is `{close[0]}`. Rename every misspelled reference."
             )
     return findings[:MAX_REPORTED]
+
+
+def public_contract(manager, env: str) -> dict:
+    """Tool parameter schemas by name and the state schema, without descriptive text."""
+    def strip(value):
+        if isinstance(value, dict):
+            return {key: strip(item) for key, item in value.items() if key not in {"description", "title", "examples"}}
+        if isinstance(value, list):
+            return [strip(item) for item in value]
+        return value
+    return {"tools": {tool["function"]["name"]: strip(tool["function"]["parameters"]) for tool in manager.filter_tools([env])},
+            "state": [strip(model.model_json_schema()) for model in manager._servers[env]["database_schema"]]}
+
+
+def contract_drift(frozen: dict, current: dict) -> List[str]:
+    """A repair's changes to the public interface, as one finding."""
+    old, new = frozen["tools"], current["tools"]
+    changes = [f"added {name}" for name in sorted(set(new) - set(old))]
+    changes += [f"removed {name}" for name in sorted(set(old) - set(new))]
+    changes += [f"changed parameters of {name}" for name in sorted(set(old) & set(new)) if old[name] != new[name]]
+    if frozen["state"] != current["state"]:
+        changes.append("changed the state schema")
+    if not changes:
+        return []
+    return ["A repair keeps the public interface and state schema exactly; fix defects inside the existing "
+            "tools and restore this revision's interface changes: " + "; ".join(changes[:MAX_REPORTED])]
 
 
 def run_checks(manager, env: str, writers: frozenset = frozenset()) -> List[str]:

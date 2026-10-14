@@ -1,29 +1,23 @@
-"""Saved-task assessment with the training policy, and siblings of easy tasks via QueryGen construction."""
-import asyncio
+"""Saved-task assessment: re-run qualified tasks with the training policy and band their difficulty."""
 from collections import Counter
 from copy import copy, deepcopy
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 import hashlib
-import json
-from math import comb
 import os
 from pathlib import Path
-from typing import Optional
 from uuid import uuid4
 
-from src.data.task_bundle import append_task_evolution, assessment_verdict, is_sibling, validate_evolution_folder
+from src.data.task_bundle import append_task_evolution, assessment_verdict, validate_evolution_folder
 from src.gen.lifecycle import LifecycleRuntime
 from src.gen.query_gen.query import Turn, load_scenario
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import get_template
 from src.utils.mapping import PROVIDER_MAPPING
-from src.utils.pricing import estimate_cost
 from src.utils.query_sample import load_query_sample
 
 from . import execute
 
-# A sibling attempt that ended in an infrastructure error or the budget may be retried.
-RETRYABLE = {"failed", "budget_exhausted"}
+REQUESTS_PER_TRIAL = 20  # Reserved before a phase starts; a trial averages ~14 requests
 
 
 @dataclass
@@ -31,10 +25,8 @@ class TaskEvoConfig:
     model: str  # PROVIDER_MAPPING key of the measured policy, e.g. vllm
     model_family: str  # The policy's chat template; QueryGen's generators keep their own
     trials: int = 4
-    max_tasks: int = 5  # Parents examined across all folders
-    max_calls: int = 200  # Agent invocations, including retries and qualification
-    max_cost: Optional[float] = None  # USD of priced models; a self-hosted policy is unpriced
-    construct: bool = True
+    max_tasks: int = 5  # Phases measured across all folders
+    max_calls: int = 2500  # Model requests (one per agent step), including retries and qualification
 
     def __post_init__(self):
         if self.model not in PROVIDER_MAPPING:
@@ -47,11 +39,11 @@ class TaskEvoConfig:
 
 
 class EvolutionBudgetExhausted(RuntimeError):
-    """The augmentation job has spent its separate call or cost allowance."""
+    """The assessment job has spent its request allowance."""
 
 
 class _Budget:
-    """Replace the request gate: bound agent invocations and priced spend, and report usage."""
+    """Replace the request gate: bound model requests and report usage."""
     def __init__(self, gen, gate, config: TaskEvoConfig):
         self.gen, self.gate, self.config, self.calls = gen, gate, config, 0
         self.before = self._totals()
@@ -72,24 +64,16 @@ class _Budget:
     def report(self) -> dict:
         usage = {name: {key: value - self.before.get(name, {}).get(key, 0) for key, value in totals.items()}
                  for name, totals in self._totals().items()}
-        costs = {name: estimate_cost(name, item["prompt_tokens"], item["cache_hit_tokens"], item["completion_tokens"])
-                 for name, item in usage.items()}
-        # Aborted requests make the priced total a lower bound.
-        return {"agent_calls": self.calls, "max_agent_calls": self.config.max_calls,
-                "estimated_cost": round(sum(cost for cost in costs.values() if cost is not None), 4),
-                "max_cost": self.config.max_cost,
-                "unpriced_models": sorted(name for name, cost in costs.items() if cost is None),
-                "usage": usage}
+        return {"requests": self.calls, "max_requests": self.config.max_calls, "usage": usage}
 
-    def exhausted(self) -> bool:
-        cap = self.config.max_cost
-        return self.calls >= self.config.max_calls or (cap is not None and self.report()["estimated_cost"] >= cap)
+    def exhausted(self, reserve: int = 0) -> bool:
+        return self.calls + max(reserve, 1) > self.config.max_calls
 
     async def __aenter__(self):
         await self.gate.__aenter__()
         if self.exhausted():
             await self.gate.__aexit__(None, None, None)
-            raise EvolutionBudgetExhausted("Task evolution call or cost budget exhausted.")
+            raise EvolutionBudgetExhausted("Task evolution request budget exhausted.")
         self.calls += 1
         return self
 
@@ -125,83 +109,29 @@ def _context(gen, sample, saved, index):
     return context
 
 
-def _feedback(parent, screen) -> str:
-    """Record-independent guidance: the parent's levers and one solved tool route, never arguments or answers."""
-    route = next((trial["tools"] for trial in screen["trials"] if trial["outcome"] == "success" and trial.get("tools")), [])
-    return (
-        "Generate a sibling for the SAME business purpose and authority, from the unchanged "
-        "opening. The parent is valid and must not lose its goals. Its solver found it easy. "
-        "Make one consequential decision harder using supported discovery, differential treatment, "
-        "derivation, reconciliation or a documented prerequisite. Keep efficient tools available. "
-        "Do not add unrelated chores, hidden obligations, record IDs or computed answers. "
-        "`solved_route` is the tool order one successful solver used; the decision it found easy lies on it. "
-        "If this world supports no meaningful change, keep the original design; the host will skip it.\n"
-        + json.dumps({"parent_goal": parent.spec.goal,
-                      "parent_levers": [item["lever"] for item in parent.spec.levers],
-                      "successes": screen["successes"], "trials": screen["planned"],
-                      "solved_route": " -> ".join(route)}, ensure_ascii=False)
-    )
-
-
-async def _evolve_phase(gen, folder, name, saved, context, config, policy) -> dict:
-    """Screen one parent and, if easy, build and measure one sibling beside a fresh parent rerun."""
-    parent, sibling_turn = saved.best_task, context.current_turn
-    result, runs = {"folder": folder.name, "phase": name, "status": "measured"}, []
+async def _evolve_phase(gen, folder, name, saved, context, policy) -> dict:
+    """Assess one saved parent; skipped and budget-cut runs are reported but never persisted."""
+    parent = saved.best_task
+    result = {"folder": folder.name, "phase": name, "status": "measured"}
     try:
-        screen = await execute.assess_task(gen, context, parent, policy)
-        runs.append(screen)
-        result.update(band=screen["band"], counts=screen.get("counts"))
-        if screen.get("reason"):
-            result["reason"] = screen["reason"]
-        verdict = assessment_verdict({**parent.construction, "assessments": [*parent.construction.get("assessments", []), screen]})
-        attempts = [task.construction["evolution"]["status"] for task in saved.tasks if is_sibling(vars(task))]
-        if verdict in {"disputed", "drop"}:
+        if (verdict := assessment_verdict(parent.construction)) in {"disputed", "drop"}:
             result["status"] = "requires_review" if verdict == "disputed" else "dropped"
-        elif not config.construct or screen["band"] != "easy":
-            pass
-        elif any(status not in RETRYABLE for status in attempts):
-            result["status"] = "already_attempted"
+            return result
+        run = await execute.assess_task(gen, context, parent, policy)
+        if run["status"] == "skipped":
+            result.update(status="skipped", reason=run.get("reason", ""))
+        elif any("EvolutionBudgetExhausted" in (trial.get("error") or "") for trial in run["trials"]):
+            result["status"] = "budget_exhausted"
         else:
-            context.evolution_feedback = _feedback(parent, screen)
-            child = await gen.construct_task(context)
-            if child is None:
-                result["status"] = "construction_failed"
-            elif (child.spec.checks == parent.spec.checks and child.spec.levers == parent.spec.levers
-                    or child.query.strip() == parent.query.strip()):
-                result["status"] = "no_supported_change"
-            elif child.grade_trustworthy is not True:
-                result["status"] = "unqualified"
-            else:
-                # The child is frozen now; both measurements are fresh and never feed Design.
-                child_run, confirm = await asyncio.gather(
-                    execute.assess_task(gen, context, child, policy),
-                    execute.assess_task(gen, context, parent, policy, label="confirm"))
-                child.construction.setdefault("assessments", []).append(child_run)
-                runs.append(confirm)
-                result["status"] = "qualified"
-                if child_run["status"] == confirm["status"] == "complete":
-                    result["paired"] = {"parent": confirm["successes"], "child": child_run["successes"],
-                                        "trials": policy.trials}
-    except EvolutionBudgetExhausted as exc:
-        result.update(status="budget_exhausted", error=str(exc))
+            append_task_evolution(folder, name, assessments=[run])
+            result.update(band=run["band"], counts=run["counts"])
+            if run["counts"]["disputed"]:
+                result["status"] = "requires_review"
     except Exception as exc:
         result.update(status="failed", error=f"{type(exc).__name__}: {exc}"[:500])
     except BaseException:
         result["status"] = "interrupted"
         raise
-    finally:
-        next_index = max(task.candidate_index for task in saved.tasks) + 1
-        for offset, candidate in enumerate(sibling_turn.tasks):
-            candidate.candidate_index = next_index + offset
-            candidate.construction["evolution"] = {
-                "kind": "sibling", "parent_candidate_index": parent.candidate_index,
-                "parent_input_sha256": parent.construction["input_identity"]["digest"],
-                "status": "qualified" if candidate is sibling_turn.best_task
-                and result["status"] == "qualified" else result["status"],
-            }
-        if runs or sibling_turn.tasks:
-            append_task_evolution(folder, name, assessments=runs,
-                                  candidates=[asdict(item) for item in sibling_turn.tasks])
     return result
 
 
@@ -230,12 +160,12 @@ async def _evolve_folder(gen, folder: Path, config, policy, budget, phases, resu
         for index, (name, saved) in enumerate(zip(names, scenario.turns)):
             if name not in requested or saved.best_task.grade_trustworthy is not True:
                 continue
-            if sum("band" in item for item in results) >= config.max_tasks or budget.exhausted():
+            if sum("band" in item for item in results) >= config.max_tasks or budget.exhausted(config.trials * REQUESTS_PER_TRIAL):
                 break
             context = _context(gen, sample, saved, index)
             contexts.append(context.id)
             gen.use_task_folder(context.id, folder)
-            results.append(await _evolve_phase(gen, folder, name, saved, context, config, policy))
+            results.append(await _evolve_phase(gen, folder, name, saved, context, policy))
     finally:
         try:
             for context_id in contexts:
@@ -252,34 +182,23 @@ async def _evolve_folder(gen, folder: Path, config, policy, budget, phases, resu
 
 
 def summarize(results: list) -> dict:
-    """Band histogram, dispute and unknown counts, and the pooled paired sibling effect."""
+    """Band histogram plus unknown and disputed trial counts."""
     phases = [item for item in results if "band" in item]
-    pairs = [item["paired"] for item in results if item.get("paired")]
-    harder = sum(pair["child"] < pair["parent"] for pair in pairs)
-    easier = sum(pair["child"] > pair["parent"] for pair in pairs)
-    untied, fewer = harder + easier, min(harder, easier)
     return {
         "bands": dict(Counter(item["band"] for item in phases)),
         "statuses": dict(Counter(item["status"] for item in results)),
         "unknown_trials": sum((item.get("counts") or {}).get("unknown", 0) for item in phases),
         "disputed_trials": sum((item.get("counts") or {}).get("disputed", 0) for item in phases),
-        "siblings": {
-            "pairs": len(pairs), "trials_per_side": sum(pair["trials"] for pair in pairs),
-            "parent_successes": sum(pair["parent"] for pair in pairs),
-            "child_successes": sum(pair["child"] for pair in pairs),
-            "harder": harder, "easier": easier,
-            # Two-sided sign test over untied pairs.
-            "sign_test_p": min(1.0, 2 * sum(comb(untied, k) for k in range(fewer + 1)) / 2 ** untied) if untied else None,
-        },
     }
 
 
 async def evolve(gen, folders, config: TaskEvoConfig, *, phases=None) -> dict:
-    """Assess saved parents across folders under one budget; siblings never commit or advance a lifecycle."""
+    """Assess saved parents across folders under one request budget; no lifecycle is committed or advanced."""
     old_gate, old_grade_gate = gen._request_gate, gen.grade_gen._request_gate
     budget = _Budget(gen, old_gate, config)
     gen._request_gate = gen.grade_gen._request_gate = budget
     results = []
+    reserve = config.trials * REQUESTS_PER_TRIAL
     try:
         policy = _policy(gen, config)
         for folder in folders:
@@ -289,9 +208,9 @@ async def evolve(gen, folders, config: TaskEvoConfig, *, phases=None) -> dict:
             except Exception as exc:
                 results.append({"folder": folder.name, "phase": None, "status": "failed",
                                 "error": f"{type(exc).__name__}: {exc}"[:500]})
-            if sum("band" in item for item in results) >= config.max_tasks or budget.exhausted():
+            if sum("band" in item for item in results) >= config.max_tasks or budget.exhausted(reserve):
                 break
-        return {"outcome": "budget_exhausted" if budget.exhausted() else "completed",
+        return {"outcome": "budget_exhausted" if budget.exhausted(reserve) else "completed",
                 "phases": results, "summary": summarize(results), "budget": budget.report()}
     finally:
         gen._request_gate, gen.grade_gen._request_gate = old_gate, old_grade_gate

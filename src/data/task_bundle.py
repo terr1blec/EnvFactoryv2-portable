@@ -53,7 +53,7 @@ def _error_parts(error: str | None) -> tuple[str, str]:
 
 def save_status(folder: Path, *, stage: str, outcome: str, reason_code: str = "",
                 error: str | None = None, phases: list | None = None) -> None:
-    """status.json: stage plan|seed|query|done, outcome running|completed|partial|failed|blocked; phases=None keeps the last list.
+    """status.json: stage plan|seed|query|done, outcome running|completed|partial|failed|blocked|interrupted; phases=None keeps the last list.
 
     run_id is the run that last updated the folder; plan.json keeps the run that planned it.
     """
@@ -149,20 +149,27 @@ def save_task(sample: dict, folder: Path, tool_manager) -> Path:
     return folder
 
 
+def active_attempt(folder: Path) -> bool:
+    """A generation writer is still running in the folder, or its last attempt was interrupted."""
+    for name in (STATUS, RUN):
+        path = Path(folder) / name
+        if path.is_file():
+            record = json.loads(path.read_text(encoding="utf-8"))
+            if (record.get("outcome") in {"running", "interrupted"}
+                    or record.get("generation_outcome") in {"running", "interrupted"}
+                    or (name == RUN and record.get("started_at") and not record.get("finished_at"))):
+                return True
+    return False
+
+
 def validate_evolution_folder(folder: Path) -> dict:
     """Require a finalized lifecycle with no active or interrupted run writer."""
     folder = Path(folder)
     lifecycle = json.loads((folder / LIFECYCLE).read_text(encoding="utf-8"))
     if lifecycle.get("status") != "finalized":
         raise ValueError("Task evolution requires a finalized lifecycle.")
-    for name in (STATUS, RUN):
-        path = folder / name
-        if path.is_file():
-            record = json.loads(path.read_text(encoding="utf-8"))
-            if (record.get("outcome") in {"running", "interrupted"}
-                    or record.get("generation_outcome") in {"running", "interrupted"}
-                    or (name == RUN and record.get("started_at") and not record.get("finished_at"))):
-                raise ValueError("Task evolution cannot update an active or interrupted run.")
+    if active_attempt(folder):
+        raise ValueError("Task evolution cannot update an active or interrupted run.")
     return lifecycle
 
 
@@ -179,27 +186,8 @@ def assessment_verdict(construction: dict) -> str:
     return "disputed" if any(trial.get("outcome") == "disputed" for trial in trials) else ""
 
 
-def is_sibling(task: dict) -> bool:
-    return ((task.get("construction") or {}).get("evolution") or {}).get("kind") == "sibling"
-
-
-def sibling_problem(candidate: dict, parent: dict) -> str:
-    """Why a tagged sibling does not belong to its saved parent, or ""; index uniqueness is the caller's."""
-    marker = (candidate.get("construction") or {}).get("evolution") or {}
-    index = candidate.get("candidate_index")
-    parent_hash = ((parent.get("construction") or {}).get("input_identity") or {}).get("digest")
-    if (marker.get("kind") != "sibling" or marker.get("parent_candidate_index") != parent.get("candidate_index")
-            or candidate.get("covered") != parent.get("covered")):
-        return "Evolution candidate does not belong to the saved parent."
-    if not parent_hash or marker.get("parent_input_sha256") != parent_hash:
-        return "Evolution candidate's saved parent identity is stale."
-    if type(index) is not int or index < 0:
-        return f"Evolution candidate index is invalid: {index!r}"
-    return ""
-
-
-def append_task_evolution(folder: Path, phase_name: str, *, assessments=(), review=None, candidates=()) -> dict:
-    """Atomically append measurements, a review or siblings; parent and accounting remain unchanged.
+def append_task_evolution(folder: Path, phase_name: str, *, assessments=(), review=None) -> dict:
+    """Atomically append measurements or a review; the frozen parent and accounting remain unchanged.
 
     Concurrent augmentation or lifecycle writers are unsupported.
     """
@@ -216,7 +204,6 @@ def append_task_evolution(folder: Path, phase_name: str, *, assessments=(), revi
     phase = folder / phase_name
     task_path, path = phase / "task.json", phase / "construction.json"
     before[task_path], before[path] = task_path.read_bytes(), path.read_bytes()
-    parent = json.loads(before[task_path])["best_task"]
     diagnostics = json.loads(before[path])
     construction = diagnostics["construction"]
     # Append-only: a later run never erases an earlier dispute or another policy's measurement.
@@ -224,32 +211,20 @@ def append_task_evolution(folder: Path, phase_name: str, *, assessments=(), revi
         construction["assessments"] = [*(construction.get("assessments") or []), *deepcopy(list(assessments))]
     if review is not None:
         construction["assessment_review"] = deepcopy(review)
-    taken = {parent["candidate_index"], *(task["candidate_index"] for task in diagnostics["candidates"])}
-    # task.json's best_task omits construction; the parent identity lives in construction.json
-    parent = {**parent, "construction": construction}
-    for candidate in candidates:
-        candidate = deepcopy(candidate)
-        if problem := sibling_problem(candidate, parent):
-            raise ValueError(problem)
-        if candidate["candidate_index"] in taken:
-            raise ValueError(f"Evolution candidate index collides: {candidate['candidate_index']}")
-        taken.add(candidate["candidate_index"])
-        diagnostics["candidates"].append(candidate)
     if any(guard.read_bytes() != payload for guard, payload in before.items()):
         raise ValueError("Task artifacts changed during evolution persistence.")
     _write(path, diagnostics)
     return diagnostics
 
 
-def _preserve_task_evolution(folder: Path, record: dict, candidates: list) -> None:
+def _preserve_task_evolution(folder: Path, record: dict) -> None:
     """A resume may retain diagnostics, but cannot overwrite their frozen parent."""
     path = folder / "construction.json"
     if not path.is_file():
         return
     saved = json.loads(path.read_text(encoding="utf-8"))
-    siblings = [task for task in saved["candidates"] if is_sibling(task)]
     kept = {name: saved["construction"][name] for name in EVOLUTION_KEYS if name in saved["construction"]}
-    if not siblings and not kept:
+    if not kept:
         return
     previous = json.loads((folder / "task.json").read_text(encoding="utf-8"))
     best, old = record["best_task"], previous["best_task"]
@@ -268,13 +243,6 @@ def _preserve_task_evolution(folder: Path, record: dict, candidates: list) -> No
         if current is not None and current != value:
             raise ValueError("Cannot overwrite saved task-evolution measurements during resume.")
         best["construction"][name] = value
-    by_index = {task["candidate_index"]: task for task in candidates}
-    for sibling in siblings:
-        index = sibling["candidate_index"]
-        if index in by_index and by_index[index] != sibling:
-            raise ValueError(f"Cannot overwrite evolution candidate {index} during resume.")
-        if index not in by_index:
-            candidates.append(sibling)
 
 
 def _save_phase(folder: Path, turn: dict, *, task_id: str, previous: str | None) -> None:
@@ -282,7 +250,7 @@ def _save_phase(folder: Path, turn: dict, *, task_id: str, previous: str | None)
     record = deepcopy(turn)
     selected = record["best_task"]["candidate_index"]
     candidates = [task for task in record.pop("tasks") if task["candidate_index"] != selected]
-    _preserve_task_evolution(folder, record, candidates)
+    _preserve_task_evolution(folder, record)
     states = {key: record.pop(key) for key in ("init_state", "final_state", "next_state")}
     best = record["best_task"]
     _write(folder / "task.md", best.pop("query"))

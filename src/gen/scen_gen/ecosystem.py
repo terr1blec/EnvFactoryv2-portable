@@ -69,21 +69,6 @@ def load_ecosystems(path: str | Path) -> dict:
     return result
 
 
-def register_ecosystem(path: str | Path, spec: dict) -> None:
-    """Append without overwriting a name; atomically publish the complete registry.
-
-    This synchronous transaction has no await boundary. Like environment development,
-    registry writes should be owned by one orchestrator process.
-    """
-    spec = validate_ecosystem(spec)
-    path = Path(path)
-    registry = load_ecosystems(path)
-    if spec["name"] in registry:
-        raise ValueError(f"ecosystem name already registered: {spec['name']}")
-    registry[spec["name"]] = spec
-    save_ecosystems(path, registry)
-
-
 def save_ecosystems(path: str | Path, registry: dict) -> None:
     """Publish a fully validated maintenance result with one registry write."""
     normalized = {}

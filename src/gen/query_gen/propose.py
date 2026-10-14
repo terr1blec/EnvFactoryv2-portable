@@ -71,7 +71,8 @@ async def propose(
             entry = {"tool": call["name"], "arguments": call.get("arguments") or {}}
             if isinstance(entry["arguments"], dict) and entry not in seen:
                 seen.append(entry)
-    if reason != "assistant_final":
+    # The host re-executes tool_calls from the opening, so a packet forced by the futility fuse loses nothing
+    if reason not in ("assistant_final", "repeated_failure"):
         raise ModelOutputValidationError(f"Propose did not finish a valid final reply ({reason}).")
     final_text = trajectory[-1].get("content", "")
     payload = _proposal_payload(final_text)

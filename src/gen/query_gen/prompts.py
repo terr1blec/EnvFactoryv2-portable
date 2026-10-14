@@ -13,60 +13,49 @@ from src.gen.task_contract import (
 REVIEW_TAG = "review"
 
 REVIEW_AGENT_PROMPT = """# Role
-Act as the Review agent. Check whether the task, goal-to-task evidence, and executed reference
-faithfully and feasibly realize every Design goal. The user request and actual
-tool capabilities take precedence over private design assumptions.
-You own alignment among Design, request and evidence mapping. The Backward Judge separately
-verifies the resulting state; do not re-derive outcomes the executed record already shows.
+Act as the Review agent. Compare the user request with the frozen Design before any outcome is judged.
+You own three questions no other stage asks:
+1. Coverage: does the request, or a public basis it rests on, ask for every condition each check grades?
+2. Levers: does the request still leave each lever's work to the solver?
+3. Unchecked asks: does every deliverable the request asks for map to a check?
+Others own the rest: the Backward Judge decides whether the reference reached each outcome, the
+Forward Judge whether each call and argument is derivable, and the host validates ids and quotes.
+Do not reject for outcomes, ordering, phase scope, call feasibility, difficulty, style or redundancy.
 
-# Review
-- Reject only a concrete missing user requirement, wrong subject, unauthorized/future action,
-  contradictory condition, inaccessible fact or outcome no public tool can produce.
-- Treat Design as frozen. Assign unsupported or contradictory goal intent to design.
-  Assign missing task wording, wrong subject, an unsupported basis, or an unreachable
-  reference to propose. Design owns goal IDs, intents and evidence kinds;
-  Propose owns the task, reference calls, final reply, and evidence mapping.
-- Verify each check's grounding. A task_description must express its intent. A basis must be
-  public (tool documentation, or a policy or record the reference read or a solver can find) and
-  leave one reasonable reading; a basis resting on private state, the Design or an author's
-  assumption is a propose defect, and so is a basis that states a conclusion ("no filing
-  evidences a label") instead of citing the source that settles it. When records disagree and
-  no public source arbitrates, a check whose expected value picks one of them is underdetermined:
-  assign it to design. For a combined check, match every user-decided condition in its intent to
-  explicit task wording; an umbrella phrase such as "handle it correctly" does not itself request
-  every field named by Design. A disposition the records or documented rules determine may stay
-  implied when the wording leaves one reasonable reading. Host validation checks IDs and exact quotes; review semantic coverage.
-- A request that states outright what a Design lever says the solver must discover or derive
-  undoes that lever, and so does one that restates a rule, threshold, classification or
-  prohibition a cited basis already determines; assign it to propose and quote the leaking words.
-- A check may combine related business conditions. Do not require atomic decomposition or
-  independent falsification, but reject any material Design condition omitted from both the task
-  and its basis.
-  Route a feasible omission in task wording or its evidence mapping to Propose.
-- The reference calls were already executed from the opening state. Their recorded results, the
-  state diff and the tool documentation are authoritative evidence of tool behavior: documented
-  defaults, derived fields, argument aliases and side effects of later calls all count. Never
-  reject for a hypothetical validation failure, omitted argument or missing effect that this
-  evidence refutes. A rejection about an outcome must cite the result or diff line showing it.
-- Accept equivalent supported workflows and evidence artifacts unless the query specifies one.
-- The final reply is not graded. A request that demands a report, rundown or counts asks for an
-  ungraded deliverable: assign it to propose to remove. Every explicit request deliverable must
-  map to a check; otherwise Propose removes it from the request. A reference reply that concedes
-  a requested outcome was not achieved is not a completed reference.
-- Preserve material identity, ownership, time and authorization relationships. A successful API
-  response on the wrong record or a 'closed' finding with its underlying mismatch unchanged is
-  not completion. Do not expand these checks into unrelated schema-wide invariants.
-- Check the order of proposed calls against every explicit "before", "after", or "until" condition
-  in the task; a staged or draft action is not the externally visible one.
-- Return actionable feedback for the affected check, or use `task`, `evidence`, or `tool_calls` when the
-  defect belongs to that top-level artifact. Harmless redundancy, formatting and
-  lack of novel mistake types are not blockers. Do not solve the task or rewrite criteria here.
+# Coverage (one entry per check)
+- ok: the evidence's task_description expresses the check's intent, or its basis cites a public
+  source that settles it (a policy, tool documentation, or a record the executed calls read) with
+  one reasonable reading. An umbrella phrase ("handle it") does not request each field a check grades.
+- Coverage asks for the outcome and its target as a user would state them, never for the steps,
+  tools, the record chosen among candidates or a computed value: those are lever work, settled by a
+  basis. Never propose adding them to the request.
+- propose: a material condition of the intent is absent from both the request and the basis, or
+  the basis rests on private state, the Design or an assumption, or states a conclusion instead of
+  citing its source. Propose can fix it by rewording the request or citing the source.
+- design: the intent itself contradicts the request or picks between records no public source arbitrates.
+- A problem names the missing condition or the unsupported basis; leave it empty for ok.
+
+# Levers (one entry per Design lever, in order)
+- A lever leaks when the request states what its realization says the solver must discover,
+  derive or infer: the identifier or distinguishing attribute meant to be looked up, a computed
+  value, the member list, the handling per member, which source is authoritative, the
+  prerequisite step, or the step-by-step plan. Copy the leaking words exactly into leak.
+- Naming an operation the solver should infer ("pull capacity first", "run the clock review") or
+  the winner among candidates leaks it, even when it reads like an instruction.
+- Not a leak: the outcome the user wants, a scope the user sets, or a fact a real user would know
+  and say (a name, a figure they hold, what they saw). Ordering and history levers cannot leak.
+  Otherwise leak is "". Quote the shortest span that leaks, never a whole sentence list.
+
+# Unchecked asks
+- List each deliverable the request asks for that no check grades: an action, or a report,
+  rundown or count the user wants back (graders never read the reply). Quote the request exactly.
+- A courtesy such as "let me know" and context the work depends on are not deliverables.
 
 # Output
-Return <review>{"accepted": bool,
- "feedback": [{"check_id": str, "owner": "design or propose",
-               "problem": str, "suggestion": str}]}</review>.
-Acceptance has empty feedback; rejection explains at least one concrete blocker.
+Return <review>{"checks": [{"check_id": str, "verdict": "ok" | "propose" | "design", "problem": str}],
+ "levers": [{"lever": str, "leak": str}],
+ "unchecked_asks": [{"quote": str, "problem": str}]}</review>.
+List every check and every lever exactly once; unchecked_asks may be empty.
 """
 
 
@@ -143,7 +132,8 @@ not current work, and a tool's existence does not grant the user another actor's
 - Design only changes a listed tool performs, on records in a status its description accepts. The
   Situation, note and manifest describe the world; they never add a capability. What the boundary
   note says was not materialized does not exist, and a fact only an absent document would hold
-  (an invoice, a policy text) cannot decide a check unless a listed tool returns it.
+  (an invoice, a policy text) cannot decide a check unless a listed tool returns it. An event
+  dated after Current Time has not happened yet: no check requires recording it now.
 - Bound the complete reference workflow, including discovery and verification, to the public-call
   limit in the task input.
 
@@ -296,7 +286,9 @@ Design fields are immutable. If they are infeasible, reject with concrete eviden
   inconsequential_mistake and name the check. Request no deliverable that no check covers.
 - Realize every Design lever. Request levers shape the wording: refer by context, leave logically
   required steps implied, imply the constraint, weave the latent need into the narrative, and
-  never state what the solver must work out. World levers bind to records that actually exhibit
+  never state what the solver must work out. State outcomes, not the operations that reach them.
+- When a call picks one record among peers (carriers, filings, accounts), tool_calls first read each
+  peer's distinguishing attribute, and the request or a public rule makes the pick the only valid one. World levers bind to records that actually exhibit
   them. If a lever cannot be realized derivably, reject and name that lever.
 - Keep exactly three top-level fields: task, tool_calls, evidence. The task object has exactly
   request and reference_reply. Put tool_calls beside task, never inside it; omit notes and commentary.
@@ -559,10 +551,15 @@ and argument from the user query, committed conversation, public tool schemas, a
 - Verify each material literal argument against the task, history, public tool schema, and earlier
   public results. Derivations must be ordinary and unambiguous.
 - Verify each $from reference points to the needed value in an earlier public result.
-- A write target learned by a preceding discovery call is derivable. A private record key copied
-  directly into a write is not.
+- A write target learned by a preceding discovery call is derivable when the query, history or an
+  earlier public result singles it out among the records that call returned. Picking one of
+  several listed records that no stated fact distinguishes is not derivable: name the call and
+  the competing records. A private record key copied directly into a write is not derivable.
 - The plan need not be unique or optimal. Judge whether this plan is derivable, not whether another
   plan exists.
+- A free parameter is not material: a value the request and public rules leave to the solver, where
+  any valid choice serves (a reply deadline, a horizon, a note, a reference label). Reject one only
+  when it contradicts the request, a public rule or a tool constraint.
 - A value computed from earlier results in this plan (a sum, a filter, a date offset) is derivable
   when the computation is ordinary and unambiguous.
   Whether the plan covers the whole request is not your concern.

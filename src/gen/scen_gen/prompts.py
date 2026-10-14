@@ -133,7 +133,9 @@ tasks, goals, answers, tool sequences, or success criteria.
    already created, filed, registered, purchased, selected or confirmed anything, never refers
    to "earlier work" or the first phase, and never assumes earlier work is still pending or
    already resolved. A later event names only records the preceding situation described or the
-   event itself delivers, never an unseen "Lease 3" or "the earlier APD".
+   event itself delivers, never an unseen "Lease 3" or "the earlier APD". It assumes no status a
+   tool call would produce (delivered, closed, issued, approved) unless the event itself states it
+   happened outside the desk and the change scope lets Advance record it.
 7. Use natural-language public facts in events. Do not prescribe record ids, edit paths,
    hidden state, or a specific tool sequence. State every quantity a later event's records need
    (amounts, counts, dates) in the event itself.
@@ -210,7 +212,8 @@ do not describe edits, and do not preserve or patch a default fixture.
 3. Materialize the current phase event and situation exactly: every complication it states
    (a stale or conflicting source, a tight limit, a prerequisite, a disputed fact) exists as
    concrete field values the public tools can reach, and the work it says remains undone stays
-   unfinished. Do not materialize a later phase event.
+   unfinished. Reference or configuration rows a tool requires for that work (a supported pair,
+   type or code) exist. Do not materialize a later phase event.
 4. Keep identities, keys, foreign keys, counters, dates, histories, derived records, and
    cross-system references internally consistent. Every actor a record names (author,
    moderator, assignee, owner) exists in the same environment with the role that action needs.
@@ -221,7 +224,8 @@ do not describe edits, and do not preserve or patch a default fixture.
 6. The runtime owns clocks and reconciles declared counters, but those fields must still be
    present with schema-valid values in the complete state.
 7. The host enforces the listed authoring invariants: satisfy their arithmetic exactly (sums,
-   rates, per-unit schedules) and reuse the listed reference keys instead of inventing others.
+   rates, per-unit schedules), choosing base amounts that make every derived value exact rather
+   than rounded, and reuse the listed reference keys instead of inventing others.
    Convert dates to numeric timestamps from the given Unix epoch (N days = N*86400 seconds):
    a deadline still open lies after it, closed history before it.
 

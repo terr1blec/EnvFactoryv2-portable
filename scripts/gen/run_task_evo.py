@@ -1,4 +1,4 @@
-"""Assess qualified saved tasks with the training policy, optionally build siblings of easy ones, or record a review."""
+"""Assess qualified saved tasks with the training policy, or record a review of a disputed one."""
 import argparse
 import asyncio
 from datetime import datetime, timezone
@@ -29,8 +29,7 @@ def review(args) -> int:
 
 async def run(args) -> int:
     evo = TaskEvoConfig(model=args.model, model_family=args.model_family, trials=args.trials,
-                        max_tasks=args.max_tasks, max_calls=args.max_calls, max_cost=args.max_cost,
-                        construct=not args.assess_only)
+                        max_tasks=args.max_tasks, max_calls=args.max_calls)
     # evolve() loads and verifies each folder's frozen registry itself, never the shared latest envs/.
     first = args.tasks[0]
     config = Gen.load_config(QueryGenConfig, args.config, environment_config_path=first / "lifecycle.json",
@@ -51,12 +50,10 @@ def parse_args(argv=None):
     parser.add_argument("tasks", type=Path, nargs="+", help="Finalized task/<batch_id> folders, processed in order")
     parser.add_argument("--model", help="PROVIDER_MAPPING key of the measured policy, e.g. vllm")
     parser.add_argument("--model-family", help="The policy's chat template, e.g. Qwen3.5")
-    parser.add_argument("--assess-only", action="store_true", help="Measure without constructing siblings")
     parser.add_argument("--phase", action="append", help="Select a committed phase, e.g. phase_0")
     parser.add_argument("--trials", type=int, default=4)
-    parser.add_argument("--max-tasks", type=int, default=5, help="Parents examined across all folders")
-    parser.add_argument("--max-calls", type=int, default=200, help="Separate agent-invocation cap")
-    parser.add_argument("--max-cost", type=float, help="USD cap on priced (generator) models")
+    parser.add_argument("--max-tasks", type=int, default=5, help="Phases measured across all folders")
+    parser.add_argument("--max-calls", type=int, default=2500, help="Cap on model requests (one per agent step)")
     parser.add_argument("--review", choices=REVIEW_VERDICTS, help="Record a review of one disputed phase instead")
     parser.add_argument("--note", default="", help="Why the review kept or dropped the task")
     parser.add_argument("--config", type=Path, default=ROOT / "configs/gen/query_gen.yaml")

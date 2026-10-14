@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Dict, List, Optional
 
@@ -218,7 +219,7 @@ class GradeGen(Gen):
             if uncovered_ids else "No audit case has been admitted yet: propose at least one executable case."
         )
         for challenge in challenges:
-            case_id = f"audit_{audit_cases_used(context) + 1}"
+            case_id, trial = f"audit_{audit_cases_used(context) + 1}", None
             try:
                 trial = await context.audit_case_runner(challenge, case_id)
                 trial.update(id=case_id, audit_instruction=challenge["instruction"], audit_expect=challenge["expect"])
@@ -231,15 +232,17 @@ class GradeGen(Gen):
                 context.audit_rejections.append({
                     "kind": "audit_case_invalid", "trial_id": case_id,
                     "check_id": challenge["check_id"], "problem": str(exc),
+                    # The Judge kept the targeted check passing under an attempt to violate it
+                    "check_held": challenge["expect"] == "fail" and isinstance(trial, dict)
+                    and (trial.get("check_results") or {}).get(challenge["check_id"]) is True,
                 })
                 continue
             # An admitted case is scored on its Judge labels, whatever the challenge expected
             context.audit_trials.append(trial)
         evaluate_trials(context, grade_fcn)
 
-    async def gen(self, context: GradeGenContext, **overrides) -> str:
+    async def gen(self, context: GradeGenContext) -> str:
         """Implement, audit, and qualify one trustworthy grade function."""
-        self._replace_config(**overrides)
         context.config = self.config
         context.trustworthy = False
         try:
@@ -267,6 +270,7 @@ class GradeGen(Gen):
             return [finding for finding in context.validation_findings if finding["kind"] in BLOCKING_KINDS]
 
         implementation_repairs = 0
+        previous_blocking = None
         previous_results: dict = {}
         previous_errors: dict = {}
         while True:
@@ -317,6 +321,12 @@ class GradeGen(Gen):
             context.grade_feedback = implementation_feedback(blocking())
             if implementation_repairs >= self.config.max_repairs:
                 raise ValueError("Grade implementation rejected after repair budget")
+            # A repair that leaves exactly the same disagreements is not converging
+            signature = sorted(json.dumps([finding["kind"], finding.get("trial_id"), finding.get("check_id"),
+                                           finding.get("expected")], default=str) for finding in blocking())
+            if signature == previous_blocking:
+                raise ValueError("Grade implementation rejected: a repair left the same findings")
+            previous_blocking = signature
             self.logger.logger.info(
                 "➡️ Repair implementation (%d/%d)", implementation_repairs + 1, self.config.max_repairs,
             )

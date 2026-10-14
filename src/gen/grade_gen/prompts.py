@@ -16,14 +16,16 @@ evaluate() receives the attempt's tool use only, a flat list of tool events in e
 
 # Host Helpers
 The host injects these standard-library helpers into the module; call them, never redefine them.
-- calls(trajectory, tool=None, ok=True) -> [{"call_id", "name", "args", "result", "ok"}]: tool
-  events with decoded args and result, filtered by exact tool name; only successful calls by
+- calls(trajectory, tool=None, ok=True) -> [{"call_id", "name", "arguments", "result", "ok"}]: tool
+  events with decoded arguments and result, filtered by exact tool name; only successful calls by
   default (ok=None returns every attempt).
 - table(state, name, env=None) -> {record_id: record}: one collection of initial_state or final_state
   (or of one env's payload); ids are strings, and an int lookup of the same id also matches.
 - delta(initial_state, final_state, name, env=None) -> {"added", "removed", "changed"}: added and
   removed map ids to records; changed maps ids to {field: (old, new)}.
 - day(value) -> date or None: the calendar date of an ISO date or datetime.
+- moment(value) -> aware UTC datetime or None: an ISO datetime ("Z", offset or naive, read as UTC);
+  compare and subtract times only through moment() or day().
 - verdict({check_id: (passed, evidence_dict)}) -> the exact evaluate() return value; a check
   missing from the mapping fails.
 """
@@ -62,6 +64,9 @@ the standard library: no network, files, hidden trial labels or execution of too
   the reference used it. Scope checks to the requested objects, allow a supported action's
   incidental side effects, and do not validate unrelated rows or invent schema-wide invariants.
   When the request names a specific person, value or scope for a check, grade that.
+- Every literal in a predicate comes from the query or is read from initial_state or tool results
+  at run time; a value seen only in the reference's arguments was the reference's choice. Pick an
+  earliest, latest or most urgent record by its field, never by id order.
 - Grade structured values only: ids, links, statuses, enums, flags, numbers, amounts and dates in
   the final state, and which calls succeeded with which arguments. Never match keywords,
   substrings or patterns in free text the solver wrote (note and message bodies, descriptions,

@@ -9,6 +9,7 @@ from src.utils.parser import truncate
 
 
 _MAX_FILE_BYTES = 32 * 1024 * 1024
+_CONSTANT_LINES, _CONSTANTS_CHARS = 15, 6000
 _FAILURE = re.compile(r"\b(error|exception|traceback|failed|failure|rejected)\b|\"(?:success|solved|accepted)\"\s*:\s*false", re.I)
 _DIAGNOSTICS = (
     "execution", "solver_probe", "review", "grade_feedback", "grade_validation_findings",
@@ -58,27 +59,19 @@ def _trace_rows(trace) -> list[tuple[int, dict]]:
             location = f"{agent}[{turn_index}]"
             messages = turn.get("messages", [])
             previous_call = None
-            calls = {}
             for index, message in enumerate(messages if isinstance(messages, list) else []):
                 if not isinstance(message, dict):
                     continue
-                tool_call = message.get("tool_call")
-                if isinstance(tool_call, dict):
-                    previous_call = tool_call
-                    calls[tool_call.get("call_id")] = tool_call
                 assistant = message.get("assistant")
                 if assistant and ("invoke" in _text(assistant) or "tool_call" in _text(assistant)):
                     previous_call = assistant
-                content = message.get("tool_response", message.get("user", message.get("content", message.get("output"))))
-                is_result = content is not None and (
-                    "tool_response" in message or "<tool_result>" in _text(content) or message.get("role") == "tool"
-                    or message.get("type") == "function_call_output"
-                )
-                if is_result:
+                if isinstance(message.get("tool_call"), dict):
+                    previous_call = message["tool_call"] # SDK function-tool agents log calls and responses as keys
+                content = message.get("tool_response", message.get("user"))
+                if content is not None and ("tool_response" in message or "<tool_result>" in _text(content)):
                     row = {"location": f"{location}.messages[{index}]", "result": _excerpt(content)}
-                    call = calls.get(message.get("call_id"), previous_call)
-                    if call is not None:
-                        row["call"] = _excerpt(call, 800)
+                    if previous_call is not None:
+                        row["call"] = _excerpt(previous_call, 800)
                     rows.append((0 if _FAILURE.search(_text(content)) else 1, row))
             for key in ("error", "output"):
                 value = turn.get(key)
@@ -86,9 +79,13 @@ def _trace_rows(trace) -> list[tuple[int, dict]]:
                     rows.append((0 if key == "error" or _FAILURE.search(_text(value)) else 2,
                                  {"location": f"{location}.{key}", "diagnostic": _excerpt(value)}))
     # Failures precede ordinary results; within each group, retain the latest turns first.
-    if not rows and any(key in trace for key in ("tool", "tool_call", "tool_result", "error")):
-        rows.append((0 if _FAILURE.search(_text(trace)) else 1, {"diagnostic": _excerpt(trace)}))
     return sorted(reversed(rows), key=lambda item: item[0])[:60]
+
+
+def assessment_crash(trial: dict) -> str:
+    """The env exception a task-evolution trial hit, whether or not the trial passed."""
+    error = str(trial.get("error", ""))
+    return str(trial.get("crash") or "") or (error if error.startswith("Tool exception") else "")
 
 
 def _construction_rows(value) -> list[tuple[int, dict]]:
@@ -111,11 +108,10 @@ def _construction_rows(value) -> list[tuple[int, dict]]:
                 rows.append((0 if key in {"rejection", "failed_case", "grade_error"} or _FAILURE.search(diagnostic) else 2,
                              {"location": f"{location}.{key}", "diagnostic": _excerpt(diagnostic)}))
         # Task-evolution trials: only implementation exceptions, not the policy's own failures
-        for run in construction.get("assessments") or []:
+        for run_index, run in enumerate(construction.get("assessments") or []):
             for trial in run.get("trials") or []:
-                if str(trial.get("error", "")).startswith("Tool exception"):
-                    rows.append((0, {"location": f"{location}.assessments[{run.get('label')}]",
-                                     "diagnostic": _excerpt(trial["error"])}))
+                if crash := assessment_crash(trial):
+                    rows.append((0, {"location": f"{location}.assessments[{run_index}]", "diagnostic": _excerpt(crash)}))
     return sorted(rows, key=lambda item: item[0])[:60]
 
 
@@ -125,7 +121,14 @@ def _metadata(value) -> dict:
     keys = ("stage", "outcome", "generation_outcome", "error_type", "error_message", "reason_code",
             "error", "status", "phases", "id", "run_id", "target_env", "envs", "completed",
             "valid_tasks", "metrics", "chains", "summary")
-    return {key: _excerpt(value[key], 1000) for key in keys if key in value}
+    summary = {key: _excerpt(value[key], 1000) for key in keys if key in value}
+    # lifecycle.json keeps each ladder block's error text inside its scenario phases
+    blocks = [f"{phase.get('id')}: {phase['skip_reason']}" for scenario in value.get("scenarios") or []
+              if isinstance(scenario, dict) for phase in scenario.get("phases") or []
+              if isinstance(phase, dict) and phase.get("skip_reason")]
+    if blocks:
+        summary["phase_blocks"] = _excerpt(blocks, 2000)
+    return summary
 
 
 def _context(path: Path, value) -> dict:
@@ -167,8 +170,8 @@ def _add_group(packet: dict[str, str], group: list[tuple[str, str]], budget: int
 
 
 def _collect(folder: Path):
-    """Group batch files into metadata, runtime and context excerpts; count failure rows."""
-    metadata, runtime, context, failures = [], [], [], 0
+    """Group batch files into metadata, runtime and context excerpts."""
+    metadata, runtime, context = [], [], []
     paths = [folder / name for name in ("run.json", "status.json", "lifecycle.json", "plan.json")]
     paths += sorted(folder.glob("phase_*/*.json"))
     paths += sorted(folder.glob("phase_*/task.md"))
@@ -185,23 +188,19 @@ def _collect(folder: Path):
         value, diagnostic = _read(path)
         if diagnostic:
             runtime.append((relative, _text({"read_diagnostic": _excerpt(diagnostic)})))
-            failures += 1
         elif "logs" in path.relative_to(folder).parts or path.name == "construction.json":
             rows = _trace_rows(value) if "logs" in path.relative_to(folder).parts else _construction_rows(value)
-            failures += sum(priority == 0 for priority, _ in rows)
             if rows:
                 runtime.append((relative, _text([row for _, row in rows])))
         elif path.name in {"run.json", "status.json", "lifecycle.json"}:
-            summary = _text(_metadata(value))
-            failures += path.name != "lifecycle.json" and bool(_FAILURE.search(summary))
-            metadata.append((relative, summary))
+            metadata.append((relative, _text(_metadata(value))))
         elif path.name in {"plan.json", "task.json", "state.json"}:
             context.append((relative, _text(_context(path, value))))
-    return metadata, runtime, context, failures
+    return metadata, runtime, context
 
 
-def build_evidence(folder: Path, max_chars: int) -> tuple[dict[str, str], int]:
-    """Summarize original batch evidence, reserving most of the budget for runtime, and count failure rows.
+def build_evidence(folder: Path, max_chars: int) -> dict[str, str]:
+    """Summarize original batch evidence, reserving most of the budget for runtime.
 
     Values are excerpts labelled by actual batch-relative files. Their internal
     locations point into source JSON; model prompts and reasoning are excluded.
@@ -209,7 +208,7 @@ def build_evidence(folder: Path, max_chars: int) -> tuple[dict[str, str], int]:
     """
     if max_chars < 2:
         raise ValueError("Evidence budget must fit an empty JSON object")
-    metadata, runtime, context, failures = _collect(Path(folder))
+    metadata, runtime, context = _collect(Path(folder))
     packet = {}
     _add_group(packet, metadata, max_chars // 5)
     _add_group(packet, runtime, max_chars * 9 // 10)
@@ -218,7 +217,7 @@ def build_evidence(folder: Path, max_chars: int) -> tuple[dict[str, str], int]:
     for path, value in runtime:
         if len(packet.get(path, "")) < len(value):
             _fit(packet, path, value, max_chars)
-    return packet, failures
+    return packet
 
 
 def _is_tool(node) -> bool:
@@ -254,6 +253,25 @@ def _interface(env: str, source: str):
     return tree, tools, methods, tool_class
 
 
+def _constants(tree, lines: list[str], nodes) -> str:
+    """Module-level constant tables the reached code references, each capped at a few lines."""
+    used = {child.id for node in nodes for child in ast.walk(node) if isinstance(child, ast.Name)}
+    out = []
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            names = {target.id for target in node.targets if isinstance(target, ast.Name)}
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names = {node.target.id}
+        else:
+            continue
+        if names & used:
+            segment = lines[node.lineno - 1:node.end_lineno]
+            if len(segment) > _CONSTANT_LINES:
+                segment = segment[:_CONSTANT_LINES] + [f"    # ... {len(segment) - _CONSTANT_LINES} more lines elided\n"]
+            out.append("".join(segment).rstrip("\n") + "\n")
+    return truncate("".join(out), _CONSTANTS_CHARS)
+
+
 def environment_context(env: str, source: str, sketch: dict, evidence: str, budget: int) -> dict:
     """Every tool's signature, plus code, schema and sketch entries for tools the evidence names."""
     try:
@@ -286,6 +304,7 @@ def environment_context(env: str, source: str, sketch: dict, evidence: str, budg
             elif isinstance(child, ast.Name) and child.id in functions:
                 queue.append(child.id)
     code = "".join(_segment(lines, node) for node in sorted(reached.values(), key=lambda node: node.lineno))
+    constants = _constants(tree, lines, reached.values())
     schema = "".join(_segment(lines, node) for node in tree.body
                      if isinstance(node, ast.ClassDef) and node is not tool_class)
     cited_methods = {tools[name].name for name in cited}
@@ -293,6 +312,8 @@ def environment_context(env: str, source: str, sketch: dict, evidence: str, budg
                          if isinstance(item, dict) and item.get("name") in cited_methods],
                "entities": sketch.get("entities", [])}
     room = max(0, budget - len(json.dumps(context, ensure_ascii=False)))
-    return {**context, "cited_tools": cited, "code": truncate(code, room * 3 // 5),
+    # Constants get their own share so a large table never crowds out the cited code
+    return {**context, "cited_tools": cited, "code": truncate(code, room // 2),
+            **({"constants": truncate(constants, room // 10)} if constants else {}),
             "state_schema": truncate(schema, room // 5),
             "sketch": truncate(json.dumps(entries, ensure_ascii=False), room // 5)}
