@@ -1052,6 +1052,13 @@ class Policy:
     trials: int
 
 
+def disputed_case(attempt, case_id: str, failed_checks: list) -> dict:
+    """A judged pass the grader failed: an alternative path targeting the checks the grader got wrong."""
+    from src.gen.grade_gen.evidence import trial
+    targets = sorted(set(failed_checks) & set(attempt.judge.check_results)) or sorted(attempt.judge.check_results)
+    return trial(attempt, case_id, "alternative", target_check_ids=targets)
+
+
 ASSESSMENT_OUTCOMES = ("success", "confirmed_failure", "disputed", "unknown")
 MIN_RESOLVED_TRIALS = 3  # A band needs this many resolved trials; an unknown trial does not void it
 
@@ -1155,6 +1162,10 @@ async def assess_task(gen, context: QueryGenContext, task: Task, policy: Policy)
                     and set(trial["failed_checks"]).issubset(failed) else "disputed"
                 )
                 trial["evidence"] = attempt.judge.evidence
+                if trial["outcome"] == "disputed" and attempt.judge.decision:
+                    # A judged pass the grader failed: another valid path the repaired grader must pass
+                    trial["case"] = disputed_case(attempt, f"assessment_{prefix.rsplit(':', 1)[-1]}_{index}",
+                                                  trial["failed_checks"])
         except Exception as exc:
             trial["error"] = f"{type(exc).__name__}: {exc}"[:500]
         finally:

@@ -32,12 +32,20 @@ from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.provenance import run_id, utc_now
 from .evidence import assessment_crash, build_evidence, cited_tools, environment_context
 from .prompts import CRITIQUE_PROMPT
-from .validation import baseline_findings, baseline_probe, validate_candidate, witness_problem
+from .validation import baseline_findings, validate_candidate, witness_problem
 
 logger = logging.getLogger(__name__)
 
 
 MODES = ("publish", "dry_run", "critique_only")
+# request_env records a missing ecosystem member for EnvGen and is never built here
+ACTIONS = ("repair", "description", "extend", "request_env")
+SCOPES = {
+    "repair": "Fix the defect inside the existing tools; keep every tool, parameter and the state schema.",
+    "description": "Edit only docstrings and type hints; executable behavior must not change.",
+    "extend": "Add the read tools the decision requires; keep every existing tool and the state schema. "
+              "New tools return existing state and never write it.",
+}
 
 
 def pending_receipt(tool_folder) -> Path:
@@ -50,7 +58,7 @@ class EnvEvoConfig(GenConfig):
     enabled: bool = False
     critique_model: str = "deepseek"
     max_evidence_chars: int = 60000
-    allowed_actions: list[str] = field(default_factory=lambda: ["description", "repair"])
+    allowed_actions: list[str] = field(default_factory=lambda: list(ACTIONS))
     environment_config_path: str = "configs/environment_config_v5.json"
     env_gen_config_path: str = "configs/gen/env_gen.yaml"
     tool_folder: str = "envs/tools"
@@ -66,10 +74,8 @@ class EnvEvoConfig(GenConfig):
             raise ValueError("enabled must be a boolean")
         if type(self.max_evidence_chars) is not int or self.max_evidence_chars < 2000:
             raise ValueError("At least 2000 evidence characters required")
-        if (not isinstance(self.allowed_actions, list)
-                or not all(isinstance(action, str) and action in {"description", "repair"}
-                           for action in self.allowed_actions)):
-            raise ValueError("EnvEvo currently supports description and repair actions")
+        if not isinstance(self.allowed_actions, list) or not set(self.allowed_actions) <= set(ACTIONS):
+            raise ValueError(f"allowed_actions must be a subset of {ACTIONS}")
         if self.mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
         for key in ("environment_config_path", "env_gen_config_path", "tool_folder", "sketch_folder",
@@ -108,6 +114,18 @@ class EvolutionResult:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+def saved_world(folder: Path) -> dict:
+    """The batch's latest saved world: the last phase's next (else final) state, or the seeded opening."""
+    path = folder / "lifecycle.json"
+    if not path.is_file():
+        raise ModelOutputValidationError('This batch has no saved world; use {} or write the initial_state')
+    scenario = json.loads(path.read_text(encoding="utf-8"))["scenarios"][-1]
+    if not (phases := scenario.get("turns")):
+        return scenario["state"]
+    states = json.loads((folder / phases[-1] / "state.json").read_text(encoding="utf-8"))
+    return states.get("next_state") or states["final_state"]
 
 
 def _hash(value: bytes) -> str:
@@ -240,6 +258,8 @@ class EnvEvo(Gen):
         allowed = set(EvolutionDecision.__dataclass_fields__)
         if set(raw) - allowed or "action" not in raw:
             raise ModelOutputValidationError("Unknown or missing decision fields")
+        # A lone string is a one-item list
+        raw = {**raw, **{key: [raw[key]] for key in ("required_behavior", "preserve") if isinstance(raw.get(key), str)}}
         decision = EvolutionDecision(**raw)
         if not isinstance(decision.action, str):
             raise ModelOutputValidationError("Decision action must be a string")
@@ -257,8 +277,14 @@ class EnvEvo(Gen):
         if decision.action == "unchanged":
             decision.environment = None
             return decision
-        if decision.action not in self.config.allowed_actions or decision.environment not in environments:
-            raise ModelOutputValidationError("Unsupported action or environment")
+        if decision.action not in self.config.allowed_actions:
+            raise ModelOutputValidationError(f"Unsupported action; use one of {self.config.allowed_actions} or unchanged")
+        if decision.action == "request_env":
+            if (not isinstance(decision.environment, str) or not re.fullmatch(r"[A-Z][A-Za-z0-9]*", decision.environment)
+                    or decision.environment in environments):
+                raise ModelOutputValidationError("request_env names a new CamelCase environment, not a supplied one")
+        elif decision.environment not in environments:
+            raise ModelOutputValidationError("Unsupported environment")
         if not decision.evidence or not decision.required_behavior or not decision.preserve:
             raise ModelOutputValidationError("Edit requires evidence, intended behavior, and preserved contracts")
         for item in decision.evidence:
@@ -271,8 +297,8 @@ class EnvEvo(Gen):
                 raise ModelOutputValidationError("Evidence requires a valid batch-relative path") from exc
             if not path.is_relative_to(folder) or not path.is_file() or "EnvEvo" in path.relative_to(folder).parts:
                 raise ModelOutputValidationError("Evidence must reference existing original batch artifacts")
-        if decision.action == "repair" and not isinstance(decision.regression, dict):
-            raise ModelOutputValidationError("Repair requires a declarative regression witness")
+        if decision.action in ("repair", "extend") and not isinstance(decision.regression, dict):
+            raise ModelOutputValidationError("Repair and extend require a declarative regression witness")
         return decision
 
     @retry("critique_agent")
@@ -292,7 +318,9 @@ class EnvEvo(Gen):
                                        build_prompt=lambda: json.dumps({"evidence": packet,
                                                                       "environments": descriptions}, ensure_ascii=False))
         decision = self._decision(last_payload(output["decision"]), folder, set(descriptions))
-        if decision.action == "repair" and (problem := await asyncio.to_thread(
+        if decision.regression and decision.regression.get("initial_state") == "saved":
+            decision.regression["initial_state"] = saved_world(folder)
+        if decision.action in ("repair", "extend") and (problem := await asyncio.to_thread(
                 witness_problem, folder, decision.environment,
                 (folder / "envs" / f"{decision.environment}.py").read_bytes(), decision.regression)):
             raise ModelOutputValidationError(
@@ -332,10 +360,13 @@ class EnvEvo(Gen):
                                      {env: {"before": _hash(before), "after": _hash(candidate.source)}}, edit_id)
             registry[env] = {**entry, "code_sha256": _hash(candidate.source), "run_id": run_id(), "admitted_at": utc_now()}
             judge_path = (config.judge_folder / f"{env}.json").resolve()
+            # The original admission and its Judge verdict stay; each publish appends its revision
+            prior = json.loads(baseline_files[judge_path]) if baseline_files[judge_path] else {}
+            revision = {**candidate.admission, "trigger_batch": folder.name, "edit_id": edit_id, "validation": summary}
             replacements = {source_path: candidate.source, registry_path: _json_bytes(registry),
                             judge_path: _json_bytes({
-                                **candidate.admission, "registered": True, "code_sha256": _hash(candidate.source),
-                                "trigger_batch": folder.name, "edit_id": edit_id, "validation": summary})}
+                                **prior, "registered": True, "code_sha256": _hash(candidate.source),
+                                "validation": summary, "revisions": [*prior.get("revisions", []), revision]})}
             previous = {source_path: before, registry_path: registry_bytes, judge_path: baseline_files[judge_path]}
             files = [{"path": str(path), "before": None if old is None else base64.b64encode(old).decode(),
                       "before_sha256": None if old is None else _hash(old)} for path, old in previous.items()]
@@ -363,7 +394,8 @@ class EnvEvo(Gen):
         folder = Path(batch_folder).resolve()
         if not folder.is_dir():
             raise ValueError("EnvEvo requires an existing batch folder")
-        logs = folder / "logs" / "EnvEvo"
+        # Callers pass <batch>/logs/EnvEvo; an offline audit passes its own folder and leaves the batch untouched
+        logs = Path(self.config.log_folder)
         logs.mkdir(parents=True, exist_ok=True)
         publish = self.config.mode == "publish"
         result = EvolutionResult("failed", "Environment evolution did not finish.")
@@ -406,12 +438,14 @@ class EnvEvo(Gen):
             else:
                 packet = build_evidence(folder, self.config.max_evidence_chars)
                 self._initialize()
-                self.logger.task_logs[folder.name] = folder / "logs"
+                self.logger.task_logs[folder.name] = logs.parent
                 context = EnvEvoContext(id=folder.name)
                 decision = await self._critique(context, folder, packet, environments)
                 _atomic_bytes(logs / "decision.json", _json_bytes(asdict(decision)))
                 if decision.action == "unchanged":
                     result = EvolutionResult("unchanged", decision.reason)
+                elif decision.action == "request_env":
+                    result = EvolutionResult("requested", f"{decision.environment}: {decision.reason}")
                 elif self.config.mode == "critique_only":
                     result = EvolutionResult("proposed", f"{decision.action} {decision.environment}: {decision.reason}")
                 else:
@@ -426,7 +460,7 @@ class EnvEvo(Gen):
                     guidelines = prior_admission.get("guidelines") or sketch.get("guidelines") or []
                     if not isinstance(guidelines, list) or not all(isinstance(item, str) for item in guidelines):
                         guidelines = []
-                    feedback = json.dumps(asdict(decision), ensure_ascii=False)
+                    feedback = SCOPES[decision.action] + "\n" + json.dumps(asdict(decision), ensure_ascii=False)
                     with TemporaryDirectory(prefix="toolagent-envevo-") as temporary:
                         staging = Path(temporary)
                         accepted = await asyncio.to_thread(baseline_findings, folder, env, before, sketch, staging)
@@ -435,13 +469,9 @@ class EnvEvo(Gen):
                                                         feedback=feedback, staging_folder=staging,
                                                         research_report=report, guidelines=guidelines,
                                                         accepted_findings=accepted,
-                                                        baseline_probe=baseline_probe(folder, env, before, staging))
-                        # Extensions need new task qualification; constrained repairs keep the sketch.
-                        if candidate.sketch != sketch:
-                            validation = {"passed": False, "reason": "Repair changed its environment specification"}
-                        else:
-                            validation = await asyncio.to_thread(validate_candidate, folder, env, before,
-                                                                 candidate, decision, staging, accepted)
+                                                        additive=decision.action == "extend")
+                        validation = await asyncio.to_thread(validate_candidate, folder, env, before,
+                                                             candidate, decision, staging, accepted)
                         _atomic_bytes(logs / "validation.json", _json_bytes(validation))
                         diff = difflib.unified_diff(before.decode().splitlines(True),
                                                    candidate.source.decode().splitlines(True),
@@ -464,7 +494,7 @@ class EnvEvo(Gen):
             result = EvolutionResult("failed", f"{type(exc).__name__}: {exc}")
         finally:
             # A published result was saved transactionally by _publish. Persist
-            # other outcomes before flushing traces; read-only modes write only logs/EnvEvo.
+            # other outcomes before flushing traces; read-only modes write only their log folder.
             if publish and result.outcome != "published":
                 try:
                     merge_run_metadata(folder, evolution=result.to_dict())

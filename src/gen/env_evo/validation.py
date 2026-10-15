@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from src.gen.env_gen.checks import contract_drift, declared_writers, probe_judge_calls, public_contract, run_checks
+from src.gen.env_gen.checks import contract_drift, declared_writers, is_read_tool, public_contract, run_checks
 from src.gen.query_gen.execute import replay_public_calls, unopenable_world
 from src.tools.tool_manager import AUTHOR_ENV, ToolManager
 from src.tools.world_author import resolve_pointer, validate_authoring_compatibility
@@ -16,13 +16,19 @@ from src.utils.query_sample import load_query_sample
 
 
 def _behavior_tree(source: bytes) -> str:
+    """The source without imports, docstrings and parameter or return annotations."""
     tree = ast.parse(source.decode("utf-8"))
+    tree.body = [node for node in tree.body if not isinstance(node, (ast.Import, ast.ImportFrom))]
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             if node.body and isinstance(node.body[0], ast.Expr):
                 value = node.body[0].value
                 if isinstance(value, ast.Constant) and isinstance(value.value, str):
                     node.body.pop(0)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            node.returns = None
+        if isinstance(node, ast.arg):
+            node.annotation = None
     return ast.dump(tree, include_attributes=False)
 
 
@@ -57,20 +63,6 @@ def baseline_findings(folder: Path, env: str, baseline: bytes, sketch: dict, sta
         return run_checks(manager, env, declared_writers(sketch))
     finally:
         manager.shutdown()
-
-
-def baseline_probe(folder: Path, env: str, baseline: bytes, staging: Path):
-    """Replay a revision Judge's calls on the published source; its findings are not the repair's."""
-    path = staging / "baseline_probe.py"
-    path.write_bytes(baseline)
-
-    def probe(default_state: dict, ledger: list, writers) -> list[str]:
-        manager = _manager(folder, env, path, staging, f"baseline_probe_{uuid4().hex[:8]}")
-        try:
-            return probe_judge_calls(manager, env, default_state, ledger, writers)
-        finally:
-            manager.shutdown()
-    return probe
 
 
 def regression_opening(manager: ToolManager, regression: dict) -> dict:
@@ -185,7 +177,7 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
             raise ValueError("Candidate has the wrong name or unchanged source")
         ast.parse(candidate.source.decode("utf-8"))
         if decision.action == "description" and _behavior_tree(baseline) != _behavior_tree(candidate.source):
-            raise ValueError("Description edit changes executable behavior")
+            raise ValueError("Description edit changes more than docstrings and type hints")
         before_path, after_path = staging / "baseline.py", staging / "candidate.py"
         before_path.write_bytes(baseline)
         after_path.write_bytes(candidate.source)
@@ -193,8 +185,16 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
         managers.append(before)
         after = _manager(folder, env, after_path, staging, "candidate")
         managers.append(after)
-        if drift := contract_drift(public_contract(before, env), public_contract(after, env)):
+        old, new = public_contract(before, env), public_contract(after, env)
+        if decision.action == "description":
+            # Type hints may refine parameter schemas; tools and the state schema stay
+            if set(old["tools"]) != set(new["tools"]) or old["state"] != new["state"]:
+                raise ValueError("Description edit adds or removes tools or changes the state schema")
+        elif drift := contract_drift(old, new, additive=decision.action == "extend"):
             raise ValueError(drift[0])
+        added = sorted(set(new["tools"]) - set(old["tools"]))
+        if decision.action == "extend" and (not added or not all(is_read_tool(name.split("_", 1)[-1]) for name in added)):
+            raise ValueError("Extension must add read tools only (get_/list_/search_ ...)")
         if before.authoring_policy(env) != after.authoring_policy(env):
             raise ValueError("Repair changes state authoring permissions")
         report["checks"]["interface"] = "passed"
@@ -203,7 +203,7 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
         if new := [item for item in run_checks(after, env, declared_writers(candidate.sketch)) if item not in accepted]:
             raise ValueError("; ".join(new))
         report["checks"]["runtime"] = "passed"
-        if decision.action == "repair":
+        if decision.action in ("repair", "extend"):
             # Fill omitted states and schema defaults once, using the frozen baseline.
             # Candidate defaults must not turn an unchanged defect into a passing witness.
             opening = regression_opening(before, decision.regression)

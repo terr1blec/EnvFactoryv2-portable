@@ -179,10 +179,14 @@ REVIEW_VERDICTS = ("keep", "drop")
 
 
 def assessment_verdict(construction: dict) -> str:
-    """A reviewer's keep/drop, else "disputed" once any trial disputed the grader, else ""."""
+    """A reviewer's keep/drop, else "disputed" once a trial disputed the current grader, else ""."""
     if verdict := (construction.get("assessment_review") or {}).get("verdict"):
         return verdict
-    trials = (trial for run in construction.get("assessments") or [] for trial in run.get("trials") or [])
+    # A regraded task leaves disputes of its replaced grader behind
+    current = (construction.get("qualification") or {}).get("grade_fcn_sha256")
+    trials = (trial for run in construction.get("assessments") or []
+              if (run.get("identity") or {}).get("grade_fcn_sha256") in (None, current)
+              for trial in run.get("trials") or [])
     return "disputed" if any(trial.get("outcome") == "disputed" for trial in trials) else ""
 
 
@@ -224,7 +228,9 @@ def _preserve_task_evolution(folder: Path, record: dict) -> None:
         return
     saved = json.loads(path.read_text(encoding="utf-8"))
     kept = {name: saved["construction"][name] for name in EVOLUTION_KEYS if name in saved["construction"]}
-    if not kept:
+    # Generation's own in-run assessments are not a frozen parent; only later additions are
+    current = json.loads(json.dumps(record["best_task"]["construction"], ensure_ascii=False, default=str))
+    if all(current.get(name) == value for name, value in kept.items()):
         return
     previous = json.loads((folder / "task.json").read_text(encoding="utf-8"))
     best, old = record["best_task"], previous["best_task"]

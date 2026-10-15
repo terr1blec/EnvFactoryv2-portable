@@ -12,8 +12,21 @@ import gzip
 
 from flask import Flask, redirect, request
 
-from log_viewer import log_bp
-from data_viewer import data_bp
+
+def _register_blueprints(app: Flask) -> None:
+    # Lazy imports keep the pipeline viewer usable when optional heavy deps
+    # (torch-backed data helpers) are slow to load.
+    from pipeline_viewer import pipeline_bp
+
+    app.register_blueprint(pipeline_bp, url_prefix='/pipeline')
+    try:
+        from log_viewer import log_bp
+        from data_viewer import data_bp
+    except Exception as exc:  # pragma: no cover - optional sibling viewers
+        print(f'log/data viewers unavailable: {exc}')
+        return
+    app.register_blueprint(log_bp, url_prefix='/logs')
+    app.register_blueprint(data_bp, url_prefix='/data')
 
 _GZIP_MIN_BYTES = 16 * 1024
 _GZIP_MIMETYPES = ('application/json', 'text/html')
@@ -23,9 +36,10 @@ def _gzip_response(resp):
     """Gzip large HTML/JSON responses; trajectories compress ~10x."""
     if (resp.status_code == 200
             and resp.mimetype in _GZIP_MIMETYPES
+            and not resp.headers.get('Content-Encoding')
             and not resp.direct_passthrough
             and (resp.content_length or 0) > _GZIP_MIN_BYTES
-            and 'gzip' in request.headers.get('Accept-Encoding', '').lower()):
+            and request.accept_encodings['gzip'] > 0):
         resp.set_data(gzip.compress(resp.get_data(), compresslevel=5))
         resp.headers['Content-Encoding'] = 'gzip'
         resp.headers.add('Vary', 'Accept-Encoding')
@@ -34,13 +48,12 @@ def _gzip_response(resp):
 
 def create_app():
     app = Flask(__name__)
-    app.register_blueprint(log_bp, url_prefix='/logs')
-    app.register_blueprint(data_bp, url_prefix='/data')
+    _register_blueprints(app)
     app.after_request(_gzip_response)
 
     @app.route('/')
     def home():
-        return redirect('/logs/')
+        return redirect('/pipeline/')
 
     return app
 

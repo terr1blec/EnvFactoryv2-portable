@@ -1,4 +1,4 @@
-"""Generate n flat task folders in concurrent rounds; EnvEvo may update envs/ between rounds."""
+"""Generate n flat task folders in concurrent rounds; EnvEvo may update envs/ after each lifecycle."""
 import asyncio
 import json
 import logging
@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 # n batches make n direct task folders, each one scenario with its own phase ladder.
 NUM_BATCHES = 1
-# Batches in a round run concurrently against one library version; EnvEvo publishes between rounds.
+# Batches in a round run concurrently; EnvEvo runs once per finished lifecycle, one at a time.
 BATCHES_PER_ROUND = 3
 CONFIG_FOLDER = Path(__file__).resolve().parents[2] / "configs" / "gen"
 
@@ -178,7 +178,7 @@ async def _evolve(index: int, folder: Path, evo_config: EnvEvoConfig) -> Excepti
 
 
 async def run_scengen() -> None:
-    """Each round generates its batches concurrently, then evolves the library from them in order."""
+    """Each round generates its batches concurrently; each finished lifecycle is evolved right away."""
     batches, per_round = _batch_counts()
     evo_config = Gen.load_config(EnvEvoConfig, CONFIG_FOLDER / "env_evo.yaml",
         **_shared_overrides(), **_enabled_override())
@@ -187,18 +187,22 @@ async def run_scengen() -> None:
         # A previous process may have stopped mid-publication; restore before any library load.
         recover_pending_publication(evo_config.environment_config_path, tool_folder=evo_config.tool_folder)
         indices = range(start, min(start + per_round, batches))
-        results = await asyncio.gather(*(_generate(index, evo_config) for index in indices),
-                                       return_exceptions=True)
+        # Each batch freezes the envs it loaded, so a publication never changes a running lifecycle
+        evolving = asyncio.Lock()
+
+        async def generate_and_evolve(index: int) -> Exception | None:
+            folder, generation_error = await _generate(index, evo_config)
+            if folder is None:
+                return generation_error
+            async with evolving:
+                evolution_error = await _evolve(index, folder, evo_config)
+            return generation_error or evolution_error
+
+        results = await asyncio.gather(*(generate_and_evolve(index) for index in indices), return_exceptions=True)
         # Interrupts let the round's other batches record their own outcome, then stop the run.
         if interrupt := next((item for item in results if isinstance(item, _INTERRUPTS)), None):
             raise interrupt
-        for index, (folder, generation_error) in zip(indices, results):
-            if folder is None:
-                failures.append((index, generation_error))
-                continue
-            evolution_error = await _evolve(index, folder, evo_config)
-            if generation_error or evolution_error:
-                failures.append((index, generation_error or evolution_error))
+        failures += [(index, error) for index, error in zip(indices, results) if error]
     if failures:
         raise RuntimeError(f"{len(failures)}/{batches} batch(es) failed generation or evolution.") from failures[-1][1]
 

@@ -192,7 +192,7 @@ def _invalid_values(name: str, spec: dict) -> List[Any]:
     return []
 
 
-def _is_read(short: str, writers: frozenset = frozenset()) -> bool:
+def is_read_tool(short: str, writers: frozenset = frozenset()) -> bool:
     return short.split("_", 1)[0] in _READ_VERBS and not short.startswith(_WRITE_PHRASES) and short not in writers
 
 
@@ -202,7 +202,7 @@ def declared_writers(sketch: dict) -> frozenset:
         tool["name"]
         for tool in sketch.get("tools") or []
         if isinstance(tool, dict) and isinstance(tool.get("name"), str) and isinstance(tool.get("behavior"), str)
-        and _is_read(tool["name"]) and _DECLARES_WRITE.search(tool["behavior"]) and not _DECLARES_READ.search(tool["behavior"])
+        and is_read_tool(tool["name"]) and _DECLARES_WRITE.search(tool["behavior"]) and not _DECLARES_READ.search(tool["behavior"])
     )
 
 
@@ -223,7 +223,7 @@ def _lazy_reads(manager, env: str, state: dict, ledger: List[Dict[str, Any]], wr
             tool, args = entry.get("tool_name"), entry.get("arguments")
             args = json_object(args)
             key = json.dumps([tool, args], sort_keys=True, default=str)
-            if not isinstance(tool, str) or not isinstance(args, dict) or key in seen or not _is_read(tool.split("_", 1)[-1], writers):
+            if not isinstance(tool, str) or not isinstance(args, dict) or key in seen or not is_read_tool(tool.split("_", 1)[-1], writers):
                 continue
             seen.add(key)
             manager.close_client(client_id)
@@ -303,7 +303,7 @@ def _probe(manager, env: str, cases: Iterable[Tuple[dict, str, dict]], writers: 
                 continue # Any other crash would be blamed on the probed argument, not the guessed baseline
             after = manager.get_config(client_id)
             short = tool.split("_", 1)[-1]
-            if _is_read(short, writers) and before != after:
+            if is_read_tool(short, writers) and before != after:
                 writes.append(f"{short}({json.dumps(base, ensure_ascii=False)}) changed {_changed_paths(before, after)}")
             if before != after and not is_tool_error(baseline):
                 for error in set(collection_errors(policy, after)) - set(collection_errors(policy, before)):
@@ -503,18 +503,19 @@ def public_contract(manager, env: str) -> dict:
             "state": [strip(model.model_json_schema()) for model in manager._servers[env]["database_schema"]]}
 
 
-def contract_drift(frozen: dict, current: dict) -> List[str]:
-    """A repair's changes to the public interface, as one finding."""
+def contract_drift(frozen: dict, current: dict, *, additive: bool = False) -> List[str]:
+    """A repair's changes to the public interface, as one finding; ``additive`` allows new tools."""
     old, new = frozen["tools"], current["tools"]
-    changes = [f"added {name}" for name in sorted(set(new) - set(old))]
+    changes = [] if additive else [f"added {name}" for name in sorted(set(new) - set(old))]
     changes += [f"removed {name}" for name in sorted(set(old) - set(new))]
     changes += [f"changed parameters of {name}" for name in sorted(set(old) & set(new)) if old[name] != new[name]]
     if frozen["state"] != current["state"]:
         changes.append("changed the state schema")
     if not changes:
         return []
-    return ["A repair keeps the public interface and state schema exactly; fix defects inside the existing "
-            "tools and restore this revision's interface changes: " + "; ".join(changes[:MAX_REPORTED])]
+    scope = "may add tools but keeps every existing tool" if additive else "keeps the public interface"
+    return [f"A repair {scope} and the state schema exactly; restore this revision's interface changes: "
+            + "; ".join(changes[:MAX_REPORTED])]
 
 
 def run_checks(manager, env: str, writers: frozenset = frozenset()) -> List[str]:

@@ -4,7 +4,7 @@ from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 from dotenv import load_dotenv
@@ -25,7 +25,7 @@ from src.gen.env_gen.prompts import (
     RESEARCH_AGENT_USER_PROMPT,
     DRAFT_AGENT_USER_PROMPT,
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT, CODE_REVISE_PROMPT,
-    AGENT_JUDGE_USER_PROMPT, AGENT_REJUDGE_USER_PROMPT, AGENT_JUDGE_PROMPT, JUDGE_REPAIR_SCOPE,
+    AGENT_JUDGE_USER_PROMPT, AGENT_REJUDGE_USER_PROMPT, AGENT_JUDGE_PROMPT,
 )
 from src.gen.env_gen.instructions import (
     get_research_agent_instructions,
@@ -219,8 +219,8 @@ class EnvGenContext:
     iterations: int = 0
     strict_checks: bool = False # Revisions cannot be admitted when a required checker fails
     accepted_findings: List[str] = field(default_factory=list) # A revision's baseline findings do not block it
-    baseline_probe: Optional[Callable] = None # Judge-call probe on the published source, for a revision
     frozen_contract: Optional[dict] = None # A revision's public interface, which every candidate keeps
+    additive: bool = False # A revision may add tools to its frozen interface
 
     # Judge
     judge_prompt: str = ""
@@ -250,7 +250,7 @@ class EnvGen(Gen):
 
     @classmethod
     def for_revision(cls, config: EnvGenConfig) -> "EnvGen":
-        """Load only the Code/Judge editor; revise creates its private runtime."""
+        """Load only the CodeAgent editor; revise creates its private runtime."""
         return cls(config, revision_only=True)
 
     def load_models(self):
@@ -259,7 +259,8 @@ class EnvGen(Gen):
             self.research_model = self._load_model(self.config.research_model)
             self.draft_model = self._load_model(self.config.draft_model, replay_reasoning=False)
         self.code_model = self._load_model(self.config.code_model, replay_reasoning=False)
-        self.judge_model = self._load_model(self.config.judge_model)
+        if not self.revision_only:
+            self.judge_model = self._load_model(self.config.judge_model)
 
     def load_agents(self):
         """Load and initialize agents using OpenAI Agent SDK."""
@@ -284,12 +285,13 @@ class EnvGen(Gen):
             instructions=CODE_AGENT_PROMPT,
             tools=[write_code, edit_code, read_code],
         )
-        self.judge_agent = Agent(
-            name="JudgeAgent",
-            model=self.judge_model,
-            model_settings=self._load_model_setting(max_tokens=self.config.judge_max_tokens),
-            instructions=get_agent_judge_instructions,
-        )
+        if not self.revision_only:
+            self.judge_agent = Agent(
+                name="JudgeAgent",
+                model=self.judge_model,
+                model_settings=self._load_model_setting(max_tokens=self.config.judge_max_tokens),
+                instructions=get_agent_judge_instructions,
+            )
 
     def _rejudge_fields(self, context: EnvGenContext) -> Dict[str, str]:
         """Previous results and the revision diff for the rejudge prompt."""
@@ -421,8 +423,6 @@ class EnvGen(Gen):
                 prompt = AGENT_JUDGE_USER_PROMPT.format(**fields)
             else:
                 prompt = AGENT_REJUDGE_USER_PROMPT.format(**fields, **self._rejudge_fields(context))
-            if context.frozen_contract is not None:
-                prompt += JUDGE_REPAIR_SCOPE
         trajectory.append({"role": "user", "content": prompt})
 
         # Run the tool agentic loop
@@ -699,7 +699,7 @@ class EnvGen(Gen):
         )
         findings = [finding for finding in findings if finding not in context.accepted_findings]
         drift = [] if context.frozen_contract is None else contract_drift(
-            context.frozen_contract, public_contract(self.tool_manager, env_name))
+            context.frozen_contract, public_contract(self.tool_manager, env_name), additive=context.additive)
         findings += drift
         repeated, context.check_findings = findings == context.check_findings, findings
         if findings and not repeated:
@@ -708,6 +708,10 @@ class EnvGen(Gen):
             return self._route_code_revision(context, self._check_feedback(findings), judged=False)
         if drift: # Deterministic, so a Judge cannot clear it; validation would reject the candidate anyway
             raise RuntimeError(f"The revision kept its interface changes after a bounce: {drift[0]}")
+        if context.frozen_contract is not None: # A revision is admitted by its caller's witness and replays
+            if findings:
+                raise RuntimeError(f"The revision repeats its check findings after a bounce: {findings[0]}")
+            return EnvGenState.Terminated
         if findings: # The coder could not clear them; a false positive must not end the run without a Judge
             self.logger.logger.warning("⚠️  %s repeats its check findings; judging anyway", env_name)
         return EnvGenState.Judging
@@ -791,10 +795,6 @@ class EnvGen(Gen):
             declared_writers(context.sketch),
             strict=context.strict_checks,
         )
-        if verdict.check_findings and context.baseline_probe is not None:
-            known = await self._checks(context.baseline_probe, default_state, verdict.tool_ledger,
-                                       declared_writers(context.sketch))
-            verdict.check_findings = [item for item in verdict.check_findings if item not in known]
         if verdict.check_findings:
             verdict.decision = False
             verdict.feedback = "\n".join(
@@ -829,9 +829,9 @@ class EnvGen(Gen):
         self, *, env_name: str, source: bytes, sketch: dict, feedback: str,
         staging_folder: Path, research_report: str = "",
         guidelines: Optional[List[str]] = None, accepted_findings: Optional[List[str]] = None,
-        baseline_probe: Optional[Callable] = None,
+        additive: bool = False,
     ) -> CandidateRevision:
-        """Revise existing source with Code/Judge without publishing any library artifacts.
+        """Revise existing source with the CodeAgent and deterministic checks, publishing nothing.
 
         Source, tool registrations, sessions and every EnvGen output path belong
         to an isolated worker. Stage logs still go to this generator's configured
@@ -870,7 +870,7 @@ class EnvGen(Gen):
             config=worker.config, id=revision_id, env_name=env_name,
             research_report=research_report, sketch=deepcopy(sketch),
             guidelines=guidelines, code=original_code, code_prev=original_code,
-            strict_checks=True, accepted_findings=list(accepted_findings or []), baseline_probe=baseline_probe,
+            strict_checks=True, accepted_findings=list(accepted_findings or []), additive=additive,
             state=EnvGenState.Coding,
         )
         error = None
@@ -897,31 +897,20 @@ class EnvGen(Gen):
                 finally:
                     worker.context_manager.close_session(context.id)
 
-        passed = (
-            error is None and context.state == EnvGenState.Terminated
-            and context.verdict is not None and context.verdict.decision
-            and not context.verdict.incomplete and not context.judge_incomplete
-            and not context.verdict.check_findings and not context.check_findings
-        )
+        passed = error is None and context.state == EnvGenState.Terminated
         changed = context.code.encode("utf-8") != source
         admitted = passed and changed
         outcome = "admitted" if admitted else "unchanged" if passed else "aborted" if error else "max_iterations"
         reason = (
             f"{type(error).__name__}: {error}" if error else
             "The candidate did not change the implementation." if passed and not changed else
-            "" if admitted else
-            f"ended in state={context.state.value}" + (f"; last verdict: {context.verdict.feedback}" if context.verdict else "")
+            "" if admitted else f"ended in state={context.state.value}"
         )
         admission = {
             "env_name": env_name, "admitted": admitted, "registered": False,
-            "outcome": outcome, "reason": reason[:REASON_CHARS],
-            "iterations": context.iterations, "judge_rounds": context.judge_round,
-            "incomplete": context.judge_incomplete,
-            "code_sha256": sha256_text(context.code),
-            "finished_at": utc_now(), "guidelines": guidelines,
+            "outcome": outcome, "reason": reason[:REASON_CHARS], "iterations": context.iterations,
+            "code_sha256": sha256_text(context.code), "finished_at": utc_now(),
             "check_findings": context.check_findings,
-            "scenarios": [{"schema": context.default_state, **verdict_artifact(context.verdict),
-                           "attempts": context.judge_attempts}],
         }
         return CandidateRevision(env_name, context.code.encode("utf-8"), context.sketch, admission)
 
