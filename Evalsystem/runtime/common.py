@@ -134,8 +134,9 @@ def call_tools(
                 client_id = f"{env}-{session_id}"
                 tool_manager.get_or_create_client(client_id, initial_state.get(env, {}))
                 client_ids[env] = client_id
-            result = (tool_manager.call_tool(client_id, name, arguments) if execution_events is None
-                      else tool_manager.call_tool(client_id, name, arguments, raise_execution_errors=True))
+            # Match SolverAgent: tool errors are observations, including the manager's
+            # timeout response. Client setup failures still enter the exception path.
+            result = tool_manager.call_tool(client_id, name, arguments)
             results.append(result)
             if execution_events is not None:
                 execution_events.append({"name": name, "arguments": arguments, "raw_result": result})

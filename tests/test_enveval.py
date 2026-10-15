@@ -196,6 +196,31 @@ class EnvEvalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['status'], 'error')
         self.assertEqual(read(self.directory / 'r.json')['final_state']['Test']['value'], 1)
 
+    async def test_tool_error_returns_to_solver_without_infrastructure_retry(self):
+        def broken(**arguments):
+            raise KeyError('debtor_id')
+        executor = EvaluationToolManager.__new__(EvaluationToolManager)
+        executor._clients = {'client': {'tools': {'add': broken}}}
+        manager = Manager()
+        manager.call_tool = lambda cid, name, arguments, **kwargs: executor.call_tool(
+            'client', name, arguments, **kwargs)
+        client = FakeBackend([
+            ([ToolCall(name='test_add', arguments='{}')], '', False, None),
+            ([], 'Could not use the debtor filter.', False, None),
+        ])
+        try:
+            result = await rollout(task(), self.model, self.runtime, manager, 0,
+                                   self.directory / 'tool_error.json', client)
+            self.assertEqual(result['status'], 'complete')
+            self.assertEqual(result['termination_reason'], 'assistant_final')
+            self.assertEqual(result['num_rejected_calls'], 1)
+            self.assertIn("Error calling test_add: 'debtor_id'", client.messages[2]['content'])
+            self.assertEqual(result['final_state']['Test']['value'], 0)
+            from Evalsystem.evaluation.grade import attempt_trajectory
+            self.assertEqual(attempt_trajectory(result)[0]['result'], "Error calling test_add: 'debtor_id'")
+        finally:
+            executor._clients.clear()
+
     def test_no_grade_gate_or_private_leak_and_frozen_history(self):
         first = {'query': 'first', 'covered': ['p'], 'grade_status': 'failed',
                  'reference': {'trajectory': [{'role': 'user', 'content': 'first'}, {'role': 'assistant', 'content': 'prior answer'}]}}
@@ -375,14 +400,101 @@ class EnvEvalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report['groups'][0]['success_rate'], 3 / 8)
         self.assertEqual(report['groups'][0]['construction_difficulty']['level'], 'high')
         self.assertEqual(report['models']['fake']['success_rate'], 3 / 8)
+        self.assertEqual(report['models']['fake']['pass_at_k']['8'], 1.0)
         output = io.StringIO()
         Terminal(console=Console(file=output, width=120)).summary(report, self.directory)
         for rendered in [output.getvalue(), (self.directory / 'summary_primary.md').read_text()]:
             self.assertIn('3/8', rendered)
             self.assertIn('37.5%', rendered)
             self.assertIn('high', rendered)
-            self.assertNotIn('pass@', rendered)
+            self.assertIn('pass@8', rendered)
         self.assertIn('multiple conditions', (self.directory / 'summary_primary.md').read_text())
+        (self.directory / 'judgments/primary/task-0000__fake__007.json').unlink()
+        incomplete = summarize(self.directory)
+        self.assertIsNone(incomplete['models']['fake']['pass_at_k']['8'])
+        self.assertEqual(incomplete['groups'][0]['planned'], 8)
+
+    def test_results_json_preserves_pending_samples_history_and_stale_grade(self):
+        from Evalsystem.core.results import export_results
+        source = {**task(), 'query': 'Add one', 'source': {'rl_jsonl': 'train.jsonl', 'row': 0}}
+        manifest = {'config': {'solvers': [dict(self.model, n_samples=8)], 'judge_modes': ['grade']},
+                    'planned_attempts': 8}
+        name = 'task-0000__fake__000.json'
+        record = {'session_id': 'current', 'status': 'complete', 'final_reply': 'done',
+                  'steps': [{'turn': 0, 'assistant_message': {'content': 'using a tool'},
+                             'tool_calls': [{'name': 'test_add', 'arguments': '{"amount":1}'}],
+                             'tool_results': [{'name': 'test_add', 'raw': '{"value":1}', 'visible': 'short'}]}]}
+        write(self.directory / 'attempts' / name, record)
+        write(self.directory / 'attempts/history' / name.removesuffix('.json') / '0000.json',
+              {'status': 'error', 'error': 'request failed', 'steps': []})
+        write(self.directory / 'judgments/grade' / name,
+              {'status': 'complete', 'attempt_session_id': 'old', 'verdict': {'success': True}})
+        result = export_results(self.directory, manifest, [source])
+        samples = result['tasks'][0]['samples']
+        self.assertEqual(len(samples), 8)
+        self.assertEqual(samples[7]['status'], 'pending')
+        self.assertEqual(samples[0]['previous_attempts'][0]['error'], 'request failed')
+        self.assertFalse(samples[0]['judgments']['grade']['applies_to_current_attempt'])
+        self.assertEqual(samples[0]['trajectory'][0]['tool_calls'][0]['arguments'], {'amount': 1})
+        self.assertEqual(samples[0]['trajectory'][0]['tool_results'][0]['result'], {'value': 1})
+        self.assertEqual(read(self.directory / 'results.json'), result)
+        report = read(self.directory / 'report.json')
+        self.assertEqual(report['format'], 'evalsystem-report')
+        self.assertEqual(len(report['tasks'][0]['samples']), 8)
+        self.assertEqual(report['tasks'][0]['samples'][7]['status'], 'pending')
+        self.assertFalse(report['tasks'][0]['samples'][0]['judgments']['grade']['applies_to_current_attempt'])
+        self.assertNotIn('initial_state', report['tasks'][0])
+        self.assertNotIn('trajectory', report['tasks'][0]['samples'][0])
+
+    def test_progress_saves_total_and_does_not_double_count_retries(self):
+        display = Terminal('progress', console=Console(file=io.StringIO(), force_terminal=False))
+        display.task_totals = {'task-0000': 2}
+        label = 'task-0000__fake__000'
+        with display.record_to(self.directory / 'console.log', 'run'):
+            with display.progress('ROLLOUT', 2):
+                display.emit('start', label)
+                display.emit('finish', label, record={'status': 'error'})
+                display.emit('retry', label)
+                display.emit('start', label)
+                display.emit('finish', label, record={'status': 'complete'})
+                display.emit('skip', 'task-0000__fake__001', reason='saved')
+                display.emit('skip', 'task-0000__fake__001', reason='saved')
+        saved = read(self.directory / 'progress.json')
+        self.assertEqual(saved['total'], 2)
+        self.assertEqual(saved['processed'], 2)
+        self.assertEqual(saved['counts']['complete'], 1)
+        self.assertEqual(saved['counts']['error'], 0)
+        self.assertIn('任务 1/1', saved['progress_bar'])
+
+    async def test_sglang_length_reports_the_limit_that_was_reached(self):
+        class Response:
+            def __init__(self, count):
+                self.count = count
+            def raise_for_status(self):
+                pass
+            def json(self):
+                return {'text': 'done', 'meta_info': {'finish_reason': {'type': 'length'},
+                        'output_token_logprobs': [[0.0, 100 + i, 'x'] for i in range(self.count)]}}
+        class Http:
+            async def post(self, url, json):
+                return Response(json['sampling_params']['max_new_tokens'])
+        for cap, remaining, context, expected in (
+            (3, 100, 100, 'response_truncated'), (10, 100, 3, 'context_budget'),
+            (10, 2, 100, 'generation_budget'), (10, 2, 3, 'generation_budget'),
+        ):
+            with self.subTest(reason=expected, context=context):
+                client = object.__new__(SGLangBackend)
+                client.config = {'endpoint': 'http://unused', 'generation': {'max_new_tokens': cap}}
+                client.runtime = {'rollout_max_context_len': context, 'rollout_max_response_len': remaining,
+                                  'stop_tokens': []}
+                client.model_info = {'model_path': 'fake'}
+                client.tokens, client.messages, client.tools = [1], [], []
+                client.usage = {'prompt_tokens': 0, 'completion_tokens': 0}
+                client.retry_events, client.client = [], Http()
+                client.tokenizer, client.eos = object(), '</s>'
+                client.parser = get_tool_parser('qwen3_coder')
+                result = await client.generate(remaining)
+                self.assertEqual(result['reason'], expected)
 
     def test_grade_reward_mean_is_separate_from_judge_success_rate(self):
         write(self.directory / 'manifest.json', {'config': {'solvers': [self.model]}})
@@ -542,17 +654,18 @@ class EnvEvalTests(unittest.IsolatedAsyncioTestCase):
                                    http_client=httpx.AsyncClient(transport=httpx.MockTransport(serve)))
         return model, client
 
-    def test_luna_request_settings_follow_gen_role_defaults(self):
+    def test_luna_request_settings_preserve_frozen_gen_alignment(self):
         import os
         from types import SimpleNamespace
         from src.gen import Gen
         from src.gen.query_gen.run import QueryGenConfig
-        teacher = QueryGenConfig(save_folder=self.directory / 'queries')
+        # Preserve the measured evaluation settings as generation defaults evolve.
+        teacher = QueryGenConfig(save_folder=self.directory / 'queries',
+                                 reasoning_effort='medium', request_timeout=1800)
         gen = SimpleNamespace(config=teacher, template=SimpleNamespace(native_tool_calls=True))
         with patch.dict(os.environ, {'OPENAI_MODEL': 'openai/fake', 'OPENAI_BASE_URL': 'http://mock/v1'}):
             config = load(ROOT / 'Evalsystem/configs/rl_openai.yaml', input_path='fake.jsonl')
-        for model, cap in ((config['solvers'][0], teacher.propose_max_tokens),
-                           (config['judge'], teacher.judge_max_tokens)):
+        for model, cap in ((config['solvers'][0], 131072), (config['judge'], 32768)):
             with self.subTest(role=model.get('name', 'judge')):
                 settings = Gen._load_model_setting(gen, max_tokens=cap)
                 self.assertEqual(model['api_mode'], 'responses')
@@ -773,6 +886,44 @@ class EnvEvalTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             load_tasks([{'rl_jsonl': str(path)}, {'rl_jsonl': str(path), 'row': 0}])
 
+    def test_rl_difficulty_preserves_probe_metadata_and_legacy_labels(self):
+        row = {'prompt': task()['messages'], 'metadata': {
+            'envs': ['Test'], 'initial_state': task()['initial_state'],
+            'environment_config_path': 'registry.json', 'metrics': {'difficulty': 'high'},
+            'difficulty': {'level': 'easy', 'source': 'solver_probe', 'probe_calls': 23,
+                           'probe_failed_checks': 0, 'levers': ['history']}}}
+        path = self.directory / 'difficulty.jsonl'
+        path.write_text(json.dumps(row) + '\n')
+        selected = load_tasks([{'rl_jsonl': str(path)}])[0]
+        self.assertEqual(selected['private']['construction_difficulty'], row['metadata']['difficulty'])
+        self.assertEqual(selected['messages'], row['prompt'])
+        selected['private']['construction_difficulty']['levers'].append('changed')
+        self.assertEqual(selected['private']['training_metadata']['difficulty']['levers'], ['history'])
+        del row['metadata']['difficulty']
+        path.write_text(json.dumps(row) + '\n')
+        legacy = load_tasks([{'rl_jsonl': str(path)}])[0]
+        self.assertEqual(legacy['private']['construction_difficulty'],
+                         {'level': 'high', 'source': 'QueryGen Forward Judge'})
+
+    def test_generation_grade_still_excludes_closing_reply(self):
+        from src.gen.grade_gen.grade import compile_grade_fcn
+        code = """CONSTRAINTS = []
+SUBGOALS = [{'id': 'reply', 'description': 'Report done'}]
+def evaluate(trajectory, initial_state, final_state):
+    passed = any(event['name'] == 'final_reply' and event['result'] == 'done' for event in trajectory)
+    return {'constraints': [], 'subgoals': [{'id': 'reply', 'passed': passed, 'evidence': {'saw_reply': passed}}]}
+"""
+        events = [{'call_id': 0, 'name': 'final_reply', 'arguments': None, 'result': 'done'}]
+        before = copy.deepcopy(events)
+        grader = compile_grade_fcn(code)
+        generation = grader.evaluate(events, {}, {})
+        independent = grader.evaluate(events, {}, {}, include_final_reply=True)
+        self.assertEqual(generation.error, '')
+        self.assertEqual(independent.error, '')
+        self.assertFalse(generation.success)
+        self.assertTrue(independent.success)
+        self.assertEqual(events, before)
+
     def test_rl_missing_state_and_refinement_are_not_silently_changed(self):
         row = {'prompt': task()['messages'], 'metadata': {'envs': ['Test'],
             'environment_config_path': 'registry.json', 'initial_state': {}}}
@@ -927,6 +1078,7 @@ def evaluate(trajectory, initial_state, final_state):
             snapshot = records / 'implementation/Evalsystem'
             self.assertTrue((snapshot / 'run.py').exists())
             self.assertFalse((snapshot / 'output').exists())
+            self.assertFalse((snapshot / 'view').exists())
             self.assertTrue((run_dir / 'README.md').exists())
             self.assertFalse((run_dir / 'manifest.json').exists())
             before = read(records / 'tasks.json')
@@ -1096,6 +1248,74 @@ def evaluate(trajectory, initial_state, final_state):
             await run_judges(self.directory, manifest, [task()], 'grade', mode='grade')
             self.assertEqual(output.read_bytes(), before)
         self.assertTrue((output.parent / 'implementation/Evalsystem/evaluation/grade.py').exists())
+
+    async def test_llm_resume_allows_only_concurrency_change(self):
+        from Evalsystem.run import run_judges
+        config = {'backend': 'api', 'model': 'fake-judge', 'concurrency': 2,
+                  'generation': {'temperature': 0.0}}
+        manifest = {'config': {'solvers': [dict(self.model, n_samples=1)], 'judge': config}}
+        name = 'task-0000__fake__000.json'
+        write(self.directory / 'attempts' / name,
+              {'session_id': 'current', 'status': 'complete'})
+        path = self.directory / 'judgments/primary' / name
+        write(path, {'attempt_session_id': 'current', 'status': 'complete',
+                     'verdict': {'success': True, 'task_issues': []}})
+        before = path.read_bytes()
+        with patch('Evalsystem.evaluation.judge.APIBackend',
+                   side_effect=AssertionError('Completed judgments must not call the API')):
+            await run_judges(self.directory, manifest, [task()], 'primary')
+            increased = dict(config, concurrency=5)
+            await run_judges(self.directory, manifest, [task()], 'primary', increased)
+            self.assertEqual(path.read_bytes(), before)
+            settings = path.parent / 'settings.json'
+            self.assertEqual(read(settings)['concurrency'], 5)
+            for changed in (dict(increased, model='different'),
+                            dict(increased, generation={'temperature': 1.0})):
+                with self.subTest(changed=changed):
+                    with self.assertRaisesRegex(ValueError, 'Judge settings changed'):
+                        await run_judges(self.directory, manifest, [task()], 'primary', changed)
+                    self.assertEqual(read(settings)['concurrency'], 5)
+                    self.assertEqual(path.read_bytes(), before)
+
+    async def test_llm_rejudge_keeps_original_grade_and_uses_requested_completion(self):
+        from Evalsystem.run import execute
+        source = dict(task(), query='Add one', source={'format': 'test'})
+        manifest = {'planned_attempts': 1, 'config': {
+            'solvers': [dict(self.model, n_samples=1, backend='api')],
+            'judge': {'backend': 'api', 'model': 'unused', 'concurrency': 1},
+            'judge_modes': ['grade'], 'runtime': self.runtime,
+            'metrics': {'pass_k': [1, 8]}}}
+        write(self.directory / 'manifest.json', manifest)
+        write(self.directory / 'tasks.json', [source])
+        name = 'task-0000__fake__000.json'
+        write(self.directory / 'attempts' / name, {
+            'session_id': 'current', 'status': 'complete', 'steps': [],
+            'termination_reason': 'assistant_final'})
+        write(self.directory / 'judgments/grade/settings.json', {'backend': 'grade'})
+        grade_path = self.directory / 'judgments/grade' / name
+        write(grade_path, {'attempt_session_id': 'current', 'status': 'error',
+                          'error': 'original grader failed'})
+        before = grade_path.read_bytes()
+        for judge_id in ('primary', 'review2'):
+            with self.subTest(judge_id=judge_id):
+                write(self.directory / 'judgments' / judge_id / name, {
+                    'attempt_session_id': 'current', 'status': 'complete',
+                    'verdict': {'success': True, 'task_issues': []}})
+                with patch('Evalsystem.evaluation.judge.APIBackend',
+                           side_effect=AssertionError('No new API or Grade execution')):
+                    result = await execute(self.directory, command='judge',
+                                           judge_mode='llm', judge_id=judge_id)
+                self.assertTrue(result['complete'])
+                self.assertEqual(result['exit_code'], 0)
+                self.assertEqual(grade_path.read_bytes(), before)
+                self.assertFalse((self.directory / 'judgments' / (judge_id + '_grade')).exists())
+                bundle = read(self.directory / 'results.json')
+                self.assertEqual(set(bundle['summary']), {'llm', 'grade'})
+                judgments = bundle['tasks'][0]['samples'][0]['judgments']
+                self.assertEqual(judgments['grade']['status'], 'error')
+                self.assertTrue(judgments['llm']['verdict']['success'])
+                self.assertEqual(result['comparison']['grade_id'], 'grade')
+                self.assertEqual(result['comparison']['samples'][0]['grade'], 'error')
 
     def test_two_judges_compare_same_session_and_preserve_missing(self):
         from Evalsystem.evaluation.compare import compare_judges

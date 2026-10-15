@@ -61,16 +61,17 @@ def _load_rl_tasks(selection):
                 registry = selection.get('environment_config') or meta.get('environment_config_path')
                 if not registry:
                     raise ValueError(f'{path}:{line_number}: missing environment_config_path')
+                difficulty = meta.get('difficulty')
+                if not isinstance(difficulty, dict) or not difficulty.get('level'):
+                    legacy_level = (meta.get('metrics') or {}).get('difficulty')
+                    difficulty = {'level': legacy_level, 'source': 'QueryGen Forward Judge'} if legacy_level else None
                 tasks.append({'source': {'format': format_name, 'rl_jsonl': str(Path(path).resolve()),
                                          'row': row_index, 'line': line_number, 'dataset_id': row.get('id')},
                               'query': query, 'messages': copy.deepcopy(messages),
                               'envs': copy.deepcopy(envs), 'initial_state': copy.deepcopy(state),
                               'opening_time': meta.get('start_time'), 'registry_source': registry,
                               'private': {'label': row.get('label'), 'reward_model': row.get('reward_model'),
-                                          'construction_difficulty': {
-                                              'level': (meta.get('metrics') or {}).get('difficulty'),
-                                              'source': 'QueryGen Forward Judge',
-                                          } if (meta.get('metrics') or {}).get('difficulty') else None,
+                                          'construction_difficulty': copy.deepcopy(difficulty),
                                           'training_metadata': {k: v for k, v in meta.items() if k not in
                                               ('initial_state', 'envs', 'environment_config_path')}}})
                 matched = True

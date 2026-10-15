@@ -369,6 +369,7 @@ class GradeFCN:
 
     def evaluate(
         self, trajectory: list[dict], initial_state: dict, final_state: dict | None = None,
+        *, include_final_reply: bool = False,
     ) -> GradeReport:
         try:
             # Isolate inputs: generated code must never mutate shared caller state
@@ -380,8 +381,11 @@ class GradeFCN:
                     "initial_state and final_state are required by this grade function"
                 )
 
-            # Graders see tool use only: the final reply is prose and never graded
-            normalized = [event for event in normalize_trajectory(trajectory) if event["name"] != FINAL_REPLY]
+            # Generation grades tool use only. Independent evaluation can retain the
+            # actual closing reply for saved tasks whose grader checks that deliverable.
+            normalized = normalize_trajectory(trajectory)
+            if not include_final_reply:
+                normalized = [event for event in normalized if event["name"] != FINAL_REPLY]
             with _execution_deadline(self.execution_timeout):
                 raw = self.evaluate_fn(normalized, initial_state, final_state)
             if not isinstance(raw, dict):

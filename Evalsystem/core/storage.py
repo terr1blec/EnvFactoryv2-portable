@@ -42,11 +42,14 @@ def evidence_dir(run_dir):
 def write_run_readme(run_dir, manifest, tasks):
     """One human entry point; evidence files remain lossless and independently usable."""
     modes = manifest['config'].get('judge_modes', ['llm'])
+    summary_name = 'summary_primary.md' if 'llm' in modes else 'summary_grade.md'
     lines = ['# 本次评测', '',
              f'创建时间：{manifest["created_at"]}。{len(tasks)} 道任务，计划 {manifest["planned_attempts"]} 次独立采样。', '',
-             '先看 **summary_primary.md** 了解结果，再看 **console.log** 了解运行过程。准备后尚未执行时没有结果汇总。', '',
+             f'先看 **results.json** 检查整批轨迹与评分，**{summary_name}** 查看统计，**progress.json** 查看进度。准备后尚未执行时采样标为 pending。', '',
              '| 入口 | 内容 |', '| --- | --- |',
-             '| [结果汇总](summary_primary.md) | 通过数/总次数、通过率、Grade 平均 reward、异常；每次汇总更新 |',
+             '| [整批结果](results.json) | 按任务和采样组织的输入、逐轮调用／返回、最终答复／状态和评分；准备及汇总时更新 |',
+             '| [实时进度](progress.json) | 当前阶段的采样进度条、完整任务数和异常数；每次采样事件更新 |',
+             f'| [结果汇总]({summary_name}) | 通过数/总次数、通过率、Grade 平均 reward、异常；每次汇总更新 |',
              '| [终端记录](console.log) | 按运行顺序追加；包含命令与时间，不含动态刷新控制码 |',
              '| [原始记录](details/) | 输入、环境与代码快照、逐次执行和判分；排查问题时再打开 |']
     if 'grade' in modes:
@@ -56,7 +59,10 @@ def write_run_readme(run_dir, manifest, tasks):
     lines.extend(['', '## 模型与任务', ''])
     for model in manifest['config']['solvers']:
         lines.append(f'- {model["name"]}：`{model["model"]}`，每题 {model["n_samples"]} 次。')
-    lines.append(f'- LLM Judge：`{manifest["config"]["judge"]["model"]}`。判分模式：{manifest["config"].get("judge_modes", ["llm"])}。')
+    if 'llm' in modes:
+        lines.append(f'- LLM Judge：`{manifest["config"]["judge"]["model"]}`。判分模式：{modes}。')
+    else:
+        lines.append('- 判分方式：数据自带的原始 Grade；本次不调用 LLM Judge。')
     lines.extend(['', '| 任务 | 环境 | 输入来源 |', '| --- | --- | --- |'])
     for task in tasks:
         source = task['source']

@@ -8,8 +8,9 @@ export PYTHONUNBUFFERED=1
 export LITELLM_LOCAL_MODEL_COST_MAP=True
 export QWEN_CHECKPOINT=${QWEN_CHECKPOINT:-/data/002/models/Qwen3.5-35B-A3B}
 export QWEN_ENDPOINT=http://127.0.0.1:${SGLANG_PORT:-30000}
-CONFIG=${EVAL_CONFIG:-Evalsystem/configs/iter6_qwen35_pass4.yaml}
-RUN_DIR=${EVAL_RUN_DIR:-$ROOT/Evalsystem/output/runs/qwen35_iter6_pass4_0930}
+CONFIG=${EVAL_CONFIG:-Evalsystem/configs/slime_20261014_qwen35_pass8.yaml}
+RUN_DIR=${EVAL_RUN_DIR:-$ROOT/Evalsystem/output/runs/qwen35_slime_pass8_1014}
+export TOOLAGENT_ROOT=${TOOLAGENT_ROOT:-$ROOT/Evalsystem/evaldata/toolagent_slime_rl_20261014-1}
 LOG_DIR="$ROOT/Evalsystem/output/services/$(basename "$RUN_DIR")"
 mkdir -p "$LOG_DIR"
 cp "${BASH_SOURCE[0]}" "$LOG_DIR/runner.sh"
@@ -55,26 +56,22 @@ devices = [{'name': torch.cuda.get_device_name(i),
 print('GPU runtime:', versions, devices, flush=True)
 PY
 
-# Reuse the verified shared Python 3.12 EnvEval environment; workers have no PyPI access.
+# Reuse the installed evaluation environment; verify current imports without installing packages.
 EVAL_PYTHON="$ROOT/.venv/bin/python"
-"$EVAL_PYTHON" - "$ROOT/tmp/ailab1_repro_0930/requirements-local.txt" "$LOG_DIR" <<'PY'
+"$EVAL_PYTHON" - "$LOG_DIR" <<'PY'
 import importlib.metadata as metadata
 import json
 import sys
 from pathlib import Path
 
-versions = {}
-for line in Path(sys.argv[1]).read_text().splitlines():
-    if not line.strip() or line.startswith('#'):
-        continue
-    name, expected = line.split('==')
-    actual = metadata.version(name)
-    if actual != expected:
-        raise RuntimeError(f'{name}: installed {actual}, expected {expected}')
-    versions[name] = actual
-Path(sys.argv[2], 'eval-runtime.json').write_text(json.dumps(
+from Evalsystem.core.tasks import load_tasks
+from Evalsystem.runtime.backends import SGLangBackend
+from Evalsystem.evaluation.grade import grade_judge
+versions = {name: metadata.version(name) for name in
+            ('openai', 'openai-agents', 'httpx', 'transformers', 'rich', 'PyYAML', 'python-dotenv')}
+Path(sys.argv[1], 'eval-runtime.json').write_text(json.dumps(
     {'python': sys.version, 'versions': versions}, indent=2))
-print('EnvEval shared environment verified', flush=True)
+print('EnvEval runtime imports verified:', versions, flush=True)
 PY
 export TRITON_CACHE_DIR=/tmp/toolagent-sglang-triton
 
@@ -119,8 +116,8 @@ PY
 # A separate one-attempt smoke must finish without infrastructure errors.
 SMOKE_DIR="${RUN_DIR}_smoke"
 "$EVAL_PYTHON" -m Evalsystem --config "$CONFIG" \
-    --input ToolAgent_iter6_20260928/exports/query_6e8e0ab5f79d40db89828e46b1a2bd07_slime_rl.jsonl \
-    --row 0 --samples 1 --judge-mode grade --run-dir "$SMOKE_DIR" --display normal
+    --input "$TOOLAGENT_ROOT/toolagent_slime_val.jsonl" \
+    --row 0 --samples 1 --judge-mode grade --run-dir "$SMOKE_DIR" --display progress
 
 "$EVAL_PYTHON" - "$SMOKE_DIR" <<'PY'
 import json
@@ -133,6 +130,5 @@ if len(attempts) != 1 or attempts[0]['status'] != 'complete':
 print('Smoke termination:', attempts[0]['termination_reason'], flush=True)
 PY
 
-# Preserve the three original tasks and four samples. API judging runs on an API-connected host.
-"$EVAL_PYTHON" -m Evalsystem rollout --config "$CONFIG" --run-dir "$RUN_DIR" --display normal
-"$EVAL_PYTHON" -m Evalsystem judge --run-dir "$RUN_DIR" --judge-mode grade --display normal
+# Eight independent samples for all 128 phase tasks; original Grade stays on the GPU job host.
+"$EVAL_PYTHON" -m Evalsystem --config "$CONFIG" --run-dir "$RUN_DIR" --display progress

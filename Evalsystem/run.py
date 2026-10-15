@@ -21,6 +21,7 @@ from .evaluation.prompts import JUDGE_PROMPT
 from .runtime.rollout import rollout
 from .core.storage import archive, now, read, write, evidence_dir, write_run_readme
 from .core.tasks import freeze_tasks, load_tasks, make_manager
+from .core.results import export_results
 from .ui.terminal import Terminal
 
 
@@ -52,7 +53,7 @@ def prepare(config_path, run_dir, **overrides):
     # Save the implementation used, including uncommitted/new EnvEval files; no hashes needed.
     for folder in ('Evalsystem',):
         shutil.copytree(ROOT / folder, run_dir / 'implementation' / folder,
-                        ignore=shutil.ignore_patterns('__pycache__', 'output'))
+                        ignore=shutil.ignore_patterns('__pycache__', 'output', 'view'))
     for source in ('src/tools/tool_manager.py', 'src/tools/tool_parser.py', 'src/data/process_data.py',
                    'src/gen/grade_gen/grade.py', 'src/gen/evidence.py',
                    'src/utils/code.py'):
@@ -64,6 +65,7 @@ def prepare(config_path, run_dir, **overrides):
                                     'planned_attempts': len(tasks) * sum(m['n_samples'] for m in cfg['solvers'])}
     write(run_dir / 'manifest.json', manifest)
     write_run_readme(output_dir, manifest, tasks)
+    export_results(run_dir, manifest, tasks, output_dir=output_dir)
 
 
 def failed_runs(path, session_id=None):
@@ -110,9 +112,9 @@ async def run_judges(run_dir, manifest, tasks, judge_id, judge_config=None, disp
     cfg = manifest['config']
     private = read(run_dir / 'private.json') if (run_dir / 'private.json').exists() else {}
     if mode == 'grade':
-        from .evaluation.grade import grade_judge
+        from .evaluation.grade import grade_judge, TRAJECTORY_CONTRACT
         config = {'backend': 'grade', 'execution_timeout_seconds': 10, 'concurrency': 1,
-                  'trajectory_contract': 'executed_calls_raw_results_and_current_final_reply_v1'}
+                  'trajectory_contract': TRAJECTORY_CONTRACT}
     else:
         config = copy.deepcopy(judge_config or cfg['judge'])
         if config.get('backend', 'api') != 'api':
@@ -122,12 +124,18 @@ async def run_judges(run_dir, manifest, tasks, judge_id, judge_config=None, disp
         if 'prompt' not in config:
             config['prompt'] = Path(config['prompt_path']).read_text() if config.get('prompt_path') else JUDGE_PROMPT
     settings_path = run_dir / 'judgments' / judge_id / 'settings.json'
-    if settings_path.exists() and read(settings_path) != config:
-        raise ValueError('Judge settings changed; choose a different --judge-id')
+    if settings_path.exists():
+        previous = read(settings_path)
+        # Worker count changes scheduling only; completed verdicts remain reusable.
+        if ({k: v for k, v in previous.items() if k != 'concurrency'}
+                != {k: v for k, v in config.items() if k != 'concurrency'}):
+            raise ValueError('Judge settings changed; choose a different --judge-id')
     if not settings_path.exists():
         # Rejudging can use newer code than the rollout's original implementation snapshot.
         for source in ('Evalsystem/evaluation/judge.py', 'Evalsystem/evaluation/prompts.py',
                        'Evalsystem/evaluation/grade.py', 'Evalsystem/runtime/backends.py',
+                       'Evalsystem/run.py', 'Evalsystem/core/results.py',
+                       'Evalsystem/evaluation/metrics.py', 'Evalsystem/evaluation/compare.py',
                        'src/gen/grade_gen/grade.py', 'src/gen/evidence.py', 'src/utils/code.py'):
             target = settings_path.parent / 'implementation' / source
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -234,18 +242,25 @@ async def execute(run_dir, *, command='run', judge_mode=None, judge_id='primary'
             for mode in modes:
                 with display.progress('GRADE FUNCTION' if mode == 'grade' else 'LLM JUDGE', manifest['planned_attempts']):
                     await run_judges(records_dir, manifest, tasks, judge_ids[mode], judge_config, display, mode)
+        report_modes = list(modes)
+        if ('llm' in modes and 'grade' not in modes
+                and (records_dir / 'judgments/grade/settings.json').exists()):
+            # Rejudge saved rollouts independently while retaining their original Grade.
+            report_modes.append('grade')
+            judge_ids['grade'] = 'grade'
         reports = {}
         comparison = None
-        for mode in modes:
+        for mode in report_modes:
             report = summarize(records_dir, judge_ids[mode], report_dir=run_dir)
             reports[mode] = report
             display.note(f'判分方式：{mode} · {judge_ids[mode]}', 'bold cyan')
             display.summary(report, run_dir)
-        if set(modes) == {'llm', 'grade'}:
+        export_results(records_dir, manifest, tasks, output_dir=run_dir, judge_ids=judge_ids, reports=reports)
+        if set(report_modes) == {'llm', 'grade'}:
             comparison = compare_judges(records_dir, run_dir, judge_ids['llm'], judge_ids['grade'])
             display.print(f'两种 Judge：{comparison["paired_valid"]}/{comparison["planned"]} 条可对照，{comparison["disagreements"]} 条分歧。')
         complete = (all(g['rollouts_complete'] == g['planned'] for g in next(iter(reports.values()))['groups'])
-                    if command == 'rollout' else all(r['complete'] for r in reports.values()))
+                    if command == 'rollout' else all(reports[mode]['complete'] for mode in modes))
         return {'run_dir': str(run_dir), 'complete': complete, 'exit_code': 0 if complete else 2,
                 'reports': reports, 'comparison': comparison}
 
@@ -299,8 +314,8 @@ async def main(argv=None):
     parser.add_argument('--config', type=Path, help='自定义评测 YAML')
     parser.add_argument('--backend', choices=['api', 'sglang'], help='新运行预设；默认 api；sglang 使用已有本地模型服务')
     parser.add_argument('--run-dir', type=Path, help='运行目录；新输入省略时自动创建时间戳目录')
-    parser.add_argument('--display', choices=['normal', 'full', 'quiet'], default='normal',
-                        help='normal: 固定仪表盘与步骤摘要，P暂停/方向键回看；full: 完整交互；quiet: 仅汇总')
+    parser.add_argument('--display', choices=['normal', 'full', 'quiet', 'progress'], default='normal',
+                        help='normal: 仪表盘与步骤摘要；progress: 整体进度条；full: 完整交互；quiet: 仅汇总')
     parser.add_argument('--judge-mode', choices=['llm', 'grade', 'both'], help='两种判分共用相同 rollout；新 RL 配置默认 both')
     parser.add_argument('--judge-id', default='primary')
     parser.add_argument('--judge-config', type=Path, help='独立重判使用的 Judge YAML')

@@ -12,7 +12,7 @@ from rich.table import Table
 from rich.text import Text
 from rich.progress_bar import ProgressBar
 
-from ..core.storage import now
+from ..core.storage import now, read, write
 from .activity import Activity, line, tool_name, result_summary
 
 
@@ -43,6 +43,10 @@ class Terminal:
         self.activity = Activity()
         self.tasks = {}
         self.phase_started = time.monotonic()
+        self.sample_states = {}
+        self.progress_path = None
+        self.phase_progress = {}
+        self.task_totals = {}
 
     def print(self, value, **kwargs):
         self.console.print(value, **kwargs)
@@ -55,6 +59,9 @@ class Terminal:
             yield
             return
         with path.open('a') as stream:
+            self.progress_path = path.parent / 'progress.json'
+            if self.progress_path.exists():
+                self.phase_progress = read(self.progress_path).get('phases', {})
             self.log_console = Console(file=stream, width=120, force_terminal=False,
                                        color_system=None, highlight=False, markup=False)
             self.log_console.print(Text(f'\n=== {now()} · {command} ==='))
@@ -67,13 +74,14 @@ class Terminal:
             finally:
                 self.log_console = None
                 self.transcript = None
+                self.progress_path = None
 
     @property
     def full(self):
         return self.display == 'full'
 
     def panel(self, title, body, color='cyan'):
-        if self.display != 'quiet':
+        if self.display not in ('quiet', 'progress'):
             self.print(Panel(body, title=Text(title), title_align='left',
                                      border_style=color, box=box.ROUNDED, padding=(0, 1)))
 
@@ -85,6 +93,7 @@ class Terminal:
         self.tasks = {t['id']: t for t in tasks}
         records_dir = records_dir or run_dir
         cfg = manifest['config']
+        self.task_totals = {task['id']: sum(model['n_samples'] for model in cfg['solvers']) for task in tasks}
         self.panel('EnvEval · 环境难度评测', Text(
             f'{command.upper()}  ·  {len(tasks)} 道任务  ·  {manifest["planned_attempts"]} 次计划采样\n'
             f'运行目录  {run_dir}\n输入快照  {records_dir / "tasks.json"}', style='bold cyan'))
@@ -150,6 +159,10 @@ class Terminal:
             self.panel('环境初态摘要 · 完整内容见 tasks.json / --display full', Group(*rows), 'green')
 
     def dashboard(self):
+        if self.display == 'progress':
+            return Panel(Group(Text(self.progress_text(), style='bold cyan'),
+                               ProgressBar(total=self.total, completed=sum(self.counts.values()))),
+                         title='EnvEval · 整体进度', border_style='cyan')
         if self.display == 'normal':
             return self.compact_dashboard()
         done = sum(self.counts.values())
@@ -171,6 +184,10 @@ class Terminal:
         self.phase_started = time.monotonic()
         self.active.clear()
         self.counts.clear()
+        self.sample_states.clear()
+        self.save_progress()
+        if self.display == 'progress' and not self.console.is_terminal:
+            self.print(Text(self.progress_text()))
         # Plain redirected logs keep every event without cursor control sequences.
         if self.console.is_terminal and self.display != 'quiet':
             with self.activity.keyboard(self.display == 'normal'), Live(
@@ -185,7 +202,58 @@ class Terminal:
             yield
         self.note(f'{phase} · ' + ' · '.join(f'{k} {v}' for k, v in self.counts.items()))
 
+    def progress_text(self):
+        done = sum(self.counts.values())
+        percent = done / self.total if self.total else 0
+        tasks_done = Counter(label.split('__')[0] for label, state in self.sample_states.items()
+                             if state not in ('running', 'retrying'))
+        complete_tasks = sum(tasks_done[task] >= total for task, total in self.task_totals.items())
+        width = 24
+        filled = int(width * percent)
+        bar = '#' * filled + '-' * (width - filled)
+        return (f'{self.phase} [{bar}] {done:,}/{self.total:,} ({percent:.1%})'
+                f' · 任务 {complete_tasks}/{len(self.task_totals)}'
+                f' · 正常结束 {self.counts["complete"]} · 故障 {self.counts["error"]}'
+                f' · 跳过 {self.counts["skipped"]}')
+
+    def save_progress(self):
+        if self.progress_path is None:
+            return
+        done = sum(self.counts.values())
+        tasks_done = Counter(label.split('__')[0] for label, state in self.sample_states.items()
+                             if state not in ('running', 'retrying'))
+        snapshot = {'updated_at': now(), 'phase': self.phase, 'total': self.total,
+                    'processed': done, 'counts': {state: self.counts[state] for state in
+                                                 ('complete', 'error', 'interrupted', 'skipped')},
+                    'total_tasks': len(self.task_totals),
+                    'completed_tasks': sum(tasks_done[task] >= total for task, total in self.task_totals.items()),
+                    'running': sum(state in ('running', 'retrying') for state in self.sample_states.values()),
+                    'progress_bar': self.progress_text()}
+        self.phase_progress[self.phase] = snapshot
+        write(self.progress_path, {**snapshot, 'phases': self.phase_progress})
+
+    def track_progress(self, event, label, data):
+        sample = label.split(' / ')[0]
+        if event == 'start':
+            state = 'running'
+        elif event == 'finish':
+            state = data['record']['status']
+        elif event == 'skip':
+            state = 'skipped'
+        elif event == 'retry':
+            state = 'retrying'
+        else:
+            return
+        self.sample_states[sample] = state
+        self.counts = Counter(state for state in self.sample_states.values() if state not in ('running', 'retrying'))
+        self.save_progress()
+
     def emit(self, event, label, **data):
+        self.track_progress(event, label, data)
+        if self.display == 'progress':
+            if event in ('finish', 'skip', 'retry') and not self.console.is_terminal:
+                self.print(Text(self.progress_text()))
+            return
         if self.display in ('normal', 'quiet'):
             if self.transcript:
                 self.transcript.emit(event, label, **data)
@@ -237,7 +305,6 @@ class Terminal:
             record = data['record']
             self.active.pop(label, None)
             status = record['status']
-            self.counts[status] += 1
             body = [Text(f'{status} · {record.get("termination_reason", "judge")} · '
                          f'{record.get("elapsed_seconds", 0):.1f}s · usage {record.get("usage", {})}')]
             color = 'green' if status == 'complete' else 'red'
@@ -253,11 +320,9 @@ class Terminal:
             self.panel(f'{label} · 结束', Group(*body), color)
         elif event == 'skip':
             self.active.pop(label, None)
-            self.counts['skipped'] += 1
             self.note(f'↷ {label} · {data["reason"]}')
         elif event == 'retry':
             # Progress counts samples, not extra executions of the same sample.
-            self.counts['error'] -= 1
             self.note(f'↻ {label} · 按配置重试', 'yellow')
 
     @staticmethod
@@ -365,7 +430,6 @@ class Terminal:
         elif event == 'finish':
             record = data['record']
             self.active.pop(label, None)
-            self.counts[record['status']] += 1
             verdict = record.get('verdict')
             if verdict:
                 status = 'TASK ISSUE' if verdict['task_issues'] else 'PASS' if verdict['success'] else 'FAIL'
@@ -384,10 +448,8 @@ class Terminal:
             self.activity_event(label, f'请求失败 {data["error"]} / HTTP {data["status"]}，{data["delay"]}s 后重试', style='yellow')
         elif event == 'skip':
             self.active.pop(label, None)
-            self.counts['skipped'] += 1
             self.activity_event(label, data['reason'], style='dim')
         elif event == 'retry':
-            self.counts['error'] -= 1
             self.activity_event(label, '按配置重试，旧记录已保留', style='yellow')
 
     def summary(self, report, run_dir):
@@ -403,7 +465,9 @@ class Terminal:
         rates = [Text(f'{name} 总计：{m["successes"]}/{m["planned_attempts"]} · 通过率 ' +
                       (f'{m["success_rate"]:.1%}' if m['success_rate'] is not None else '待判分完整')
                       + ' · Grade 平均 reward '
-                      + (f'{m["mean_grade_reward"]:.3f}' if m.get('mean_grade_reward') is not None else '—'))
+                      + (f'{m["mean_grade_reward"]:.3f}' if m.get('mean_grade_reward') is not None else '—')
+                      + (' · pass@8 ' + (f'{m["pass_at_k"]["8"]:.1%}' if m['pass_at_k']['8'] is not None else '待判分完整')
+                         if '8' in m.get('pass_at_k', {}) else ''))
                  for name, m in report['models'].items()]
         self.print(Panel(Group(table, *rates), title=f'EnvEval · 结果 · {report["judge_id"]}',
                                  border_style='green' if report['complete'] else 'yellow'))

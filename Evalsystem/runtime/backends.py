@@ -290,8 +290,13 @@ class SGLangBackend:
         content = raw['text'].removesuffix(self.eos)
         calls, malformed = parse_turn(self.parser, content, self.tools)
         self.messages.append({'role': 'assistant', 'content': _strip_reasoning_in_history(self.tokenizer, content)})
+        reason = None
+        if meta['finish_reason']['type'] == 'length':
+            reason = ('generation_budget' if self.usage['completion_tokens'] >= self.runtime['rollout_max_response_len']
+                      else 'context_budget' if len(self.tokens) >= self.runtime['rollout_max_context_len']
+                      else 'response_truncated')
         return {'raw': raw, 'content': content, 'calls': calls, 'malformed': malformed,
-                'reason': 'generation_budget' if meta['finish_reason']['type'] == 'length' else None,
+                'reason': reason,
                 'usage': usage, 'actual_model': self.model_info['model_path'], 'message': self.messages[-1],
                 'server_model_info': self.model_info}
 

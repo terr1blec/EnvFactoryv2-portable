@@ -102,6 +102,9 @@ def summarize(run_dir, judge_id='primary', report_dir=None):
         complete = [g for g in own if g['complete']]
         paired = [g for g in own if g['task_id'] in common]
         models[model['name']] = {'planned_tasks': len(own), 'complete_tasks': len(complete),
+            'pass_at_k': {str(k): (sum(g['pass_at_k'][str(k)] for g in own) / len(own)
+                                  if len(complete) == len(own) else None)
+                          for k in cfg.get('metrics', {}).get('pass_k', [1, 4, 8]) if 1 <= k <= model['n_samples']},
             'planned_attempts': sum(g['planned'] for g in own),
             'successes': sum(g['successes'] for g in own),
             'success_rate': (sum(g['successes'] for g in own) / sum(g['planned'] for g in own)
@@ -124,9 +127,10 @@ def summarize(run_dir, judge_id='primary', report_dir=None):
               'common_complete_task_ids': common, 'models': models, 'groups': groups,
               'note': 'Incomplete groups retain planned denominators and have no success rate/pass@k. Mean Grade reward uses all planned attempts and is unavailable when Grade coverage is incomplete. Task issues require review. Model comparisons use common_complete_task_ids.'}
     write(run_dir / f'summary_{judge_id}.json', report)
+    prefix = 'details/' if report_dir != run_dir else ''
     lines = ['# 评测结果', '', '通过率 = 通过次数 / 计划采样次数。例如8次通过3次，就是3/8 = 37.5%。判分不完整时暂不计算通过率。',
              f'通过率使用本表 Judge：{judge_id}；Grade 平均 reward 为所有计划采样的原始 grade_report.reward 均值（0–1），不含训练 penalty 或 success bonus。Grade 未完整判分时显示 —。',
-             '构题难度来自 QueryGen Forward Judge 的推导复杂度判断；未标注时不推断，也不等于实测通过率。', '',
+             f'构题难度保留输入标签；来源与 probe 信息见 {prefix}private.json，可能来自 Solver probe、assessment 或旧 QueryGen Forward Judge，不等于本次实测通过率。', '',
              '| 任务 | 模型 | 构题难度 | 通过 / 总次数 | 通过率 | Grade 平均 reward | 状态 |',
              '| --- | --- | --- | ---: | ---: | ---: | --- |']
     for g in groups:
@@ -147,7 +151,14 @@ def summarize(run_dir, judge_id='primary', report_dir=None):
         rate = f'{model["success_rate"]:.1%}' if model['success_rate'] is not None else '—'
         reward = f'{model["mean_grade_reward"]:.3f}' if model['mean_grade_reward'] is not None else '—'
         lines.append(f'| {name} | {model["successes"]}/{model["planned_attempts"]} | {rate} | {reward} | {model["unresolved"]} |')
-    prefix = 'details/' if report_dir != run_dir else ''
+    if any('8' in model['pass_at_k'] for model in models.values()):
+        lines.extend(['', '## pass@8', '',
+                      '每题八次采样时，至少一次被原始 Judge 判为成功，该题 pass@8 为 1。整批题目判分齐全后才计算全量平均值。', '',
+                      '| 模型 | 判分完成题目 / 计划题目 | 全量 pass@8 |', '| --- | ---: | ---: |'])
+        for name, model in models.items():
+            value = model['pass_at_k'].get('8')
+            display = f'{value:.1%}' if value is not None else '—'
+            lines.append(f'| {name} | {model["complete_tasks"]}/{model["planned_tasks"]} | {display} |')
     lines.extend(['', '## 详细记录', '',
                   f'- [机器可读统计]({prefix}summary_{judge_id}.json)',
                   f'- [求解轨迹]({prefix}attempts/) · [Judge 判分]({prefix}judgments/{judge_id}/)',
