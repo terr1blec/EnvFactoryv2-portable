@@ -21,7 +21,7 @@ After acceptance, GradeGen constructs independent positive and negative cases an
 ## Saved tasks
 
 `save_folder` is the task root (production: `task`). `run_gen.py` allocates one direct
-folder per batch before constructing generators, named `<run_id>_<batch_index>`.
+folder per batch before constructing generators, named `<date>_<run_id>_<batch_index>`.
 Each batch has one scenario and may have several phase tasks. Ten batches produce ten
 folders, without an outer run folder or a `batches/` layer. The full lifecycle id stays
 in `lifecycle.json`, logs and explicitly exported training rows.

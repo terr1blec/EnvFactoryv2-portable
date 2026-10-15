@@ -6,6 +6,7 @@ import os
 import signal
 import sys
 from dataclasses import asdict, replace
+from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -18,7 +19,7 @@ from src.gen.env_evo import EnvEvo, EnvEvoConfig, recover_pending_publication
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
 from src.gen.scen_gen import ScenGen, ScenGenConfig
-from src.utils.provenance import config_models, recorded, run_id, terminate
+from src.utils.provenance import config_models, recorded, run_id, run_record, terminate
 from src.utils.query_sample import load_query_sample
 
 logger = logging.getLogger(__name__)
@@ -52,17 +53,23 @@ def _batch_counts() -> tuple[int, int]:
     return batches, per_round
 
 
+def _run_prefix() -> str:
+    """<date>_<run id>, dated by the run's local start; a default run id already starts with its date."""
+    date = f"{datetime.fromisoformat(run_record()['started_at']).astimezone():%Y%m%d}"
+    return run_id() if run_id().startswith(date) else f"{date}_{run_id()}"
+
+
 def _new_batch_folder(index: int) -> Path:
     root = Path(os.getenv("QUERYGEN_SAVE_FOLDER", "task")).resolve()
     root.mkdir(parents=True, exist_ok=True)
-    name = f"{run_id()}_{index:04d}"
+    name = f"{_run_prefix()}_{index:04d}"
     while True:
         folder = root / name
         try:
             folder.mkdir()
             break
         except FileExistsError: # A reused GEN_RUN_ID or a concurrent process cannot overwrite tasks
-            name = f"{run_id()}_{index:04d}_{uuid4().hex[:8]}"
+            name = f"{_run_prefix()}_{index:04d}_{uuid4().hex[:8]}"
     merge_run_metadata(folder, batch_id=folder.name, batch_index=index)
     save_status(folder, stage="setup", outcome="running", reason_code="batch_starting")
     return folder
