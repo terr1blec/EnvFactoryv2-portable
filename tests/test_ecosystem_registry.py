@@ -153,8 +153,7 @@ async def test_bad_plan_persona_retries_before_committing_any_scenario(tmp_path)
     from src.gen.query_gen import QueryGenContext
 
     chain = QueryGenContext(config=gen.query_gen.config, id="chain", persona="Previous", planning_envs=["A"])
-    responses(gen, [{"plan": {"persona": None, "scenario": "Opening", "objective": "Resolve",
-                               "time": "2026-09-12T09:00:00Z", "phases": []}}] * 2)
+    responses(gen, [{"plan": {"persona": None, "scenario": "Opening", "phases": []}}] * 2)
     with pytest.raises(ModelOutputError):
         await gen._plan_scenario(chain, context=ScenGenContext(gen.config, "batch"))
     assert chain.persona == "Previous" and not chain.scenarios and not chain.envs

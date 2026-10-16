@@ -13,6 +13,7 @@ def _phase():
     return {
         "at": "2026-08-04T09:00:00",
         "event": "Booking is open",
+        "situation": "Nothing is booked yet.",
         "envs": ["Coding"],
     }
 

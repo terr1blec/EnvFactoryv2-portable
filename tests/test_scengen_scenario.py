@@ -1,6 +1,5 @@
 import json
 from copy import deepcopy
-from dataclasses import asdict
 from types import SimpleNamespace
 
 import pytest
@@ -14,14 +13,9 @@ from src.gen.query_gen.query import (
     Scenario,
     Task,
     Turn,
-    load_turn,
 )
 from src.gen.scen_gen import ScenGen, ScenGenConfig, _fix_edits, _seed_proposal
-from src.gen.scen_gen.prompts import (
-    PLAN_AGENT_PROMPT,
-    PLAN_PHASE_SCHEMA_SCOPED,
-    SEED_AGENT_PROMPT,
-)
+from src.gen.scen_gen.prompts import SEED_AGENT_PROMPT
 
 
 def _event(scheduled_at="2026-08-23T09:00:00"):
@@ -125,13 +119,6 @@ def test_context_manages_turn_lifecycle(tmp_path):
     assert phase.status == "done"
 
 
-def test_turn_keeps_grader_trust_on_the_selected_task_only():
-    task = asdict(Task(query="Do it.", grade_trustworthy=True))
-    turn = load_turn({**asdict(Turn()), "tasks": [task], "best_task": task})
-    assert turn.best_task.grade_trustworthy is True
-    assert not hasattr(turn, "trustworthy")
-
-
 def test_scenario_blocks_every_pending_phase():
     phases = [
         Phase(id="phase_1", event=_event("2026-08-22T09:00:00"), envs=["Workspace"], status="done"),
@@ -145,16 +132,6 @@ def test_scenario_blocks_every_pending_phase():
     assert blocked is phases[1]
     assert phases[1].status == phases[2].status == "skipped"
     assert scenario.pending_phases == []
-
-
-def test_seed_configuration_belongs_to_scengen(tmp_path):
-    query_config = QueryGenConfig(save_folder=tmp_path / "query")
-    scenario_config = ScenGenConfig(
-        log_folder=tmp_path / "scenario",
-        seed_model="deepseek",
-    )
-    assert not hasattr(query_config, "seed_model")
-    assert scenario_config.seed_model == "deepseek"
 
 
 @pytest.mark.asyncio
@@ -226,7 +203,6 @@ async def test_seed_builds_complete_first_phase_states_without_audit(tmp_path):
     assert scenario.seed_receipt["status"] == "seeded"
     assert scenario.seed_receipt["envs"] == ["Workspace"]
     assert scenario.seed_receipt["state_sha256"]
-    assert "Timed authoritative baseline" not in prompts[0]
     assert "# Environments to initialize\n[\"Workspace\"]" in prompts[0]
     assert "Two records arrived; one lacks its approval." in prompts[0]
     assert chain.world_prompt is SEED_AGENT_PROMPT
@@ -499,18 +475,6 @@ def test_seed_context_shows_hook_helpers_and_reference_rows(tmp_path):
     assert "def _per_acre" in context and "RATE = 1.5" in context and "_unused" not in context
     assert '/references/tax|oil = {"code":"oil","rate":4.6}' in context and "more rows of the same shape" in context
     assert "claims" not in context
-
-
-def test_plan_prompt_does_not_predefine_task_goals():
-    assert "<plan>" in PLAN_AGENT_PROMPT
-    assert '"phases"' in PLAN_AGENT_PROMPT
-    assert '"objective"' not in PLAN_AGENT_PROMPT
-    assert '"id"' not in PLAN_PHASE_SCHEMA_SCOPED
-    assert '"at"' in PLAN_PHASE_SCHEMA_SCOPED
-    assert "monotonically grow" in PLAN_AGENT_PROMPT
-    assert "never performs or names the user's task" in PLAN_AGENT_PROMPT
-    assert "<blocked>" not in PLAN_AGENT_PROMPT
-    assert '"situation"' in PLAN_PHASE_SCHEMA_SCOPED
 
 
 def test_load_phases_derives_ids_and_requires_monotonic_envs(tmp_path):

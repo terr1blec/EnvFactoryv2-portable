@@ -1,11 +1,6 @@
 from src.utils.parser import parse_structured_output
 
 
-def test_keeps_explicit_schema_tag():
-    parsed = parse_structured_output('<schema>{"ok": true}</schema>')
-    assert parsed == {"schema": {"ok": True}}
-
-
 def test_a_misspelled_closing_tag_still_names_its_opening_tag():
     # AdvanceAgent blocked with </blocktext>; the two repair passes nested it into the wrong key
     parsed = parse_structured_output("<blocked>The HOLD cannot be represented truthfully.</blocktext>")

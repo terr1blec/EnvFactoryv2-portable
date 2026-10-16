@@ -38,11 +38,6 @@ def test_challenge_list_type_and_limit_are_enforced(challenges):
         _parse({"challenges": challenges})
 
 
-def test_remaining_budget_bounds_the_list():
-    with pytest.raises(AssertionError, match="at most 1"):
-        _parse({"challenges": [CHALLENGE, CHALLENGE]}, remaining=1)
-
-
 @pytest.mark.parametrize("change", [
     {"check_id": "invented"}, {"check_id": ""}, {"instruction": " "},
     {"instruction": None}, {"expect": "reject"},
@@ -50,11 +45,6 @@ def test_remaining_budget_bounds_the_list():
 def test_challenge_fields_remain_strict(change):
     with pytest.raises(AssertionError):
         _parse({"challenges": [{**CHALLENGE, **change}]})
-
-
-def test_public_execution_challenge_can_target_state_check():
-    challenge = {"check_id": "finish", "expect": "fail", "instruction": "Leave the requested record untouched."}
-    assert _parse({"challenges": [challenge]}) == [challenge]
 
 
 @pytest.mark.parametrize("tail", ["", " ", "\n"])

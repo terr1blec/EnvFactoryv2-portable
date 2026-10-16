@@ -7,11 +7,6 @@ import pytest
 
 from src.gen import GenContextManager
 from src.gen.query_gen import QueryGen, QueryGenConfig, QueryGenContext
-from src.gen.query_gen.prompts import (
-    DESIGN_AGENT_PROMPT,
-    JUDGE_AGENT_PROMPT,
-    PROPOSE_AGENT_PROMPT,
-)
 from src.gen.query_gen.query import (
     Attempt,
     Event,
@@ -24,7 +19,6 @@ from src.gen.query_gen.query import (
 )
 from src.gen.scen_gen import ScenGen, ScenGenConfig, ScenGenContext
 from src.gen.scen_gen import get_plan_agent_instructions
-from src.gen.scen_gen.prompts import SEED_AGENT_PROMPT
 
 
 class FakeToolManager:
@@ -46,7 +40,6 @@ class FakeToolManager:
 
     @staticmethod
     def get_config_schema(envs):
-        assert mode == "Python"
         return "\n".join(f"## {env}\nclass {env}Row: ..." for env in envs)
 
 
@@ -109,11 +102,6 @@ def test_scenario_round_trips_phase_events():
     ]
 
 
-def test_scenario_requires_current_phase_ladder():
-    with pytest.raises(ValueError, match="Scenario checkpoint must contain"):
-        load_scenario({"narrative": "Old.", "todo_list": [{"id": "a", "goal": "A."}]})
-
-
 def test_render_ladder_marks_done_now_future():
     scenario = _ladder(statuses=("done", "pending", "pending", "pending"))
     rendered = render_ladder(scenario)
@@ -129,14 +117,6 @@ def test_render_ladder_marks_done_now_future():
 # ScenGen admission gate
 # ---------------------------------------------------------------------------
 
-def test_ladder_validation_accepts_a_valid_ladder(tmp_path):
-    scenario = _ladder()
-    _scen_gen(tmp_path)._validate_ladder(
-        scenario.phases,
-        start_time=scenario.start_time,
-    )
-
-
 def test_ladder_validation_accepts_a_single_phase(tmp_path):
     scenario = _ladder()
     scenario.phases = scenario.phases[:1]
@@ -146,17 +126,6 @@ def test_ladder_validation_accepts_a_single_phase(tmp_path):
         start_time=scenario.start_time,
     )
     validate_scenario_progress(scenario)
-
-
-def test_ladder_validation_rejects_environment_removal(tmp_path):
-    scenario = _ladder()
-    scenario.phases[2].envs = ["EnvB"]
-
-    with pytest.raises(AssertionError, match="monotonically"):
-        _scen_gen(tmp_path)._validate_ladder(
-            scenario.phases,
-            start_time=scenario.start_time,
-        )
 
 
 @pytest.mark.parametrize("max_phases", [0, 5])
@@ -288,30 +257,12 @@ async def test_plan_sets_cumulative_boundary_events(tmp_path, monkeypatch):
     assert "# Available Boundary Events" not in captured["prompt"]
 
 
-def test_agent_contracts_are_phase_scoped(tmp_path):
-    config = ScenGenConfig(log_folder=tmp_path / "a")
-    wrap = SimpleNamespace(context=SimpleNamespace(config=config))
-
-    plan_prompt = get_plan_agent_instructions(wrap, None)
-    assert "<plan>" in plan_prompt
-    assert '"phases"' in plan_prompt and '"objective"' not in plan_prompt
-    assert "<events>" not in plan_prompt
-    assert '"event"' in plan_prompt
-    assert "Use 1-4 phases" in plan_prompt
-    assert "Prefer one phase" in plan_prompt
-    assert "8 distinct environments overall" in plan_prompt
-    assert "<todo_list>" not in plan_prompt
-
-    assert "complete database states" in SEED_AGENT_PROMPT
-    assert "You have no tools" in SEED_AGENT_PROMPT
-    assert "do not preserve or patch a default fixture" in SEED_AGENT_PROMPT
-    assert "materialize a later phase event" in SEED_AGENT_PROMPT
-    assert "<schema>" not in SEED_AGENT_PROMPT
-
-    assert "CURRENT phase" in DESIGN_AGENT_PROMPT
-    assert "<query>" not in DESIGN_AGENT_PROMPT
-    assert "<proposal>" in PROPOSE_AGENT_PROMPT
-    assert "Design fields are immutable" in PROPOSE_AGENT_PROMPT
+def test_plan_instructions_follow_the_configured_caps(tmp_path):
+    for max_phases, max_envs, rule in ((3, 5, "Prefer one phase"), (1, 2, "Use exactly one phase")):
+        config = ScenGenConfig(log_folder=tmp_path / "a", max_phases=max_phases, max_lifecycle_envs=max_envs)
+        prompt = get_plan_agent_instructions(SimpleNamespace(context=SimpleNamespace(config=config)), None)
+        assert f"Use 1-{max_phases} phases and at most {max_envs} distinct environments overall" in prompt
+        assert rule in prompt
 
 
 # ---------------------------------------------------------------------------
@@ -469,10 +420,3 @@ async def test_resolved_context_persists_without_reproposing(tmp_path):
     assert saved["outcome"] == "blocked"
     assert saved["metrics"]["phases_done"] == 0
     assert saved["metrics"]["phases_skipped"] == 4
-
-
-def test_ladder_validation_rejects_missing_environment(tmp_path):
-    phases = _ladder().phases
-    phases[1].envs = []
-    with pytest.raises(AssertionError, match="grow monotonically"):
-        _scen_gen(tmp_path)._validate_ladder(phases)

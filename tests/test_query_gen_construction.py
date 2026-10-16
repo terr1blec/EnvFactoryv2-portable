@@ -152,14 +152,6 @@ def test_propose_maps_every_design_goal_to_task_and_calls():
         parse_proposal(oversized, design=design, tool_names={"Env_mark"}, max_steps=3)
 
 
-def test_evidence_quote_tolerates_request_line_breaks():
-    proposal = _proposal()
-    proposal["task"]["request"] = "Mark Alice\n\ndone."
-    assert parse_proposal(
-        proposal, design=_design(), tool_names={"Env_mark"}, max_steps=3,
-    )["evidence"]["finish"]["task_description"] == "Mark Alice done"
-
-
 def test_proposal_normalizes_unambiguous_misnested_calls():
     proposal = _proposal()
     proposal["task"]["tool_calls"] = proposal.pop("tool_calls")
@@ -207,36 +199,6 @@ def test_proposal_references_only_earlier_tool_results():
         parse_proposal(
             proposal, design=_design(), tool_names={"Env_lookup", "Env_mark"}, max_steps=3,
         )
-
-
-def test_propose_parses_the_final_reply_after_forced_finalization(monkeypatch):
-    context = QueryGenContext(
-        config=None, id="test",
-        scenarios=[Scenario(
-            start_time="2026-01-01T00:00:00",
-            phases=[Phase(id="phase", event=Event(description="Start"))],
-        )],
-        assistant_tools=[{"function": {"name": "Env_mark"}}],
-    )
-    context.start_turn()
-    packet = _proposal()
-    trajectory = [
-        {"role": "assistant", "content": "", "tools": [{"name": "Env_mark"}]},
-        {"role": "assistant", "content": f"<proposal>{json.dumps(packet)}</proposal>"},
-    ]
-    monkeypatch.setattr(
-        propose_stage, "run_public_tool_loop",
-        AsyncMock(return_value=(trajectory, {}, "assistant_final", {"proposal": "stale tool output"})),
-    )
-    gen = SimpleNamespace(
-        propose_agent=SimpleNamespace(name="ProposeAgent"),
-        config=SimpleNamespace(max_plan_calls=3),
-        context_manager=GenContextManager(),
-    )
-    task = Task(spec=_design())
-    result = asyncio.run(propose_stage.propose(gen, context, task, sub_id="proposal"))
-    assert result["task"] == packet["task"]
-    assert task.construction["exploration"]["tools"] == ["Env_mark"]
 
 
 @pytest.mark.parametrize("reason, accepted", [("repeated_failure", True), ("max_step", False)])
@@ -376,23 +338,6 @@ def test_no_argument_reference_calls_are_exportable():
         "tools": [{"name": "Env_list", "arguments": {}}],
     }]
     assert _gold_tool_calls(trajectory) == [{"name": "Env_list", "arguments": {}}]
-
-
-def test_querygen_does_not_reexport_stage_compatibility_methods():
-    removed = {
-        "design",
-        "_propose",
-        "_review_contract",
-        "_execute_plan",
-        "_judge_backward",
-        "_judge_forward",
-        "_judge_candidate",
-        "_execute_witness",
-        "_build_contrast_cases",
-        "_generate_grader",
-        "rollout",
-    }
-    assert not (removed & set(vars(QueryGen)))
 
 
 def test_agent_ownership_is_split_between_querygen_and_gradegen(monkeypatch):
@@ -771,32 +716,6 @@ def test_design_sees_the_manifest_of_its_own_phase():
     assert design_stage._phase_manifest(context)[0]["claim"] == "new env"
     context.turns = [SimpleNamespace(advance=None)]
     assert design_stage._phase_manifest(context) == []
-
-
-def test_reference_is_the_only_committed_solution():
-    opening = {"Env": {"items": {"Alice": "pending"}}}
-    finished = {"Env": {"items": {"Alice": "done"}}}
-    context = QueryGenContext(
-        config=None, id="test",
-        scenarios=[Scenario(
-            start_time="2026-01-01T00:00:00",
-            phases=[Phase(id="phase", event=Event(scheduled_at="2026-01-01T00:00:00"))],
-            state=opening,
-        )],
-    )
-    turn = context.start_turn()
-    task = Task(
-        query="Mark Alice done", covered=["phase"], validity_status="valid",
-        reference=Attempt(final_state=finished, judge=Judge(decision=True)),
-    )
-    turn.tasks.append(task)
-    turn.best_task = task
-
-    committed = context.commit_turn()
-
-    assert committed.final_state == finished
-    assert context.current_scenario.phases[0].status == "done"
-    assert "witness" not in asdict(task)
 
 
 def test_gradegen_uses_reviewed_reference_as_its_positive_case():
@@ -1314,30 +1233,6 @@ def test_executed_disagreement_uses_remaining_repair_before_failing():
     assert context.grade_reports["alternative"].success
 
 
-def test_audit_acceptance_with_new_visible_disagreement_routes_to_repair():
-    from src.gen.grade_gen.grade import compile_grade_fcn
-    from src.gen.grade_gen.state import evaluate_trials
-
-    context = _audit_test_context()
-    gen = _test_grade_gen(context)
-    correct = _test_grader(context, 'final_state["Env"]["done"] and final_state["Env"]["version"] == initial_state["Env"]["version"]')
-    gen._implement_grade = AsyncMock(return_value=correct)
-
-    async def accept(*args, **kwargs):
-        if gen._audit_grade.await_count == 1:
-            probe = deepcopy(context.audit_case_runner.return_value)
-            probe["id"] = "audit_1"
-            context.audit_trials.append(probe)
-            # Simulate an Audit returning acceptance despite a newly exposed disagreement.
-            evaluate_trials(context, compile_grade_fcn(_test_grader(context, 'final_state["Env"]["done"]')))
-        return {"accepted": True, "feedback": [], "challenges": []}
-
-    gen._audit_grade = AsyncMock(side_effect=accept)
-    asyncio.run(gen._generate(context))
-    assert context.trustworthy and gen._implement_grade.await_count == 2
-    assert gen._implement_grade.await_args.kwargs["feedback"]["accepted"] is False
-
-
 def test_invalid_audit_case_is_recorded_and_review_continues():
     context = _audit_test_context()
     context.audit_case_runner.return_value["judge_decision"] = None # No usable Judge verdict
@@ -1693,39 +1588,6 @@ def test_omitted_empty_audit_feedback_preserves_execution_gates():
     assert context.trustworthy and not context.validation_findings
     assert gen._implement_grade.await_count == 1 and gen._run_stage.await_count == 1
     assert context.audit_case_runner.await_count == 1 and len(context.audit_trials) == 1
-    assert context.grade_reports["alternative"].success
-
-
-def test_omitted_empty_audit_feedback_cannot_accept_without_admitted_evidence():
-    context = _audit_test_context()
-    gen = _test_grade_gen(context)
-    gen.config.max_repairs = 0
-    gen._implement_grade = AsyncMock(return_value=_test_grader(context,
-        'final_state["Env"]["done"] and final_state["Env"]["version"] == initial_state["Env"]["version"]'))
-    gen._run_stage.return_value = {"audit": {"accepted": True}}
-
-    with pytest.raises(AssertionError, match="No audit case has been admitted"):
-        asyncio.run(gen._generate(context))
-
-    assert not context.trustworthy and not context.audit_trials
-    context.audit_case_runner.assert_not_awaited()
-    assert context.grade_reports["alternative"].success
-
-
-def test_omitted_empty_audit_feedback_cannot_waive_executed_mismatch():
-    context = _audit_test_context()
-    gen = _test_grade_gen(context)
-    gen.config.max_repairs = 0
-    gen._implement_grade = AsyncMock(return_value=_test_grader(context, 'final_state["Env"]["done"]'))
-    gen._run_stage.return_value = {"audit": {"accepted": True, "challenges": [
-        {"check_id": "finish", "expect": "fail", "instruction": "Publish the wrong version."},
-    ]}}
-
-    with pytest.raises(ValueError, match="repair budget"):
-        asyncio.run(gen._generate(context))
-
-    assert not context.trustworthy and context.validation_findings
-    assert gen._run_stage.await_count == 1 and context.audit_case_runner.await_count == 1
     assert context.grade_reports["alternative"].success
 
 

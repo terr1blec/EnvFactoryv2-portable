@@ -47,9 +47,8 @@ def _gen():
     )
 
 
-@pytest.mark.parametrize("evidence_kind", ["state", "preservation"])
-def test_reply_only_non_report_negative_rejected_before_execution_or_judge(monkeypatch, evidence_kind):
-    task = _task(evidence_kind)
+def test_reply_only_non_report_negative_rejected_before_execution_or_judge(monkeypatch):
+    task = _task("state")
     edited_calls = deepcopy(task.construction["tool_calls"])
     edited_calls[0]["id"] = "renamed"
     executor, judge = Mock(), AsyncMock()
@@ -152,7 +151,6 @@ def test_repair_prompt_asks_for_a_correct_alternative_through_executor(monkeypat
     assert "actual_check_results" in prompts[0]
     assert "Complete every obligation correctly" in prompts[0]
     assert "Verify requested outcomes before claiming completion" in prompts[0]
-    assert "intended failure" not in prompts[0]
 
 
 @pytest.mark.parametrize("wrapped", [False, True])

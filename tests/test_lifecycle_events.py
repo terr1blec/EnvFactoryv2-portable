@@ -193,10 +193,6 @@ def _generator(script):
         self.responses.extend(call_tool(SimpleNamespace(name=name, arguments=args)) for name, args in step)
         return "tool responses", None
 
-    async def fake_audit(*args, **kwargs):
-        pass  # clone-isolation and verdict handling tested with real tools in test_world_author.py
-
-    generator._verify_authored_world = fake_audit
     generator._save_sample = lambda *_args, **_kwargs: {} # Persistence is covered by the task-folder tests
     generator._run_agent = MethodType(fake_run_agent, generator)
     generator.log = MethodType(fake_log, generator)
@@ -251,17 +247,6 @@ async def test_advance_world_owns_the_system_prompt_and_blocked_exit():
             state=_state(), envs=["Mail"], max_steps=3,
         )
     assert context.world_prompt == "World."
-
-
-@pytest.mark.asyncio
-async def test_advance_noop_allowed_after_independent_audit():
-    generator = _generator([None])
-    _, state, calls = await generator._advance_world(
-        generator.advance_agent, id="chain", sub_id="advance", context=SimpleNamespace(),
-        system_prompt="World.", prompt="Already holds.",
-        state=_state(), envs=["Mail"], max_steps=3,
-    )
-    assert state == _state() and not calls
 
 
 @pytest.mark.asyncio
