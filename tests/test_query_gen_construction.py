@@ -363,11 +363,11 @@ def test_checkpoint_task_spec_requires_the_current_complete_shape():
         load_task_spec({})
 
 
-def test_checkpoint_loader_rejects_removed_turn_fields():
+def test_checkpoint_loader_ignores_retired_fields_but_requires_current_ones():
     payload = asdict(Turn())
-    payload["assistant_memory"] = []
-    with pytest.raises(ValueError, match="exactly"):
-        load_turn(payload)
+    assert load_turn({**payload, "assistant_memory": []}) == Turn()
+    with pytest.raises(ValueError, match="must contain"):
+        load_turn({key: value for key, value in payload.items() if key != "advance"})
 
 
 def test_no_argument_reference_calls_are_exportable():
@@ -633,14 +633,13 @@ def test_construct_redesigns_only_for_design_owned_failures(monkeypatch):
             ),
         )
         monkeypatch.setattr(execute_stage, "judge_candidate", judge_mock)
-        monkeypatch.setattr(execute_stage, "solver_probe", AsyncMock())
         monkeypatch.setattr(
             propose_stage,
             "proposal_feedback",
             lambda task, failure: failure,
         )
         gen.construct_task = QueryGen.construct_task.__get__(gen)
-        gen._evolve_difficulty = lambda context, task: asyncio.sleep(0, task)
+        gen._evolve_difficulty = AsyncMock(side_effect=lambda context, task: task)
         gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
         result = asyncio.run(QueryGen.construct(gen, context))
         assert result is context.current_turn.best_task
@@ -656,8 +655,7 @@ def test_construct_redesigns_only_for_design_owned_failures(monkeypatch):
     assert context.current_turn.best_task.candidate_index == 1
 
 
-@pytest.mark.parametrize("solved", [True, False])
-def test_solver_probe_labels_difficulty_beside_grading_without_redesign(monkeypatch, solved):
+def test_an_accepted_task_is_graded_once_and_committed_without_a_solver(monkeypatch):
     context = QueryGenContext(
         config=None, id="test",
         scenarios=[Scenario(
@@ -683,18 +681,13 @@ def test_solver_probe_labels_difficulty_beside_grading_without_redesign(monkeypa
     monkeypatch.setattr(execute_stage, "judge_candidate", AsyncMock(
         return_value={"accepted": True, "route": "", "reason": "", "feedback": []}))
 
-    async def probe(_gen, _context, task):
-        task.construction["solver_probe"] = {"solved": solved, "termination": "assistant_final",
-                                             "failed_checks": [], "calls": 3, "evidence": "trivial"}
-
-    monkeypatch.setattr(execute_stage, "solver_probe", probe)
     gen.construct_task = QueryGen.construct_task.__get__(gen)
-    gen._evolve_difficulty = lambda context, task: asyncio.sleep(0, task)
+    gen._evolve_difficulty = AsyncMock(side_effect=lambda context, task: task)
     gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
     result = asyncio.run(QueryGen.construct(gen, context))
-    # The probe only labels: the first accepted task is graded and kept either way
     assert result is context.current_turn.best_task and result.candidate_index == 0
-    assert result.construction["solver_probe"]["solved"] is solved
+    assert "solver_probe" not in result.construction and "assessments" not in result.construction
+    gen._commit_turn.assert_awaited_once()
     assert design_mock.await_count == 1 and gen._grade_for_commit.await_count == 1
 
 
@@ -802,7 +795,6 @@ def test_reference_is_the_only_committed_solution():
     committed = context.commit_turn()
 
     assert committed.final_state == finished
-    assert context.final_state == finished
     assert context.current_scenario.phases[0].status == "done"
     assert "witness" not in asdict(task)
 
@@ -823,8 +815,8 @@ def test_gradegen_uses_reviewed_reference_as_its_positive_case():
         }
 
     context = GradeGenContext(
-        config=None, id="test", query="Mark Alice done.", spec=design,
-        evidence=proposal["evidence"], tool_calls=proposal["tool_calls"],
+        id="test", query="Mark Alice done.", spec=design,
+        evidence=proposal["evidence"],
         initial_state=opening, review={"accepted": True, "feedback": []},
         trials=[
             case("reference", "reference", True, "done"),
@@ -1235,9 +1227,8 @@ def _audit_test_context():
         }
 
     context = GradeGenContext(
-        config=None, id="audit-test", query=query, spec=spec,
+        id="audit-test", query=query, spec=spec,
         evidence={"finish": {"task_description": query[:-1]}},
-        tool_calls=[{"id": "mark", "tool": "Env_mark", "arguments": {}}],
         initial_state=opening, review={"accepted": True},
         trials=[
             case("reference", True, True, "Alice is done.", provenance="reference"),
@@ -1417,7 +1408,7 @@ def test_grade_adapter_reuses_public_contrast_runner_and_persists_audit_evidence
                 reference=Attempt(trajectory=fixture.trials[0]["trajectory"], final_state=fixture.trials[0]["final_state"],
                                   judge=Judge(decision=True, check_results={"finish": True})),
                 construction={"input_identity": fixture.input_identity, "evidence": fixture.evidence,
-                              "tool_calls": fixture.tool_calls, "noop_check_results": fixture.noop_check_results,
+                              "tool_calls": [{"id": "mark", "tool": "Env_mark", "arguments": {}}], "noop_check_results": fixture.noop_check_results,
                               "judges": {"review": {"accepted": True}}, "cases": [
                                   case for case in fixture.trials[1:]]})
     monkeypatch.setattr(evidence_stage, "input_identity", lambda *args: fixture.input_identity)
@@ -1838,53 +1829,11 @@ def test_a_grader_overfit_to_the_reference_is_repaired_on_the_visible_alternativ
     assert any('"trial_id": "alternative"' in item["evidence"] for item in repair)
 
 
-def test_solver_probe_records_the_judged_outcome_and_design_sees_it(monkeypatch):
-    task = Task(query="Mark Alice done.", spec=_design())
-    context = SimpleNamespace(turns=[], current_time="", assistant_tools=[],
-                              current_turn=SimpleNamespace(init_state={"Env": {}}))
-    gen = SimpleNamespace(
-        contrast_agent=SimpleNamespace(clone=lambda **kwargs: SimpleNamespace(**kwargs)),
-        agent_model_settings=lambda name: name,
-        template=SimpleNamespace(build_system=lambda prompt, tools: prompt),
-        backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
-        logger=SimpleNamespace(logger=logging.getLogger("probe-test")),
-    )
-    trajectory = [{"role": "user", "content": "Mark Alice done."},
-                  {"role": "assistant", "content": "Done.", "tools": []}]
-    monkeypatch.setattr(execute_stage, "run_public_tool_loop",
-                        AsyncMock(return_value=(trajectory, {"Env": {}}, "assistant_final", {})))
-
-    async def judge(gen, context, *, sub_id, task, attempt):
-        attempt.judge.decision, attempt.judge.check_results = False, {"finish": False}
-
-    monkeypatch.setattr(execute_stage, "judge_backward", judge)
-    asyncio.run(execute_stage.solver_probe(gen, context, task))
-    assert task.construction["solver_probe"] == {
-        "solved": False, "termination": "assistant_final", "failed_checks": ["finish"], "calls": 0, "evidence": ""}
-    assert design_stage._render_probe(task.construction["solver_probe"]) == "an ordinary solver failed finish"
-    # A probe cut off by its step budget is inconclusive, not a genuine failure
-    assert "inconclusive" in design_stage._render_probe(
-        {"solved": False, "termination": "max_step", "failed_checks": ["finish"], "calls": 32})
-
-    # A provider failure is recorded, never raised: the probe must not cost the accepted task
-    import openai
-    error = openai.APIConnectionError(request=__import__("httpx").Request("POST", "http://x"))
-    monkeypatch.setattr(execute_stage, "run_public_tool_loop", AsyncMock(side_effect=error))
-    asyncio.run(execute_stage.solver_probe(gen, context, task))
-    assert task.construction["solver_probe"]["error"].startswith("APIConnectionError")
-    assert design_stage._render_probe(task.construction["solver_probe"]) == "solver probe unavailable"
-    assert execute_stage.probe_outcome(task.construction["solver_probe"]) == "missing"
-
-    # Reaching the reference's exact final state on an all-state task is solved without a Judge call
-    task.reference = Attempt(final_state={"Env": {"done": True}})
-    monkeypatch.setattr(execute_stage, "run_public_tool_loop",
-                        AsyncMock(return_value=(trajectory, {"Env": {"done": True}}, "assistant_final", {})))
-    judge_calls = []
-    monkeypatch.setattr(execute_stage, "judge_backward", lambda *a, **k: judge_calls.append(1))
-    monkeypatch.setattr(execute_stage, "make_attempt", lambda result, init: Attempt(
-        trajectory=result[0], final_state=result[1], termination_reason=result[2]))
-    asyncio.run(execute_stage.solver_probe(gen, context, task))
-    assert task.construction["solver_probe"]["solved"] is True and not judge_calls
+def test_saved_probe_outcomes_of_older_folders_still_classify():
+    assert execute_stage.probe_outcome({"solved": True}) == "solved"
+    assert execute_stage.probe_outcome({"solved": False, "termination": "assistant_final"}) == "failed"
+    assert execute_stage.probe_outcome({"solved": False, "termination": "max_step"}) == "inconclusive"
+    assert execute_stage.probe_outcome({"error": "APIConnectionError"}) == execute_stage.probe_outcome(None) == "missing"
 
 
 def _saving_gen(tmp_path):
@@ -1927,8 +1876,9 @@ def test_task_folder_holds_one_snapshot_and_runnable_phases_that_load_back(tmp_p
     from src.utils.query_sample import load_environment_registry, load_query_sample, query_sample_paths
 
     gen, context = _saving_gen(tmp_path), _saved_lifecycle()
-    sample = gen._save_sample(context, status="finalized", outcome="succeeded")
+    gen._save_sample(context, status="finalized", outcome="succeeded")
     folder = gen.task_folder(context)
+    sample = load_query_sample(folder)
     assert folder == tmp_path / "task" / f"requests_{folder.name.split('_')[1]}_abcdef01"
     assert sorted(path.name for path in folder.iterdir()) == ["envs", "lifecycle.json", "phase_0", "phase_1", "plan.json", "status.json"]
     assert sorted(path.name for path in (folder / "envs").iterdir()) == ["Clock.py", "Requests.py"]
@@ -2018,9 +1968,8 @@ def test_a_mechanical_plan_failure_gets_one_repair_without_a_redesign(monkeypatc
     monkeypatch.setattr(execute_stage, "underived_identifiers", lambda *_: [])
     monkeypatch.setattr(execute_stage, "judge_candidate", AsyncMock(
         return_value={"accepted": True, "route": "", "reason": "", "feedback": []}))
-    monkeypatch.setattr(execute_stage, "solver_probe", AsyncMock())
     gen.construct_task = QueryGen.construct_task.__get__(gen)
-    gen._evolve_difficulty = lambda context, task: asyncio.sleep(0, task)
+    gen._evolve_difficulty = AsyncMock(side_effect=lambda context, task: task)
     gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
     result = asyncio.run(QueryGen.construct(gen, context))
     assert result.candidate_index == 1 and design_mock.await_count == 1 and propose_mock.await_count == 2
@@ -2163,14 +2112,14 @@ def test_construct_stops_after_two_designs_blocked_for_the_same_reason(monkeypat
     monkeypatch.setattr(design_stage, "design", design_mock)
     monkeypatch.setattr(propose_stage, "propose", propose_mock)
     gen.construct_task = QueryGen.construct_task.__get__(gen)
-    gen._evolve_difficulty = lambda context, task: asyncio.sleep(0, task)
+    gen._evolve_difficulty = AsyncMock(side_effect=lambda context, task: task)
     gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
     assert asyncio.run(QueryGen.construct(gen, context)) is None
     assert design_mock.await_count == (2 if stops else 3)
     assert discarded[0][0] == ("repeated_world_block" if stops else "construction_budget_exhausted")
 
 
-def test_leaks_only_acceptance_records_an_accepted_review_for_gradegen(monkeypatch):
+def test_leaks_only_acceptance_is_valid_and_leaves_the_review_verdict_untouched(monkeypatch):
     context = QueryGenContext(
         config=None, id="test",
         scenarios=[Scenario(
@@ -2196,9 +2145,9 @@ def test_leaks_only_acceptance_records_an_accepted_review_for_gradegen(monkeypat
     monkeypatch.setattr(execute_stage, "underived_identifiers", lambda context, task: [])
     monkeypatch.setattr(execute_stage, "judge_candidate", judge)
     gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
-    task = asyncio.run(QueryGen.construct_task(gen, context, qualify=False))
+    task = asyncio.run(QueryGen.construct_task(gen, context))
     assert task.validity_status == "valid" and task.construction["lever_leaks"] == leak
-    assert task.construction["judges"]["review"]["accepted"] is True
+    assert task.construction["judges"]["review"]["accepted"] is False
 
 
 def test_a_propose_owned_judge_finding_earns_one_extra_repair(monkeypatch):
@@ -2233,7 +2182,7 @@ def test_a_propose_owned_judge_finding_earns_one_extra_repair(monkeypatch):
     monkeypatch.setattr(execute_stage, "underived_identifiers", lambda context, task: [])
     monkeypatch.setattr(execute_stage, "judge_candidate", judge)
     gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
-    task = asyncio.run(QueryGen.construct_task(gen, context, qualify=False))
+    task = asyncio.run(QueryGen.construct_task(gen, context))
     assert task is not None and task.validity_status == "valid" and propose_mock.await_count == 2
 
 
@@ -2425,7 +2374,7 @@ def test_construct_stops_when_two_plans_die_on_the_same_tool_exception(monkeypat
     monkeypatch.setattr(propose_stage, "propose", propose)
     monkeypatch.setattr(execute_stage, "execute_plan", execute)
     gen.construct_task = QueryGen.construct_task.__get__(gen)
-    gen._evolve_difficulty = lambda context, task: asyncio.sleep(0, task)
+    gen._evolve_difficulty = AsyncMock(side_effect=lambda context, task: task)
     gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
     assert asyncio.run(QueryGen.construct(gen, context)) is None
     assert len(feedbacks) == 2 and "broken in this world" in feedbacks[1]
@@ -2502,44 +2451,33 @@ def test_leak_only_review_is_marked_for_acceptance_once_repairs_run_out(monkeypa
     assert result["feedback"][0]["lever"] == "implicit_reference"
 
 
-@pytest.mark.parametrize("bands,builds,chosen", [
-    (["very_hard"], 0, 0),
-    (["easy", "mixed", "easy"], 2, 1),
-    (["easy", None], 1, 0),
-])
-def test_easy_or_medium_tasks_are_redesigned_up_to_max_evolve(monkeypatch, bands, builds, chosen):
-    tasks = [Task(candidate_index=index, query=f"q{index}", spec=_design()) for index in range(3)]
-    for task in tasks:
-        task.grade_status = "successful"
-    solved = {"easy": 4, "mixed": 1, "very_hard": 0}
-    runs = iter(bands)
+@pytest.mark.parametrize("max_evolve,band,designs", [(0, "easy", 0), (1, "hard", 0), (1, "easy", 1)])
+def test_task_evolution_redesigns_only_easy_or_mixed_tasks_when_enabled(max_evolve, band, designs):
+    parent = Task(candidate_index=0, query="q", spec=_design(), grade_status="successful")
+    child = Task(candidate_index=1, query="q2", spec=_design(), grade_status="successful")
 
-    async def assess(_gen, _context, task, policy):
-        assert policy.settings["effort"] == "none"
-        band = next(runs)
-        if band is None:
-            task.grade_status = "failed"
-        trials = [{"outcome": "success", "calls": 3, "tools": ["env_list_items", "env_get_item", "env_list_items"]}]
-        return {"band": band or "unknown", "successes": solved.get(band, 0), "resolved": 4 if band else 0, "trials": trials}
+    async def assess(context, task, policy):
+        trials = [{"outcome": "success", "tools": ["env_get"], "calls": 2}]
+        task.construction.setdefault("assessments", []).append(
+            {"band": band if task is parent else "hard", "successes": 1, "resolved": 1, "trials": trials})
 
-    built = iter(tasks[1:])
-    construct_task = AsyncMock(side_effect=lambda *a, **k: next(built))
-    context = SimpleNamespace(current_turn=SimpleNamespace(best_task=None))
+    construct_task = AsyncMock(return_value=child)
+    context = SimpleNamespace(current_turn=SimpleNamespace(best_task=parent))
     gen = SimpleNamespace(
-        config=SimpleNamespace(max_evolve=2, model_family="Qwen3", agent_settings={}), template=None,
-        contrast_agent=SimpleNamespace(model=None), _load_model_setting=lambda **kwargs: kwargs,
-        logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
+        config=SimpleNamespace(max_evolve=max_evolve, model_family="Qwen3", agent_settings={}), template=None,
+        contrast_agent=SimpleNamespace(model=None), _load_model_setting=lambda **kwargs: kwargs, _assess=assess,
         construct_task=construct_task, _grade_for_commit=AsyncMock(),
+        logger=SimpleNamespace(logger=logging.getLogger("evolve-test")),
     )
-    gen._assess = QueryGen._assess.__get__(gen)
-    monkeypatch.setattr(execute_stage, "assess_task", assess)
-    monkeypatch.setattr(execute_stage, "solver_probe", AsyncMock())
-    task = asyncio.run(QueryGen._evolve_difficulty(gen, context, tasks[0]))
-    assert construct_task.await_count == builds and task is tasks[chosen] and context.current_turn.best_task is task
-    if builds:
-        rejected = construct_task.await_args.kwargs["rejected"]
-        assert rejected[0][1].startswith("too_easy:") and construct_task.await_args.kwargs["discard"] is False
-        assert "3 calls: list_items -> get_item." in rejected[0][1]
+    chosen = asyncio.run(QueryGen._evolve_difficulty(gen, context, parent))
+    assert construct_task.await_count == designs
+    if designs:
+        assert construct_task.await_args.kwargs["discard"] is False
+        assert construct_task.await_args.kwargs["rejected"][0][1].startswith("too_easy:")
+        assert chosen is child and context.current_turn.best_task is child
+    else:
+        assert chosen is parent
+        assert ("assessments" in parent.construction) is bool(max_evolve)
 
 
 def test_a_judged_pass_the_grader_failed_regrades_once_then_reassesses(monkeypatch):

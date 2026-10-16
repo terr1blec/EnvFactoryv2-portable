@@ -108,11 +108,7 @@ class Attempt:
     grade_score: Optional[float] = None
     grade_success: Optional[bool] = None
     grade_report: Dict[str, object] = field(default_factory=dict)
-    model_steps: int = 0
     tool_calls: int = 0
-    effective_tool_calls: int = 0
-    rejected_tool_calls: int = 0
-    repeated_tool_calls: int = 0
 
 
 @dataclass
@@ -169,9 +165,9 @@ def _checkpoint_values(data: dict, model, *, nested: set[str] = frozenset()) -> 
     if not isinstance(data, dict):
         raise ValueError(f"{model.__name__} checkpoint must be an object.")
     expected = {item.name for item in fields(model)}
-    if set(data) != expected:
+    if not expected <= set(data): # Keys from retired fields are ignored
         raise ValueError(
-            f"{model.__name__} checkpoint must contain exactly {sorted(expected)}."
+            f"{model.__name__} checkpoint must contain {sorted(expected - set(data))}."
         )
     return {name: data[name] for name in expected - nested}
 

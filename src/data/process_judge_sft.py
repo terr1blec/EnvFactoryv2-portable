@@ -364,8 +364,8 @@ def parse_args():
     parser.add_argument("--environment-config-path", default="configs/environment_config_v5.json")
     parser.add_argument("--judges-dir", default="envs/judges", help="EnvGen agent-as-judge dir (envs/judges/<env_name>.json).")
     parser.add_argument(
-        "--data-dir", nargs="+", default=["task"],
-        help="One or more QueryGen task roots or raw sample directories to process (default: task).",
+        "--data-dir", nargs="+", default=["tasks"],
+        help="One or more QueryGen task roots or raw sample directories to process (default: tasks).",
     )
     parser.add_argument("--output-path", default="data_v5/sft/judge_sft.jsonl")
     return parser.parse_args()

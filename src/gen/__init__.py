@@ -47,6 +47,9 @@ def runtime_overrides() -> dict:
             overrides[name] = float(value)
     if cap := os.getenv("GEN_MAX_TOKENS_CAP"):
         overrides["max_tokens_cap"] = int(cap)
+    # DeepSeek-V4.1 at max reasons past 65k tokens without an answer (GradeAgent 3/3, Oct 16)
+    if effort := os.getenv("GEN_EFFORT_CAP"):
+        overrides["effort_cap"] = effort
     if concurrency := os.getenv("GEN_MAX_CONCURRENT_REQUESTS"):
         overrides["max_concurrent_requests"] = int(concurrency)
     # Seconds: total cap per request (raised to max_tokens / 15) and longest silence between streamed chunks
@@ -63,6 +66,7 @@ set_tracing_disabled(True)
 litellm.drop_params = True
 
 ConfigT = TypeVar("ConfigT", bound="GenConfig")
+EFFORTS = ("none", "low", "medium", "high", "xhigh", "max")
 
 
 _BLOCKED_PLACEHOLDER = "specific unsupported requirement"  # The prompt's example reason, never a real one
@@ -376,6 +380,7 @@ class GenConfig:
     frequency_penalty: float = 0.3
     max_tokens: int = 131072
     max_tokens_cap: Optional[int] = None  # Serving limit: prompt plus completion must fit the server context
+    effort_cap: Optional[str] = None  # Serving limit: higher configured efforts run at this one
     request_timeout: float = 900.0  # Total cap per request, floor of max_tokens / 15
     idle_timeout: float = 300.0  # Longest silence between streamed chunks
     connection_retry_delay: float = 10.0
@@ -396,6 +401,8 @@ class GenConfig:
     model_family: str = "Qwen3"
 
     def __post_init__(self):
+        if self.effort_cap is not None and self.effort_cap not in EFFORTS:
+            raise ValueError(f"effort_cap must be one of {EFFORTS}")
         if self.max_retries < 0:
             raise ValueError("max_retries must be non-negative.")
         if self.max_concurrent_requests < 1:
@@ -549,8 +556,10 @@ class Gen(ABC):
     def _load_model_setting(self, effort: Optional[str] = None, max_tokens: Optional[int] = None) -> ModelSettings:
         """Build settings for the selected transport and reasoning effort ("none" disables thinking)."""
         effort = effort or self.config.reasoning_effort
-        if effort not in {"none", "low", "medium", "high", "xhigh", "max"}:
+        if effort not in EFFORTS:
             raise ValueError(f"Unsupported reasoning effort: {effort}")
+        if self.config.effort_cap and EFFORTS.index(effort) > EFFORTS.index(self.config.effort_cap):
+            effort = self.config.effort_cap
         max_tokens = self.config.max_tokens if max_tokens is None else max_tokens
         if self.config.max_tokens_cap:
             max_tokens = min(max_tokens, self.config.max_tokens_cap)

@@ -1,0 +1,167 @@
+"""The shared environment library: one locked, crash-recoverable commit path for admissions and revisions."""
+from __future__ import annotations
+
+import base64
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import json
+import logging
+import os
+from pathlib import Path
+from typing import Callable, Optional
+from uuid import uuid4
+
+from src.utils.run_metadata import merge_run_metadata
+
+logger = logging.getLogger(__name__)
+
+
+def sha256_bytes(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def json_bytes(value) -> bytes:
+    return json.dumps(value, ensure_ascii=False, indent=2, default=str).encode("utf-8")
+
+
+def pending_receipt(tool_folder) -> Path:
+    """The only library file besides environments; it exists only during a commit."""
+    return Path(tool_folder).parent / ".pending_publication.json"
+
+
+def atomic_bytes(path: Path, value: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pending = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    try:
+        with pending.open("wb") as stream:
+            stream.write(value)
+            stream.flush()
+            os.fsync(stream.fileno())
+        pending.replace(path)
+        _sync_directory(path.parent)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def _sync_directory(folder: Path) -> None:
+    descriptor = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+@contextmanager
+def library_lock(tool_folder):
+    """One committer or recovery at a time across processes, on the library directory; yields whether it is held."""
+    root = Path(tool_folder).resolve().parent
+    root.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(root, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            locked = True
+        except OSError:
+            logger.warning("No file locking on %s; concurrent library writers are unsafe", root)
+            locked = False
+        yield locked
+    finally:
+        os.close(descriptor)
+
+
+def _restore(receipt: dict, registry_path: Path, tool_folder: Path) -> None:
+    prepared = []
+    # Validate every restore target and every backup before writing anything.
+    for entry in receipt["files"]:
+        path = Path(entry["path"]).resolve()
+        if path != registry_path.resolve() and not path.is_relative_to(tool_folder.resolve().parent):
+            raise ValueError(f"Invalid recovery destination: {path}")
+        value = None if entry["before"] is None else base64.b64decode(entry["before"], validate=True)
+        if value is not None and sha256_bytes(value) != entry["before_sha256"]:
+            raise ValueError(f"Recovery bytes do not match their hash: {path}")
+        prepared.append((path, value))
+    for path, value in prepared:
+        if value is None:
+            path.unlink(missing_ok=True)
+            if path.parent.is_dir():
+                _sync_directory(path.parent)
+        else:
+            atomic_bytes(path, value)
+
+
+def _recover(environment_config_path, tool_folder) -> bool:
+    """Restore what a dead committer's receipt records; the caller holds the library lock."""
+    pending = pending_receipt(tool_folder)
+    if not pending.is_file():
+        return False
+    receipt = json.loads(pending.read_text(encoding="utf-8"))
+    if receipt.get("version") != 2:
+        raise ValueError("Unknown library recovery receipt")
+    _restore(receipt, Path(environment_config_path), Path(tool_folder))
+    if receipt.get("batch_folder") and Path(receipt["batch_folder"]).is_dir():
+        merge_run_metadata(Path(receipt["batch_folder"]), durable=True, evolution={
+            "outcome": "failed", "reason": "Interrupted publication was recovered; shared environments restored.",
+            "changed_environments": [], "edit_id": receipt["edit_id"]})
+    pending.unlink()
+    _sync_directory(pending.parent)
+    return True
+
+
+def recover_pending_publication(environment_config_path, tool_folder="envs/tools") -> bool:
+    """Restore a crash-interrupted commit before loading any shared ToolManager."""
+    if not pending_receipt(tool_folder).is_file():
+        return False
+    # A live committer held the lock until its receipt was gone
+    with library_lock(tool_folder):
+        return _recover(environment_config_path, tool_folder)
+
+
+def commit(
+    tool_folder, registry_path, files: dict[Path, bytes], update_registry: Callable[[dict], dict], *,
+    guard: Optional[Callable[[dict], str]] = None, batch_folder: Optional[Path] = None,
+    on_written: Optional[Callable[[], None]] = None, edit_id: Optional[str] = None,
+) -> str:
+    """Write ``files`` and the updated registry together under the library lock; return "" or the guard's refusal.
+
+    ``guard`` sees the current registry under the lock; ``on_written`` runs before the receipt is removed,
+    so a failure there rolls everything back.
+    """
+    tool_folder, registry_path = Path(tool_folder), Path(registry_path).resolve()
+    with library_lock(tool_folder) as locked:
+        if locked: # Under the lock a leftover receipt is a dead committer's, so every entry point heals it
+            _recover(registry_path, tool_folder)
+        registry_bytes = registry_path.read_bytes() if registry_path.is_file() else b"{}"
+        try:
+            registry = json.loads(registry_bytes)
+        except ValueError:
+            registry = {}
+        registry = registry if isinstance(registry, dict) else {}
+        if guard and (refusal := guard(registry)):
+            return refusal
+        replacements = {**{Path(path).resolve(): value for path, value in files.items()},
+                        registry_path: json_bytes(update_registry(registry))}
+        previous = {path: (path.read_bytes() if path.is_file() else None) for path in replacements}
+        previous[registry_path] = registry_bytes if registry_path.is_file() else None
+        pending = pending_receipt(tool_folder)
+        if pending.exists():
+            raise RuntimeError("A pending publication requires recovery before another commit")
+        receipt = {"version": 2, "edit_id": edit_id or uuid4().hex,
+                   "batch_folder": str(batch_folder) if batch_folder else None,
+                   "files": [{"path": str(path), "before": None if old is None else base64.b64encode(old).decode(),
+                              "before_sha256": None if old is None else sha256_bytes(old)}
+                             for path, old in previous.items()]}
+        atomic_bytes(pending, json_bytes(receipt))
+        try:
+            for path, value in replacements.items():
+                atomic_bytes(path, value)
+            if on_written:
+                on_written()
+            pending.unlink()
+            _sync_directory(pending.parent)
+        except BaseException:
+            _restore(receipt, registry_path, tool_folder)
+            pending.unlink(missing_ok=True)
+            _sync_directory(pending.parent)
+            raise
+    return ""

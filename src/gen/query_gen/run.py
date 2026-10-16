@@ -86,7 +86,7 @@ class QueryGenConfig(GenConfig):
 
     # File management
     environment_config_path: str = "configs/environment_config.json"
-    save_folder: str = "task"
+    save_folder: str = "tasks"
 
     def __post_init__(self):
         super().__post_init__()
@@ -153,11 +153,6 @@ class QueryGenContext:
     def init_state(self) -> Dict[str, dict]:
         """The current scenario's opening state."""
         return self.current_scenario.state if self.current_scenario else {}
-
-    @property
-    def final_state(self) -> Dict[str, dict]:
-        """The latest committed state in the chain."""
-        return self.current_scenario.final_state if self.current_scenario else {}
 
     @property
     def current_time(self) -> str:
@@ -334,10 +329,10 @@ class QueryGen(Gen):
         return task
 
     async def construct(self, context: QueryGenContext) -> Optional[Task]:
-        """Run Design -> Propose -> reference -> Review and two Judges with repair."""
-        task = await self.construct_task(context, qualify=False)
+        """Run Design -> Propose -> reference -> Review and two Judges with repair, then grade and commit."""
+        task = await self.construct_task(context)
         if task is not None:
-            await asyncio.gather(self._grade_for_commit(context, task), execute.solver_probe(self, context, task))
+            await self._grade_for_commit(context, task)
             task = await self._evolve_difficulty(context, task)
             await self._commit_turn(context, len(context.turns))
         return task
@@ -370,10 +365,10 @@ class QueryGen(Gen):
                 "path skips: a required step the request leaves unstated that only a record reveals, a look-alike "
                 f"peer to rule out, or a value derived across records. Request: {task.query}"
             )))
-            evolved = await self.construct_task(context, qualify=False, rejected=rejected, discard=False)
+            evolved = await self.construct_task(context, rejected=rejected, discard=False)
             if evolved is None:
                 break
-            await asyncio.gather(self._grade_for_commit(context, evolved), execute.solver_probe(self, context, evolved))
+            await self._grade_for_commit(context, evolved)
             task = evolved
 
         def rank(item: Tuple[int, Task]) -> tuple:
@@ -403,10 +398,9 @@ class QueryGen(Gen):
                 task.__dict__.update(graded)
 
     async def construct_task(
-        self, context: QueryGenContext, *, qualify: bool = True,
-        rejected: Optional[List[Tuple[TaskSpec, str]]] = None, discard: bool = True,
+        self, context: QueryGenContext, *, rejected: Optional[List[Tuple[TaskSpec, str]]] = None, discard: bool = True,
     ) -> Optional[Task]:
-        """Build and qualify a candidate without committing, advancing or saving it."""
+        """Build a judged candidate without grading, committing, advancing or saving it."""
         turn = context.start_turn()
         rejected = list(rejected or [])
         design_spec: Optional[TaskSpec] = None
@@ -525,8 +519,6 @@ class QueryGen(Gen):
                     review_result = await execute.judge_candidate(self, context, task)
                     if review_result.get("leaks_only") and repairs >= self.config.max_repairs:
                         task.construction["lever_leaks"] = review_result["feedback"]
-                        # GradeGen requires the stored Review verdict to accept; the leaks stay recorded above
-                        task.construction["judges"]["review"]["accepted"] = True
                         review_result["accepted"] = True
                     if review_result["accepted"]:
                         task.validity_status = "valid"
@@ -535,8 +527,6 @@ class QueryGen(Gen):
                             "the executed proposal."
                         )
                         turn.best_task = task
-                        if qualify:
-                            await self._grade_for_commit(context, task)
                         return task
                     failure = json.dumps(review_result["feedback"], ensure_ascii=False)
                     self._reject(task, review_result["reason"], failure)
@@ -740,8 +730,9 @@ class QueryGen(Gen):
         final_state: dict,
         next_state: dict,
         advance: Optional[AdvanceRecord],
+        block_reason: str = "",
     ) -> None:
-        """Persist the judged reference and its optional next-phase boundary."""
+        """Persist the judged reference and its optional next-phase boundary; block_reason skips the rest of the ladder first."""
         turn = context.current_turn
         turn.final_state = final_state
         turn.next_state = next_state
@@ -749,6 +740,9 @@ class QueryGen(Gen):
         turn.end_time = advance.effective_at if advance is not None else turn.start_time
 
         context.commit_turn()
+        if block_reason: # Before the save, so a crash cannot leave a snapshot with an unblocked ladder
+            blocked = context.current_scenario.block_pending(block_reason)
+            self.logger.logger.info("⏭️ Committed current task; ladder blocked at next phase: %s", blocked.id if blocked else "none")
         self._save_sample(
             context,
             status="generating", outcome="incomplete", error=context.error,
@@ -786,15 +780,10 @@ class QueryGen(Gen):
                     final_state=agent_state,
                     next_state=deepcopy(agent_state),
                     advance=None,
-                )
-                blocked = scenario.block_pending(
-                    f"ladder_blocked:{reason}: "
-                    f"{truncate(str(exc), self.config.max_tool_response_len)}",
-                )
-                self.logger.logger.info(
-                    "⏭️ Committed current task; ladder blocked at next phase (%s): %s",
-                    reason,
-                    blocked.id if blocked else "none",
+                    block_reason=(
+                        f"ladder_blocked:{reason}: "
+                        f"{truncate(str(exc), self.config.max_tool_response_len)}"
+                    ),
                 )
 
             # The turn is already paid for: retry a failed advance once in a fresh session before dropping the ladder
@@ -960,7 +949,7 @@ class QueryGen(Gen):
     def _save_sample(
         self, context: QueryGenContext, *, status: str,
         outcome: str, error: Optional[str] = None,
-    ) -> dict:
+    ) -> None:
         """Persist a resumable snapshot using the same schema as the final sample."""
         # Save the sample
         committed_tasks = [
@@ -979,10 +968,6 @@ class QueryGen(Gen):
             "diagnostic_only": sum(
                 task.grade_trustworthy is not True for task in committed_tasks
             ),
-            "solver_probe": {
-                outcome: sum(execute.probe_outcome(task.construction.get("solver_probe")) == outcome for task in committed_tasks)
-                for outcome in execute.PROBE_OUTCOMES
-            },
         }
         sample = {
             "id": context.id,
@@ -996,10 +981,7 @@ class QueryGen(Gen):
             "scenarios": [asdict(scenario) for scenario in context.scenarios],
             "current_turn": asdict(context.current_turn) if context.current_turn else None,
             "metrics": metrics,
-            "judge_config": {
-                "system_prompt": JUDGE_AGENT_PROMPT,
-                "forward_system_prompt": FORWARD_JUDGE_AGENT_PROMPT,
-            },
+            "judge_config": {"system_prompt": JUDGE_AGENT_PROMPT},
         }
         if context.plan:
             sample["plan"] = deepcopy(context.plan)
@@ -1012,7 +994,6 @@ class QueryGen(Gen):
             metrics["phases_skipped"],
             metrics["grader_qualified"], metrics["diagnostic_only"],
         )
-        return load_query_sample(save_path)
 
     async def terminate(
         self,
@@ -1108,7 +1089,6 @@ class QueryGen(Gen):
                         f"phase environments: {opening_envs}."
                     )
                 self._validate_checkpoint_replay(context.current_scenario)
-                self._prepare_context(context)
                 while context.current_scenario.pending_phases:
                     self.logger.logger.info(
                         "🔄 Phase %s | TaskSpec construction",

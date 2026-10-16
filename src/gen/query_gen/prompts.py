@@ -221,7 +221,7 @@ DESIGN_USER_PROMPT = """# Scenario
 # Conversation History
 {history}
 
-# Difficulty of Earlier Tasks
+# Levers of Earlier Tasks
 {difficulty}
 
 # Opening-State Inventory (private aggregates; no record IDs)

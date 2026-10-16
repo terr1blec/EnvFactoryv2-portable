@@ -15,7 +15,7 @@ from src.gen.grade_gen.prompts import AUDIT_TAG
 from src.gen.evidence import FINAL_REPLY, last_payload, normalize_trajectory
 from src.utils.parser import json_error_context, strip_code_fences
 from src.utils.tool_result import is_tool_error
-from src.gen.task_contract import parse_task_spec, parse_tool_calls, validate_evidence
+from src.gen.task_contract import parse_task_spec, validate_evidence
 
 if TYPE_CHECKING:
     from src.gen.grade_gen import GradeGenContext
@@ -60,15 +60,15 @@ def uncovered_checks(context: "GradeGenContext") -> list[str]:
         for check_id in trial.get("target_check_ids") or []
         if trial.get("check_results", {}).get(check_id) is False
     }
-    held = {item["check_id"] for item in getattr(context, "audit_rejections", ()) if item.get("check_held")}
+    held = {item["check_id"] for item in context.audit_rejections if item.get("check_held")}
     held |= {
         check_id
-        for trial in getattr(context, "audit_trials", ())
+        for trial in context.audit_trials
         if trial.get("audit_expect") == "fail"
         for check_id in trial.get("target_check_ids") or []
         if trial.get("check_results", {}).get(check_id) is True
     }
-    exempt = covered | held | set(getattr(context, "env_refused_checks", ()) or ())
+    exempt = covered | held | set(context.env_refused_checks)
     return [check.id for check in context.spec.checks if check.id not in exempt]
 
 
@@ -221,15 +221,13 @@ def parse_audit(
     return challenges
 
 
-def result_value(
-    report: GradeReport, section: str, check_id: str, key: str = "passed",
-) -> Optional[bool]:
+def result_value(report: GradeReport, section: str, check_id: str) -> Optional[bool]:
     """One check's recorded value in a report, or None when unavailable."""
     return next(
         (
-            bool(item[key])
+            bool(item["passed"])
             for item in getattr(report, section)
-            if item.get("id") == check_id and key in item
+            if item.get("id") == check_id and "passed" in item
         ),
         None,
     )
@@ -244,13 +242,6 @@ def truncate_value(value: object, limit: int = ATTEMPT_VALUE_LIMIT) -> object:
     if len(text) <= limit:
         return value
     return text[:limit] + f"...[truncated {len(text) - limit} chars]"
-
-
-def truncate_state_diff(state_diff: object) -> object:
-    """Truncate a state diff whether it arrives as one rendered string or a list of lines."""
-    if isinstance(state_diff, list):
-        return [truncate_value(item) for item in state_diff]
-    return truncate_value(state_diff)
 
 
 def render_attempts(context: "GradeGenContext") -> str:
@@ -274,7 +265,7 @@ def render_attempts(context: "GradeGenContext") -> str:
                     }
                     for event in trial.get("trajectory", []) if event.get("name") != FINAL_REPLY
                 ],
-                "state_diff": truncate_state_diff(trial.get("state_diff", [])),
+                "state_diff": truncate_value(trial.get("state_diff", "")),
             }
         )
     return render_json(rendered)
@@ -547,12 +538,6 @@ def validate_context(context: "GradeGenContext") -> None:
     parse_task_spec(asdict(context.spec))
     if any(context.noop_check_results.get(check.id) for check in context.spec.checks if check.kind == "subgoal"):
         raise ValueError("The no-op satisfies a subgoal; the task contract needs revision.")
-    context.tool_calls = parse_tool_calls(
-        context.tool_calls,
-        tool_names={step["tool"] for step in context.tool_calls
-                    if isinstance(step, dict) and isinstance(step.get("tool"), str)},
-        max_steps=len(context.tool_calls),
-    )
     validate_evidence(context.evidence, context.spec, context.query, authoring=False)
     references = [
         trial for trial in context.trials if trial.get("provenance") == "reference" and trial["judge_decision"]

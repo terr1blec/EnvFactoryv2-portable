@@ -1,4 +1,4 @@
-"""Bounded, path-addressable runtime evidence for environment critique."""
+"""Bounded, path-addressable batch evidence for environment evolution."""
 
 import ast
 import json
@@ -253,6 +253,31 @@ def _interface(env: str, source: str):
     return tree, tools, methods, tool_class
 
 
+def reach(tree, methods: dict, start: list[str]) -> dict:
+    """Methods of the tool class and module functions reachable from ``start``, by name."""
+    functions = {node.name: node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    queue, reached = list(start), {}
+    while queue:
+        name = queue.pop(0)
+        node = methods.get(name) or functions.get(name)
+        if node is None or name in reached:
+            continue
+        reached[name] = node
+        for child in ast.walk(node):
+            if (isinstance(child, ast.Attribute) and isinstance(child.value, ast.Name)
+                    and child.value.id == "self" and child.attr in methods):
+                queue.append(child.attr)
+            elif isinstance(child, ast.Name) and child.id in functions:
+                queue.append(child.id)
+    return reached
+
+
+def tool_methods(env: str, source: str) -> tuple:
+    """(tree, public tool name -> method name, all tool-class methods) of an environment source."""
+    tree, tools, methods, _ = _interface(env, source)
+    return tree, {name: node.name for name, node in tools.items()}, methods
+
+
 def _constants(tree, lines: list[str], nodes) -> str:
     """Module-level constant tables the reached code references, each capped at a few lines."""
     used = {child.id for node in nodes for child in ast.walk(node) if isinstance(child, ast.Name)}
@@ -289,20 +314,7 @@ def environment_context(env: str, source: str, sketch: dict, evidence: str, budg
     if not cited:
         return context
     # Cited tools plus the constructor and every method or module function they reach.
-    functions = {node.name: node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
-    queue, reached = ["__init__", *(tools[name].name for name in cited)], {}
-    while queue:
-        name = queue.pop(0)
-        node = methods.get(name) or functions.get(name)
-        if node is None or name in reached:
-            continue
-        reached[name] = node
-        for child in ast.walk(node):
-            if (isinstance(child, ast.Attribute) and isinstance(child.value, ast.Name)
-                    and child.value.id == "self" and child.attr in methods):
-                queue.append(child.attr)
-            elif isinstance(child, ast.Name) and child.id in functions:
-                queue.append(child.id)
+    reached = reach(tree, methods, ["__init__", *(tools[name].name for name in cited)])
     code = "".join(_segment(lines, node) for node in sorted(reached.values(), key=lambda node: node.lineno))
     constants = _constants(tree, lines, reached.values())
     schema = "".join(_segment(lines, node) for node in tree.body
@@ -317,3 +329,42 @@ def environment_context(env: str, source: str, sketch: dict, evidence: str, budg
             **({"constants": truncate(constants, room // 10)} if constants else {}),
             "state_schema": truncate(schema, room // 5),
             "sketch": truncate(json.dumps(entries, ensure_ascii=False), room // 5)}
+
+
+def _call_rows(trajectory) -> list[str]:
+    """One line per reference call: tool(arguments) -> result excerpt; a step's results follow its calls in order."""
+    steps = [step for step in trajectory if isinstance(step, dict)] if isinstance(trajectory, list) else []
+    rows = []
+    for step, following in zip(steps, [*steps[1:], {}]):
+        if step.get("role") != "assistant":
+            continue
+        results = (following.get("tools") or []) if following.get("role") == "tool" else []
+        for position, call in enumerate(step.get("tools") or []):
+            result = results[position].get("result") if position < len(results) else None
+            rows.append(f"{call.get('name')}({_excerpt(call.get('arguments'), 300)}) -> {_excerpt(result, 700)}")
+    return rows
+
+
+def reference_evidence(folder: Path, max_chars: int) -> dict[str, str]:
+    """For a fully qualified batch: each phase's request and the reference calls that solved it."""
+    packet = {}
+    phases = sorted(Path(folder).glob("phase_*/task.json"))
+    for index, path in enumerate(phases):
+        value, diagnostic = _read(path)
+        task = (value or {}).get("best_task") or {}
+        reference = task.get("reference") or {}
+        if diagnostic or not reference.get("trajectory"):
+            continue
+        request = next((m.get("content") for m in reference["trajectory"]
+                        if isinstance(m, dict) and m.get("role") == "user"), "")
+        row = {"request": _excerpt(request, 1200), "calls": _call_rows(reference["trajectory"])}
+        construction, _ = _read(path.parent / "construction.json") if (path.parent / "construction.json").is_file() else ({}, None)
+        # Task-evolution trials (max_evolve > 0) by a thinking-off solver: how easily the phase was solved
+        counts = [run.get("counts") for run in ((construction or {}).get("construction") or {}).get("assessments") or []
+                  if isinstance(run, dict) and isinstance(run.get("counts"), dict)]
+        if counts:
+            row["solver_trials"] = {"solved": counts[-1].get("success", 0), "trials": sum(counts[-1].values())}
+        text = _text(row)
+        used = len(json.dumps(packet, ensure_ascii=False))
+        _fit(packet, str(path.relative_to(folder)), text, used + (max_chars - used) // (len(phases) - index))
+    return packet

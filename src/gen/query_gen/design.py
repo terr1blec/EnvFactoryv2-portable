@@ -11,7 +11,6 @@ from src.gen.task_contract import (
 )
 from src.gen.evidence import last_payload
 from src.tools.tool_template import render_tools
-from src.gen.query_gen.execute import probe_outcome
 from src.utils.decorator import retry
 from src.gen.query_gen.query import render_ladder, render_turns
 from src.gen.query_gen.prompts import DESIGN_USER_PROMPT
@@ -75,18 +74,6 @@ def render_opening_inventory(state: dict) -> str:
     return json.dumps(inventory, ensure_ascii=False, indent=2)
 
 
-def _render_probe(probe: dict | None) -> str:
-    """The measured outcome of one ordinary solver attempt on an earlier task."""
-    outcome = probe_outcome(probe)
-    if outcome == "missing":
-        return "solver probe unavailable"
-    if outcome == "solved":
-        return f"an ordinary solver completed it in {probe.get('calls', '?')} calls"
-    if outcome == "inconclusive":
-        return f"an ordinary solver stopped before finishing ({probe['termination']}), which is inconclusive"
-    return f"an ordinary solver failed {', '.join(probe['failed_checks']) or 'to finish'}"
-
-
 def _phase_manifest(context: QueryGenContext) -> list:
     """Complications Seed planted and the host checked for this phase's environments."""
     if not context.turns:
@@ -139,8 +126,7 @@ async def design(
             history=render_turns(context.turns),
             difficulty="\n".join(
                 f"- Turn {index + 1}: levers: "
-                f"{', '.join(item['lever'] for item in past.best_task.spec.levers)} | "
-                f"{_render_probe(past.best_task.construction.get('solver_probe'))}"
+                f"{', '.join(item['lever'] for item in past.best_task.spec.levers)}"
                 for index, past in enumerate(context.turns)
                 if past.best_task and past.best_task.spec
             ) or "No earlier task.",

@@ -155,60 +155,70 @@ _HTML_TAG_NAMES = frozenset({
     "b", "i", "u", "em", "strong", "code", "pre", "h1", "h2", "h3", "h4", "h5", "h6",
     "img", "script", "style", "html", "body", "head", "form", "input", "button", "label",
 })
-_ACTION_FIELDS = frozenset({"op", "env", "path", "value"})
 
 
-def _is_action_object(value: object) -> bool:
-    return isinstance(value, dict) and set(value) == _ACTION_FIELDS
+_OPEN_TAG = re.compile(r'<([a-zA-Z_][a-zA-Z0-9_-]*)\s*>')
+_CLOSE_TAG = re.compile(r'</([a-zA-Z_][a-zA-Z0-9_-]*)\s*>')
 
 
-def _recover_omitted_xml_wrappers(result: dict, text: str) -> dict:
-    """Fill <schema>/<actions> when the model emitted bare JSON instead of tags."""
-    if "schema" in result and "actions" in result:
-        return result
-    fallback = to_JSON(strip_code_fences(text or ""))
-    if "actions" not in result:
-        if isinstance(fallback, list) and fallback and all(
-            _is_action_object(item) for item in fallback
-        ):
-            result["actions"] = fallback
-        elif _is_action_object(fallback):
-            result["actions"] = [fallback]
-    if (
-        "schema" not in result
-        and isinstance(fallback, dict)
-        and fallback
-        and not _is_action_object(fallback)
-    ):
-        result["schema"] = fallback
-    return result
+def _open_tags(text: str, start: int = 0):
+    """Wrapper-tag openings from ``start``; HTML tags are content."""
+    return (m for m in _OPEN_TAG.finditer(text, start) if m.group(1).lower() not in _HTML_TAG_NAMES)
+
+
+def _json_body(text: str) -> bool:
+    """A JSON object or array, also after the repairs loads_lenient makes."""
+    body = strip_code_fences(text.strip())
+    if body[:1] not in ("{", "["):
+        return False
+    try:
+        return isinstance(loads_lenient(body), (dict, list))
+    except ValueError:
+        return False
+
+
+def _close_open_blocks(text: str) -> str:
+    """Close a JSON block left open before the next tag or the end; text inside complete blocks is never touched."""
+    index = 0
+    while match := next(_open_tags(text, index), None):
+        tag, end = match.group(1), match.end()
+        if (close := text.find(f"</{tag}>", end)) >= 0:
+            index = close + len(tag) + 3
+            continue
+        cuts = [m.start() for m in _open_tags(text, end)] + [len(text)]
+        cut = next((cut for cut in cuts if _json_body(text[end:cut])), None)
+        if cut is None: # Prose after a tag mention stays prose
+            index = end
+            continue
+        head = text[:cut].rstrip()
+        text = head + f"</{tag}>" + text[cut:]
+        index = len(head) + len(tag) + 3
+    return text
 
 
 def parse_structured_output(text: str) -> dict:
     """Parse a string of XML-like tags."""
-    OPEN_TAG = r'<([a-zA-Z_][a-zA-Z0-9_-]*)\s*>'
-    CLOSE_TAG = r'</([a-zA-Z_][a-zA-Z0-9_-]*)\s*>'
-
     result: dict = {}
     text = text.strip()
 
     # Repair a misspelled closing tag: "<a>...</b>" -> "<a>...</a>" when </b> closes nothing
-    open_matches = [m for m in re.finditer(OPEN_TAG, text) if m.group(1).lower() not in _HTML_TAG_NAMES]
+    open_matches = list(_open_tags(text))
     if open_matches:
         last_open = open_matches[-1]
         tag = last_open.group(1)
         if f"</{tag}>" not in text[last_open.end():]:
             orphans = [
-                m for m in re.finditer(CLOSE_TAG, text[last_open.end():])
+                m for m in _CLOSE_TAG.finditer(text, last_open.end())
                 if m.group(1).lower() not in _HTML_TAG_NAMES
-                and f"<{m.group(1)}>" not in text[:last_open.end() + m.start()]
+                and f"<{m.group(1)}>" not in text[:m.start()]
             ]
             if len(orphans) == 1:
-                start = last_open.end() + orphans[0].start()
-                text = text[:start] + f"</{tag}>" + text[last_open.end() + orphans[0].end():]
+                text = text[:orphans[0].start()] + f"</{tag}>" + text[orphans[0].end():]
+
+    text = _close_open_blocks(text)
 
     # Repair a missing closing tag at the END: "<a>..." -> "<a>...</a>"
-    open_matches = [m for m in re.finditer(OPEN_TAG, text) if m.group(1).lower() not in _HTML_TAG_NAMES]
+    open_matches = list(_open_tags(text))
     if open_matches:
         last_open = open_matches[-1]
         tag = last_open.group(1)
@@ -216,7 +226,7 @@ def parse_structured_output(text: str) -> dict:
             text += f"</{tag}>"
 
     # Repair a missing opening tag at the START: "...</a>" -> "<a>...</a>"
-    close_matches = [m for m in re.finditer(CLOSE_TAG, text) if m.group(1).lower() not in _HTML_TAG_NAMES]
+    close_matches = [m for m in _CLOSE_TAG.finditer(text) if m.group(1).lower() not in _HTML_TAG_NAMES]
     if close_matches:
         first_close = close_matches[0]
         tag = first_close.group(1)
@@ -241,4 +251,4 @@ def parse_structured_output(text: str) -> dict:
         else:
             result[tag] = parsed_content
 
-    return _recover_omitted_xml_wrappers(result, text)
+    return result

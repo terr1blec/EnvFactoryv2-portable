@@ -22,7 +22,7 @@ from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
 from src.utils.parser import truncate
-from src.gen.query_gen.complexity import canonical_arguments, measure_trajectory
+from src.gen.query_gen.complexity import canonical_arguments, count_tool_calls
 from src.gen.query_gen.query import Task, Attempt, render_turns
 from src.gen.query_gen.prompts import (
     REFERENCE_ASSISTANT_PROMPT,
@@ -200,9 +200,12 @@ def _recorded_calls(trajectory: List[dict]) -> List[Tuple[str, object, str]]:
 
 def replay_public_calls(
     tool_manager: ToolManager, init_state: Dict[str, dict], active: List[str], prefix: str,
-    trajectory: List[dict], final_state: Dict[str, dict], fuse_limit: int,
+    trajectory: List[dict], final_state: Dict[str, dict], fuse_limit: int, ignore_results=frozenset(),
 ) -> str:
-    """Re-execute a recorded public trajectory from the exact opening; return the first divergence, or ""."""
+    """Re-execute a recorded public trajectory from the exact opening; return the first divergence, or "".
+
+    ``ignore_results`` names read tools whose results may differ (a decomposed tool); the final state still must match.
+    """
     try:
         calls = _recorded_calls(trajectory)
     except ValueError as exc:
@@ -212,8 +215,10 @@ def replay_public_calls(
     replayed = deepcopy(init_state)
     try:
         for index, (name, arguments, recorded) in enumerate(calls):
-            actual = _call_public_tool(tool_manager, clients, init_state, set(active), prefix, name, arguments)
-            if _fused_result(repeat_counts, fuse_limit, name, arguments, actual) != recorded:
+            actual = _fused_result(repeat_counts, fuse_limit, name, arguments,
+                                   _call_public_tool(tool_manager, clients, init_state, set(active), prefix, name, arguments))
+            # A decomposed tool's result may change shape, never between success and error
+            if actual != recorded and (name not in ignore_results or is_tool_error(actual) != is_tool_error(recorded)):
                 return f"call {index} ({name}) returned a different result on replay."
     finally:
         for env, client_id in clients.items():
@@ -495,7 +500,7 @@ def make_attempt(result: tuple, initial_state: dict) -> Attempt:
         trajectory=trajectory, final_state=final_state,
         state_diff=render_state_diff(initial_state, final_state),
         termination_reason=termination_reason,
-        **asdict(measure_trajectory(trajectory)),
+        tool_calls=count_tool_calls(trajectory),
     )
 
 
@@ -1038,9 +1043,6 @@ async def judge_candidate(
     return result
 
 
-PROBE_OUTCOMES = ("solved", "failed", "inconclusive", "missing")
-
-
 @dataclass
 class Policy:
     """The measured policy: provider key, chat template, model and sampling, loaded once per job."""
@@ -1189,51 +1191,9 @@ async def assess_task(gen, context: QueryGenContext, task: Task, policy: Policy)
 
 
 def probe_outcome(probe: dict | None) -> str:
-    """Classify a probe: only a finished attempt is evidence of difficulty."""
+    """Classify a saved solver probe (folders before Oct 16): only a finished attempt is evidence of difficulty."""
     if not probe or "solved" not in probe:
         return "missing"
     if probe["solved"]:
         return "solved"
     return "failed" if probe.get("termination") == "assistant_final" else "inconclusive"
-
-
-async def solver_probe(gen, context: QueryGenContext, task: Task) -> None:
-    """Measure difficulty: one ordinary assistant attempt from the request alone, judged on every check."""
-    # The solver reuses the Contrast model with its own `solver` settings
-    agent = gen.contrast_agent.clone(
-        name="SolverAgent", model_settings=gen.agent_model_settings("solver"),
-        instructions=(
-            gen.template.build_system(REFERENCE_ASSISTANT_PROMPT, context.assistant_tools)
-            + current_time_note(context.current_time)
-        ),
-    )
-    prefix = f"{len(context.turns)}:{task.candidate_index}:solver"
-    prompt = "# Committed Conversation\n" + render_turns(context.turns) + "\n\n# User request\n" + task.query
-    try:
-        result = await run_public_tool_loop(gen, context, agent, prompt, sub_id=f"SolverAgent:{prefix}", shown=task.query)
-        attempt = make_attempt(result[:3], context.current_turn.init_state)
-        # The reference's exact final state passes every state check without a Judge call
-        if (
-            attempt.termination_reason == "assistant_final"
-            and task.reference is not None
-            and all(check.evidence_kind == "state" for check in task.spec.checks)
-            and attempt.final_state == task.reference.final_state
-        ):
-            attempt.judge.decision = True
-            attempt.judge.evidence = "Final state identical to the reference."
-            attempt.judge.check_results = {check.id: True for check in task.spec.checks}
-        else:
-            await judge_backward(gen, context, sub_id=f"{gen.backward_judge_agent.name}:{prefix}", task=task, attempt=attempt)
-    except Exception as exc:
-        # A diagnostic: any failure, provider failures included, must not cost the accepted task
-        task.construction["solver_probe"] = {"error": f"{type(exc).__name__}: {exc}"[:500]}
-        return
-    task.construction["solver_probe"] = {
-        "solved": attempt.termination_reason == "assistant_final" and attempt.judge.decision is True,
-        "termination": attempt.termination_reason,
-        "failed_checks": sorted(check for check, passed in attempt.judge.check_results.items() if not passed),
-        "calls": sum(1 for event in normalize_trajectory(attempt.trajectory) if event.get("name") != FINAL_REPLY),
-        "evidence": (attempt.judge.evidence or "")[:1500],
-    }
-    gen.logger.logger.info("🧪 Solver probe | solved %s | failed %s",
-                           task.construction["solver_probe"]["solved"], task.construction["solver_probe"]["failed_checks"])

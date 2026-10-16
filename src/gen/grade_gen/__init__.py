@@ -72,14 +72,12 @@ class GradeGenConfig(GenConfig):
 class GradeGenContext:
     """Context during grade-function generation for one task."""
 
-    config: GradeGenConfig
     id: str
     run_id: str = ""
 
     query: str = ""
     spec: Optional[TaskSpec] = None
     evidence: Dict[str, dict] = field(default_factory=dict)
-    tool_calls: List[dict] = field(default_factory=list)
     history: str = ""
     phase_scope: str = ""
     initial_state: Dict[str, dict] = field(default_factory=dict)
@@ -243,7 +241,6 @@ class GradeGen(Gen):
 
     async def gen(self, context: GradeGenContext) -> str:
         """Implement, audit, and qualify one trustworthy grade function."""
-        context.config = self.config
         context.trustworthy = False
         try:
             return await self._generate(context)

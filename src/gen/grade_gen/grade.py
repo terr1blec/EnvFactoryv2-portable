@@ -103,71 +103,27 @@ MAX_SUBGOALS = 8 # Success is an AND over every subgoal; each extra one is anoth
 
 
 def validate_grade_spec(spec: GradeSpec) -> None:
-    """Validate the flat design-time grade specification."""
-    if not isinstance(spec, GradeSpec):
-        raise ValueError("grade spec must be a GradeSpec")
-    if not isinstance(spec.constraints, list):
-        raise ValueError("grade spec constraints must be a list")
-    if not isinstance(spec.subgoals, list) or not spec.subgoals:
+    """Cap the subgoals and require globally unique check ids."""
+    if not spec.subgoals:
         raise ValueError("grade spec must define at least one subgoal")
     if len(spec.subgoals) > MAX_SUBGOALS:
         raise ValueError(
             f"grade spec defines {len(spec.subgoals)} subgoals; at most {MAX_SUBGOALS}. "
             "Consolidate outcomes that always succeed or fail together into one check"
         )
-
-    def validate_checks(checks: List[CheckSpec], label: str) -> None:
-        for index, check in enumerate(checks):
-            if not isinstance(check, CheckSpec):
-                raise ValueError(f"{label}[{index}] must be a CheckSpec")
-            if not isinstance(check.id, str) or not check.id.strip():
-                raise ValueError(f"{label}[{index}].id must be a non-empty string")
-            if not isinstance(check.description, str) or not check.description.strip():
-                raise ValueError(
-                    f"{label}[{index}].description must be a non-empty string"
-                )
-    validate_checks(spec.constraints, "constraints")
-    validate_checks(spec.subgoals, "subgoals")
-
     ids = [check.id for check in spec.constraints + spec.subgoals]
     if len(ids) != len(set(ids)):
         raise ValueError("grade spec check ids must be globally unique")
 
 
-def _normalize_grade_definitions(
-    value: object,
-    label: str,
-    *,
-    required: bool,
-) -> List[dict]:
+def _grade_definitions(value: object, label: str) -> List[dict]:
+    """The executed namespace's check definitions; validate_grade_implementation compares them to the spec."""
     if not isinstance(value, list):
         raise ValueError(f"{label} must be a list")
-    if required and not value:
-        raise ValueError(f"{label} must define at least one item")
-
-    allowed = {"id", "description"}
-    definitions = []
-    for index, item in enumerate(value):
-        if not isinstance(item, dict):
-            raise ValueError(f"{label}[{index}] must be a dictionary")
-        unsupported = set(item) - allowed
-        if unsupported:
-            raise ValueError(
-                f"{label}[{index}] contains unsupported fields: {sorted(unsupported)}"
-            )
-        item_id = item.get("id")
-        description = item.get("description")
-        if not isinstance(item_id, str) or not item_id.strip():
-            raise ValueError(f"{label}[{index}].id must be a non-empty string")
-        if not isinstance(description, str) or not description.strip():
-            raise ValueError(f"{label}[{index}].description must be a non-empty string")
-        definition = {"id": item_id, "description": description}
-        definitions.append(definition)
-
-    ids = [item["id"] for item in definitions]
-    if len(ids) != len(set(ids)):
-        raise ValueError(f"{label} ids must be unique")
-    return definitions
+    try:
+        return [{"id": item["id"], "description": item["description"]} for item in value]
+    except (KeyError, TypeError):
+        raise ValueError(f"{label} items must be dictionaries with id and description") from None
 
 
 def validate_grade_fcn(
@@ -177,20 +133,11 @@ def validate_grade_fcn(
     if not isinstance(namespace, dict):
         raise ValueError("grade function namespace must be a dictionary")
 
-    constraints = _normalize_grade_definitions(
-        namespace.get("CONSTRAINTS"),
-        "CONSTRAINTS",
-        required=False,
-    )
-    subgoals = _normalize_grade_definitions(
-        namespace.get("SUBGOALS"),
-        "SUBGOALS",
-        required=True,
-    )
-
+    constraints = _grade_definitions(namespace.get("CONSTRAINTS"), "CONSTRAINTS")
+    subgoals = _grade_definitions(namespace.get("SUBGOALS"), "SUBGOALS")
     all_ids = [item["id"] for item in constraints + subgoals]
-    if len(all_ids) != len(set(all_ids)):
-        raise ValueError("CONSTRAINTS and SUBGOALS ids must be globally unique")
+    if not subgoals or len(all_ids) != len(set(all_ids)):
+        raise ValueError("SUBGOALS must be non-empty and CONSTRAINTS and SUBGOALS ids globally unique")
 
     evaluate_fn = namespace.get("evaluate")
     if not callable(evaluate_fn):
@@ -218,7 +165,6 @@ def validate_grade_fcn(
 
 def validate_grade_implementation(spec: GradeSpec, grade_fcn: GradeFCN) -> None:
     """Require executable definitions to preserve the frozen GradeSpec."""
-    validate_grade_spec(spec)
     expected_constraints = [
         {"id": check.id, "description": check.description}
         for check in spec.constraints
@@ -351,7 +297,7 @@ def _normalize_results(
     for definition in definitions:
         item = {
             "id": definition["id"],
-            "description": definition["description"],
+            "description": definition["description"], # Evalsystem reports each requirement by it
             "passed": by_id[definition["id"]]["passed"],
             "evidence": by_id[definition["id"]]["evidence"],
         }

@@ -705,7 +705,7 @@ def write_manifest(path, samples: list, outputs: list, logs: dict) -> None:
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Process raw data samples into training samples.")
-    parser.add_argument("--raw_data_folder", type=str, nargs="+", default=["task"])
+    parser.add_argument("--raw_data_folder", type=str, nargs="+", default=["tasks"])
     parser.add_argument("--slime_output_train_path", type=str, default=None)
     parser.add_argument("--slime_output_val_path", type=str, default=None)
     parser.add_argument("--slime_scenario", type=str, default=SLIME_SCENARIO,

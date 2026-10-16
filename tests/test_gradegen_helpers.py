@@ -1,0 +1,167 @@
+"""Host grading helpers, their injection, tool-use-only grading and the negative-coverage gate."""
+
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+
+from src.gen.evidence import normalize_trajectory
+from src.gen.grade_gen.grade import (
+    CheckSpec,
+    GradeSpec,
+    bind_grade_spec,
+    compile_grade_fcn,
+    implementation_source,
+)
+from src.gen.grade_gen.helpers import calls, day, delta, table
+from src.gen.grade_gen.state import uncovered_checks, validate_context
+from src.gen.task_contract import TaskCheck
+
+
+def test_calls_use_the_host_success_flag_and_decode_values():
+    trajectory = normalize_trajectory([
+        {"call_id": 0, "name": "Env_triage", "arguments": '{"id": "R1"}', "result": '{"error": "409 conflict"}'},
+        {"call_id": 2, "name": "Env_triage", "arguments": '{"id": "R1"}', "result": '{"status": "triaged"}'},
+    ])
+    assert [event["ok"] for event in trajectory] == [False, True]
+    assert [call["call_id"] for call in calls(trajectory, "Env_triage")] == [2]
+    assert calls(trajectory, "Env_triage")[0]["arguments"] == {"id": "R1"}
+    assert len(calls(trajectory, ok=None)) == 2 and len(calls(trajectory, ok=False)) == 1
+    # Normalization is idempotent
+    assert normalize_trajectory(trajectory) == trajectory
+
+
+def test_table_delta_and_day_are_total():
+    initial = {"Env": {"tickets": {"T1": {"status": "open"}, "T2": {"status": "open"}}}}
+    final = {"Env": {"tickets": {"T1": {"status": "closed"}, "T3": {"status": "open"}}}}
+    changes = delta(initial, final, "tickets")
+    assert changes["changed"] == {"T1": {"status": ("open", "closed")}}
+    assert set(changes["added"]) == {"T3"} and set(changes["removed"]) == {"T2"}
+    assert table(final, "missing") == {} and table({"Env": {"rows": [{"id": "a"}]}}, "rows") == {"a": {"id": "a"}}
+    assert day("2026-10-03T09:00:00Z") == date(2026, 10, 3) and day("2026-10-03") == date(2026, 10, 3)
+    assert day("soon") is None and day(None) is None and day(date(2026, 1, 2)) == date(2026, 1, 2)
+
+
+def _spec():
+    return GradeSpec(subgoals=[CheckSpec("finish", "Mark Alice done")],
+                     constraints=[CheckSpec("keep", "Leave Bob open")])
+
+
+def test_bound_module_carries_helpers_and_verdict_fails_missing_checks():
+    code = bind_grade_spec(_spec(), '''
+from __future__ import annotations
+def evaluate(trajectory, initial_state, final_state):
+    done = table(final_state, "people").get("alice", {}).get("done") is True
+    return verdict({"finish": (done, {"events": [event["name"] for event in trajectory]})})
+''')
+    assert code.startswith("from __future__ import annotations")
+    assert "def evaluate" in implementation_source(code) and "def table" not in implementation_source(code)
+    grade_fcn = compile_grade_fcn(code, execution_timeout=5)
+    trajectory = [
+        {"call_id": 0, "name": "Env_mark", "arguments": "{}", "result": '{"done": true}'},
+        {"call_id": 2, "name": "final_reply", "arguments": None, "result": "Alice is done."},
+    ]
+    report = grade_fcn.evaluate(trajectory, {}, {"Env": {"people": {"alice": {"done": True}}}})
+    assert [item["passed"] for item in report.subgoals] == [True]
+    # The grader sees tool use only: the final reply never reaches evaluate()
+    assert report.subgoals[0]["evidence"] == {"events": ["Env_mark"]}
+    assert report.constraints[0]["passed"] is False and report.constraints[0]["evidence"] == {"missing": True}
+    # Rebinding a bound module (a revision that echoes the prelude) keeps one copy of the helpers
+    assert bind_grade_spec(_spec(), code).count("def table(") == 1
+
+
+def test_model_cannot_redefine_a_host_helper():
+    with pytest.raises(ValueError, match="calls is provided by the host"):
+        bind_grade_spec(_spec(), "def calls(t):\n    return []\ndef evaluate(t, i, f):\n    pass\n")
+
+
+@pytest.mark.parametrize("source", ["import re", "from re import search", "import difflib"])
+def test_grader_cannot_pattern_match_text(source):
+    with pytest.raises(ValueError, match="never patterns in text"):
+        bind_grade_spec(_spec(), f"{source}\ndef evaluate(t, i, f):\n    pass\n")
+
+
+def _context(*kinds: str):
+    checks = [TaskCheck(f"c{index}", "subgoal", "Alice is done", kind, "Leave Alice pending")
+              for index, kind in enumerate(kinds)]
+    reference = {
+        "id": "reference", "provenance": "reference", "final_state": {"Env": {"done": True}},
+        "state_diff": "done", "judge_decision": True,
+        "check_results": {check.id: True for check in checks}, "target_check_ids": [],
+        "trajectory": normalize_trajectory([
+            {"call_id": 0, "name": "Env_mark", "arguments": "{}", "result": '{"done": true}'},
+        ]),
+    }
+    return SimpleNamespace(
+        spec=SimpleNamespace(checks=checks), trials=[reference],
+        audit_trials=[], audit_rejections=[], env_refused_checks=[],
+        review={"accepted": True}, query="Finish Alice.",
+    )
+
+
+def test_legacy_report_checks_are_refused():
+    with pytest.raises(ValueError, match="no longer read"):
+        validate_context(_context("state", "report"))
+
+
+def test_coverage_needs_an_executed_judged_negative_per_check():
+    context = _context("state", "state")
+    assert uncovered_checks(context) == ["c0", "c1"]
+    context.audit_trials = [{
+        "id": "audit_1", "provenance": "near_miss", "judge_decision": False, "target_check_ids": ["c1"],
+        "check_results": {"c0": True, "c1": False}, "trajectory": [],
+    }]
+    assert uncovered_checks(context) == ["c0"]
+    # A mistake the environment itself refused cannot be executed, so that check needs no negative
+    context.env_refused_checks = ["c0"]
+    assert uncovered_checks(context) == []
+
+
+def test_a_check_the_judge_kept_under_audit_attack_needs_no_negative():
+    context = _context("state", "state")
+    # audit_1 failed another check but the Judge kept the targeted one passing
+    context.audit_rejections = [{"kind": "audit_case_invalid", "check_id": "c0", "check_held": True},
+                                {"kind": "audit_case_invalid", "check_id": "c1", "check_held": False}]
+    assert uncovered_checks(context) == ["c1"]
+    context.audit_trials = [{"id": "audit_2", "audit_expect": "fail", "judge_decision": True,
+                             "target_check_ids": ["c1"], "check_results": {"c0": True, "c1": True}}]
+    assert uncovered_checks(context) == []
+
+
+def test_helpers_accept_list_pairs_and_missing_state():
+    assert table(None, "rows", env="Env") == {}
+    code = bind_grade_spec(_spec(), "def evaluate(t, i, f):\n    return verdict({'finish': [False, {}], 'keep': True})\n")
+    report = compile_grade_fcn(code, execution_timeout=5).evaluate([], {}, {})
+    assert report.subgoals[0]["passed"] is False and report.constraints[0]["passed"] is True
+
+
+def test_reply_only_difference_is_not_new_evidence():
+    from src.gen.grade_gen.state import validate_contrast_unique
+
+    calls_only = [{"call_id": 0, "name": "Env_mark", "arguments": "{}", "result": '{"done": true}'}]
+    reference = {"id": "reference", "trajectory": calls_only, "final_state": {"Env": {}}}
+    replied = {**reference, "id": "alternative", "trajectory": [
+        *calls_only, {"call_id": 2, "name": "final_reply", "arguments": None, "result": "Done."},
+    ]}
+    with pytest.raises(ValueError, match="duplicates a development case"):
+        validate_contrast_unique(replied, [reference])
+
+
+def test_syntax_error_quotes_the_offending_and_previous_line():
+    source = "def evaluate(t, i, f):\n    x = 1\n    return verdict({'a': True)\n    y = 2\n"
+    with pytest.raises(SyntaxError) as info:
+        bind_grade_spec(_spec(), source)
+    message = str(info.value)
+    assert "line 3" in message and "return verdict({'a': True)" in message
+    assert "x = 1" in message and "y = 2" not in message
+
+
+def test_stray_tag_line_is_visible_in_the_syntax_error():
+    with pytest.raises(SyntaxError, match=r"<grade>"):
+        bind_grade_spec(_spec(), "<grade>\ndef evaluate(t, i, f):\n    pass\n")
+
+
+def test_moment_compares_zulu_offset_and_naive_times():
+    from src.gen.grade_gen.helpers import moment
+    assert moment("2026-08-05T06:00:00Z") == moment("2026-08-05T08:00:00+02:00") == moment("2026-08-05T06:00:00")
+    assert moment(None) is None and moment("soon") is None

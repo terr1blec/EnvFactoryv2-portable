@@ -1,2494 +1,1501 @@
 {
-  "version": 2,
-  "description": "Role descriptions summarized from the current source and prompts; historical runs may use earlier implementations.",
-  "agents": {
-    "envgen.research": {
-      "title": "ResearchAgent",
-      "kind": "LLM agent",
-      "purpose": "Find a useful gap in the environment library and research one coherent system deeply enough to build it.",
-      "inputs": [
-        "Existing environment catalog and sketches",
-        "Generation mode, domain, and optional research direction"
-      ],
-      "steps": [
-        "Compare existing coverage and choose one self-contained system.",
-        "Research its entities, operator workflows, lifecycle rules, and public API behavior.",
-        "Record the evidence and boundaries needed by the environment designer."
-      ],
-      "outputs": [
-        "A research report describing the proposed system and its supported behavior"
-      ],
-      "handoff": "Sketch design turns the report into an explicit environment specification.",
-      "checks": [
-        "Real-API mode grounds proposed entities and tools in authentic sources.",
-        "Complex mode can design a simulated system; its workflows must still be coherent and self-contained."
-      ],
-      "sources": [
-        "src/gen/env_gen/prompts.py · RESEARCH_AGENT_PROMPT_REAL / RESEARCH_AGENT_PROMPT_COMPLEX",
-        "src/gen/env_gen/__init__.py · load_agents"
-      ],
-      "output_schema": {
-        "format": "Markdown research report",
-        "fields": [
-          {
-            "name": "research_report",
-            "type": "string (Markdown)",
-            "meaning": "Host context holds the complete research report; the agent emits text, not a JSON object.",
-            "presence": "Core"
-          },
-          {
-            "name": "Direction / Overview",
-            "type": "report sections",
-            "meaning": "Chosen gap, system scope, and the operator workflow.",
-            "presence": "Core"
-          },
-          {
-            "name": "Entities / Tools",
-            "type": "report sections",
-            "meaning": "Records, fields, API operations, parameters, and supported transitions.",
-            "presence": "Core"
-          },
-          {
-            "name": "State & Rules / Hidden Mechanics",
-            "type": "mode-specific section",
-            "meaning": "Business rules in real mode; simulated mechanics in complex mode.",
-            "presence": "Core"
-          },
-          {
-            "name": "Reference Data / Response Examples",
-            "type": "report sections",
-            "meaning": "Required catalogs and concrete tool return shapes.",
-            "presence": "Core"
-          }
-        ],
-        "example": "# Direction\n<chosen system and gap>\n\n# Overview\n<scope and operator workflow>\n\n# Entities\n<record definitions>\n\n# Tools\n<operations and parameters>\n\n# State & Rules\n<business invariants>\n\n# Reference Data\n<catalogs>\n\n# Response Examples\n<concrete API responses>",
-        "example_language": "markdown",
-        "saved_to": [
-          "Shared library: envs/research/<EnvironmentName>.md (configurable)",
-          "Rejected candidates: configured rejected folder"
-        ],
-        "note": "The lifecycle task bundle normally preserves only frozen environment source. Research files in the shared library may belong to a different revision."
-      }
-    },
-    "envgen.sketch": {
-      "title": "DraftAgent · sketch design",
-      "kind": "LLM agent",
-      "purpose": "Turn the research report into a concrete specification for the environment’s data and public tools.",
-      "inputs": [
-        "Research report",
-        "Generation mode and tool-count limit"
-      ],
-      "steps": [
-        "Choose the smallest tool set that completes the core workflows.",
-        "Specify entities, fields, reachable statuses, and how records relate.",
-        "Define each tool’s parameters, prerequisites, state changes, outputs, and refusal behavior."
-      ],
-      "outputs": [
-        "An environment sketch with entities, tools, and behavioral guidelines"
-      ],
-      "handoff": "CodeAgent implements the sketch; Judge checks that implementation against its contract.",
-      "checks": [
-        "The tool limit is a ceiling, not a target.",
-        "Identifiers and important state changes need a public discovery or observation path."
-      ],
-      "sources": [
-        "src/gen/env_gen/prompts.py · DRAFT_AGENT_PROMPT_REAL / DRAFT_AGENT_PROMPT_COMPLEX"
-      ],
-      "output_schema": {
-        "format": "<sketch> JSON + <guidelines> JSON array",
-        "fields": [
-          {
-            "name": "sketch.name",
-            "type": "string",
-            "meaning": "PascalCase environment name.",
-            "presence": "Required"
-          },
-          {
-            "name": "sketch.description",
-            "type": "string",
-            "meaning": "System summary.",
-            "presence": "Required"
-          },
-          {
-            "name": "sketch.domain",
-            "type": "string",
-            "meaning": "Domain category.",
-            "presence": "Required"
-          },
-          {
-            "name": "sketch.entities[]",
-            "type": "object[]",
-            "meaning": "Entity definitions: name, role, visibility, lifecycle, and fields.",
-            "presence": "Required"
-          },
-          {
-            "name": "sketch.entities[].fields[]",
-            "type": "object[]",
-            "meaning": "Field definitions: name, type, description.",
-            "presence": "Required"
-          },
-          {
-            "name": "sketch.tools[]",
-            "type": "object[]",
-            "meaning": "Tool definitions: name, goal, behavior, parameters, and outputs.",
-            "presence": "Required"
-          },
-          {
-            "name": "sketch.tools[].parameters[]",
-            "type": "object[]",
-            "meaning": "name, type, description, default; null default means no default or a required parameter.",
-            "presence": "Required"
-          },
-          {
-            "name": "sketch.tools[].outputs[]",
-            "type": "object[]",
-            "meaning": "Concrete success/refusal bodies under label and return.",
-            "presence": "Required"
-          },
-          {
-            "name": "guidelines",
-            "type": "string[]",
-            "meaning": "Cross-call invariants emitted in a separate <guidelines> block.",
-            "presence": "Required"
-          }
-        ],
-        "example": {
-          "sketch": {
-            "name": "ExampleDesk",
-            "description": "<system summary>",
-            "domain": "business",
-            "entities": [
-              {
-                "name": "Record",
-                "role": "<purpose>",
-                "visibility": "direct",
-                "lifecycle": "<supported transitions>",
-                "fields": [
-                  {
-                    "name": "status",
-                    "type": "string",
-                    "description": "<valid statuses>"
-                  }
-                ]
-              }
-            ],
-            "tools": [
-              {
-                "name": "get_record",
-                "goal": "<purpose>",
-                "behavior": "<preconditions and effects>",
-                "parameters": [
-                  {
-                    "name": "record_id",
-                    "type": "string",
-                    "description": "<identifier>",
-                    "default": null
-                  }
-                ],
-                "outputs": [
-                  {
-                    "label": "success",
-                    "return": {
-                      "id": "record_1",
-                      "status": "open"
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          "guidelines": [
-            "<cross-call invariant>"
-          ]
+  "title": "Synthesis workflow",
+  "view": "workflow design",
+  "nodes": [
+    {
+      "id": "scengen/plan",
+      "label": "Plan",
+      "group": "planner",
+      "kind": "agent",
+      "input": [
+        {
+          "key": "Scope",
+          "value": "Domain and systems to simulate."
         },
-        "example_language": "json",
-        "saved_to": [
-          "Shared library: envs/sketches/<EnvironmentName>.json (configurable)",
-          "Guidelines also persist in admission metadata"
-        ],
-        "note": "The example combines the two tagged blocks for readability. The sketch file contains the sketch itself, not this combined wrapper."
-      }
-    },
-    "envgen.code": {
-      "title": "CodeAgent / frozen environments",
-      "kind": "Implementation & snapshot",
-      "purpose": "Implement a reusable environment, or inspect the frozen source files reused by this lifecycle.",
-      "inputs": [
-        "Environment sketch, research report, and implementation guidelines",
-        "Revision feedback when an earlier candidate failed checks"
+        {
+          "key": "Persona",
+          "value": "User role and responsibilities."
+        }
       ],
-      "steps": [
-        "Implement typed Pydantic state models and the specified public tool class.",
-        "Preserve cross-call business rules and the public API contract.",
-        "Run host checks and Judge validation; revise when feedback identifies a defect.",
-        "The lifecycle receives frozen copies of admitted environment sources."
-      ],
-      "outputs": [
-        "Python environment source and schema",
-        "For this viewer: frozen environment names, signatures, tool counts, and source metadata"
-      ],
-      "handoff": "ScenGen uses the available capabilities to plan and seed a lifecycle.",
-      "checks": [
-        "A frozen source snapshot shows what the task used; it does not prove CodeAgent ran in this lifecycle.",
-        "Code must implement the sketch without inventing extra public tools."
-      ],
-      "sources": [
-        "src/gen/env_gen/prompts.py · CODE_AGENT_PROMPT",
-        "src/gen/env_gen/__init__.py · EnvGen",
-        "src/app/pipeline_viewer.py · frozen environment metadata"
-      ],
-      "output_schema": {
-        "format": "Python module + viewer snapshot metadata",
-        "fields": [
-          {
-            "name": "code",
-            "type": "string (Python)",
-            "meaning": "Generated environment implementation in the EnvGen context.",
-            "presence": "Core"
-          },
-          {
-            "name": "DATABASE_SCHEMA / TOOL_CLASS",
-            "type": "Python module exports",
-            "meaning": "State-model list and public tool class exposed by the module.",
-            "presence": "Core"
-          },
-          {
-            "name": "environments[]",
-            "type": "object[]",
-            "meaning": "Viewer list of frozen source inputs.",
-            "presence": "Viewer"
-          },
-          {
-            "name": "environments[].name / path",
-            "type": "string",
-            "meaning": "Environment name and task-relative frozen source path.",
-            "presence": "Viewer"
-          },
-          {
-            "name": "environments[].tools / tool_count",
-            "type": "string[] / integer",
-            "meaning": "Public tool names and their count.",
-            "presence": "Viewer"
-          },
-          {
-            "name": "environments[].sha256 / source_path",
-            "type": "string | null",
-            "meaning": "Recorded input hash and original source location, when available.",
-            "presence": "Optional"
-          }
-        ],
-        "example": {
-          "environments": [
-            {
-              "name": "ExampleDesk",
-              "path": "envs/ExampleDesk.py",
-              "tools": [
-                "exampledesk_get_record"
-              ],
-              "tool_count": 1,
-              "bytes": 2048,
-              "sha256": "<source hash>",
-              "source_path": "<original source path>",
-              "builtin": false
-            }
-          ]
+      "output": [
+        {
+          "key": "Phases",
+          "value": "Ordered goals for the lifecycle."
         },
-        "example_language": "json",
-        "saved_to": [
-          "Shared library: envs/tools/<EnvironmentName>.py (configurable)",
-          "Task snapshot: envs/<EnvironmentName>.py"
-        ],
-        "note": "The example is the viewer’s metadata shape. CodeAgent emits Python; a frozen source snapshot does not prove that it ran in this lifecycle."
-      }
+        {
+          "key": "Events",
+          "value": "External changes before each phase."
+        }
+      ],
+      "type": "Agent",
+      "role": "Plan the lifecycle as ordered goals and external events."
     },
-    "envgen.judge": {
-      "title": "EnvGen Judge",
-      "kind": "LLM agent + host checks",
-      "purpose": "Check that an environment is operable, internally consistent, and faithful to its intended workflows.",
-      "inputs": [
-        "Candidate implementation and sketch",
-        "Research context, guidelines, and tool runtime"
-      ],
-      "steps": [
-        "Inspect source against the static quality checklist.",
-        "Exercise the public tools with legitimate prerequisites and reachable states.",
-        "Check lifecycle transitions, observations, and cross-call behavior.",
-        "Return evidence-backed findings for admission or another implementation revision."
-      ],
-      "outputs": [
-        "Checklist verdicts and validation findings"
-      ],
-      "handoff": "EnvGen admits the environment or returns feedback to CodeAgent.",
-      "checks": [
-        "Live passes require relevant tool-call evidence.",
-        "An environment registration is separate from the later validity and grader qualification of generated tasks."
-      ],
-      "sources": [
-        "src/gen/env_gen/prompts.py · AGENT_JUDGE_PROMPT / JUDGE_RUBRIC",
-        "src/gen/env_gen/checks.py",
-        "src/gen/env_gen/state.py · Verdict / verdict_artifact"
-      ],
-      "output_schema": {
-        "format": "Saved admission / verdict record",
-        "fields": [
-          {
-            "name": "admitted / registered",
-            "type": "boolean",
-            "meaning": "Admission success and whether the environment was registered in the shared library.",
-            "presence": "Host"
-          },
-          {
-            "name": "outcome / reason",
-            "type": "string",
-            "meaning": "Terminal outcome and explanatory status.",
-            "presence": "Host"
-          },
-          {
-            "name": "scenarios[].decision",
-            "type": "boolean | null",
-            "meaning": "Overall verdict for a tested initial world.",
-            "presence": "Core"
-          },
-          {
-            "name": "scenarios[].checklist_items[]",
-            "type": "object[]",
-            "meaning": "Per-check id, decision, evidence, and feedback when false.",
-            "presence": "Core"
-          },
-          {
-            "name": "check_findings",
-            "type": "string[]",
-            "meaning": "Host checker findings.",
-            "presence": "Core"
-          },
-          {
-            "name": "code_sha256",
-            "type": "string",
-            "meaning": "Hash of the candidate source.",
-            "presence": "Host"
-          },
-          {
-            "name": "iterations / judge_rounds",
-            "type": "integer",
-            "meaning": "Implementation and judge attempt counters.",
-            "presence": "Host"
-          }
-        ],
-        "example": {
-          "env_name": "ExampleDesk",
-          "admitted": true,
-          "registered": true,
-          "outcome": "admitted",
-          "code_sha256": "<source hash>",
-          "check_findings": [],
-          "scenarios": [
-            {
-              "decision": true,
-              "checklist_items": [
-                {
-                  "id": "S1",
-                  "decision": true,
-                  "evidence": "<observed evidence>"
-                }
-              ]
-            }
-          ]
+    {
+      "id": "scengen/seed",
+      "label": "Seed",
+      "group": "environment",
+      "kind": "agent",
+      "input": [
+        {
+          "key": "Plan",
+          "value": "Initial phase goal and event."
         },
-        "example_language": "json",
-        "saved_to": [
-          "Shared library: configured judge folder/<EnvironmentName>.json",
-          "Rejected admission: configured rejected folder"
-        ],
-        "note": "These are core persisted admission fields. The viewer does not open Judge transcripts or reasoning histories."
-      }
+        {
+          "key": "Environments",
+          "value": "Admitted systems, state schemas and authoring rules."
+        }
+      ],
+      "output": [
+        {
+          "key": "State",
+          "value": "Populated records for the first phase."
+        }
+      ],
+      "type": "Agent",
+      "role": "Create the initial world as complete JSON state."
     },
-    "scengen.plan": {
-      "title": "PlanAgent",
-      "kind": "LLM agent",
-      "purpose": "Plan one coherent business lifecycle and the external events that create work over time.",
-      "inputs": [
-        "Environment descriptions and public capabilities",
-        "Selected ecosystem scope and lifecycle configuration"
-      ],
-      "steps": [
-        "Choose a grounded situation and a plausible user persona.",
-        "Use only the environment subset needed for that situation.",
-        "Define phase times, external entry events, and the private situation for task construction."
-      ],
-      "outputs": [
-        "Scenario and persona",
-        "Phase schedule with events, situations, and environment scope"
-      ],
-      "handoff": "SeedAgent builds entering environments; QueryGen later authors each phase’s actual task.",
-      "checks": [
-        "The plan does not prescribe downstream answers, tool sequences, or success checks.",
-        "Capabilities and the persona’s authority constrain what the lifecycle can request."
-      ],
-      "sources": [
-        "src/gen/scen_gen/prompts.py · PLAN_AGENT_PROMPT",
-        "src/gen/scen_gen/__init__.py · ScenGen"
-      ],
-      "output_schema": {
-        "format": "<plan> JSON",
-        "fields": [
-          {
-            "name": "persona",
-            "type": "string",
-            "meaning": "User role, context, motivation, and preferences.",
-            "presence": "Required"
-          },
-          {
-            "name": "scenario",
-            "type": "string",
-            "meaning": "Coherent background without prescribing the downstream task.",
-            "presence": "Required"
-          },
-          {
-            "name": "phases",
-            "type": "object[]",
-            "meaning": "Scheduled external events and active environment scope.",
-            "presence": "Required"
-          },
-          {
-            "name": "phases[].at",
-            "type": "string (ISO timestamp)",
-            "meaning": "Effective time when that phase’s external fact enters the world.",
-            "presence": "Required"
-          },
-          {
-            "name": "phases[].event",
-            "type": "string",
-            "meaning": "External fact already true at phase entry.",
-            "presence": "Required"
-          },
-          {
-            "name": "phases[].situation",
-            "type": "string",
-            "meaning": "Private author context: complications and remaining work.",
-            "presence": "Required"
-          },
-          {
-            "name": "phases[].envs",
-            "type": "string[]",
-            "meaning": "Complete active environment names for the phase.",
-            "presence": "Required"
-          }
-        ],
-        "example": {
-          "persona": "<operator role and motivation>",
-          "scenario": "<business background>",
-          "phases": [
-            {
-              "at": "2026-08-04T13:00:00Z",
-              "event": "<new external fact>",
-              "situation": "<complications and work still undone>",
-              "envs": [
-                "ExampleDesk"
-              ]
-            }
-          ]
+    {
+      "id": "ecosystem/plan",
+      "label": "Ecosystem",
+      "group": "environment",
+      "kind": "agent",
+      "input": [
+        {
+          "key": "Domain",
+          "value": "Work the ecosystem must support."
         },
-        "example_language": "json",
-        "saved_to": [
-          "plan.json",
-          "Accepted lifecycle representation: lifecycle.json → scenarios[]"
-        ],
-        "note": "The viewer normalizes phase metadata into phase summaries; the authored plan uses at/event/situation/envs."
-      }
+        {
+          "key": "Library",
+          "value": "Available environment implementations."
+        }
+      ],
+      "output": [
+        {
+          "key": "Members",
+          "value": "Systems to reuse or generate."
+        },
+        {
+          "key": "Links",
+          "value": "Shared entities and relationships between systems."
+        }
+      ],
+      "type": "Agent",
+      "role": "Choose compatible systems and identify missing members."
     },
-    "scengen.seed": {
-      "title": "SeedAgent",
-      "kind": "LLM agent",
-      "purpose": "Construct complete initial database states for environments entering the lifecycle.",
-      "inputs": [
-        "Scenario, persona, and current phase event/situation",
-        "Full state schemas and the exact environments entering now"
+    {
+      "id": "envgen/research",
+      "label": "Research",
+      "group": "environment",
+      "kind": "agent",
+      "input": [
+        {
+          "key": "Brief",
+          "value": "System purpose and required capabilities."
+        }
       ],
-      "steps": [
-        "Generate complete JSON states directly, including all schema fields and required reference data.",
-        "Materialize current external facts while leaving the intended user work unfinished.",
-        "Plant realistic affected records, relevant complications, and settled background history.",
-        "Emit a private manifest of concrete complications; correct rejected values through host-validated fixes."
-      ],
-      "outputs": [
-        "Complete per-environment initial states",
-        "A manifest linking planted complications and remaining work to state paths"
-      ],
-      "handoff": "The host assembles and validates the opening world; QueryGen starts from that accepted snapshot.",
-      "checks": [
-        "Seed generates JSON without a public-tool execution loop.",
-        "The host owns protected metadata, clocks, counter reconciliation, schema validation, and acceptance.",
-        "Future-phase events must not appear early."
-      ],
-      "sources": [
-        "src/gen/scen_gen/prompts.py · SEED_AGENT_PROMPT",
-        "src/gen/scen_gen/__init__.py · seed"
-      ],
-      "output_schema": {
-        "format": "<seed> JSON + <manifest> JSON array",
-        "fields": [
-          {
-            "name": "seed.<EnvironmentName>",
-            "type": "object",
-            "meaning": "Complete database state for each exact environment requested by the host.",
-            "presence": "Required"
-          },
-          {
-            "name": "seed.<EnvironmentName>.<field>",
-            "type": "schema-defined value",
-            "meaning": "Every top-level and record field required by that environment’s Pydantic state schema.",
-            "presence": "Required"
-          },
-          {
-            "name": "manifest[]",
-            "type": "object[]",
-            "meaning": "Claims identifying planted complications or unfinished work.",
-            "presence": "Required"
-          },
-          {
-            "name": "manifest[].claim",
-            "type": "string",
-            "meaning": "Concrete claim about the generated world.",
-            "presence": "Required"
-          },
-          {
-            "name": "manifest[].paths",
-            "type": "string[]",
-            "meaning": "JSON-pointer paths to records/fields supporting the claim.",
-            "presence": "Conditional"
-          },
-          {
-            "name": "manifest[].absent",
-            "type": "string[]",
-            "meaning": "Pointers that must be absent, null, or empty.",
-            "presence": "Conditional"
-          },
-          {
-            "name": "seed_receipt.status / state_sha256",
-            "type": "string / string | null",
-            "meaning": "Host acceptance and state identity, saved separately from the agent blocks.",
-            "presence": "Host"
-          }
-        ],
-        "example": {
-          "seed": {
-            "ExampleDesk": {
-              "records": {
-                "record_1": {
-                  "id": "record_1",
-                  "status": "open"
-                }
-              },
-              "current_time": "<schema-valid time>",
-              "counters": {
-                "records": 1
-              }
-            }
-          },
-          "manifest": [
-            {
-              "claim": "<work remains unfinished>",
-              "paths": [
-                "/ExampleDesk/records/record_1/status"
-              ]
-            }
-          ]
+      "output": [
+        {
+          "key": "Rules",
+          "value": "Domain behavior and constraints."
         },
-        "example_language": "json",
-        "saved_to": [
-          "lifecycle.json → scenarios[].state",
-          "lifecycle.json → scenarios[].seed_receipt",
-          "Phase opening snapshot: phase_N/state.json"
-        ],
-        "note": "Example state fields are placeholders: each environment has its own complete schema. The two emitted blocks are combined here for readability; receipt fields are added by the host."
-      }
+        {
+          "key": "Operations",
+          "value": "Actions and entities the system needs."
+        }
+      ],
+      "type": "Agent",
+      "role": "Research the rules and operations of the domain."
     },
-    "scengen.advance": {
-      "title": "AdvanceAgent",
-      "kind": "LLM agent + host transition",
-      "purpose": "Apply a scheduled external event between phases without rewriting the committed history.",
-      "inputs": [
-        "Last committed world and conversation",
-        "Next external event, effective time, and allowed environment scope"
+    {
+      "id": "envgen/draft",
+      "label": "Draft",
+      "group": "environment",
+      "kind": "agent",
+      "input": [
+        {
+          "key": "Research",
+          "value": "Domain rules and operations."
+        }
       ],
-      "steps": [
-        "The host advances environment clocks to the boundary time.",
-        "Inspect existing state and apply only the permitted local event changes with private authoring helpers.",
-        "Preserve prior records and unrelated state; avoid duplicating an event already present.",
-        "Validate and replay the transition before opening the next phase."
-      ],
-      "outputs": [
-        "Phase-boundary modifications and saved transition receipt",
-        "Next phase’s opening state"
-      ],
-      "handoff": "QueryGen constructs the next task after the external event is materialized.",
-      "checks": [
-        "Advance handles historical state transitions; newly entering environments are seeded separately.",
-        "Expired or unsupported events must be blocked rather than backdated or invented."
-      ],
-      "sources": [
-        "src/gen/query_gen/prompts.py · ADVANCE_AGENT_PROMPT",
-        "src/gen/query_gen/run.py · _advance_after"
-      ],
-      "output_schema": {
-        "format": "Saved AdvanceRecord",
-        "fields": [
-          {
-            "name": "target_phase_id",
-            "type": "string",
-            "meaning": "Lifecycle phase receiving the external event.",
-            "presence": "Core"
-          },
-          {
-            "name": "effective_at",
-            "type": "string (timestamp)",
-            "meaning": "Event time applied at the boundary.",
-            "presence": "Core"
-          },
-          {
-            "name": "calls",
-            "type": "object[]",
-            "meaning": "Replayable authoring calls that materialized the event.",
-            "presence": "Core"
-          },
-          {
-            "name": "envs / seeded_envs",
-            "type": "string[]",
-            "meaning": "Existing environments changed, and new environments initialized separately.",
-            "presence": "Core"
-          },
-          {
-            "name": "seeded_state_sha256",
-            "type": "map<string, string>",
-            "meaning": "Hashes identifying newly seeded environment states.",
-            "presence": "Conditional"
-          },
-          {
-            "name": "summary",
-            "type": "string",
-            "meaning": "Agent’s account of materialized effects and limitations.",
-            "presence": "Core"
-          },
-          {
-            "name": "seed_manifest",
-            "type": "object[]",
-            "meaning": "Checked complications for newly entering environments.",
-            "presence": "Conditional"
-          }
-        ],
-        "example": {
-          "target_phase_id": "<next lifecycle phase id>",
-          "effective_at": "2026-08-06T13:00:00Z",
-          "calls": [
-            {
-              "name": "<private authoring tool>",
-              "arguments": {
-                "<field>": "<value>"
-              }
-            }
-          ],
-          "envs": [
-            "ExampleDesk"
-          ],
-          "seeded_envs": [],
-          "seeded_state_sha256": {},
-          "summary": "<external event effects>",
-          "seed_manifest": []
+      "output": [
+        {
+          "key": "Tools",
+          "value": "Public actions and their arguments."
         },
-        "example_language": "json",
-        "saved_to": [
-          "phase_N/task.json → advance",
-          "Lifecycle turn transition: lifecycle.json"
-        ],
-        "note": "This is the host’s persisted transition record. A clock-only transition can contain no agent calls and must not be treated as proof of agent execution."
-      }
+        {
+          "key": "Schema",
+          "value": "State structure and allowed values."
+        },
+        {
+          "key": "Hooks",
+          "value": "Private operations for world authoring."
+        }
+      ],
+      "type": "Agent",
+      "role": "Design the environment interface and state model."
     },
-    "querygen.design": {
-      "title": "DesignAgent",
-      "kind": "LLM agent",
-      "purpose": "Define the current phase’s task outcomes and the work the solver must discover, derive, and decide.",
-      "inputs": [
-        "Current scenario, phase situation, and committed history",
-        "Environment capabilities and privately planted complications"
+    {
+      "id": "envgen/code",
+      "label": "Code",
+      "group": "environment",
+      "kind": "agent",
+      "input": [
+        {
+          "key": "Design",
+          "value": "Tool interfaces, state schema and domain rules."
+        }
       ],
-      "steps": [
-        "Choose one useful, coherent workflow within the user’s authority.",
-        "Define independent constraints and subgoals as a TaskSpec.",
-        "Specify difficulty levers without binding record IDs, answers, or user-request wording."
+      "output": [
+        {
+          "key": "Code",
+          "value": "Python tools, state handling and authoring hooks."
+        }
       ],
-      "outputs": [
-        "Frozen TaskSpec, check IDs, and difficulty design"
-      ],
-      "handoff": "ProposeAgent binds this design to real records and an executable reference.",
-      "checks": [
-        "At least one subgoal must require a solver state change.",
-        "Historical work and future events must not be turned into current obligations."
-      ],
-      "sources": [
-        "src/gen/query_gen/prompts.py · DESIGN_AGENT_PROMPT",
-        "src/gen/query_gen/run.py · design_agent",
-        "src/gen/task_contract.py · TaskSpec / TaskCheck"
-      ],
-      "output_schema": {
-        "format": "TaskSpec JSON",
-        "fields": [
-          {
-            "name": "goal",
-            "type": "string",
-            "meaning": "Current-phase user outcome.",
-            "presence": "Required"
-          },
-          {
-            "name": "rationale",
-            "type": "string",
-            "meaning": "Private author explanation of how the situation supports the work; not expanded in the saved-output UI.",
-            "presence": "Required"
-          },
-          {
-            "name": "levers",
-            "type": "object[]",
-            "meaning": "Difficulty mechanisms and their grounding.",
-            "presence": "Required"
-          },
-          {
-            "name": "levers[].lever / realization",
-            "type": "string / string",
-            "meaning": "Known lever name and what the solver must discover or derive.",
-            "presence": "Required"
-          },
-          {
-            "name": "checks",
-            "type": "object[]",
-            "meaning": "Independent task obligations, identified by stable check IDs.",
-            "presence": "Required"
-          },
-          {
-            "name": "checks[].id / intent / mistake",
-            "type": "string",
-            "meaning": "ID, required outcome, and a plausible substantive wrong outcome.",
-            "presence": "Required"
-          },
-          {
-            "name": "checks[].evidence_kind",
-            "type": "enum",
-            "meaning": "How the outcome is evidenced.",
-            "presence": "Required",
-            "values": [
-              "state",
-              "preservation"
-            ]
-          },
-          {
-            "name": "checks[].kind",
-            "type": "enum",
-            "meaning": "Derived by the host: preservation becomes constraint, otherwise subgoal.",
-            "presence": "Host",
-            "values": [
-              "constraint",
-              "subgoal"
-            ]
-          }
-        ],
-        "example": {
-          "goal": "<current-phase outcome>",
-          "rationale": "<private design explanation>",
-          "levers": [
-            {
-              "lever": "affected_set",
-              "realization": "<identify relevant records>"
-            },
-            {
-              "lever": "derivation",
-              "realization": "<derive a required value>"
-            }
-          ],
-          "checks": [
-            {
-              "id": "complete_update",
-              "evidence_kind": "state",
-              "intent": "<required update>",
-              "mistake": "<wrong update>"
-            },
-            {
-              "id": "preserve_scope",
-              "evidence_kind": "preservation",
-              "intent": "<protected condition>",
-              "mistake": "<unauthorized change>"
-            }
-          ]
-        },
-        "example_language": "json",
-        "saved_to": [
-          "phase_N/task.json → best_task.spec",
-          "Interrupted attempt: lifecycle.json → current_turn.tasks[].spec"
-        ],
-        "note": "The author emits goal/rationale/levers/checks. The host derives check kind. The viewer omits rationale and retains a legacy required_evidence field only for older bundles."
-      }
+      "type": "Agent",
+      "role": "Implement the environment from its design."
     },
-    "querygen.propose": {
-      "title": "ProposeAgent",
-      "kind": "LLM agent",
-      "purpose": "Realize the frozen Design as a natural user request and a reproducible public-tool reference plan.",
-      "inputs": [
-        "Frozen TaskSpec",
-        "Disposable opening world, public tools, current phase, and conversation"
-      ],
-      "steps": [
-        "Inspect actual records and test relevant tool behavior in a disposable world.",
-        "Write a user request grounded in unfinished, authorized work.",
-        "Map each check to the request and its public evidence basis.",
-        "Emit final reference tool calls that can be replayed from the unchanged opening state."
-      ],
-      "outputs": [
-        "User request",
-        "Reference tool-call plan and check-to-evidence mapping",
-        "A concrete rejection when the design cannot be supported"
-      ],
-      "handoff": "The host executes the plan; Review and the judges examine the resulting candidate.",
-      "checks": [
-        "Exploratory writes are discarded and cannot be prerequisites of the final plan.",
-        "Design checks stay frozen; hidden IDs or another actor’s authority cannot be assumed."
-      ],
-      "sources": [
-        "src/gen/query_gen/prompts.py · PROPOSE_AGENT_PROMPT"
-      ],
-      "output_schema": {
-        "format": "<proposal> JSON · complete or rejection",
-        "fields": [
-          {
-            "name": "task.request",
-            "type": "string",
-            "meaning": "Natural-language user request.",
-            "presence": "Complete proposal"
-          },
-          {
-            "name": "task.reference_reply",
-            "type": "string",
-            "meaning": "Reference closing reply; not graded.",
-            "presence": "Complete proposal"
-          },
-          {
-            "name": "tool_calls[]",
-            "type": "object[]",
-            "meaning": "Final executable reference plan, separate from task.",
-            "presence": "Complete proposal"
-          },
-          {
-            "name": "tool_calls[].id / tool / arguments",
-            "type": "string / string / object",
-            "meaning": "Call identifier, public tool name, and schema-valid arguments.",
-            "presence": "Complete proposal"
-          },
-          {
-            "name": "arguments.<field>.$from",
-            "type": "object",
-            "meaning": "Reference to an earlier call and path within its result.",
-            "presence": "Conditional"
-          },
-          {
-            "name": "evidence.<check_id>",
-            "type": "object",
-            "meaning": "Request phrase and/or legitimate public basis for each frozen check.",
-            "presence": "Complete proposal"
-          },
-          {
-            "name": "evidence.<check_id>.task_description / basis",
-            "type": "string",
-            "meaning": "Verbatim request phrase and public source/rule; give at least one.",
-            "presence": "Conditional"
-          },
-          {
-            "name": "rejection.reason",
-            "type": "enum",
-            "meaning": "A demonstrated construction problem.",
-            "presence": "Rejection only",
-            "values": [
-              "inaccessible_evidence",
-              "unsupported_transition",
-              "no_eligible_option",
-              "scope_contradiction",
-              "inconsequential_mistake",
-              "non_derivable_plan"
-            ]
-          },
-          {
-            "name": "rejection.evidence",
-            "type": "string",
-            "meaning": "Concrete evidence naming failing checks and what supported work remains.",
-            "presence": "Rejection only"
-          }
-        ],
-        "example": {
-          "task": {
-            "request": "<natural user request>",
-            "reference_reply": "<honest closing reply>"
-          },
-          "tool_calls": [
-            {
-              "id": "read_records",
-              "tool": "exampledesk_list_records",
-              "arguments": {}
-            }
-          ],
-          "evidence": {
-            "complete_update": {
-              "task_description": "<verbatim request phrase>",
-              "basis": "<public source>"
-            }
-          }
+    {
+      "id": "envgen/admit",
+      "label": "Check + Judge",
+      "group": "environment",
+      "kind": "gate",
+      "input": [
+        {
+          "key": "Code",
+          "value": "Generated environment implementation."
         },
-        "example_language": "json",
-        "saved_to": [
-          "Request: phase_N/task.md",
-          "phase_N/construction.json → tool_calls / evidence / reference_reply",
-          "Interrupted attempt: lifecycle.json"
-        ],
-        "note": "The complete shape has exactly task, tool_calls, evidence. A rejection instead has only rejection. Viewer names request_text and evidence_preview are presentation fields."
-      }
+        {
+          "key": "Design",
+          "value": "Expected tools, state and authoring behavior."
+        }
+      ],
+      "output": [
+        {
+          "key": "Verdict",
+          "value": "Admit the environment or request repairs."
+        },
+        {
+          "key": "Findings",
+          "value": "Runtime, interface or behavior defects."
+        }
+      ],
+      "type": "Agent",
+      "role": "Judge the implementation using runtime and interface checks."
     },
-    "querygen.execute": {
-      "title": "Execute",
-      "kind": "Host execution",
-      "purpose": "Replay the proposed reference plan from the phase’s opening state and save what actually happened.",
-      "inputs": [
-        "ProposeAgent’s final tool-call plan",
-        "Frozen opening state and public tool runtime"
-      ],
-      "steps": [
-        "Resolve references to earlier call results.",
-        "Execute the submitted public calls in order, including supported discovery-call insertion.",
-        "Record results, final state, and termination for downstream validation."
-      ],
-      "outputs": [
-        "Executed public trajectory",
-        "Reference final state, state changes, and execution metadata"
-      ],
-      "handoff": "Review checks alignment; Backward and Forward examine outcome and derivability.",
-      "checks": [
-        "This node is runtime execution rather than another task-authoring agent.",
-        "Unresolved references, invalid arguments, and tool failures remain visible as execution problems."
-      ],
-      "sources": [
-        "src/gen/query_gen/execute.py · execute_plan / execute_calls / insert_missing_reads",
-        "src/gen/query_gen/query.py · Attempt"
-      ],
-      "output_schema": {
-        "format": "Saved reference Attempt + host execution metadata",
-        "fields": [
-          {
-            "name": "reference.trajectory",
-            "type": "message[]",
-            "meaning": "Executed public call/response sequence.",
-            "presence": "Core"
-          },
-          {
-            "name": "reference.final_state",
-            "type": "object",
-            "meaning": "World after reference execution.",
-            "presence": "Core"
-          },
-          {
-            "name": "reference.state_diff",
-            "type": "string",
-            "meaning": "Changes from the opening world.",
-            "presence": "Core"
-          },
-          {
-            "name": "reference.termination_reason",
-            "type": "string",
-            "meaning": "How execution ended.",
-            "presence": "Core"
-          },
-          {
-            "name": "reference.tool_calls / model_steps",
-            "type": "integer",
-            "meaning": "Recorded execution counters.",
-            "presence": "Core"
-          },
-          {
-            "name": "execution.error",
-            "type": "string",
-            "meaning": "Host execution failure information, when present.",
-            "presence": "Conditional"
-          },
-          {
-            "name": "reference_trajectory",
-            "type": "object[]",
-            "meaning": "Viewer-normalized calls with id, name, arguments, result, and optional error/reply flags.",
-            "presence": "Viewer"
-          }
-        ],
-        "example": {
-          "reference": {
-            "trajectory": [
-              {
-                "role": "assistant",
-                "tools": [
-                  {
-                    "id": "call_1",
-                    "name": "exampledesk_list_records",
-                    "arguments": {}
-                  }
-                ]
-              }
-            ],
-            "final_state": {
-              "ExampleDesk": {
-                "<field>": "<value>"
-              }
-            },
-            "state_diff": "<world changes>",
-            "termination_reason": "assistant_final",
-            "tool_calls": 1,
-            "model_steps": 1
-          },
-          "execution": {
-            "termination_reason": "assistant_final",
-            "error": ""
-          }
+    {
+      "id": "milestone/environment",
+      "label": "Environment ready",
+      "group": "environment",
+      "kind": "milestone",
+      "input": [
+        {
+          "key": "Members",
+          "value": "Compatible ecosystem systems."
         },
-        "example_language": "json",
-        "saved_to": [
-          "phase_N/task.json → best_task.reference",
-          "phase_N/construction.json → execution"
-        ],
-        "note": "The host saves the Attempt; the viewer converts its trajectory into call/response cards. Opening/final state schemas are environment-specific."
-      }
+        {
+          "key": "Code",
+          "value": "Implementations that passed admission."
+        }
+      ],
+      "output": [
+        {
+          "key": "Snapshot",
+          "value": "Frozen environment code used by the lifecycle."
+        }
+      ],
+      "type": "Data",
+      "role": "Hold the admitted environments for this lifecycle."
     },
-    "querygen.review": {
-      "title": "ReviewAgent",
-      "kind": "LLM agent",
-      "purpose": "Check that the natural request and its public basis faithfully express the frozen task contract.",
-      "inputs": [
-        "Frozen Design checks and difficulty levers",
-        "User request and check-to-evidence mapping"
-      ],
-      "steps": [
-        "Verify that every graded condition is requested or supported by a legitimate public basis.",
-        "Detect request wording that gives away work intended for the solver.",
-        "Identify requested deliverables that have no matching check.",
-        "Route problems to Propose or Design according to who owns the mismatch."
-      ],
-      "outputs": [
-        "Acceptance verdict and structured feedback",
-        "Coverage, lever-leak, and unchecked-request findings"
-      ],
-      "handoff": "Accepted alignment is required before the candidate proceeds as a valid task.",
-      "checks": [
-        "Review does not decide whether the reference reached the outcomes.",
-        "It does not replace Forward’s public-derivability judgment or grade difficulty from style."
-      ],
-      "sources": [
-        "src/gen/query_gen/prompts.py · REVIEW_AGENT_PROMPT",
-        "src/gen/query_gen/review.py · review"
-      ],
-      "output_schema": {
-        "format": "<review> JSON + host acceptance summary",
-        "fields": [
-          {
-            "name": "checks[]",
-            "type": "object[]",
-            "meaning": "Exactly one coverage judgment per frozen Design check.",
-            "presence": "Required"
-          },
-          {
-            "name": "checks[].check_id / verdict / problem",
-            "type": "string",
-            "meaning": "Check ID, coverage verdict, and missing/unsupported condition.",
-            "presence": "Required"
-          },
-          {
-            "name": "checks[].verdict",
-            "type": "enum",
-            "meaning": "Who can resolve the alignment problem.",
-            "presence": "Required",
-            "values": [
-              "ok",
-              "propose",
-              "design"
-            ]
-          },
-          {
-            "name": "levers[]",
-            "type": "object[]",
-            "meaning": "Exactly one entry per Design lever, in order.",
-            "presence": "Required"
-          },
-          {
-            "name": "levers[].lever / leak",
-            "type": "string",
-            "meaning": "Lever name and the shortest request quote leaking its work, or empty text.",
-            "presence": "Required"
-          },
-          {
-            "name": "unchecked_asks[]",
-            "type": "object[]",
-            "meaning": "Deliverables without a grading check; quote and problem.",
-            "presence": "Required"
-          },
-          {
-            "name": "accepted / feedback / lever_leaks",
-            "type": "boolean / object[] / object[]",
-            "meaning": "Host-normalized acceptance and feedback derived from the review.",
-            "presence": "Host"
-          }
-        ],
-        "example": {
-          "checks": [
-            {
-              "check_id": "complete_update",
-              "verdict": "ok",
-              "problem": ""
-            }
-          ],
-          "levers": [
-            {
-              "lever": "affected_set",
-              "leak": ""
-            }
-          ],
-          "unchecked_asks": []
+    {
+      "id": "querygen/design",
+      "label": "Design",
+      "group": "task",
+      "kind": "agent",
+      "input": [
+        {
+          "key": "Goal",
+          "value": "What this phase should accomplish."
         },
-        "example_language": "json",
-        "saved_to": [
-          "phase_N/construction.json → judges.review (or legacy review)",
-          "Viewer summary: accepted, feedback_count, lever_leak_count"
-        ],
-        "note": "The agent emits checks/levers/unchecked_asks. accepted and summary counts are calculated by the host, not authored booleans."
-      }
+        {
+          "key": "World",
+          "value": "Opening state and available tools."
+        }
+      ],
+      "output": [
+        {
+          "key": "Goal",
+          "value": "Concrete task outcome."
+        },
+        {
+          "key": "Checks",
+          "value": "Required subgoals and constraints."
+        },
+        {
+          "key": "Levers",
+          "value": "What the solver must discover, derive or decide."
+        }
+      ],
+      "type": "Agent",
+      "role": "Design meaningful work supported by the current world."
     },
-    "querygen.backward": {
-      "title": "Backward Judge",
-      "kind": "LLM agent",
-      "purpose": "Verify that the executed reference actually completed the user-authorized outcomes.",
-      "inputs": [
-        "User request, task checks, and executed trajectory",
-        "Opening/final world and narrowly needed read-only evidence"
-      ],
-      "steps": [
-        "Evaluate every supplied check independently against the candidate’s actual effects.",
-        "Verify subjects, records, values, scope, and material relationships.",
-        "Use read-only probes only to resolve missing, stale, or disputed evidence."
-      ],
-      "outputs": [
-        "Per-check Boolean results",
-        "Overall decision and ownership of reported problems"
-      ],
-      "handoff": "The host combines these results with Review, Forward, and the no-op check.",
-      "checks": [
-        "A successful tool call is insufficient if it changed the wrong object or value.",
-        "The judge’s own evidence-gathering calls never count as candidate work."
-      ],
-      "sources": [
-        "src/gen/query_gen/prompts.py · JUDGE_AGENT_PROMPT",
-        "src/gen/query_gen/execute.py · judge_backward"
-      ],
-      "output_schema": {
-        "format": "Tagged verdict → persisted Judge record",
-        "fields": [
-          {
-            "name": "decision",
-            "type": "boolean",
-            "meaning": "Overall outcome verdict; equals the conjunction of all check results.",
-            "presence": "Required"
-          },
-          {
-            "name": "evidence",
-            "type": "string",
-            "meaning": "Decisive public evidence supporting the verdict.",
-            "presence": "Required"
-          },
-          {
-            "name": "check_results",
-            "type": "map<check_id, boolean>",
-            "meaning": "A Boolean for every supplied TaskSpec check.",
-            "presence": "Required"
-          },
-          {
-            "name": "owner",
-            "type": "enum",
-            "meaning": "Who owns a rejected construction reference.",
-            "presence": "On rejection",
-            "values": [
-              "design",
-              "propose"
-            ]
-          }
-        ],
-        "example": {
-          "decision": false,
-          "evidence": "<decisive outcome evidence>",
-          "check_results": {
-            "complete_update": false,
-            "preserve_scope": true
-          },
-          "owner": "propose"
+    {
+      "id": "querygen/propose",
+      "label": "Propose",
+      "group": "task",
+      "kind": "agent",
+      "input": [
+        {
+          "key": "Design",
+          "value": "Goal, checks and difficulty levers."
         },
-        "example_language": "json",
-        "saved_to": [
-          "phase_N/construction.json → judges.backward",
-          "Reference judge record: phase_N/task.json → best_task.reference.judge"
-        ],
-        "note": "The prompt emits separate decision/evidence/check_results tags, plus owner on rejection. The host stores the parsed fields as an object; reasoning transcripts are not displayed."
-      }
+        {
+          "key": "World",
+          "value": "Opening records and public tools."
+        }
+      ],
+      "output": [
+        {
+          "key": "Request",
+          "value": "User-facing task without hidden answers."
+        },
+        {
+          "key": "Plan",
+          "value": "Tool calls that achieve the required outcome."
+        }
+      ],
+      "type": "Agent",
+      "role": "Turn the design into a grounded request and reference plan."
     },
-    "querygen.forward": {
-      "title": "Forward Judge",
-      "kind": "LLM agent",
-      "purpose": "Check that an ordinary solver could derive the reference calls and arguments from public information.",
-      "inputs": [
-        "User request and committed conversation",
-        "Public tool schemas and earlier results in the reference trajectory"
-      ],
-      "steps": [
-        "Trace every material literal argument to the request, history, schemas, or earlier public evidence.",
-        "Verify result references and ordinary computations.",
-        "Flag hidden IDs or ambiguous record choices without requiring a unique or optimal plan."
-      ],
-      "outputs": [
-        "Public-derivability verdict and failure ownership"
-      ],
-      "handoff": "Combined with the other checks, this helps determine task validity.",
-      "checks": [
-        "Forward does not receive the private TaskSpec or hidden world state.",
-        "Completeness of the requested outcome belongs to Backward, not Forward."
-      ],
-      "sources": [
-        "src/gen/query_gen/prompts.py · FORWARD_JUDGE_AGENT_PROMPT",
-        "src/gen/query_gen/execute.py · judge_forward"
-      ],
-      "output_schema": {
-        "format": "Tagged public-derivability verdict",
-        "fields": [
-          {
-            "name": "decision",
-            "type": "boolean",
-            "meaning": "Whether every material call and argument can be derived publicly.",
-            "presence": "Required"
-          },
-          {
-            "name": "evidence",
-            "type": "string",
-            "meaning": "Derivability evidence; identifies the failing call and argument on rejection.",
-            "presence": "Required"
-          },
-          {
-            "name": "difficulty",
-            "type": "string | null",
-            "meaning": "Compatibility diagnostic found in some older saved Forward verdicts.",
-            "presence": "Legacy"
-          }
-        ],
-        "example": {
-          "decision": true,
-          "evidence": "<public provenance for material arguments>"
+    {
+      "id": "querygen/execute",
+      "label": "Execute",
+      "group": "task",
+      "kind": "host",
+      "input": [
+        {
+          "key": "Plan",
+          "value": "Tool calls proposed for the reference solution."
         },
-        "example_language": "json",
-        "saved_to": [
-          "phase_N/construction.json → judges.forward"
-        ],
-        "note": "Current Forward prompts request decision and evidence tags. Difficulty is not a required field of the current agent contract."
-      }
+        {
+          "key": "State",
+          "value": "Current phase opening world."
+        }
+      ],
+      "output": [
+        {
+          "key": "Trace",
+          "value": "Actual tool calls and returned results."
+        },
+        {
+          "key": "State",
+          "value": "World after the reference execution."
+        }
+      ],
+      "type": "Host",
+      "role": "Execute the proposed calls in a fresh environment."
     },
-    "querygen.judges": {
-      "title": "Backward · Forward judges",
-      "kind": "Compatibility view",
-      "purpose": "Read the outcome and public-derivability judgments together for saved bundles that combine them.",
-      "inputs": [
-        "Executed reference and request",
-        "Saved Backward and Forward verdicts"
-      ],
-      "steps": [
-        "Backward checks whether each required outcome occurred.",
-        "Forward checks whether the public information supports the material calls and arguments.",
-        "The host combines their decisions with the other task-validity gates."
-      ],
-      "outputs": [
-        "Saved Backward and Forward results"
-      ],
-      "handoff": "Task acceptance and subsequent contrast/grader construction.",
-      "checks": [
-        "This is a combined viewer node, not a third independent judge.",
-        "A correct final state alone does not establish public derivability."
-      ],
-      "sources": [
-        "src/gen/query_gen/execute.py · judge_backward / judge_forward",
-        "src/app/pipeline_viewer.py · query node summaries"
-      ],
-      "output_schema": {
-        "format": "Combined saved judge view",
-        "fields": [
-          {
-            "name": "backward",
-            "type": "object",
-            "meaning": "Outcome verdict with decision, check_results, evidence, and optional owner.",
-            "presence": "Core"
-          },
-          {
-            "name": "forward",
-            "type": "object",
-            "meaning": "Public-derivability verdict with decision and evidence.",
-            "presence": "Core"
-          },
-          {
-            "name": "review_accepted",
-            "type": "boolean | null",
-            "meaning": "Viewer summary of the separate Review acceptance.",
-            "presence": "Viewer"
-          }
-        ],
-        "example": {
-          "backward": {
-            "decision": true,
-            "check_results": {
-              "complete_update": true
-            },
-            "evidence": "<outcome evidence>"
-          },
-          "forward": {
-            "decision": true,
-            "evidence": "<public derivability evidence>"
-          }
+    {
+      "id": "querygen/review",
+      "label": "Review",
+      "group": "task",
+      "kind": "agent",
+      "input": [
+        {
+          "key": "Design",
+          "value": "Goal, checks and intended difficulty."
         },
-        "example_language": "json",
-        "saved_to": [
-          "phase_N/construction.json → judges"
-        ],
-        "note": "This is a compatibility grouping of existing verdicts, not another independent agent output."
-      }
+        {
+          "key": "Request",
+          "value": "Proposed user-facing task."
+        }
+      ],
+      "output": [
+        {
+          "key": "Verdict",
+          "value": "Accept or reject the request."
+        },
+        {
+          "key": "Findings",
+          "value": "Missing coverage, leaks and responsible repair owner."
+        }
+      ],
+      "returns": [
+        {
+          "target": "querygen/design",
+          "when": "Goal / check defect"
+        },
+        {
+          "target": "querygen/propose",
+          "when": "Wording / coverage / leaks"
+        }
+      ],
+      "type": "Agent",
+      "role": "Check request coverage and identify leaked answers."
     },
-    "querygen.noop": {
-      "title": "No-op check",
-      "kind": "Host check + judge",
-      "purpose": "Verify that doing nothing cannot already satisfy a required task subgoal.",
-      "inputs": [
-        "Opening world and frozen TaskSpec",
-        "An empty candidate trajectory"
-      ],
-      "steps": [
-        "Judge the untouched opening state against every check.",
-        "Record a complete per-check result map.",
-        "Reject trivial task contracts where a subgoal is already satisfied without user work."
-      ],
-      "outputs": [
-        "No-op check results and baseline evidence"
-      ],
-      "handoff": "The results constrain task acceptance and later grader qualification.",
-      "checks": [
-        "Protective constraints can legitimately pass without any action.",
-        "A required subgoal passing the no-op baseline means the contract needs revision."
-      ],
-      "sources": [
-        "src/gen/query_gen/execute.py · judge_noop",
-        "src/gen/grade_gen/state.py · validate_context"
-      ],
-      "output_schema": {
-        "format": "Host no-op baseline fields",
-        "fields": [
-          {
-            "name": "noop_check_results",
-            "type": "map<check_id, boolean>",
-            "meaning": "Every frozen check evaluated on the untouched opening world.",
-            "presence": "Core"
-          },
-          {
-            "name": "noop_evidence",
-            "type": "string",
-            "meaning": "Saved evidence explaining the empty-trajectory judgment.",
-            "presence": "Conditional"
-          }
-        ],
-        "example": {
-          "noop_check_results": {
-            "complete_update": false,
-            "preserve_scope": true
-          },
-          "noop_evidence": "<baseline evidence>"
+    {
+      "id": "querygen/backward",
+      "label": "Backward",
+      "group": "task",
+      "kind": "agent",
+      "input": [
+        {
+          "key": "Request",
+          "value": "User goal and required checks."
         },
-        "example_language": "json",
-        "saved_to": [
-          "phase_N/construction.json → noop_check_results / noop_evidence"
-        ],
-        "note": "A passing constraint can be legitimate. A subgoal passing without any user work requires task revision."
-      }
+        {
+          "key": "Evidence",
+          "value": "Executed trace and resulting state."
+        }
+      ],
+      "output": [
+        {
+          "key": "Checks",
+          "value": "Pass or fail for each required outcome."
+        },
+        {
+          "key": "Verdict",
+          "value": "Accept, or return defects to Design / Propose."
+        }
+      ],
+      "returns": [
+        {
+          "target": "querygen/design",
+          "when": "Goal / check defect"
+        },
+        {
+          "target": "querygen/propose",
+          "when": "Reference outcome defect"
+        }
+      ],
+      "type": "Agent",
+      "role": "Check whether the execution achieved the requested outcomes."
     },
-    "querygen.probe": {
-      "title": "SolverProbe",
-      "kind": "Diagnostic solver run",
-      "purpose": "Measure how an ordinary assistant handles the generated task from its public request alone.",
-      "inputs": [
-        "User request, committed conversation, and public tools",
-        "A fresh disposable copy of the opening world"
-      ],
-      "steps": [
-        "Run a separate SolverAgent without the private construction plan.",
-        "Judge its outcome against every task check.",
-        "Save solved status, failed checks, tool-call count, and termination."
-      ],
-      "outputs": [
-        "Solver-probe result and difficulty diagnostic"
-      ],
-      "handoff": "Runs alongside GradeGen; its outcome provides diagnostic evidence.",
-      "checks": [
-        "Probe failure, including a provider error, does not invalidate an otherwise accepted task.",
-        "A budget stop or infrastructure failure is not the same evidence as a completed unsuccessful solve."
-      ],
-      "sources": [
-        "src/gen/query_gen/execute.py · solver_probe / probe_outcome"
-      ],
-      "output_schema": {
-        "format": "solver_probe diagnostic object",
-        "fields": [
-          {
-            "name": "solved",
-            "type": "boolean",
-            "meaning": "True only for a completed assistant attempt that passes the judge.",
-            "presence": "Core"
-          },
-          {
-            "name": "termination",
-            "type": "string",
-            "meaning": "Protocol termination, such as assistant_final or a budget stop.",
-            "presence": "Core"
-          },
-          {
-            "name": "failed_checks",
-            "type": "string[]",
-            "meaning": "Check IDs judged false.",
-            "presence": "Core"
-          },
-          {
-            "name": "calls",
-            "type": "integer",
-            "meaning": "Public tool-call count, excluding the final reply.",
-            "presence": "Core"
-          },
-          {
-            "name": "evidence",
-            "type": "string",
-            "meaning": "Bounded outcome evidence.",
-            "presence": "Conditional"
-          },
-          {
-            "name": "error",
-            "type": "string",
-            "meaning": "A provider/runtime exception; may be the only saved field.",
-            "presence": "Failure branch"
-          }
-        ],
-        "example": {
-          "solved": false,
-          "termination": "assistant_final",
-          "failed_checks": [
-            "complete_update"
-          ],
-          "calls": 7
+    {
+      "id": "querygen/forward",
+      "label": "Forward",
+      "group": "task",
+      "kind": "agent",
+      "input": [
+        {
+          "key": "Request",
+          "value": "Information given to the solver."
         },
-        "example_language": "json",
-        "saved_to": [
-          "phase_N/construction.json → solver_probe"
-        ],
-        "note": "Some viewer versions include a normalized outcome; the current producer primarily stores solved/termination. A saved error does not imply a completed failed solve."
-      }
+        {
+          "key": "Evidence",
+          "value": "Public tool results and reference calls."
+        }
+      ],
+      "output": [
+        {
+          "key": "Verdict",
+          "value": "Accept or return to Propose."
+        },
+        {
+          "key": "Findings",
+          "value": "Calls or arguments the solver could not derive."
+        }
+      ],
+      "returns": [
+        {
+          "target": "querygen/propose",
+          "when": "Underived calls / arguments"
+        }
+      ],
+      "type": "Agent",
+      "role": "Check whether public evidence justifies the reference calls."
     },
-    "querygen.evolution": {
-      "title": "Difficulty assessment",
-      "kind": "Repeated solver assessment",
-      "purpose": "Assess frozen qualified candidates with repeated solver trials and optionally inform task redesign.",
-      "inputs": [
-        "Valid task with trusted qualification identity and passing reference",
-        "Solver policy, protocol, and configured trial budget"
-      ],
-      "steps": [
-        "Verify that the qualified task and grader still match their saved identities.",
-        "Run independent disposable solver trials under the recorded policy and budgets.",
-        "Separate success, confirmed failure, disputed, and unknown outcomes.",
-        "Summarize the evidence into a difficulty band; configured redesigns repeat construction and grading."
-      ],
-      "outputs": [
-        "Assessment runs, resolved trial counts, and candidate outcomes"
-      ],
-      "handoff": "The configured QueryGen selection/redesign policy consumes the assessment.",
-      "checks": [
-        "Assessment does not change the frozen candidate’s acceptance.",
-        "Unknown or disputed trials must not be counted as clean failures; a difficulty label alone does not prove an improvement."
-      ],
-      "sources": [
-        "src/gen/query_gen/execute.py · assess_task",
-        "src/gen/query_gen/run.py · EVOLVE_TRIALS / REDESIGN_BANDS"
-      ],
-      "output_schema": {
-        "format": "assessments[] + candidate selection metadata",
-        "fields": [
-          {
-            "name": "assessments[].status / band",
-            "type": "string",
-            "meaning": "Assessment completion and difficulty band.",
-            "presence": "Core"
-          },
-          {
-            "name": "assessments[].band",
-            "type": "enum",
-            "meaning": "Evidence-based summary after enough resolved trials.",
-            "presence": "Core",
-            "values": [
-              "unknown",
-              "easy",
-              "mixed",
-              "very_hard"
-            ]
-          },
-          {
-            "name": "assessments[].planned / resolved / successes",
-            "type": "integer",
-            "meaning": "Planned trial count, resolved trials, and successful solves.",
-            "presence": "Core"
-          },
-          {
-            "name": "assessments[].trials[]",
-            "type": "object[]",
-            "meaning": "Per-trial outcome, termination, calls, reward, success, and failed checks.",
-            "presence": "Core"
-          },
-          {
-            "name": "assessments[].protocol / identity",
-            "type": "object",
-            "meaning": "Solver policy/budgets and hashes tying the task, tools, and grader to this assessment.",
-            "presence": "Core"
-          },
-          {
-            "name": "candidate_index",
-            "type": "integer",
-            "meaning": "Candidate identifier in the saved task list.",
-            "presence": "Host"
-          },
-          {
-            "name": "assessment_review",
-            "type": "object",
-            "meaning": "Optional downstream review summary.",
-            "presence": "Optional"
-          }
-        ],
-        "example": {
-          "assessments": [
-            {
-              "status": "complete",
-              "band": "mixed",
-              "planned": 4,
-              "resolved": 4,
-              "successes": 2,
-              "trials": [
-                {
-                  "outcome": "success",
-                  "termination": "assistant_final",
-                  "calls": 8,
-                  "reward": 1.0,
-                  "success": true,
-                  "failed_checks": []
-                }
-              ],
-              "protocol": {
-                "policy": "<solver policy>",
-                "digest": "<protocol hash>"
-              },
-              "identity": {
-                "input_sha256": "<task input hash>",
-                "grade_fcn_sha256": "<grader hash>"
-              }
-            }
-          ]
+    {
+      "id": "milestone/task",
+      "label": "Task accepted",
+      "group": "task",
+      "kind": "milestone",
+      "input": [
+        {
+          "key": "Reviews",
+          "value": "All three reviewers accepted."
         },
-        "example_language": "json",
-        "saved_to": [
-          "phase_N/construction.json → assessments / assessment_review",
-          "Candidate records: phase_N/task.json or lifecycle.json",
-          "Viewer: assessment_runs / candidates / selected_candidate_index"
-        ],
-        "note": "The example abbreviates the trial list. Viewer summaries rename assessments to assessment_runs and normalize selected-candidate metadata."
-      }
+        {
+          "key": "Difficulty",
+          "value": "Hard branch in this workflow design."
+        }
+      ],
+      "output": [
+        {
+          "key": "Task",
+          "value": "Request and fixed outcome checks."
+        },
+        {
+          "key": "Reference",
+          "value": "Executed solution and final state."
+        }
+      ],
+      "origin": "workflow",
+      "type": "Data",
+      "role": "Hold the reviewed task selected for GradeGen."
     },
-    "gradegen.contrast": {
-      "title": "ContrastAgent",
-      "kind": "LLM agents + host execution",
-      "purpose": "Build executable examples that distinguish correct outcomes from meaningful task mistakes.",
-      "inputs": [
-        "Frozen user query and TaskSpec",
-        "Verified reference plan and the same opening world"
-      ],
-      "steps": [
-        "Derive minimal near-miss edits that target one check while preserving the others.",
-        "Execute negative cases and supported positive alternatives in disposable worlds.",
-        "Have an independent judge label each check; validate uniqueness and intended labels."
-      ],
-      "outputs": [
-        "Contrast cases with public trajectories, outcomes, and per-check labels"
-      ],
-      "handoff": "GradeGen uses these cases as evidence for implementing and checking the grader.",
-      "checks": [
-        "Contrast construction is owned by QueryGen and shown here as the handoff into GradeGen.",
-        "Rejected tool calls do not demonstrate a completed negative outcome; impossible or non-isolated cases must be rejected."
-      ],
-      "sources": [
-        "src/gen/grade_gen/prompts.py · CONTRAST_AGENT_PROMPT / CONTRAST_EDIT_PROMPT",
-        "src/gen/grade_gen/contrast.py · build_contrast_cases"
-      ],
-      "output_schema": {
-        "format": "Executed cases[] + optional contrast edit proposal",
-        "fields": [
-          {
-            "name": "id / provenance",
-            "type": "string",
-            "meaning": "Case ID and evidence role, such as near_miss or alternative.",
-            "presence": "Core"
-          },
-          {
-            "name": "target_check_ids",
-            "type": "string[]",
-            "meaning": "Checks the case is intended to exercise.",
-            "presence": "Core"
-          },
-          {
-            "name": "trajectory / final_state",
-            "type": "message[] / object",
-            "meaning": "Executed public actions and resulting world.",
-            "presence": "Core"
-          },
-          {
-            "name": "judge_decision / check_results",
-            "type": "boolean / map<check_id, boolean>",
-            "meaning": "Independent overall and per-check labels.",
-            "presence": "Core"
-          },
-          {
-            "name": "termination_reason",
-            "type": "string",
-            "meaning": "How case execution ended.",
-            "presence": "Core"
-          },
-          {
-            "name": "split / executor",
-            "type": "string",
-            "meaning": "Evidence split and execution method, when recorded.",
-            "presence": "Optional"
-          },
-          {
-            "name": "near_misses.<check_id>.tool_calls",
-            "type": "array<string | object>",
-            "meaning": "Edit-agent proposal: keep a reference call by ID or supply a full changed/new call.",
-            "presence": "Edit proposal"
-          },
-          {
-            "name": "near_misses.<check_id>.reply",
-            "type": "string",
-            "meaning": "Honest reply for the edited public plan; not graded.",
-            "presence": "Edit proposal"
-          }
-        ],
-        "example": {
-          "cases": [
-            {
-              "id": "near_miss_complete_update",
-              "provenance": "near_miss",
-              "target_check_ids": [
-                "complete_update"
-              ],
-              "trajectory": [],
-              "final_state": {
-                "<environment>": "<case world>"
-              },
-              "judge_decision": false,
-              "check_results": {
-                "complete_update": false,
-                "preserve_scope": true
-              },
-              "termination_reason": "assistant_final"
-            }
-          ]
+    {
+      "id": "gradegen/contrast",
+      "label": "Contrast",
+      "group": "reward",
+      "kind": "agent",
+      "input": [
+        {
+          "key": "Task",
+          "value": "Request and outcome checks."
         },
-        "example_language": "json",
-        "saved_to": [
-          "phase_N/construction.json → cases / contrast_repairs"
-        ],
-        "note": "The example shows persisted executed evidence. The edit agent first emits a separate <edits> object with near_misses; only executed, labeled cases become qualification evidence."
-      }
+        {
+          "key": "Reference",
+          "value": "Known execution that achieves the task."
+        }
+      ],
+      "output": [
+        {
+          "key": "Alternative",
+          "value": "Another valid way to complete the task."
+        },
+        {
+          "key": "Near-misses",
+          "value": "Executions designed to break specific checks."
+        },
+        {
+          "key": "Labels",
+          "value": "Judge outcomes for the executed cases."
+        }
+      ],
+      "type": "Agent",
+      "role": "Build valid alternatives and targeted mistakes for calibration."
     },
-    "gradegen.grade": {
-      "title": "GradeAgent",
-      "kind": "LLM agent",
-      "purpose": "Implement the frozen business outcomes as a small deterministic Python grading function.",
-      "inputs": [
-        "Frozen query, check definitions, and legitimate evidence basis",
-        "Opening state schema and labeled development cases"
-      ],
-      "steps": [
-        "Implement evaluate(trajectory, initial_state, final_state).",
-        "Derive expected facts from authoritative inputs rather than memorizing the reference answer.",
-        "Return an evidence-backed result for every injected constraint and subgoal.",
-        "Repair the implementation when host validation or executed audit evidence identifies a mismatch."
-      ],
-      "outputs": [
-        "Python grading implementation",
-        "Per-check reward reports when run on saved cases"
-      ],
-      "handoff": "Host validation and Audit challenge the implementation before qualification.",
-      "checks": [
-        "The implementation uses only the permitted standard-library surface and injected helpers.",
-        "No network, file access, hidden labels, or evaluation of final-reply wording."
-      ],
-      "sources": [
-        "src/gen/grade_gen/prompts.py · GRADE_AGENT_PROMPT",
-        "src/gen/grade_gen/grade.py · GradeFCN",
-        "src/gen/grade_gen/helpers.py · verdict",
-        "src/gen/grade_gen/grade.py · GradeReport"
-      ],
-      "output_schema": {
-        "format": "<grade> Python module + GradeReport",
-        "fields": [
-          {
-            "name": "evaluate(trajectory, initial_state, final_state)",
-            "type": "Python function",
-            "meaning": "Entry point emitted in a complete Python module.",
-            "presence": "Required"
-          },
-          {
-            "name": "verdict({check_id: (passed, evidence)})",
-            "type": "return helper",
-            "meaning": "Returns all frozen constraints/subgoals; missing checks fail.",
-            "presence": "Required"
-          },
-          {
-            "name": "constraints[] / subgoals[]",
-            "type": "object[]",
-            "meaning": "Per-check id, passed Boolean, and small evidence object.",
-            "presence": "Core"
-          },
-          {
-            "name": "reward / success / error",
-            "type": "number / boolean / string",
-            "meaning": "Host-normalized reward, overall success, and execution error.",
-            "presence": "Host"
-          },
-          {
-            "name": "grade_spec.constraints[] / subgoals[]",
-            "type": "object[]",
-            "meaning": "Frozen check IDs and descriptions injected by the host.",
-            "presence": "Host"
-          },
-          {
-            "name": "grade_status / grade_trustworthy",
-            "type": "string / boolean | null",
-            "meaning": "Saved generation status and qualification trust flag.",
-            "presence": "Host"
-          }
-        ],
-        "example": {
-          "constraints": [
-            {
-              "id": "preserve_scope",
-              "passed": true,
-              "evidence": {
-                "changed_out_of_scope": false
-              }
-            }
-          ],
-          "subgoals": [
-            {
-              "id": "complete_update",
-              "passed": true,
-              "evidence": {
-                "expected": "<value>",
-                "observed": "<value>"
-              }
-            }
-          ],
-          "reward": 1.0,
-          "success": true,
-          "error": ""
+    {
+      "id": "gradegen/grade",
+      "label": "Implement",
+      "group": "reward",
+      "kind": "agent",
+      "input": [
+        {
+          "key": "Contract",
+          "value": "Required constraints and subgoals."
         },
-        "example_language": "json",
-        "saved_to": [
-          "Python implementation: phase_N/reward.py (or reward_draft.py)",
-          "phase_N/task.json → best_task.grade_fcn / grade_spec",
-          "Reports: phase_N/construction.json → grade_reports"
-        ],
-        "note": "The agent emits Python, not this JSON. The example is the host’s GradeReport after execution; reward and success are normalized outside the authored evaluate function."
-      }
+        {
+          "key": "Cases",
+          "value": "Labeled reference, contrast and audit evidence."
+        }
+      ],
+      "output": [
+        {
+          "key": "Grader",
+          "value": "Python function grading structured state and tool use."
+        }
+      ],
+      "type": "Agent",
+      "role": "Write a reward function for the fixed outcome checks."
     },
-    "gradegen.validate": {
-      "title": "Validate",
-      "kind": "Host validation",
-      "purpose": "Run structural and behavioral checks on the grader and compare its reports with independent labels.",
-      "inputs": [
-        "Generated grader and frozen check specification",
-        "Reference, no-op, contrast, and available audit trials"
-      ],
-      "steps": [
-        "Parse and compile the implementation under the grading contract.",
-        "Execute it on the saved cases.",
-        "Compare each check result with its independently labeled outcome.",
-        "Record failures and actionable repair feedback."
-      ],
-      "outputs": [
-        "Validation reports and findings",
-        "Feedback acceptance/revision status"
-      ],
-      "handoff": "Repairable implementation findings return to GradeAgent; unresolved evidence problems block qualification.",
-      "checks": [
-        "A numeric reward alone is insufficient: each supplied check must have a valid result.",
-        "Task validity, implementation correctness, and whole-run status remain distinct."
-      ],
-      "sources": [
-        "src/gen/grade_gen/grade.py · validate_grade_fcn / validate_grade_implementation",
-        "src/gen/grade_gen/state.py · evaluate_trials"
-      ],
-      "output_schema": {
-        "format": "Host grader validation fields",
-        "fields": [
-          {
-            "name": "grade_reports.<case_id>",
-            "type": "GradeReport",
-            "meaning": "Report for each reference, contrast, no-op, or audit execution.",
-            "presence": "Core"
-          },
-          {
-            "name": "grade_reports.<case_id>.constraints[] / subgoals[]",
-            "type": "object[]",
-            "meaning": "Per-check id, passed, and evidence.",
-            "presence": "Core"
-          },
-          {
-            "name": "grade_reports.<case_id>.reward / success / error",
-            "type": "number / boolean / string",
-            "meaning": "Case score, overall success, and evaluation error.",
-            "presence": "Core"
-          },
-          {
-            "name": "grade_validation_findings",
-            "type": "object[]",
-            "meaning": "Typed implementation or evidence findings.",
-            "presence": "Core"
-          },
-          {
-            "name": "grade_feedback",
-            "type": "object",
-            "meaning": "Host feedback, including acceptance when recorded.",
-            "presence": "Core"
-          },
-          {
-            "name": "validation.reports[] / finding_count / feedback_accepted",
-            "type": "object[] / integer / boolean | null",
-            "meaning": "Viewer summary derived from the persisted fields.",
-            "presence": "Viewer"
-          }
-        ],
-        "example": {
-          "grade_reports": {
-            "reference": {
-              "constraints": [],
-              "subgoals": [
-                {
-                  "id": "complete_update",
-                  "passed": true,
-                  "evidence": {}
-                }
-              ],
-              "reward": 1.0,
-              "success": true,
-              "error": ""
-            }
-          },
-          "grade_validation_findings": [],
-          "grade_feedback": {
-            "accepted": true
-          }
+    {
+      "id": "gradegen/audit",
+      "label": "Audit",
+      "group": "reward",
+      "kind": "agent",
+      "input": [
+        {
+          "key": "Grader",
+          "value": "Current reward implementation."
         },
-        "example_language": "json",
-        "saved_to": [
-          "phase_N/construction.json → grade_reports / grade_validation_findings / grade_feedback"
-        ],
-        "note": "This node is a host check. The API wraps these saved records under validation and combines constraints/subgoals into report check rows."
-      }
+        {
+          "key": "Task",
+          "value": "Outcome contract and existing cases."
+        }
+      ],
+      "output": [
+        {
+          "key": "Cases",
+          "value": "Executed adversarial attempts with Judge labels."
+        },
+        {
+          "key": "Findings",
+          "value": "Disagreements that require implementation repair."
+        }
+      ],
+      "type": "Agent",
+      "role": "Challenge the grader with cases it may score incorrectly."
     },
-    "gradegen.audit": {
-      "title": "AuditAgent",
-      "kind": "LLM agent + independent execution",
-      "purpose": "Find realistic attempts that the generated grader would score incorrectly.",
-      "inputs": [
-        "Grader implementation and outcomes on visible attempts",
-        "Frozen task contract and executable public-tool environment"
-      ],
-      "steps": [
-        "Identify a specific code assumption likely to create a false pass or false fail.",
-        "Propose reachable wrong outcomes or correct alternative solutions.",
-        "The host executes each challenge from the same opening and obtains independent per-check labels.",
-        "Return demonstrated disagreements for implementation repair."
-      ],
-      "outputs": [
-        "Executed adversarial audit cases",
-        "Rejected challenges and mismatch evidence"
-      ],
-      "handoff": "The host uses audit evidence when repairing or qualifying the grader.",
-      "checks": [
-        "AuditAgent proposes challenges; it does not itself accept the grader.",
-        "A negative challenge must isolate its intended mistake; raw state edits and impossible executions are not evidence."
-      ],
-      "sources": [
-        "src/gen/grade_gen/prompts.py · AUDIT_AGENT_PROMPT",
-        "src/gen/grade_gen/evidence.py · run_audit_case",
-        "src/gen/grade_gen/state.py · validate_contrast_labels"
-      ],
-      "output_schema": {
-        "format": "<audit> challenge proposal + executed audit evidence",
-        "fields": [
-          {
-            "name": "challenges[]",
-            "type": "object[]",
-            "meaning": "Executable challenge instructions.",
-            "presence": "Agent proposal"
-          },
-          {
-            "name": "challenges[].check_id",
-            "type": "string",
-            "meaning": "Target frozen check.",
-            "presence": "Required"
-          },
-          {
-            "name": "challenges[].expect",
-            "type": "enum",
-            "meaning": "Whether the instructed outcome should be accepted or rejected.",
-            "presence": "Required",
-            "values": [
-              "pass",
-              "fail"
-            ]
-          },
-          {
-            "name": "challenges[].instruction",
-            "type": "string",
-            "meaning": "Concrete public-tool execution brief.",
-            "presence": "Required"
-          },
-          {
-            "name": "audit_cases[]",
-            "type": "executed case[]",
-            "meaning": "Accepted challenge executions with labels, trajectory, and per-check results.",
-            "presence": "Host"
-          },
-          {
-            "name": "audit_rejections[]",
-            "type": "object[]",
-            "meaning": "Rejected challenges, with kind/target checks where recorded.",
-            "presence": "Host"
-          }
-        ],
-        "example": {
-          "challenges": [
-            {
-              "check_id": "complete_update",
-              "expect": "fail",
-              "instruction": "<reachable incorrect outcome that isolates this check>"
-            }
-          ]
+    {
+      "id": "gradegen/qualify",
+      "label": "Validate",
+      "group": "reward",
+      "kind": "gate",
+      "input": [
+        {
+          "key": "Grader",
+          "value": "Current executable reward function."
         },
-        "example_language": "json",
-        "saved_to": [
-          "phase_N/construction.json → audit_cases / audit_rejections"
-        ],
-        "note": "The agent proposes challenges. The host runs and labels them before they become evidence; a proposal alone is not an executed audit case."
-      }
+        {
+          "key": "Cases",
+          "value": "Reference, contrast, audit and untouched-state evidence."
+        },
+        {
+          "key": "Checks",
+          "value": "Fixed contract and negative-case coverage."
+        }
+      ],
+      "output": [
+        {
+          "key": "Pass",
+          "value": "Runs correctly, agrees with labels and meets coverage rules."
+        },
+        {
+          "key": "Fail",
+          "value": "Findings for bounded implementation repair."
+        }
+      ],
+      "type": "Host",
+      "role": "Qualify the grader against all collected evidence."
     },
-    "gradegen.qualification": {
-      "title": "Qualification",
-      "kind": "Host evidence gate",
-      "purpose": "Record whether the saved grader has passed the required evidence checks for this exact task bundle.",
-      "inputs": [
-        "Frozen task/input identity and grader hash",
-        "Reference, no-op, contrast, validation, and audit evidence"
-      ],
-      "steps": [
-        "Verify the reference and required check coverage.",
-        "Require the grader’s results to agree with independently established labels.",
-        "Check the required evidence against the exact input and implementation identity.",
-        "Save the qualification result and any blocking findings."
-      ],
-      "outputs": [
-        "Qualification status and trustworthy flag",
-        "Evidence identity tied to the saved task and grader"
-      ],
-      "handoff": "Qualified artifacts can be committed/exported and used for trusted assessment.",
-      "checks": [
-        "A valid task may still have an unqualified grader.",
-        "Qualification applies to the tested artifact identity and evidence; it is not a general proof about every possible solver attempt."
-      ],
-      "sources": [
-        "src/gen/grade_gen/state.py · validate_context",
-        "src/gen/grade_gen/evidence.py · qualification_problem / generate_grader",
-        "src/gen/grade_gen/__init__.py · GradeGen"
-      ],
-      "output_schema": {
-        "format": "qualification identity / failure receipt",
-        "fields": [
-          {
-            "name": "status",
-            "type": "string",
-            "meaning": "qualified on success, or a failed/infrastructure status on unsuccessful qualification.",
-            "presence": "Core"
-          },
-          {
-            "name": "input_sha256 / contract_sha256",
-            "type": "string",
-            "meaning": "Hashes identifying task inputs and the frozen TaskSpec.",
-            "presence": "On qualification"
-          },
-          {
-            "name": "evidence_sha256 / grade_spec_sha256 / grade_fcn_sha256",
-            "type": "string",
-            "meaning": "Hashes identifying tested evidence, bound checks, and grader implementation.",
-            "presence": "On qualification"
-          },
-          {
-            "name": "stage / case_id",
-            "type": "string | null",
-            "meaning": "Failing construction/grading stage and case, where recorded.",
-            "presence": "On failure"
-          },
-          {
-            "name": "error / failure_kind",
-            "type": "string",
-            "meaning": "Failure explanation and classified provider/infrastructure cause.",
-            "presence": "Conditional"
-          },
-          {
-            "name": "grade_status / grade_trustworthy",
-            "type": "string / boolean | null",
-            "meaning": "Stored on the task beside the qualification object.",
-            "presence": "Host"
-          }
-        ],
-        "example": {
-          "status": "qualified",
-          "input_sha256": "<input hash>",
-          "contract_sha256": "<TaskSpec hash>",
-          "evidence_sha256": "<case evidence hash>",
-          "grade_spec_sha256": "<bound check hash>",
-          "grade_fcn_sha256": "<grader hash>"
+    {
+      "id": "milestone/reward",
+      "label": "Grader qualified",
+      "group": "reward",
+      "kind": "milestone",
+      "input": [
+        {
+          "key": "Grader",
+          "value": "Implementation accepted by validation."
         },
-        "example_language": "json",
-        "saved_to": [
-          "phase_N/construction.json → qualification",
-          "phase_N/task.json → best_task.grade_status / grade_trustworthy"
-        ],
-        "note": "The example is the successful identity branch. Failure receipts have different fields. The viewer exposes a compact subset of the saved hashes and failure metadata."
-      }
+        {
+          "key": "Evidence",
+          "value": "Results tied to this task and grader version."
+        }
+      ],
+      "output": [
+        {
+          "key": "Reward",
+          "value": "Qualified grader bound to the task."
+        }
+      ],
+      "type": "Data",
+      "role": "Hold the reward function and its qualification evidence."
     },
-    "envevo.critique": {
-      "title": "EnvCritiqueAgent",
-      "kind": "LLM agent",
-      "purpose": "Diagnose at most one concrete environment defect from saved generation evidence, and decide whether a library change is justified.",
-      "inputs": [
-        "A bounded packet of saved task, execution, grader, and assessment evidence",
-        "Matching frozen environment source and sketch, including relevant tools, helpers, constants, and schemas"
-      ],
-      "steps": [
-        "Separate an environment defect from a task-construction problem, grader defect, provider failure, or solver mistake.",
-        "Ground the proposed change in the shown implementation and public contract.",
-        "Choose unchanged, repair, description, extend, or request_env.",
-        "For an edit, state the required behavior and preserved contracts; supply an executable regression witness when required."
-      ],
-      "outputs": [
-        "Decision action and target environment",
-        "Evidence references, required behavior, and preserve list",
-        "Regression initial state, public calls, and assertions for repair/extend"
-      ],
-      "handoff": "Unchanged stops editing. A request_env records a new-system need; eligible edits go to staged EnvGen revision.",
-      "checks": [
-        "Low solve rate or longer traces alone do not justify changing the environment.",
-        "Repair preserves tools, parameters, and state schema; description changes documentation/type hints; extend adds only read access to existing state.",
-        "For repair/extend, the regression witness must fail on the baseline and pass on the candidate."
-      ],
-      "sources": [
-        "src/gen/env_evo/prompts.py · CRITIQUE_PROMPT",
-        "src/gen/env_evo/__init__.py · _decision / _critique"
-      ],
-      "output_schema": {
-        "format": "<decision> JSON · EvolutionDecision",
-        "fields": [
-          {
-            "name": "action",
-            "type": "enum",
-            "meaning": "One diagnosis or no change.",
-            "presence": "Required",
-            "values": [
-              "unchanged",
-              "repair",
-              "description",
-              "extend",
-              "request_env"
-            ]
-          },
-          {
-            "name": "environment",
-            "type": "string | null",
-            "meaning": "Existing target environment; proposed new name for request_env; null for unchanged.",
-            "presence": "Core"
-          },
-          {
-            "name": "reason",
-            "type": "string",
-            "meaning": "Concrete explanation of the selected action.",
-            "presence": "Core"
-          },
-          {
-            "name": "evidence[]",
-            "type": "object[]",
-            "meaning": "Observed batch evidence supporting the diagnosis.",
-            "presence": "Core"
-          },
-          {
-            "name": "evidence[].path / detail",
-            "type": "string",
-            "meaning": "Batch-relative artifact path and observed fact.",
-            "presence": "Core"
-          },
-          {
-            "name": "required_behavior",
-            "type": "string[]",
-            "meaning": "Intended publicly specified behavior; extension includes new tool names and results.",
-            "presence": "Core"
-          },
-          {
-            "name": "preserve",
-            "type": "string[]",
-            "meaning": "Existing behavior and contracts that must remain unchanged.",
-            "presence": "Core"
-          },
-          {
-            "name": "regression",
-            "type": "object | null",
-            "meaning": "Executable witness; null for unchanged, description, and request_env.",
-            "presence": "Repair / extend"
-          },
-          {
-            "name": "regression.initial_state",
-            "type": "object | \"saved\"",
-            "meaning": "{} uses frozen defaults; \"saved\" uses the latest saved world; an object provides schema-valid initial state.",
-            "presence": "Repair / extend"
-          },
-          {
-            "name": "regression.calls[]",
-            "type": "object[]",
-            "meaning": "Public tool calls with tool and arguments.",
-            "presence": "Repair / extend"
-          },
-          {
-            "name": "regression.assertions[]",
-            "type": "object[]",
-            "meaning": "Result/state assertions using target, path, equals, and call for result assertions.",
-            "presence": "Repair / extend"
-          }
-        ],
-        "example": {
-          "action": "unchanged",
-          "environment": null,
-          "reason": "<concrete evidence-based diagnosis>",
-          "evidence": [
-            {
-              "path": "phase_0/construction.json",
-              "detail": "<observed evidence>"
-            }
-          ],
-          "required_behavior": [],
-          "preserve": [],
-          "regression": null
+    {
+      "id": "envevo/critique",
+      "label": "Environment evolution",
+      "group": "environment",
+      "kind": "loop",
+      "input": [
+        {
+          "key": "Evidence",
+          "value": "Environment defects or shortcuts across phases."
         },
-        "example_language": "json",
-        "saved_to": [
-          "logs/EnvEvo/decision.json"
-        ],
-        "note": "The example is the unchanged branch. Edit decisions need evidence, required_behavior, and preserve; repair/extend also need a witness that fails on baseline and passes on the candidate. The saved-output view intentionally shows a smaller summary."
-      }
+        {
+          "key": "Code",
+          "value": "Existing shared environment implementations."
+        }
+      ],
+      "output": [
+        {
+          "key": "Revision",
+          "value": "Scoped changes validated for future lifecycles."
+        }
+      ],
+      "origin": "workflow",
+      "type": "Agent",
+      "role": "Revise environments using evidence from the completed lifecycle."
     },
-    "envevo.revise": {
-      "title": "Revise",
-      "kind": "Staged EnvGen revision",
-      "purpose": "Implement the approved environment change in isolation and validate it before touching the shared library.",
-      "inputs": [
-        "Critique decision, frozen source, and unchanged environment sketch",
-        "Research report, existing guidelines, and accepted baseline findings"
-      ],
-      "steps": [
-        "Create a temporary staging environment and call EnvGen’s revision workflow.",
-        "Constrain the edit to repair, description, or read-only extension as selected.",
-        "Check the sketch contract, admission findings, regression witness, and preserved behavior.",
-        "Save validation results and a source diff."
-      ],
-      "outputs": [
-        "Staged source candidate and revision diff",
-        "Validation report and before/after source hashes"
-      ],
-      "handoff": "A passing candidate becomes would_publish in dry-run mode or proceeds to Publish in publish mode.",
-      "checks": [
-        "Critique-only mode records a proposal without running revision.",
-        "A rejected candidate is not published; lifecycle snapshots remain historical inputs."
-      ],
-      "sources": [
-        "src/gen/env_evo/__init__.py · _editor / gen",
-        "src/gen/env_evo/validation.py · validate_candidate",
-        "src/gen/env_gen/__init__.py · revise",
-        "src/gen/env_gen/__init__.py · CandidateRevision"
-      ],
-      "output_schema": {
-        "format": "Staged candidate + validation report",
-        "fields": [
-          {
-            "name": "candidate.env_name / source / sketch / admission",
-            "type": "string / bytes / object / object",
-            "meaning": "In-memory CandidateRevision returned by EnvGen; source is represented by the saved revision diff.",
-            "presence": "Core"
-          },
-          {
-            "name": "passed",
-            "type": "boolean",
-            "meaning": "Whether all required candidate checks completed and passed.",
-            "presence": "Core"
-          },
-          {
-            "name": "checks",
-            "type": "object",
-            "meaning": "Named validation outcomes, including interface/runtime checks when reached.",
-            "presence": "Core"
-          },
-          {
-            "name": "reference_replays",
-            "type": "integer",
-            "meaning": "Count of saved reference replays completed by validation.",
-            "presence": "Core"
-          },
-          {
-            "name": "baseline_findings",
-            "type": "string[]",
-            "meaning": "Pre-existing accepted findings used to identify new defects.",
-            "presence": "Core"
-          },
-          {
-            "name": "reason",
-            "type": "string",
-            "meaning": "Validation failure explanation.",
-            "presence": "On rejection"
-          },
-          {
-            "name": "validation_passed / checks / has_diff",
-            "type": "boolean | null / object / boolean",
-            "meaning": "Viewer-normalized summary of the report and source diff.",
-            "presence": "Viewer"
-          }
-        ],
-        "example": {
-          "passed": true,
-          "checks": {
-            "interface": "passed",
-            "runtime": "passed"
-          },
-          "reference_replays": 1,
-          "baseline_findings": []
+    {
+      "id": "taskevo/redesign",
+      "label": "Task evolution",
+      "group": "task",
+      "kind": "loop",
+      "input": [
+        {
+          "key": "Task",
+          "value": "Reviewed candidate classified as easy or medium."
         },
-        "example_language": "json",
-        "saved_to": [
-          "logs/EnvEvo/validation.json",
-          "logs/EnvEvo/revision.diff"
-        ],
-        "note": "There is no single agent-authored JSON schema for revision. The example is the host validation report; candidate code is staged separately and must pass the full validation sequence."
-      }
+        {
+          "key": "Feedback",
+          "value": "Work or difficulty missing from the task."
+        }
+      ],
+      "output": [
+        {
+          "key": "Design",
+          "value": "Revised goal, checks or levers for another review cycle."
+        }
+      ],
+      "origin": "workflow",
+      "type": "Agent",
+      "role": "Redesign easy or medium tasks and repeat construction."
     },
-    "envevo.publish": {
-      "title": "Publish",
-      "kind": "Host transaction",
-      "purpose": "Publish a validated candidate to the shared environment library without overwriting a concurrent change.",
-      "inputs": [
-        "Validated staged source, admission metadata, and source hashes",
-        "Original source/registry snapshot and publish-mode configuration"
-      ],
-      "steps": [
-        "Acquire the library publication lock.",
-        "Verify that the targeted baseline files have not changed since revision began.",
-        "Write a recoverable publication receipt and update the source, registry, and admission metadata transactionally.",
-        "Record the edit identity and published outcome."
-      ],
-      "outputs": [
-        "Updated shared library entry",
-        "Publication outcome, edit ID, validation summary, and source hashes"
-      ],
-      "handoff": "Future generation runs can use the updated library; existing frozen task inputs retain their historical version.",
-      "checks": [
-        "Publishing requires publish mode and passing validation.",
-        "Dry runs can report would_publish; unchanged, proposed, requested, or rejected outcomes do not mean the shared library was updated."
-      ],
-      "sources": [
-        "src/gen/env_evo/__init__.py · _publish / recover_pending_publication"
-      ],
-      "output_schema": {
-        "format": "EvolutionResult · publication branch",
-        "fields": [
-          {
-            "name": "outcome",
-            "type": "enum",
-            "meaning": "Terminal evolution status.",
-            "presence": "Core",
-            "values": [
-              "unchanged",
-              "requested",
-              "proposed",
-              "would_publish",
-              "published",
-              "rejected",
-              "failed"
-            ]
-          },
-          {
-            "name": "reason",
-            "type": "string",
-            "meaning": "Why the stage reached this outcome.",
-            "presence": "Core"
-          },
-          {
-            "name": "changed_environments",
-            "type": "string[]",
-            "meaning": "Environment names changed or proposed for publication, according to the outcome.",
-            "presence": "Core"
-          },
-          {
-            "name": "validation",
-            "type": "object",
-            "meaning": "Available validation summary and path to the detailed report.",
-            "presence": "Core"
-          },
-          {
-            "name": "source_hashes.<environment>.before / after",
-            "type": "string",
-            "meaning": "Baseline and candidate source hashes.",
-            "presence": "When available"
-          },
-          {
-            "name": "edit_id",
-            "type": "string | null",
-            "meaning": "Publication transaction identity.",
-            "presence": "On publication"
-          }
-        ],
-        "example": {
-          "outcome": "published",
-          "reason": "<validated repair>",
-          "changed_environments": [
-            "ExampleDesk"
-          ],
-          "validation": {
-            "passed": true,
-            "path": "logs/EnvEvo/validation.json"
-          },
-          "source_hashes": {
-            "ExampleDesk": {
-              "before": "<baseline hash>",
-              "after": "<candidate hash>"
-            }
-          },
-          "edit_id": "<publication id>"
+    {
+      "id": "lifecycle/commit",
+      "label": "Commit",
+      "group": "lifecycle",
+      "kind": "host",
+      "input": [
+        {
+          "key": "Task",
+          "value": "Accepted request and reference execution."
         },
-        "example_language": "json",
-        "saved_to": [
-          "logs/EnvEvo/result.json",
-          "run.json → evolution"
-        ],
-        "note": "Publish is a host transaction. Only outcome=published establishes a shared-library update; would_publish is the dry-run branch."
-      }
+        {
+          "key": "Grader",
+          "value": "Qualification status and evidence."
+        }
+      ],
+      "output": [
+        {
+          "key": "Record",
+          "value": "Saved task, trace and qualification status."
+        },
+        {
+          "key": "State",
+          "value": "Committed reference outcome."
+        }
+      ],
+      "type": "Host",
+      "role": "Save the accepted reference outcome and grader status."
     },
-    "envevo.result": {
-      "title": "Evolution result",
-      "kind": "Saved stage outcome",
-      "purpose": "Summarize what environment evolution actually completed for this batch.",
-      "inputs": [
-        "EnvEvo decision, execution mode, and any validation/publication evidence"
-      ],
-      "steps": [
-        "Record the terminal outcome and reason.",
-        "Include changed environments, validation summary, source hashes, and edit identity when present.",
-        "Persist a result even when no edit is needed or the stage fails."
-      ],
-      "outputs": [
-        "Outcome: unchanged, requested, proposed, would_publish, published, rejected, or failed",
-        "Changed-environment list and available validation/version metadata"
-      ],
-      "handoff": "The viewer displays this receipt as the authoritative summary of this evolution attempt.",
-      "checks": [
-        "A saved result does not imply revision or publication ran.",
-        "Unchanged can be a correct diagnosis; failed or rejected changes do not establish a successful repair."
-      ],
-      "sources": [
-        "src/gen/env_evo/__init__.py · EvolutionResult / gen"
-      ],
-      "output_schema": {
-        "format": "EvolutionResult receipt",
-        "fields": [
-          {
-            "name": "outcome",
-            "type": "enum",
-            "meaning": "Terminal evolution status.",
-            "presence": "Core",
-            "values": [
-              "unchanged",
-              "requested",
-              "proposed",
-              "would_publish",
-              "published",
-              "rejected",
-              "failed"
-            ]
-          },
-          {
-            "name": "reason",
-            "type": "string",
-            "meaning": "Why the stage reached this outcome.",
-            "presence": "Core"
-          },
-          {
-            "name": "changed_environments",
-            "type": "string[]",
-            "meaning": "Environment names changed or proposed for publication, according to the outcome.",
-            "presence": "Core"
-          },
-          {
-            "name": "validation",
-            "type": "object",
-            "meaning": "Available validation summary and path to the detailed report.",
-            "presence": "Core"
-          },
-          {
-            "name": "source_hashes.<environment>.before / after",
-            "type": "string",
-            "meaning": "Baseline and candidate source hashes.",
-            "presence": "When available"
-          },
-          {
-            "name": "edit_id",
-            "type": "string | null",
-            "meaning": "Publication transaction identity.",
-            "presence": "On publication"
-          }
-        ],
-        "example": {
-          "outcome": "unchanged",
-          "reason": "<no supported environment defect>",
-          "changed_environments": [],
-          "validation": {},
-          "source_hashes": {},
-          "edit_id": null
+    {
+      "id": "scengen/advance",
+      "label": "Advance",
+      "group": "environment",
+      "kind": "agent",
+      "input": [
+        {
+          "key": "State",
+          "value": "Committed outcome of the previous phase."
         },
-        "example_language": "json",
-        "saved_to": [
-          "logs/EnvEvo/result.json",
-          "Fallback: run.json → evolution"
-        ],
-        "note": "This is the complete producer receipt. The current saved-output view shows outcome, changed_environments, validation, and edit_id; absence of a publication does not mean the critique did not run."
-      }
+        {
+          "key": "Event",
+          "value": "New external change from the phase plan."
+        }
+      ],
+      "output": [
+        {
+          "key": "State",
+          "value": "Next opening world after local tool-based edits."
+        }
+      ],
+      "type": "Agent",
+      "role": "Apply the next phase event to the previous final state."
+    },
+    {
+      "id": "querygen/difficulty",
+      "label": "Difficulty",
+      "group": "task",
+      "kind": "decision",
+      "input": [
+        {
+          "key": "Reviews",
+          "value": "All three accepted verdicts."
+        },
+        {
+          "key": "Band",
+          "value": "Easy, medium or hard classification."
+        }
+      ],
+      "output": [
+        {
+          "key": "Evolve",
+          "value": "Easy and medium return to task evolution."
+        },
+        {
+          "key": "Accept",
+          "value": "Hard continues to GradeGen."
+        }
+      ],
+      "origin": "workflow",
+      "type": "Host",
+      "role": "Route the reviewed task by its difficulty band."
+    },
+    {
+      "id": "difficulty/easy",
+      "label": "Easy",
+      "group": "task",
+      "kind": "branch",
+      "input": [
+        {
+          "key": "Band",
+          "value": "Reviewed task classified as easy."
+        }
+      ],
+      "output": [
+        {
+          "key": "Route",
+          "value": "Task evolution, then Design."
+        }
+      ],
+      "origin": "workflow",
+      "type": "Data",
+      "role": "Mark the easy branch for task evolution."
+    },
+    {
+      "id": "difficulty/medium",
+      "label": "Medium",
+      "group": "task",
+      "kind": "branch",
+      "input": [
+        {
+          "key": "Band",
+          "value": "Reviewed task classified as medium."
+        }
+      ],
+      "output": [
+        {
+          "key": "Route",
+          "value": "Task evolution, then Design."
+        }
+      ],
+      "origin": "workflow",
+      "type": "Data",
+      "role": "Mark the medium branch for task evolution."
+    },
+    {
+      "id": "difficulty/hard",
+      "label": "Hard",
+      "group": "task",
+      "kind": "branch",
+      "input": [
+        {
+          "key": "Band",
+          "value": "Reviewed task classified as hard."
+        }
+      ],
+      "output": [
+        {
+          "key": "Route",
+          "value": "Task accepted, then GradeGen."
+        }
+      ],
+      "origin": "workflow",
+      "type": "Data",
+      "role": "Mark the hard branch for task acceptance."
+    },
+    {
+      "id": "lifecycle/previous",
+      "label": "Previous final state",
+      "group": "environment",
+      "kind": "state",
+      "input": [
+        {
+          "key": "State",
+          "value": "Previous committed reference outcome."
+        }
+      ],
+      "output": [
+        {
+          "key": "State",
+          "value": "Preserved records for Advance to update."
+        }
+      ],
+      "origin": "implementation",
+      "type": "Data",
+      "role": "Carry the previous phase outcome into this phase."
+    },
+    {
+      "id": "lifecycle/final",
+      "label": "Final state",
+      "group": "lifecycle",
+      "kind": "state",
+      "input": [
+        {
+          "key": "State",
+          "value": "Accepted reference outcome saved by Commit."
+        }
+      ],
+      "output": [
+        {
+          "key": "World",
+          "value": "Starting point for the next phase or evolution evidence."
+        }
+      ],
+      "origin": "implementation",
+      "type": "Data",
+      "role": "Preserve the world after the committed reference execution."
+    },
+    {
+      "id": "lifecycle/next",
+      "label": "Next phase",
+      "group": "lifecycle",
+      "kind": "transition",
+      "input": [
+        {
+          "key": "State",
+          "value": "This phase final world."
+        },
+        {
+          "key": "Plan",
+          "value": "Next phase goal and event."
+        }
+      ],
+      "output": [
+        {
+          "key": "Phase",
+          "value": "Advance starts the next phase from the preserved world."
+        }
+      ],
+      "origin": "workflow",
+      "type": "Host",
+      "role": "Continue the lifecycle with its existing systems."
+    },
+    {
+      "id": "milestone/evolved",
+      "label": "Updated environments",
+      "group": "environment",
+      "kind": "milestone",
+      "input": [
+        {
+          "key": "Revision",
+          "value": "Validated environment changes after the final phase."
+        }
+      ],
+      "output": [
+        {
+          "key": "Library",
+          "value": "Updated shared environment implementations."
+        }
+      ],
+      "origin": "workflow",
+      "type": "Data",
+      "role": "Hold revised environments for future lifecycles."
+    },
+    {
+      "group": "task",
+      "origin": "implementation",
+      "id": "reviews/route",
+      "label": "Fail",
+      "kind": "review_result",
+      "input": [
+        {
+          "key": "Findings",
+          "value": "Defects reported by any reviewer."
+        }
+      ],
+      "output": [
+        {
+          "key": "Design",
+          "value": "Goal / check defects; takes priority when owners overlap."
+        },
+        {
+          "key": "Propose",
+          "value": "Request, grounding or execution defects."
+        },
+        {
+          "key": "Stop",
+          "value": "Infrastructure failures stop construction."
+        }
+      ],
+      "returns": [
+        {
+          "target": "querygen/design",
+          "when": "Goal / check defect"
+        },
+        {
+          "target": "querygen/propose",
+          "when": "Request / calls defect"
+        }
+      ],
+      "type": "Host",
+      "role": "Route rejection findings to the responsible author."
+    },
+    {
+      "id": "reviews/pass",
+      "label": "Pass",
+      "group": "task",
+      "kind": "review_result",
+      "input": [
+        {
+          "key": "Verdicts",
+          "value": "Accepted Review, Backward and Forward results."
+        }
+      ],
+      "output": [
+        {
+          "key": "Route",
+          "value": "Continue to difficulty routing."
+        }
+      ],
+      "origin": "implementation",
+      "next": "querygen/difficulty",
+      "type": "Host",
+      "role": "Continue when all three reviewers accept."
     }
-  }
+  ],
+  "edges": [
+    {
+      "source": "scengen/plan",
+      "target": "ecosystem/plan",
+      "label": "systems",
+      "kind": "plan",
+      "phases": [
+        "initial"
+      ]
+    },
+    {
+      "source": "ecosystem/plan",
+      "target": "envgen/research",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial"
+      ]
+    },
+    {
+      "source": "envgen/research",
+      "target": "envgen/draft",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial"
+      ]
+    },
+    {
+      "source": "envgen/draft",
+      "target": "envgen/code",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial"
+      ]
+    },
+    {
+      "source": "envgen/code",
+      "target": "envgen/admit",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial"
+      ]
+    },
+    {
+      "source": "envgen/admit",
+      "target": "milestone/environment",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial"
+      ]
+    },
+    {
+      "source": "milestone/environment",
+      "target": "scengen/seed",
+      "label": "",
+      "kind": "seed_input",
+      "phases": [
+        "initial"
+      ]
+    },
+    {
+      "source": "scengen/seed",
+      "target": "querygen/design",
+      "label": "opening state",
+      "kind": "world_input",
+      "phases": [
+        "initial"
+      ]
+    },
+    {
+      "source": "lifecycle/previous",
+      "target": "scengen/advance",
+      "label": "",
+      "kind": "advance_input",
+      "phases": [
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "scengen/advance",
+      "target": "querygen/design",
+      "label": "opening state",
+      "kind": "world_input",
+      "phases": [
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "scengen/plan",
+      "target": "querygen/design",
+      "label": "goal",
+      "kind": "plan",
+      "phases": [
+        "initial"
+      ]
+    },
+    {
+      "source": "querygen/design",
+      "target": "querygen/propose",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "querygen/propose",
+      "target": "querygen/execute",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "querygen/execute",
+      "target": "querygen/review",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "querygen/review",
+      "target": "reviews/pass",
+      "label": "",
+      "kind": "review_pass",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "querygen/execute",
+      "target": "querygen/backward",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "querygen/backward",
+      "target": "reviews/pass",
+      "label": "",
+      "kind": "review_pass",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "querygen/execute",
+      "target": "querygen/forward",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "querygen/forward",
+      "target": "reviews/pass",
+      "label": "",
+      "kind": "review_pass",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "querygen/difficulty",
+      "target": "difficulty/easy",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "difficulty/easy",
+      "target": "taskevo/redesign",
+      "label": "",
+      "kind": "evolution",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "querygen/difficulty",
+      "target": "difficulty/medium",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "difficulty/medium",
+      "target": "taskevo/redesign",
+      "label": "",
+      "kind": "evolution",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "querygen/difficulty",
+      "target": "difficulty/hard",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "difficulty/hard",
+      "target": "milestone/task",
+      "label": "",
+      "kind": "accept",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "taskevo/redesign",
+      "target": "querygen/design",
+      "label": "redesign",
+      "kind": "evolution",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "milestone/task",
+      "target": "gradegen/contrast",
+      "label": "task + reference",
+      "kind": "handoff",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "gradegen/contrast",
+      "target": "gradegen/grade",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "gradegen/grade",
+      "target": "gradegen/audit",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "gradegen/audit",
+      "target": "gradegen/qualify",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "gradegen/qualify",
+      "target": "milestone/reward",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "milestone/reward",
+      "target": "lifecycle/commit",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "lifecycle/commit",
+      "target": "lifecycle/final",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "gradegen/audit",
+      "target": "gradegen/grade",
+      "label": "repair",
+      "kind": "repair",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "lifecycle/final",
+      "target": "lifecycle/next",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "initial",
+        "intermediate"
+      ]
+    },
+    {
+      "source": "lifecycle/final",
+      "target": "envevo/critique",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "final"
+      ]
+    },
+    {
+      "source": "envevo/critique",
+      "target": "milestone/evolved",
+      "label": "",
+      "kind": "flow",
+      "phases": [
+        "final"
+      ]
+    },
+    {
+      "source": "querygen/review",
+      "target": "reviews/route",
+      "label": "fail",
+      "kind": "rejection",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "querygen/backward",
+      "target": "reviews/route",
+      "label": "fail",
+      "kind": "rejection",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "querygen/forward",
+      "target": "reviews/route",
+      "label": "fail",
+      "kind": "rejection",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "reviews/route",
+      "target": "querygen/design",
+      "label": "",
+      "kind": "review_return",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "reviews/route",
+      "target": "querygen/propose",
+      "label": "",
+      "kind": "review_return",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "reviews/pass",
+      "target": "querygen/difficulty",
+      "label": "",
+      "kind": "review_pass",
+      "phases": [
+        "initial",
+        "intermediate",
+        "final"
+      ]
+    },
+    {
+      "source": "scengen/plan",
+      "target": "scengen/seed",
+      "label": "",
+      "kind": "planner_flow",
+      "phases": [
+        "initial"
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "id": "initial",
+      "label": "Initial Phase",
+      "caption": "Ecosystem + EnvGen \u2192 Seed",
+      "setup": [
+        "ecosystem/plan",
+        "envgen/research",
+        "envgen/draft",
+        "envgen/code",
+        "envgen/admit",
+        "milestone/environment",
+        "scengen/seed"
+      ],
+      "ending": [
+        "lifecycle/next"
+      ],
+      "walkthrough": [
+        "scengen/plan",
+        "ecosystem/plan",
+        "envgen/research",
+        "envgen/draft",
+        "envgen/code",
+        "envgen/admit",
+        "milestone/environment",
+        "scengen/seed",
+        "querygen/design",
+        "querygen/propose",
+        "querygen/execute",
+        "querygen/review",
+        "querygen/backward",
+        "querygen/forward",
+        "reviews/pass",
+        "querygen/difficulty",
+        "difficulty/hard",
+        "milestone/task",
+        "gradegen/contrast",
+        "gradegen/grade",
+        "gradegen/audit",
+        "gradegen/qualify",
+        "milestone/reward",
+        "lifecycle/commit",
+        "lifecycle/final",
+        "lifecycle/next"
+      ]
+    },
+    {
+      "id": "intermediate",
+      "label": "Intermediate Phases",
+      "caption": "Previous final state \u2192 Advance",
+      "setup": [
+        "lifecycle/previous",
+        "scengen/advance"
+      ],
+      "ending": [
+        "lifecycle/next"
+      ],
+      "walkthrough": [
+        "lifecycle/previous",
+        "scengen/advance",
+        "querygen/design",
+        "querygen/propose",
+        "querygen/execute",
+        "querygen/review",
+        "querygen/backward",
+        "querygen/forward",
+        "reviews/pass",
+        "querygen/difficulty",
+        "difficulty/hard",
+        "milestone/task",
+        "gradegen/contrast",
+        "gradegen/grade",
+        "gradegen/audit",
+        "gradegen/qualify",
+        "milestone/reward",
+        "lifecycle/commit",
+        "lifecycle/final",
+        "lifecycle/next"
+      ]
+    },
+    {
+      "id": "final",
+      "label": "Final Phase",
+      "caption": "Advance \u2192 environment evolution",
+      "setup": [
+        "lifecycle/previous",
+        "scengen/advance"
+      ],
+      "ending": [
+        "envevo/critique",
+        "milestone/evolved"
+      ],
+      "walkthrough": [
+        "lifecycle/previous",
+        "scengen/advance",
+        "querygen/design",
+        "querygen/propose",
+        "querygen/execute",
+        "querygen/review",
+        "querygen/backward",
+        "querygen/forward",
+        "reviews/pass",
+        "querygen/difficulty",
+        "difficulty/hard",
+        "milestone/task",
+        "gradegen/contrast",
+        "gradegen/grade",
+        "gradegen/audit",
+        "gradegen/qualify",
+        "milestone/reward",
+        "lifecycle/commit",
+        "lifecycle/final",
+        "envevo/critique",
+        "milestone/evolved"
+      ]
+    }
+  ],
+  "milestones": [
+    "milestone/environment",
+    "milestone/task",
+    "milestone/reward"
+  ]
 }

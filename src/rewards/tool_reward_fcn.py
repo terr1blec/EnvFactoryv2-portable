@@ -1,5 +1,7 @@
 import logging
 import os
+import signal
+import threading
 from copy import deepcopy
 from functools import lru_cache
 
@@ -22,10 +24,19 @@ def _reward(score=0.0, success=0.0, penalty=0.0, graded=0.0, success_bonus=0.0) 
     }
 
 
+GRADE_TIMEOUT = 10.0 # Same deadline as qualification; a looping grader scores 0 instead of hanging the worker
+
+
 @lru_cache(maxsize=256)
-def compile_grade_fcn_cache(code: str) -> GradeFCN:
+def compile_grade_fcn_cache(code: str, timeout: float | None = None) -> GradeFCN:
     """Compile and cache a raw grade function."""
-    return compile_grade_fcn(code)
+    return compile_grade_fcn(code, execution_timeout=timeout)
+
+
+def _grade_timeout() -> float | None:
+    """The SIGALRM deadline only works on the main thread; other reward workers run graders unbounded."""
+    main = threading.current_thread() is threading.main_thread() and hasattr(signal, "setitimer")
+    return GRADE_TIMEOUT if main else None
 
 
 def get_state(extra_info: dict, key: str = "rollout_state") -> dict:
@@ -78,7 +89,7 @@ def compute_tool_reward_fcn(
         )
 
     try:
-        grade_fcn = compile_grade_fcn_cache(code)
+        grade_fcn = compile_grade_fcn_cache(code, _grade_timeout())
         trajectory = get_tool_parser(tool_format).reconstruct_trajectory(solution_str)
         initial_state, final_state = get_grade_states(extra_info)
         if not get_state(extra_info):

@@ -146,7 +146,7 @@ async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: 
 
 
 async def rollout_case(gen, context, task, *, case_id, provenance, instruction,
-                       expected=None, contrast_against=(), baseline=None, repair_feedback="") -> Attempt:
+                       contrast_against=(), baseline=None, repair_feedback="") -> Attempt:
     """Run one case on disposable public-tool clients; a repair continues the case's session."""
     agent = gen.contrast_agent.clone(instructions=(
         gen.template.build_system(CONTRAST_AGENT_PROMPT, context.assistant_tools)
@@ -158,10 +158,6 @@ async def rollout_case(gen, context, task, *, case_id, provenance, instruction,
             "Complete every obligation correctly, including the unmet checks in the feedback, without "
             "undoing obligations that were already met. Verify requested outcomes before claiming "
             "completion."
-            if expected is True else
-            "Choose a different reachable execution that preserves the assigned target violation "
-            "and satisfies the exact target labels. Keep other obligations correct where possible; "
-            "do not repair the intended failure."
         )
         prompt = (
             f"{execute.WORLD_RESET_NOTE}\n\n# Previous qualification failure\n{repair_feedback}\n"
@@ -232,7 +228,7 @@ async def execute_contrast_case(
         attempt = await rollout_case(
             gen, context, task, case_id=case_id, provenance=provenance,
             instruction=instruction, contrast_against=contrast_against,
-            expected=expected, baseline=baseline, repair_feedback=repair_feedback,
+            baseline=baseline, repair_feedback=repair_feedback,
         )
         reply = final_reply_text(normalize_trajectory(attempt.trajectory)) or ""
         parser = gen.template.tool_parser
@@ -292,7 +288,7 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
         task.construction.pop(key, None)
     checks = {check.id: check for check in task.spec.checks}
     check_ids = set(checks)
-    (reference_case,) = evidence.positive_trials(task)
+    reference_case = evidence.reference_trial(task)
     validate_contrast_labels(reference_case, check_ids)
     if reference_case["judge_decision"] is not True:
         raise ValueError("reference must be a verified positive.")

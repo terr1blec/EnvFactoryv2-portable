@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 
-from agents import Agent, set_tracing_disabled
+from agents import Agent, RunContextWrapper, set_tracing_disabled
 
 from src.data.task_bundle import RUN, save_environment_snapshots, save_plan, save_status
 from src.utils.hashing import sha256_json
@@ -28,13 +28,13 @@ from src.gen.query_gen.query import (
     Scenario,
     validate_event_plan,
 )
-from src.gen.scen_gen.instructions import get_plan_agent_instructions
 from src.gen.scen_gen.ecosystem import (
     covered_environments, least_scheduled, load_ecosystems, read_target_counts,
     render_ecosystem, usable_ecosystems,
 )
 from src.gen.scen_gen.prompts import (
-    PLAN_AGENT_USER_PROMPT,
+    PLAN_AGENT_PROMPT, PLAN_AGENT_USER_PROMPT, PLAN_PHASE_RULE_MULTI, PLAN_PHASE_RULE_SINGLE,
+    PLAN_PHASE_SCHEMA_SCOPED, PLAN_PHASE_SCHEMA_SINGLE, PLAN_SCOPE_GUIDELINE_SCOPED,
     SEED_AGENT_PROMPT, SEED_AGENT_USER_PROMPT,
 )
 from src.tools.tool_manager import ToolManager
@@ -180,7 +180,6 @@ class ScenGenConfig(GenConfig):
 
     # Pipeline configuration
     seed: Optional[int] = None
-    num_lifecycles: int = 10
     max_lifecycle_envs: int = 8 # Distinct-env cap across one lifecycle ladder
     max_ecosystem_envs: int = 16
     ecosystem_pending_threshold: int = 8
@@ -221,6 +220,19 @@ class ScenGenContext:
     id: str
 
 
+def get_plan_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
+    """Plan only within supplied ecosystem capabilities."""
+    config = context.context.config
+    single = config.max_phases == 1 # A two-phase example made single-phase plans retry
+    return PLAN_AGENT_PROMPT.format(
+        max_envs=config.max_lifecycle_envs,
+        max_phases=config.max_phases,
+        phase_rule=PLAN_PHASE_RULE_SINGLE if single else PLAN_PHASE_RULE_MULTI,
+        scope_guideline=PLAN_SCOPE_GUIDELINE_SCOPED,
+        phase_schema=PLAN_PHASE_SCHEMA_SINGLE if single else PLAN_PHASE_SCHEMA_SCOPED,
+    )
+
+
 def _status_stage(stage: str) -> str:
     return {"planning": "plan", "seeding": "seed"}.get(stage, "query")
 
@@ -234,8 +246,6 @@ class ScenGen(Gen):
         *,
         batch_folder: Path,
     ):
-        if config.num_lifecycles != 1:
-            raise ValueError("A flat batch folder holds exactly one lifecycle; set num_lifecycles=1.")
         self.batch_folder = Path(batch_folder)
         self.tool_manager = ToolManager(str(config.environment_config_path))
         self.query_gen = QueryGen(query_gen_config, grade_gen_config, tool_manager=self.tool_manager)
@@ -245,9 +255,9 @@ class ScenGen(Gen):
         self._rng = random.Random(self.config.seed)
         self.ecosystem = {}
         self.last_batch_summary = {}
-        self._stages = {}
-        self._seed_drafts = {} # (chain id, stage) -> last parsed <seed>/<manifest> that a <fix> edits
-        self._target_envs = {}
+        self._stage = "planning"
+        self._seed_drafts = {} # sub_id -> last parsed <seed>/<manifest> that a <fix> edits
+        self._target_env = None
 
     def load_models(self):
         """Load models and settings through litellm interface."""
@@ -309,12 +319,11 @@ class ScenGen(Gen):
             )
             missing = sorted(set(item.envs) - known_envs)
             assert not missing, f"Phase '{item.id}' names non-existent environment(s) {missing}; only pick names from the given environment descriptions."
-            if chain.planning_envs:
-                outside = sorted(set(item.envs) - set(chain.planning_envs))
-                assert not outside, (
-                    f"Phase '{item.id}' names environment(s) outside its preselected "
-                    f"capability scope: {outside}."
-                )
+            outside = sorted(set(item.envs) - set(chain.planning_envs))
+            assert not outside, (
+                f"Phase '{item.id}' names environment(s) outside its preselected "
+                f"capability scope: {outside}."
+            )
         return phases
 
     def _validate_ladder(
@@ -329,9 +338,6 @@ class ScenGen(Gen):
             f"1-{self.config.max_phases} phases; got {len(phases)}."
         )
         for index, item in enumerate(phases):
-            assert item.envs, (
-                f"Phase '{item.id}' must use existing environments; develop missing capabilities separately."
-            )
             if index:
                 previous = set(phases[index - 1].envs)
                 current = set(item.envs)
@@ -353,11 +359,6 @@ class ScenGen(Gen):
             validate_event_plan(phases, start_time)
         except ValueError as exc:
             raise AssertionError(str(exc)) from exc
-
-    @staticmethod
-    def _commit_phases(chain: QueryGenContext, phases: List[Phase]) -> None:
-        """Register the current scenario's validated environment bindings."""
-        chain.envs = list(phases[-1].envs)
 
     def _planning_notes(self, env_names: Optional[List[str]]) -> dict:
         """Expose only the existing-state paths available to later events."""
@@ -422,7 +423,7 @@ class ScenGen(Gen):
                 sketches=self._planning_catalog(chain),
                 capabilities=self._tool_capabilities(chain.planning_envs),
             )
-            target = self._target_envs.get(chain.id)
+            target = self._target_env
             if target:
                 prompt += (
                     f"\n\nThis lifecycle is scheduled to use {target}. Choose a plausible "
@@ -443,7 +444,7 @@ class ScenGen(Gen):
         for field_name in ("persona", "scenario"):
             assert isinstance(plan[field_name], str) and plan[field_name].strip(), f"Plan {field_name} must be a non-empty string."
         phases = self._load_phases(chain, plan["phases"])
-        target = self._target_envs.get(chain.id)
+        target = self._target_env
         assert not target or target in phases[0].envs, f"The first phase must use scheduled environment {target}"
         start_time = parse_iso_time(phases[0].event.scheduled_at)
         assert start_time is not None, (
@@ -453,15 +454,13 @@ class ScenGen(Gen):
         self._validate_ladder(phases, start_time=start_time)
 
         chain.plan = deepcopy(plan)
-        narrative = str(plan["scenario"]).strip()
-        assert narrative, "<scenario> must be non-empty."
         chain.persona = plan["persona"].strip()
         chain.scenarios.append(Scenario(
-            narrative=narrative,
+            narrative=plan["scenario"].strip(),
             start_time=start_time,
             phases=phases,
         ))
-        self._commit_phases(chain, phases)
+        chain.envs = list(phases[-1].envs)
         save_plan(self.query_gen.task_folder(chain), chain.plan)
 
     @retry("seed_agent")
@@ -481,7 +480,6 @@ class ScenGen(Gen):
         assert envs, "Seed requires at least one new environment."
         chain.world_prompt = SEED_AGENT_PROMPT
         drafts = self._seed_drafts
-        key = (chain.id, sub_id)
         try:
             output = await self._run_stage(
                 self.seed_agent, id=chain.id, sub_id=sub_id, context=chain,
@@ -498,9 +496,9 @@ class ScenGen(Gen):
                 ),
             )
         except ContextOverflowError:
-            drafts.pop(key, None) # The restarted session never saw the draft
+            drafts.pop(sub_id, None) # The restarted session never saw the draft
             raise
-        draft = drafts.get(key)
+        draft = drafts.get(sub_id)
         if "seed" in output:
             proposal = _seed_proposal(output["seed"])
         elif "fix" in output:
@@ -519,14 +517,14 @@ class ScenGen(Gen):
         else:
             raise ModelOutputValidationError("Your final output must include exactly one <seed></seed> block")
         manifest = output["manifest"] if "manifest" in output else (draft or {}).get("manifest")
-        drafts[key] = {"seed": proposal, "manifest": manifest}
+        drafts[sub_id] = {"seed": proposal, "manifest": manifest}
         try:
             state, receipt = materialize_seed_states(self.tool_manager, proposal, envs, effective_at)
         except (ValueError, KeyError, TypeError, IndexError) as exc:
             raise ModelOutputValidationError(f"Complete Seed state is invalid: {exc}." + _FIX_HINT) from exc
         # A later situation may rest on existing environments, which Advance edits after Seed
         receipt["manifest"], receipt["manifest_dropped"] = _seed_manifest(manifest, {**(existing_state or {}), **state})
-        drafts.pop(key, None)
+        drafts.pop(sub_id, None)
         return state, receipt
 
     async def seed(self, chain: QueryGenContext) -> None:
@@ -548,18 +546,12 @@ class ScenGen(Gen):
             "🌱 Seeded %d complete environment state(s).",
             len(envs),
         )
-    def _survivors(self, chains: List[QueryGenContext], results: list, stage: str) -> List[QueryGenContext]:
-        """Keep the chains whose gathered `stage` result is not an exception; record and log the rest."""
-        for chain, result in zip(chains, results):
-            if isinstance(result, asyncio.CancelledError):
-                chain.error = f"{stage} cancelled: {result}"
-                raise result
-            if isinstance(result, Exception):
-                chain.error = "".join(traceback.format_exception(result))
-                self.logger.logger.warning("⚠️ Chain %s failed at %s: %s", chain.id[:8], stage, result)
-                save_status(self.batch_folder, stage=_status_stage(stage), outcome="failed",
-                            reason_code=f"{stage.lower()}_failed", error=chain.error)
-        return [chain for chain, result in zip(chains, results) if not isinstance(result, Exception)]
+    def _fail(self, chain: QueryGenContext, stage: str, exc: Exception) -> None:
+        """Record and log a failed stage."""
+        chain.error = "".join(traceback.format_exception(exc))
+        self.logger.logger.warning("⚠️ Chain %s failed at %s: %s", chain.id[:8], stage, exc)
+        save_status(self.batch_folder, stage=_status_stage(stage), outcome="failed",
+                    reason_code=f"{stage.lower()}_failed", error=chain.error)
 
     async def _seed_chain(self, chain: QueryGenContext) -> None:
         """Seed one chain, with its status showing seed while it runs and query once it succeeds."""
@@ -570,34 +562,23 @@ class ScenGen(Gen):
         if folder:
             save_status(folder, stage="query", outcome="running")
 
-    async def _run_batch(self, context: ScenGenContext, chains: List[QueryGenContext]) -> List[QueryGenContext]:
-        """Plan and execute isolated lifecycles; never build systems during production."""
-        self._stages = {chain.id: "planning" for chain in chains}
-        results = await asyncio.gather(
-            *(self._plan_scenario(chain, context=context) for chain in chains),
-            return_exceptions=True,
-        )
-        planned = self._survivors(chains, results, "planning")
-        seedable = [chain for chain in planned if chain.error is None and chain.envs]
-        self._stages.update({chain.id: "seeding" for chain in seedable})
-        seed_results = await asyncio.gather(
-            *(self._seed_chain(chain) for chain in seedable), return_exceptions=True,
-        )
-        ready = self._survivors(seedable, seed_results, "seeding")
-
-        self.logger.logger.info("🚀 Handing off %d/%d lifecycle(s) to QueryGen.", len(ready), len(chains))
-        self._stages.update({chain.id: "QueryGen" for chain in ready})
-        run_results = await asyncio.gather(
-            *(self.query_gen.gen(context=chain) for chain in ready), return_exceptions=True,
-        )
-        self._survivors(ready, run_results, "QueryGen")
-        return ready
+    async def _run_batch(self, context: ScenGenContext, chain: QueryGenContext) -> None:
+        """Plan and execute one isolated lifecycle; never build systems during production."""
+        for stage, step in (
+            ("planning", lambda: self._plan_scenario(chain, context=context)),
+            ("seeding", lambda: self._seed_chain(chain)),
+            ("QueryGen", lambda: self.query_gen.gen(context=chain)),
+        ):
+            self._stage = stage
+            try:
+                await step()
+            except Exception as exc:
+                self._fail(chain, stage, exc)
+                return
 
     def _validate_setup(self) -> None:
         """Check actual consumer compatibility before spending production model calls."""
         config = self.config
-        if min(config.num_lifecycles, config.max_retries) < 1:
-            raise ValueError("num_lifecycles and max_retries must be >= 1.")
         self._admitted_envs, self._admission_errors = [], {}
         registry = json.loads(config.environment_config_path.read_text(encoding="utf-8"))
         if not isinstance(registry, dict):
@@ -636,13 +617,13 @@ class ScenGen(Gen):
             target = least_scheduled(sorted(covered_environments(choices)), self._target_counts, self._rng)
             spec = self._rng.choice([s for s in choices.values() if target in s["environments"]])
         self._first_target = target
-        self.ecosystem, self._ecosystem_source = spec, "reused"
+        self.ecosystem = spec
 
-    def _write_batch_summary(self, context: ScenGenContext, chains: List[QueryGenContext],
+    def _write_batch_summary(self, context: ScenGenContext, chain: Optional[QueryGenContext],
                              batch_error: str | None = None) -> None:
         """Durable accounting includes failures before Seed or QueryGen can log anything."""
         rows = []
-        for chain in chains:
+        if chain is not None:
             tasks = [turn.best_task for turn in chain.turns if turn.best_task is not None]
             valid = [task for task in tasks if task.validity_status == "valid"]
             # A lifecycle that failed before its plan was accepted has only stage logs
@@ -654,28 +635,21 @@ class ScenGen(Gen):
                 artifacts.append(str(self.query_gen._task_folders[chain.id]))
             rows.append({
                 "id": chain.id,
-                "stage": self._stages.get(chain.id, "pending"),
+                "stage": self._stage,
                 "outcome": chain.outcome or ("failed" if chain.error else "incomplete"),
                 "error": chain.error,
                 "persona": chain.persona,
-                "target_env": self._target_envs.get(chain.id),
-                "planning_envs": chain.planning_envs,
+                "target_env": self._target_env,
                 "envs": chain.envs,
                 "phases_done": sum(phase.status == "done" for phase in chain.phases),
-                "phases_planned": len(chain.phases),
                 "valid_tasks": len(valid),
                 "qualified_graders": sum(task.grade_trustworthy is True for task in valid),
                 "artifacts": artifacts,
             })
         self.last_batch_summary = {
             "id": context.id, "error": batch_error,
-            "environment_config_path": str(self.config.environment_config_path),
-            "ecosystem_config_path": str(self.config.ecosystem_config_path),
-            "ecosystem": getattr(self, "ecosystem", {}),
-            "ecosystem_source": getattr(self, "_ecosystem_source", None),
             "admission_errors": getattr(self, "_admission_errors", {}),
             "chains": rows,
-            "lifecycles_attempted": len(rows),
             "lifecycles_completed": sum(row["outcome"] == "succeeded" for row in rows),
             "valid_tasks": sum(row["valid_tasks"] for row in rows),
             "qualified_graders": sum(row["qualified_graders"] for row in rows),
@@ -690,13 +664,12 @@ class ScenGen(Gen):
         context = ScenGenContext(config=self.config, id=folder.name)
         self.logger.task_logs[context.id] = folder / "logs"
         save_status(folder, stage="plan", outcome="running")
-        active: List[QueryGenContext] = []
+        chain: Optional[QueryGenContext] = None
         batch_error = None
-        self._stages = {}
+        self._stage = "planning"
         self._seed_drafts = {}
-        self._target_envs = {}
+        self._target_env = None
         self.ecosystem = {}
-        self._ecosystem_source = None
         self._admission_errors = {}
         try:
             # Read the registry before any model work; malformed files are not regeneration requests.
@@ -705,40 +678,37 @@ class ScenGen(Gen):
             await self._prepare_ecosystem(context, registry)
             chain = QueryGenContext(config=self.query_gen.config, id=uuid4().hex,
                                     planning_envs=list(self.ecosystem["environments"]))
-            active = [chain]
             self.query_gen.use_task_folder(chain.id, folder)
-            self._target_envs[chain.id] = self._first_target
+            self._target_env = self._first_target
             # Persist scheduling before model work so failed/interrupted batches still
             # count as attempts; envs alone includes unexecuted future phases.
             # No await since read_target_counts: concurrent run_gen batches each see earlier targets.
-            self._write_batch_summary(context, active)
+            self._write_batch_summary(context, chain)
             # Freeze every ecosystem environment before Plan; later phases are a subset.
             bindings = save_environment_snapshots(folder, self.tool_manager,
                                                   {*chain.planning_envs, *self.tool_manager.builtin_servers})
             merge_run_metadata(folder, environment_bindings=bindings)
             self.logger.logger.info("🗺️ Plan one isolated lifecycle.")
-            await self._run_batch(context, active)
+            await self._run_batch(context, chain)
         except BaseException as exc:
             batch_error = f"{type(exc).__name__}: {exc}"
-            current = self._stages.get(active[0].id) if active else "planning"
             # KeyboardInterrupt, SystemExit and CancelledError are not Exceptions.
             interrupted = not isinstance(exc, Exception)
-            save_status(folder, stage=_status_stage(current), outcome="interrupted" if interrupted else "failed",
+            save_status(folder, stage=_status_stage(self._stage), outcome="interrupted" if interrupted else "failed",
                         reason_code="batch_interrupted" if interrupted else "batch_failed", error=batch_error)
             raise
         finally:
             # Preserve committed prefixes even if orchestration was interrupted.
-            for chain in active:
-                if chain.turns and chain.status != "finalized":
-                    try:
-                        await self.query_gen.gen(context=chain, finalize=True)
-                    except Exception as exc:
-                        finalization_error = f"finalization: {type(exc).__name__}: {exc}"
-                        chain.error = (
-                            f"{chain.error}\n{finalization_error}"
-                            if chain.error else finalization_error
-                        )
-                        self.logger.logger.exception("⚠️ Finalize failed for chain %s.", chain.id[:8])
+            if chain is not None and chain.turns and chain.status != "finalized":
+                try:
+                    await self.query_gen.gen(context=chain, finalize=True)
+                except Exception as exc:
+                    finalization_error = f"finalization: {type(exc).__name__}: {exc}"
+                    chain.error = (
+                        f"{chain.error}\n{finalization_error}"
+                        if chain.error else finalization_error
+                    )
+                    self.logger.logger.exception("⚠️ Finalize failed for chain %s.", chain.id[:8])
             try:
                 await self.dump_pending_logs()
                 await self.query_gen.dump_pending_logs()
@@ -746,14 +716,14 @@ class ScenGen(Gen):
             finally:
                 summary_error = None
                 try:
-                    self._write_batch_summary(context, active, batch_error)
+                    self._write_batch_summary(context, chain, batch_error)
                 except Exception as exc:
                     summary_error = exc
                     self.logger.logger.exception("Failed to write batch summary.")
                 finally:
                     self.context_manager.close_session(context.id)
-                    for chain in active:
+                    if chain is not None:
                         self.context_manager.close_session(chain.id)
                 if summary_error is not None and batch_error is None:
                     raise summary_error
-        return active
+        return [chain] if chain is not None else []

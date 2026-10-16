@@ -22,7 +22,7 @@ from src.utils.agent_tools import (
     write_code, edit_code, read_code,
 )
 from src.gen.env_gen.prompts import (
-    RESEARCH_AGENT_USER_PROMPT,
+    CRITIQUE_PROMPT, RESEARCH_AGENT_USER_PROMPT,
     DRAFT_AGENT_USER_PROMPT,
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT, CODE_REVISE_PROMPT,
     AGENT_JUDGE_USER_PROMPT, AGENT_REJUDGE_USER_PROMPT, AGENT_JUDGE_PROMPT,
@@ -33,6 +33,9 @@ from src.gen.env_gen.instructions import (
     get_agent_judge_instructions,
 )
 from src.gen.env_gen.checks import contract_drift, declared_writers, probe_judge_calls, public_contract, run_checks
+from src.gen.env_gen.evolve import ACTIONS, MODES, EnvEvolution, EvolutionDecision, EvolutionResult
+from src.gen.env_gen.library import commit, pending_receipt, recover_pending_publication
+from src.gen.env_gen.validation import out_of_scope
 from src.gen.env_gen.state import (
     JudgeEvidenceError, Verdict,
     expected_checklist_ids, render_guidelines,
@@ -50,7 +53,6 @@ from src.utils.parser import json_error_context, to_JSON, strip_code_fences, tru
 load_dotenv()
 set_tracing_disabled(True)
 
-_REGISTRY_LOCK = asyncio.Lock()
 FREE_CHECK_BOUNCES = 2 # Pre-Judge check routes after each Judge verdict that do not count against max_iterations
 CODE_NUDGE = (
     "You replied without changing the implementation, and text outside tool calls is discarded. "
@@ -163,8 +165,24 @@ class EnvGenConfig(GenConfig):
     user_guidance: Optional[str] = None
     expected_name: Optional[str] = None # Ecosystem builds must not publish a different system
 
+    # Evolution: revise shared envs from saved batches (run_gen calls it after each lifecycle)
+    evolve: bool = False
+    evolve_actions: List[str] = field(default_factory=lambda: list(ACTIONS))
+    # publish edits the shared library; dry_run validates without publishing; critique_only stops at the decision.
+    evolve_mode: str = "publish"
+    critique_model: str = "deepseek"
+    max_evidence_chars: int = 60000
+
     def __post_init__(self):
         super().__post_init__()
+        if type(self.evolve) is not bool:
+            raise ValueError("evolve must be a boolean")
+        if not isinstance(self.evolve_actions, list) or not set(self.evolve_actions) <= set(ACTIONS):
+            raise ValueError(f"evolve_actions must be a subset of {ACTIONS}")
+        if self.evolve_mode not in MODES:
+            raise ValueError(f"evolve_mode must be one of {MODES}")
+        if type(self.max_evidence_chars) is not int or self.max_evidence_chars < 2000:
+            raise ValueError("At least 2000 evidence characters required")
 
         self.temp_folder = Path(self.temp_folder)
         self.research_folder = Path(self.research_folder)
@@ -173,6 +191,11 @@ class EnvGenConfig(GenConfig):
         self.judge_folder = Path(self.judge_folder)
         self.rejected_folder = Path(self.rejected_folder)
         self.environment_config_path = Path(self.environment_config_path)
+        # A library commit restores only files inside the library, so a folder outside it could never roll back
+        library = self.tool_folder.resolve().parent
+        for key in ("research_folder", "sketch_folder", "judge_folder"):
+            if not getattr(self, key).resolve().is_relative_to(library):
+                raise ValueError(f"{key} must be inside the shared environment library {library}")
 
         self.temp_folder.mkdir(parents=True, exist_ok=True)
         self.research_folder.mkdir(parents=True, exist_ok=True)
@@ -188,7 +211,7 @@ class EnvGenConfig(GenConfig):
 
 @dataclass
 class CandidateRevision:
-    """An audited in-memory revision; only EnvEvo may publish it to the library."""
+    """An audited in-memory revision; only evolve() may publish it to the library."""
 
     env_name: str
     source: bytes
@@ -221,6 +244,8 @@ class EnvGenContext:
     accepted_findings: List[str] = field(default_factory=list) # A revision's baseline findings do not block it
     frozen_contract: Optional[dict] = None # A revision's public interface, which every candidate keeps
     additive: bool = False # A revision may add tools to its frozen interface
+    scope: Optional[set] = None # Existing definitions a revision may change; None allows any
+    baseline_code: str = "" # The source a revision started from
 
     # Judge
     judge_prompt: str = ""
@@ -241,21 +266,23 @@ class EnvGenContext:
         return render_guidelines(self.guidelines)
 
 
-class EnvGen(Gen):
-    revision_only = False # Instances from for_revision() edit sources and never publish
+class EnvGen(EnvEvolution, Gen):
+    revision_only = False # Instances from for_evolution() revise existing sources and publish only through evolve()
     def __init__(self, config: EnvGenConfig, *, revision_only: bool = False):
         self.revision_only = revision_only
         self.tool_manager = None if revision_only else ToolManager(check_determinism=False)
         super().__init__(config)
 
     @classmethod
-    def for_revision(cls, config: EnvGenConfig) -> "EnvGen":
-        """Load only the CodeAgent editor; revise creates its private runtime."""
+    def for_evolution(cls, config: EnvGenConfig) -> "EnvGen":
+        """Load only the critique and CodeAgent; revise() creates its private runtime."""
         return cls(config, revision_only=True)
 
     def load_models(self):
         """Load models and settings through litellm interface."""
-        if not self.revision_only:
+        if self.revision_only:
+            self.critique_model = self._load_model(self.config.critique_model, replay_reasoning=False)
+        else:
             self.research_model = self._load_model(self.config.research_model)
             self.draft_model = self._load_model(self.config.draft_model, replay_reasoning=False)
         self.code_model = self._load_model(self.config.code_model, replay_reasoning=False)
@@ -285,6 +312,11 @@ class EnvGen(Gen):
             instructions=CODE_AGENT_PROMPT,
             tools=[write_code, edit_code, read_code],
         )
+        if self.revision_only:
+            self.critique_agent = Agent(
+                name="EnvCritiqueAgent", model=self.critique_model,
+                model_settings=self.agent_model_settings("critique"), instructions=CRITIQUE_PROMPT,
+            )
         if not self.revision_only:
             self.judge_agent = Agent(
                 name="JudgeAgent",
@@ -659,7 +691,9 @@ class EnvGen(Gen):
             await self.log(id=context.id, sub_id=agent.name, agent=agent, output=nudge)
 
         # Validate the code implementation
-        assert code_path.exists(), "You must call `write_code` with the complete implementation."
+        assert code_path.exists(), (
+            "You must call `write_code` with the complete implementation. A reply that spends its output "
+            "budget on reasoning is cut off before the call completes: plan briefly, then write the code.")
         env_name = context.env_name
         # Retain the candidate in context before validation so bounded repair
         # receives the actual rejected source, not the previous revision.
@@ -700,6 +734,10 @@ class EnvGen(Gen):
         findings = [finding for finding in findings if finding not in context.accepted_findings]
         drift = [] if context.frozen_contract is None else contract_drift(
             context.frozen_contract, public_contract(self.tool_manager, env_name), additive=context.additive)
+        if context.scope is not None and (outside := out_of_scope(
+                context.baseline_code.encode("utf-8"), context.code.encode("utf-8"), context.scope)):
+            drift.append(f"This revision may only add new definitions{' or change ' + ', '.join(sorted(context.scope)) if context.scope else ''}; "
+                         f"restore the original behavior of: {', '.join(outside[:8])}")
         findings += drift
         repeated, context.check_findings = findings == context.check_findings, findings
         if findings and not repeated:
@@ -829,7 +867,7 @@ class EnvGen(Gen):
         self, *, env_name: str, source: bytes, sketch: dict, feedback: str,
         staging_folder: Path, research_report: str = "",
         guidelines: Optional[List[str]] = None, accepted_findings: Optional[List[str]] = None,
-        additive: bool = False,
+        additive: bool = False, scope: Optional[set] = None,
     ) -> CandidateRevision:
         """Revise existing source with the CodeAgent and deterministic checks, publishing nothing.
 
@@ -871,6 +909,7 @@ class EnvGen(Gen):
             research_report=research_report, sketch=deepcopy(sketch),
             guidelines=guidelines, code=original_code, code_prev=original_code,
             strict_checks=True, accepted_findings=list(accepted_findings or []), additive=additive,
+            scope=scope, baseline_code=original_code,
             state=EnvGenState.Coding,
         )
         error = None
@@ -924,7 +963,7 @@ class EnvGen(Gen):
         outcome = outcome or ("admitted" if success else "aborted")
         finished_at = utc_now()
 
-        # 1. Save artifacts. Only an admitted env publishes; a rejected run keeps its evidence apart
+        # 1. Collect artifacts. Only an admitted env publishes; a rejected run keeps its evidence apart
         if success:
             report_path = self.config.research_folder / f"{env_name}.md"
             sketch_path = self.config.sketch_folder / f"{env_name}.json"
@@ -937,27 +976,20 @@ class EnvGen(Gen):
             tool_path = self.config.rejected_folder / f"{stem}.py"
             judge_path = self.config.rejected_folder / f"{stem}.judge.json"
 
+        files = {}
         if context.research_report and context.env_name:
-            report_path.write_text(context.research_report, encoding="utf-8")
-            self.logger.logger.info("✅ Research report saved to %s", report_path)
+            files[report_path] = context.research_report.encode("utf-8")
         elif context.research_report:
             # Pipeline died before Draft named the env; a report keyed by context.id can never be matched back
             self.logger.logger.warning(
                 "⏭️  Dropping research report for run %s: pipeline ended before an env name was assigned",
                 context.id,
             )
-
         if context.sketch:
-            sketch_path.write_text(
-                json.dumps(context.sketch, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
-            self.logger.logger.info("✅ Sketch saved to %s", sketch_path)
-
+            files[sketch_path] = json.dumps(context.sketch, ensure_ascii=False, indent=2).encode("utf-8")
         code_sha256 = sha256_text(context.code) if context.code else ""
         if context.code:
-            tool_path.write_text(context.code, encoding="utf-8")
-            self.logger.logger.info("✅ Tool saved to %s", tool_path)
-
+            files[tool_path] = context.code.encode("utf-8")
         if context.env_name:
             payload = {
                 "env_name": env_name,
@@ -979,41 +1011,28 @@ class EnvGen(Gen):
                     }
                 ],
             }
-            judge_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-            self.logger.logger.info("✅ Judge artifacts saved to %s", judge_path)
+            files[judge_path] = json.dumps(payload, ensure_ascii=False, indent=2, default=str).encode("utf-8")
 
-        # 2. On success, register the environment in the config with lock
-        if success:
-            config_path = self.config.environment_config_path
-            async with _REGISTRY_LOCK:
-                try:
-                    registry = json.loads(config_path.read_text(encoding="utf-8"))
-                    if not isinstance(registry, dict):
-                        registry = {}
-                except (json.JSONDecodeError, OSError):
-                    registry = {}
-                registry[env_name] = {
-                    "mode": self.config.mode.value,
-                    "version": "v3",
-                    "path": tool_path.as_posix(),
-                    "code_sha256": code_sha256,
-                    "run_id": run,
-                    "admitted_at": finished_at,
-                }
-                config_path.write_text(
-                    json.dumps(registry, ensure_ascii=False, indent=2), encoding="utf-8"
-                )
-            self.logger.logger.info("📒 Registered %s in %s", env_name, config_path)
-
-        # 3. Clean up temp files
-        self.tool_manager.unregister_server(env_name)
-        context.code_path.unlink(missing_ok=True)
-
-        # 4. Dump log
-        await self.dump_log(context.id, env_name)
-
-        # 5. Close sessions
-        self.context_manager.close_session(context.id)
+        try:
+            # 2. An admission commits its files and registry entry together, under the same lock as evolution
+            if success:
+                entry = {"mode": self.config.mode.value, "version": "v3", "path": tool_path.as_posix(),
+                         "code_sha256": code_sha256, "run_id": run, "admitted_at": finished_at}
+                await asyncio.to_thread(commit, self.config.tool_folder, self.config.environment_config_path, files,
+                                        lambda registry: {**registry, env_name: entry})
+                self.logger.logger.info("📒 Registered %s in %s", env_name, self.config.environment_config_path)
+            else:
+                for path, value in files.items():
+                    path.write_bytes(value)
+                self.logger.logger.info("🗂️  Rejected artifacts saved under %s", self.config.rejected_folder)
+            # 3. Clean up temp files; a failed commit keeps the scratch code as its only copy
+            context.code_path.unlink(missing_ok=True)
+        finally:
+            self.tool_manager.unregister_server(env_name)
+            # 4. Dump log
+            await self.dump_log(context.id, env_name)
+            # 5. Close sessions
+            self.context_manager.close_session(context.id)
 
     async def _enter(self, stage, context: EnvGenContext, sub_id: str) -> EnvGenState:
         """Run a stage; a provider failure restarts it once on a fresh session from the saved context.

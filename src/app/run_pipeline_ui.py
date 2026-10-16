@@ -1,4 +1,4 @@
-"""Standalone pipeline walkthrough UI (no heavy data_viewer imports)."""
+"""Standalone synthesis atlas UI (no heavy data_viewer imports)."""
 import os
 import sys
 from pathlib import Path
@@ -21,7 +21,5 @@ def home():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5012"))
     host = os.environ.get("HOST", "127.0.0.1")
-    root = os.environ.get("TASK_ROOT")
-    print("TASK_ROOT=" + str(root), flush=True)
     print(f"listening {host}:{port}", flush=True)
     app.run(host=host, port=port, debug=False, use_reloader=False)

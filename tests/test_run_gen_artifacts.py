@@ -1,0 +1,361 @@
+"""Production entry-point lifecycle boundaries, with all model calls replaced offline."""
+import asyncio
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from scripts.gen import run_gen
+from src.data.task_bundle import save_status
+from src.utils.run_metadata import merge_run_metadata
+from src.gen.query_gen import QueryGenConfig
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def runner(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(run_gen, "run_id", lambda: "offline_process")
+    monkeypatch.setattr(run_gen, "_run_prefix", lambda: "20261015_offline_process")
+    monkeypatch.setenv("ENVIRONMENT_CONFIG_PATH", str(tmp_path / "registry.json"))
+    monkeypatch.setenv("ENV_EVO_ENABLED", "false")
+    for name in ("GEN_NUM_BATCHES", "GEN_BATCHES_PER_ROUND"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("QUERYGEN_SAVE_FOLDER", str(tmp_path / "task"))
+    for name in ("SCENGEN_SEED", "SCENGEN_MAX_PHASES", "ECOSYSTEM_NAME", "ECOSYSTEM_CONFIG_PATH"):
+        monkeypatch.delenv(name, raising=False)
+    library = tmp_path / "envs" / "tools"
+    library.mkdir(parents=True)
+    source = library / "Example.py"
+    source.write_text("revision = 0\n")
+    (tmp_path / "registry.json").write_text('{}')
+    created = []
+    recovered = []
+    monkeypatch.setattr(run_gen, "recover_pending_publication", lambda *args, **kwargs: recovered.append((args, kwargs)))
+
+    class FakeScenGen:
+        def __init__(self, config, *, query_gen_config, grade_gen_config, batch_folder):
+            self.config, self.query_config, self.grade_config = config, query_gen_config, grade_gen_config
+            self.folder = Path(batch_folder)
+            assert self.folder.is_dir() and (self.folder / "run.json").is_file()
+            self.source = source.read_text()
+            self.last_batch_summary = {"lifecycles_attempted": 1, "lifecycles_completed": 1,
+                                       "valid_tasks": 2, "qualified_graders": 2}
+            self.tool_manager = SimpleNamespace(shutdown=lambda: None)
+            created.append(self)
+
+        async def gen(self):
+            merge_run_metadata(self.folder, target_env="Example", ecosystem="ExampleSystems")
+            (self.folder / "envs").mkdir()
+            (self.folder / "envs" / "Example.py").write_text(self.source)
+            for name in ("ScenGen", "QueryGen", "GradeGen"):
+                logs = self.folder / "logs" / name
+                logs.mkdir(parents=True)
+                (logs / "offline.json").write_text('{}')
+            for index in range(2):
+                (self.folder / f"phase_{index}").mkdir()
+            (self.folder / "lifecycle.json").write_text('{}')
+            save_status(self.folder, stage="done", outcome="completed")
+
+    monkeypatch.setattr(run_gen, "ScenGen", FakeScenGen)
+    return SimpleNamespace(root=tmp_path, source=source, created=created, recovered=recovered,
+                           fake_scengen=FakeScenGen)
+
+
+@pytest.mark.asyncio
+async def test_ten_batches_are_flat_fresh_and_local_even_when_evolution_disabled(runner, monkeypatch):
+    monkeypatch.setattr(run_gen, "NUM_BATCHES", 10)
+    monkeypatch.setenv("ENV_EVO_ENABLED", "false")
+    monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda *_args, **_kwargs: pytest.fail("Disabled evolution constructed a generator")))
+    await run_gen.run_scengen()
+    folders = sorted((runner.root / "task").iterdir())
+    assert len(folders) == len(runner.created) == 10
+    # Recovery runs once per round of three, before that round loads the library.
+    assert len(runner.recovered) == 4
+    assert len({id(gen) for gen in runner.created}) == 10
+    assert [gen.config.seed for gen in runner.created] == list(range(30, 40))
+    for folder, gen in zip(folders, runner.created):
+        assert folder.name.startswith("20261015_offline_process_")
+        assert gen.config.log_folder == folder / "logs" / "ScenGen"
+        assert gen.query_config.log_folder == folder / "logs" / "QueryGen"
+        assert gen.grade_config.log_folder == folder / "logs" / "GradeGen"
+        assert read(folder / "run.json")["evolution"]["outcome"] == "disabled"
+        assert read(folder / "run.json")["valid_tasks"] == 2
+        assert (folder / "phase_0").is_dir() and (folder / "phase_1").is_dir()
+    assert {path.name for path in runner.root.iterdir()} == {"envs", "task", "registry.json"}
+    assert not list((runner.root / "task").rglob("batches"))
+
+
+@dataclass
+class Result:
+    outcome: str
+    changed_environments: list
+    reason: str = ""
+
+
+@pytest.mark.asyncio
+async def test_enabled_evolution_publishes_per_lifecycle_without_changing_old_snapshots(runner, monkeypatch):
+    monkeypatch.setenv("GEN_NUM_BATCHES", "4")
+    monkeypatch.setenv("GEN_BATCHES_PER_ROUND", "2")
+    monkeypatch.setenv("ENV_EVO_ENABLED", "true")
+    evidence = []
+
+    class FakeEvo:
+        def __init__(self, config):
+            assert config.evolve
+
+        async def evolve(self, folder):
+            evidence.append(read(folder / "run.json"))
+            runner.source.write_text(f"revision = {len(evidence)}\n")
+            return Result("published", ["Example"])
+
+    monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=FakeEvo))
+    await run_gen.run_scengen()
+    # Each lifecycle publishes as it finishes; every later batch loads the latest library
+    assert [gen.source for gen in runner.created] == [f"revision = {index}\n" for index in range(4)]
+    assert runner.source.read_text() == "revision = 4\n"
+    assert [read(gen.folder / "run.json")["evolution"]["outcome"] for gen in runner.created] == ["published"] * 4
+    assert all(item["valid_tasks"] == 2 and item["generation_outcome"] == "completed" for item in evidence)
+    assert [(gen.folder / "envs" / "Example.py").read_text() for gen in runner.created] == [gen.source for gen in runner.created]
+
+
+@pytest.mark.asyncio
+async def test_failed_generation_stays_local_is_eligible_for_critique_and_next_batch_continues(runner, monkeypatch):
+    monkeypatch.setattr(run_gen, "NUM_BATCHES", 3)
+    monkeypatch.setenv("ENV_EVO_ENABLED", "true")
+    original = runner.fake_scengen.gen
+    seen = []
+
+    async def gen(self):
+        if len(runner.created) == 1:
+            save_status(self.folder, stage="seed", outcome="failed", reason_code="seeding_failed", error="ValueError: unsupported")
+            raise ValueError("unsupported")
+        await original(self)
+
+    class FakeEvo:
+        def __init__(self, _config):
+            pass
+
+        async def evolve(self, folder):
+            seen.append(folder)
+            return Result("unchanged", [], "No implementation defect.")
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", gen)
+    monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=FakeEvo))
+    with pytest.raises(RuntimeError, match="1/3"):
+        await run_gen.run_scengen()
+    assert len(runner.created) == len(seen) == 3
+    first = runner.created[0].folder
+    assert read(first / "status.json")["stage"] == "seed"
+    assert read(first / "status.json")["reason_code"] == "seeding_failed"
+    assert read(first / "run.json")["generation_outcome"] == "failed"
+    assert read(first / "run.json")["evolution"]["outcome"] == "unchanged"
+    assert not (runner.root / "log_v5").exists()
+
+
+@pytest.mark.asyncio
+async def test_bad_config_has_one_folder_per_attempt_with_terminal_status(runner, monkeypatch):
+    monkeypatch.setattr(run_gen, "NUM_BATCHES", 3)
+    monkeypatch.setenv("SCENGEN_MAX_PHASES", "0")
+    with pytest.raises(RuntimeError, match="3/3"):
+        await run_gen.run_scengen()
+    assert not runner.created
+    folders = list((runner.root / "task").iterdir())
+    assert len(folders) == 3
+    assert all(read(folder / "status.json")["outcome"] == "failed" for folder in folders)
+    assert all(read(folder / "run.json")["evolution"]["outcome"] == "disabled" for folder in folders)
+
+
+@pytest.mark.asyncio
+async def test_evolution_exception_is_reported_separately_and_later_batches_continue(runner, monkeypatch):
+    monkeypatch.setattr(run_gen, "NUM_BATCHES", 2)
+    monkeypatch.setenv("ENV_EVO_ENABLED", "true")
+
+    class FakeEvo:
+        def __init__(self, _config):
+            pass
+
+        async def evolve(self, _folder):
+            raise RuntimeError("publication failed")
+
+    monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=FakeEvo))
+    with pytest.raises(RuntimeError, match="2/2"):
+        await run_gen.run_scengen()
+    for gen in runner.created:
+        record = read(gen.folder / "run.json")
+        assert record["generation_outcome"] == "completed"
+        assert record["evolution"]["outcome"] == "failed"
+        assert record["outcome"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_returned_failed_evolution_is_a_failure_even_without_an_exception(runner, monkeypatch):
+    monkeypatch.setattr(run_gen, "NUM_BATCHES", 1)
+    monkeypatch.setenv("ENV_EVO_ENABLED", "true")
+
+    class FakeEvo:
+        def __init__(self, _config):
+            pass
+
+        async def evolve(self, _folder):
+            return Result("failed", [], "Required validation could not finish")
+
+    monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=FakeEvo))
+    with pytest.raises(RuntimeError, match="1/1"):
+        await run_gen.run_scengen()
+    record = read(runner.created[0].folder / "run.json")
+    assert record["generation_outcome"] == "completed"
+    assert record["evolution"]["outcome"] == "failed"
+    assert record["outcome"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_failed_recovery_blocks_generation_and_critique(runner, monkeypatch):
+    monkeypatch.setattr(run_gen, "NUM_BATCHES", 1)
+    monkeypatch.setenv("ENV_EVO_ENABLED", "true")
+
+    def recover(*_args, **_kwargs):
+        raise OSError("Cannot restore prior environment source")
+
+    monkeypatch.setattr(run_gen, "recover_pending_publication", recover)
+    monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda *_args: pytest.fail("Critique started after failed recovery")))
+    with pytest.raises(OSError, match="restore"):
+        await run_gen.run_scengen()
+    assert not runner.created
+    assert not (runner.root / "task").exists()
+
+
+@pytest.mark.asyncio
+async def test_cancellation_finishes_its_round_and_starts_no_other(runner, monkeypatch):
+    monkeypatch.setattr(run_gen, "NUM_BATCHES", 4)
+    monkeypatch.setattr(run_gen, "BATCHES_PER_ROUND", 2)
+    original = runner.fake_scengen.gen
+
+    async def cancel_first(self):
+        if self is runner.created[0]:
+            raise asyncio.CancelledError()
+        await original(self)
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", cancel_first)
+    with pytest.raises(asyncio.CancelledError):
+        await run_gen.run_scengen()
+    assert len(runner.created) == len(list((runner.root / "task").iterdir())) == 2
+    first, second = (gen.folder for gen in runner.created)
+    assert read(first / "run.json")["outcome"] == "interrupted"
+    assert (read(first / "status.json")["outcome"], read(first / "status.json")["reason_code"]) == (
+        "interrupted", "batch_interrupted")
+    assert read(second / "run.json")["outcome"] == "completed"
+    # A finished lifecycle is evolved even when another in its round was interrupted
+    assert read(second / "run.json")["evolution"]["outcome"] == "disabled"
+
+
+@pytest.mark.asyncio
+async def test_batches_in_a_round_overlap(runner, monkeypatch):
+    monkeypatch.setattr(run_gen, "NUM_BATCHES", 5)
+    monkeypatch.setattr(run_gen, "BATCHES_PER_ROUND", 3)
+    original = runner.fake_scengen.gen
+    active, peaks = [], []
+
+    async def slow(self):
+        active.append(self)
+        peaks.append(len(active))
+        await asyncio.sleep(0.01)
+        await original(self)
+        active.remove(self)
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", slow)
+    await run_gen.run_scengen()
+    assert peaks == [1, 2, 3, 1, 2]
+    assert len(list((runner.root / "task").iterdir())) == 5
+
+
+@pytest.mark.asyncio
+async def test_resume_constructs_against_frozen_registry_and_phase_branch_is_flat(runner, monkeypatch):
+    previous = runner.root / "task" / "previous"
+    (previous / "envs").mkdir(parents=True)
+    (previous / "envs" / "Example.py").write_text("revision = frozen\n")
+    (previous / "lifecycle.json").write_text('{}')
+    phase = previous / "phase_0"
+    phase.mkdir()
+    constructed = []
+    registry = str((previous / "lifecycle.json").resolve())
+
+    def checkpoint(path):
+        return {"id": "previous-id", "environment_config_path": registry,
+                "task_selection": {"scenario": 0, "turn": 0} if Path(path) == phase else None}
+
+    class FakeQueryGen:
+        def __init__(self, config, grade_config, *, batch_folder):
+            assert str(config.environment_config_path) == registry
+            assert (Path(batch_folder) / "run.json").is_file()
+            assert config.log_folder == Path(batch_folder) / "logs" / "QueryGen"
+            constructed.append(Path(batch_folder))
+
+        async def gen(self, *, ckpt_path):
+            return SimpleNamespace(turns=[], outcome="succeeded", error=None)
+
+    monkeypatch.setattr(run_gen, "QueryGen", FakeQueryGen)
+    monkeypatch.setattr(run_gen, "load_query_sample", checkpoint)
+    monkeypatch.setattr(run_gen, "CKPT_PATHS", [str(previous), str(phase)])
+    await run_gen.run_querygen()
+    assert constructed[0] == previous
+    assert constructed[1].parent == previous.parent and constructed[1] != previous
+    assert len(list(previous.parent.iterdir())) == 2
+    assert (previous / "envs" / "Example.py").read_text() == "revision = frozen\n"
+
+
+def test_querygen_configuration_does_not_create_legacy_training_outputs(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    QueryGenConfig(save_folder=tmp_path / "task")
+    assert not (tmp_path / "data_v5").exists()
+
+
+def test_reused_run_id_gets_a_fresh_batch_folder(runner):
+    first, second = run_gen._new_batch_folder(0), run_gen._new_batch_folder(0)
+    assert first != second and second.name.startswith("20261015_offline_process_0000_")
+    assert read(second / "run.json")["batch_id"] == second.name
+
+
+@pytest.mark.asyncio
+async def test_unwritable_batch_folder_is_a_batch_failure_not_an_interrupt(runner, monkeypatch):
+    def fail(index):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(run_gen, "_new_batch_folder", fail)
+    with pytest.raises(RuntimeError, match="1/1"):
+        await run_gen.run_scengen()
+
+
+
+@pytest.mark.asyncio
+async def test_each_lifecycle_is_evolved_as_soon_as_it_finishes(runner, monkeypatch):
+    monkeypatch.setattr(run_gen, "NUM_BATCHES", 2)
+    monkeypatch.setattr(run_gen, "BATCHES_PER_ROUND", 2)
+    monkeypatch.setenv("ENV_EVO_ENABLED", "true")
+    original = runner.fake_scengen.gen
+    order = []
+
+    async def slow_first(self):
+        if self is runner.created[0]:
+            await asyncio.sleep(0.05)
+        await original(self)
+        order.append(("generated", self.folder.name))
+
+    class FakeEvo:
+        def __init__(self, _config):
+            pass
+
+        async def evolve(self, folder):
+            order.append(("evolved", folder.name))
+            return Result("unchanged", [], "No defect.")
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", slow_first)
+    monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=FakeEvo))
+    await run_gen.run_scengen()
+    first, second = (gen.folder.name for gen in runner.created)
+    assert order == [("generated", second), ("evolved", second), ("generated", first), ("evolved", first)]

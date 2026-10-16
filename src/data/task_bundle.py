@@ -162,20 +162,8 @@ def active_attempt(folder: Path) -> bool:
     return False
 
 
-def validate_evolution_folder(folder: Path) -> dict:
-    """Require a finalized lifecycle with no active or interrupted run writer."""
-    folder = Path(folder)
-    lifecycle = json.loads((folder / LIFECYCLE).read_text(encoding="utf-8"))
-    if lifecycle.get("status") != "finalized":
-        raise ValueError("Task evolution requires a finalized lifecycle.")
-    if active_attempt(folder):
-        raise ValueError("Task evolution cannot update an active or interrupted run.")
-    return lifecycle
-
-
-# Construction keys task evolution adds to a frozen parent; generation never writes them.
+# Construction keys a later assessment or review adds to a saved phase; a resume keeps them.
 EVOLUTION_KEYS = ("assessments", "assessment_review")
-REVIEW_VERDICTS = ("keep", "drop")
 
 
 def assessment_verdict(construction: dict) -> str:
@@ -188,37 +176,6 @@ def assessment_verdict(construction: dict) -> str:
               if (run.get("identity") or {}).get("grade_fcn_sha256") in (None, current)
               for trial in run.get("trials") or [])
     return "disputed" if any(trial.get("outcome") == "disputed" for trial in trials) else ""
-
-
-def append_task_evolution(folder: Path, phase_name: str, *, assessments=(), review=None) -> dict:
-    """Atomically append measurements or a review; the frozen parent and accounting remain unchanged.
-
-    Concurrent augmentation or lifecycle writers are unsupported.
-    """
-    folder = Path(folder)
-    if not re.fullmatch(r"phase_\d+", phase_name):
-        raise ValueError(f"Invalid phase folder: {phase_name!r}")
-    if review is not None and review.get("verdict") not in REVIEW_VERDICTS:
-        raise ValueError(f"Review verdict must be one of {REVIEW_VERDICTS}")
-    guards = [folder / name for name in (LIFECYCLE, STATUS, RUN) if (folder / name).is_file()]
-    before = {path: path.read_bytes() for path in guards}
-    lifecycle = validate_evolution_folder(folder)
-    if not any(phase_name in scenario.get("turns", []) for scenario in lifecycle.get("scenarios", [])):
-        raise ValueError(f"{phase_name} is not a committed phase.")
-    phase = folder / phase_name
-    task_path, path = phase / "task.json", phase / "construction.json"
-    before[task_path], before[path] = task_path.read_bytes(), path.read_bytes()
-    diagnostics = json.loads(before[path])
-    construction = diagnostics["construction"]
-    # Append-only: a later run never erases an earlier dispute or another policy's measurement.
-    if assessments:
-        construction["assessments"] = [*(construction.get("assessments") or []), *deepcopy(list(assessments))]
-    if review is not None:
-        construction["assessment_review"] = deepcopy(review)
-    if any(guard.read_bytes() != payload for guard, payload in before.items()):
-        raise ValueError("Task artifacts changed during evolution persistence.")
-    _write(path, diagnostics)
-    return diagnostics
 
 
 def _preserve_task_evolution(folder: Path, record: dict) -> None:

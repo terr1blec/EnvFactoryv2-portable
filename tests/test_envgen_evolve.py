@@ -1,0 +1,714 @@
+"""Offline integration checks with real tool loading/execution and stubbed LLM stages."""
+import asyncio
+from dataclasses import replace
+import hashlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from src.gen import GenContextManager, GenLogger
+from src.gen.env_gen import CandidateRevision, EnvGen, EnvGenConfig
+import src.gen.env_gen.evolve as evo_module
+import src.gen.env_gen.library as library
+from src.gen.env_gen.evolve import (DEFECT_ACTIONS, EvolutionDecision, EvolutionResult, EvolveContext, parse_decision,
+                                    saved_world)
+from src.gen.env_gen.library import pending_receipt, recover_pending_publication
+from src.gen.env_gen.validation import validate_candidate
+from src.tools.tool_manager import ToolManager
+
+
+SOURCE = '''from typing import List
+from pydantic import BaseModel
+from src.utils.decorator import tool
+
+class CounterState(BaseModel):
+    value: int = 0
+
+DATABASE_SCHEMA: List[type[BaseModel]] = [CounterState]
+
+class Counter:
+    def __init__(self, config: dict):
+        self.config = CounterState(**(config or {}))
+
+    @tool
+    def add(self, amount: int) -> dict:
+        """Increment by a nonnegative amount.
+
+        Args:
+            amount: Nonnegative integer to add.
+        """
+        if amount < 0:
+            return {"error": "negative amount"}
+        self.config.value += amount + 1
+        return {"value": self.config.value}
+
+    @tool
+    def get(self) -> dict:
+        """Read the current counter without mutation."""
+        return {"value": self.config.value}
+
+TOOL_CLASS = Counter
+'''
+FIXED = SOURCE.replace("amount + 1", "amount")
+
+
+@pytest.fixture
+def fixture(tmp_path):
+    folder = tmp_path / "task" / "batch_0000"
+    (folder / "envs").mkdir(parents=True)
+    (folder / "envs" / "Counter.py").write_text(SOURCE)
+    shared = tmp_path / "envs"
+    for name in ("tools", "sketches", "judges", "research"):
+        (shared / name).mkdir(parents=True)
+    source_path = shared / "tools" / "Counter.py"
+    source_path.write_text(SOURCE)
+    sketch = {"name": "Counter", "tools": [
+        {"name": "add", "behavior": "increments counter, rejects negatives"},
+        {"name": "get", "behavior": "read-only, state unchanged"}], "guidelines": []}
+    (shared / "sketches" / "Counter.json").write_text(json.dumps(sketch))
+    registry = tmp_path / "configs" / "environments.json"
+    registry.parent.mkdir()
+    registry.write_text(json.dumps({"Counter": {"path": str(source_path), "mode": "complex",
+                                               "code_sha256": hashlib.sha256(SOURCE.encode()).hexdigest()},
+                                    "Unrelated": {"path": "unrelated.py", "preserve": True}}))
+    (folder / "run.json").write_text(json.dumps({"batch_id": folder.name, "valid_tasks": 1,
+        "environment_bindings": {"Counter": {"path": "envs/Counter.py", "source_path": str(source_path)}}}))
+    (folder / "status.json").write_text(json.dumps({"outcome": "failed"}))
+    evidence = folder / "logs" / "QueryGen" / "tool.json"
+    evidence.parent.mkdir(parents=True)
+    evidence.write_text('{"tool": "counter_add", "amount": 2, "actual": 3, "intended": 2}')
+    config = EnvGenConfig(evolve=True, environment_config_path=registry, log_folder=folder / "logs" / "EnvEvo",
+        tool_folder=shared / "tools", sketch_folder=shared / "sketches", research_folder=shared / "research",
+        judge_folder=shared / "judges", temp_folder=tmp_path / "temp", rejected_folder=tmp_path / "rejected")
+    decision = EvolutionDecision("repair", "Counter", "add increments by one too much",
+        [{"path": "logs/QueryGen/tool.json", "detail": "2 became 3 against the documented increment"}],
+        ["Adding 2 increases value by exactly 2"], ["Reject negative increments and preserve get"],
+        {"initial_state": {}, "calls": [{"tool": "counter_add", "arguments": {"amount": 2}}],
+         "assertions": [{"target": "result", "call": 0, "path": "/value", "equals": 2},
+                        {"target": "state", "path": "/Counter/value", "equals": 2}]})
+    candidate = CandidateRevision("Counter", FIXED.encode(), sketch, {"admitted": True})
+    return SimpleNamespace(folder=folder, config=config, decision=decision, candidate=candidate,
+                           source_path=source_path, sketch=sketch, registry=registry, tmp=tmp_path,
+                           receipt=pending_receipt(shared / "tools"), shared=shared)
+
+
+LIBRARY = {"tools", "sketches", "judges", "research"}
+
+
+def _bare(config):
+    """An offline EnvGen for evolution: no models, no runtime; stages are stubbed by the caller."""
+    gen = EnvGen.__new__(EnvGen)
+    gen.config, gen.revision_only, gen.tool_manager = config, True, None
+    gen.logger = GenLogger(config.log_folder, "EnvEvo")
+    gen.context_manager = GenContextManager()
+
+    async def flush(*_tags):
+        return None
+
+    gen.dump_pending_logs = flush
+    return gen
+
+
+def _generator(f, monkeypatch, candidate=None):
+    gen = _bare(f.config)
+
+    async def critique(*_args):
+        return parse_decision(json.loads(json.dumps(f.decision.__dict__)), f.folder, {"Counter"}, DEFECT_ACTIONS)
+
+    async def revise(**kwargs):
+        assert kwargs["source"] == SOURCE.encode()
+        assert f.source_path.read_text() == SOURCE
+        return candidate or f.candidate
+
+    gen._critique, gen.revise = critique, revise
+    return gen
+
+
+def test_critique_uses_context_and_retries_invalid_output(fixture):
+    gen = _bare(fixture.config)
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    context = EvolveContext(id=fixture.folder.name)
+    calls = []
+    async def stage(*args, **kwargs):
+        assert kwargs["context"] is context
+        gen.context_manager.remember_prompt_contract(context.id, "EnvCritiqueAgent", "contract")
+        calls.append(kwargs["build_prompt"]())
+        if len(calls) == 1:
+            return {"decision": "invalid JSON"}
+        return {"decision": {"action": "unchanged", "reason": "No environment defect"}}
+    gen._run_stage = stage
+    result = asyncio.run(gen._critique(context, fixture.folder, {}, {
+        "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS))
+    assert result.action == "unchanged" and len(calls) == 2
+    gen.context_manager.close_session(context.id)
+
+
+def test_real_regression_fails_before_and_passes_after(fixture):
+    staging = fixture.tmp / "staging"
+    staging.mkdir()
+    report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), fixture.candidate,
+                                fixture.decision, staging, [])
+    assert report["passed"], report
+    assert report["regression"]["baseline"]["passed"] is False
+    assert report["regression"]["candidate"]["passed"] is True
+
+
+def test_whole_result_assertion_and_preserved_permissions(fixture):
+    staging = fixture.tmp / "staging"
+    staging.mkdir()
+    regression = {**fixture.decision.regression, "assertions": [
+        {"target": "result", "call": 0, "path": "", "equals": {"value": 2}}]}
+    decision = replace(fixture.decision, regression=regression)
+    report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), fixture.candidate, decision, staging, [])
+    assert report["passed"], report
+    candidate = replace(fixture.candidate, source=(FIXED + '\nAUTHORING_POLICY = {"seed": ["/value"], "advance": ["/value"]}\n').encode())
+    report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), candidate, decision, staging, [])
+    assert not report["passed"] and "permissions" in report["reason"]
+
+
+def test_publication_updates_latest_source_and_preserves_frozen_tasks(fixture, monkeypatch):
+    result = asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
+    assert result.outcome == "published", result
+    assert fixture.source_path.read_text() == FIXED
+    assert (fixture.folder / "envs" / "Counter.py").read_text() == SOURCE
+    registry = json.loads(fixture.registry.read_text())
+    assert registry["Counter"]["code_sha256"] == hashlib.sha256(FIXED.encode()).hexdigest()
+    assert registry["Unrelated"] == {"path": "unrelated.py", "preserve": True}
+    assert {path.name for path in fixture.shared.iterdir()} == LIBRARY
+    saved = json.loads((fixture.folder / "run.json").read_text())
+    assert saved["valid_tasks"] == 1 and saved["evolution"]["outcome"] == "published"
+    # Load real old/new tool modules and exercise them after publication.
+    old, new = ToolManager(builtin_config_path=""), ToolManager(builtin_config_path="")
+    assert old.register_server("Counter", str(fixture.folder / "envs" / "Counter.py"))
+    assert new.register_server("Counter", str(fixture.source_path))
+    for manager, expected in ((old, 3), (new, 2)):
+        manager.get_or_create_client("Counter-test", {})
+        assert json.loads(manager.call_tool("Counter-test", "counter_add", {"amount": 2}))["value"] == expected
+        manager.close_client("Counter-test")
+
+
+def test_wrong_witness_or_unadmitted_candidate_never_publishes(fixture, monkeypatch):
+    candidate = replace(fixture.candidate, admission={"admitted": False})
+    result = asyncio.run(_generator(fixture, monkeypatch, candidate).evolve(fixture.folder))
+    assert result.outcome == "rejected"
+    assert fixture.source_path.read_text() == SOURCE
+    assert {path.name for path in fixture.shared.iterdir()} == LIBRARY
+
+
+def test_description_cannot_change_runtime_behavior(fixture):
+    staging = fixture.tmp / "staging"
+    staging.mkdir()
+    decision = replace(fixture.decision, action="description", regression=None)
+    report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), fixture.candidate, decision, staging, [])
+    assert not report["passed"] and "docstrings and type hints" in report["reason"]
+
+
+def test_description_only_correction_preserves_executable_behavior(fixture):
+    staging = fixture.tmp / "staging"
+    staging.mkdir()
+    decision = replace(fixture.decision, action="description", regression=None)
+    candidate = replace(fixture.candidate, source=SOURCE.replace(
+        "Read the current counter without mutation.", "Return the current value; state is unchanged.").encode())
+    report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), candidate, decision, staging, [])
+    assert report["passed"], report
+
+
+def test_publication_keeps_detailed_evidence_in_task_logs_and_sketch_unchanged(fixture, monkeypatch):
+    sketch_path = fixture.config.sketch_folder / "Counter.json"
+    original_sketch = sketch_path.read_bytes()
+    result = asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
+    assert result.outcome == "published", result
+    assert not fixture.receipt.exists()
+    assert sketch_path.read_bytes() == original_sketch
+    detailed = json.loads((fixture.folder / result.validation["path"]).read_text())
+    assert "regression" in detailed and "regression" not in result.validation
+    admission = json.loads((fixture.config.judge_folder / "Counter.json").read_text())
+    assert admission["validation"] == result.validation
+
+
+@pytest.mark.parametrize("field,value", [
+    ("action", []), ("environment", ["Counter"]), ("evidence", 1),
+    ("preserve", {}), ("required_behavior", [""]), ("regression", []),
+    ("evidence", [{"path": "logs/QueryGen/tool.json", "detail": ["bad type"]}]),
+])
+def test_malformed_decision_fields_use_output_retries(fixture, field, value):
+    gen = _bare(fixture.config)
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    context = EvolveContext(id=fixture.folder.name)
+    calls = []
+
+    async def stage(*args, **kwargs):
+        gen.context_manager.remember_prompt_contract(context.id, "EnvCritiqueAgent", "contract")
+        calls.append(1)
+        if len(calls) == 1:
+            return {"decision": {**fixture.decision.__dict__, field: value}}
+        return {"decision": {"action": "unchanged", "reason": "Corrected response"}}
+
+    gen._run_stage = stage
+    result = asyncio.run(gen._critique(context, fixture.folder, {}, {
+        "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS))
+    assert result.action == "unchanged" and len(calls) == 2
+    gen.context_manager.close_session(context.id)
+
+
+@pytest.mark.parametrize("failure", ["flush", "result"])
+def test_trace_failure_does_not_hide_successful_publication(fixture, monkeypatch, failure):
+    gen = _generator(fixture, monkeypatch)
+
+    async def fail_trace(*args):
+        saved = json.loads((fixture.folder / "run.json").read_text())
+        assert saved["evolution"]["outcome"] == "published"
+        raise OSError("trace disk error")
+
+    if failure == "flush":
+        gen.dump_pending_logs = fail_trace
+    else:
+        real_write = evo_module.atomic_bytes
+
+        def fail_result(path, value):
+            if path == fixture.folder / "logs" / "EnvEvo" / "result.json":
+                raise OSError("result log disk error")
+            real_write(path, value)
+
+        monkeypatch.setattr(evo_module, "atomic_bytes", fail_result)
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "published"
+    assert fixture.source_path.read_text() == FIXED
+    saved = json.loads((fixture.folder / "run.json").read_text())
+    assert saved["evolution"] == result.to_dict()
+    assert saved["evolution"]["edit_id"] and saved["evolution"]["source_hashes"]
+
+
+def test_publication_metadata_failure_rolls_back_source(fixture, monkeypatch):
+    real_merge = evo_module.merge_run_metadata
+
+    def fail_published(folder, **fields):
+        if fields.get("evolution", {}).get("outcome") == "published":
+            raise OSError("outcome disk error")
+        return real_merge(folder, **fields)
+
+    monkeypatch.setattr(evo_module, "merge_run_metadata", fail_published)
+    result = asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
+    assert result.outcome == "failed"
+    assert fixture.source_path.read_text() == SOURCE
+    assert not fixture.receipt.exists()
+
+
+def test_interrupted_run_metadata_blocks_critique_and_revision(fixture, monkeypatch):
+    metadata = json.loads((fixture.folder / "run.json").read_text())
+    (fixture.folder / "run.json").write_text(json.dumps({**metadata, "generation_outcome": "interrupted"}))
+    gen = _bare(fixture.config)
+    gen._critique = lambda *_: pytest.fail("interrupted attempt was critiqued")
+    gen.revise = lambda **_: pytest.fail("interrupted attempt was revised")
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "failed" and "interrupted" in result.reason
+    assert fixture.source_path.read_text() == SOURCE
+
+
+def test_required_checker_exception_blocks_publication(fixture, monkeypatch):
+    import src.gen.env_gen.validation as validation
+    monkeypatch.setattr(validation, "run_checks", lambda *_: (_ for _ in ()).throw(RuntimeError("checker broke")))
+    result = asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
+    # The baseline check runs before revision, so a broken checker stops the edit there.
+    assert result.outcome == "failed" and "checker broke" in result.reason
+    assert fixture.source_path.read_text() == SOURCE
+
+
+def test_decision_wrapper_is_unwrapped(fixture, monkeypatch):
+    gen = _generator(fixture, monkeypatch)
+    raw = {"decision": json.loads(json.dumps(fixture.decision.__dict__))}
+    assert parse_decision(raw, fixture.folder, {"Counter"}, DEFECT_ACTIONS).action == "repair"
+    assert parse_decision(json.dumps(raw), fixture.folder, {"Counter"}, DEFECT_ACTIONS).environment == "Counter"
+
+
+def test_missing_evidence_or_extension_decision_is_rejected(fixture):
+    bad = {**fixture.decision.__dict__, "evidence": [{"path": "../missing", "detail": "guess"}]}
+    with pytest.raises(ValueError):
+        parse_decision(bad, fixture.folder, {"Counter"}, DEFECT_ACTIONS)
+    with pytest.raises(ValueError):
+        parse_decision({**fixture.decision.__dict__, "action": "extension"}, fixture.folder, {"Counter"}, DEFECT_ACTIONS)
+
+
+def test_replacement_failure_rolls_back_all_files(fixture, monkeypatch):
+    real = library.atomic_bytes
+    registry_before = fixture.registry.read_bytes()
+    def fail_judge_once(path, value):
+        if path.parent == fixture.config.judge_folder and not getattr(fail_judge_once, "failed", False):
+            fail_judge_once.failed = True
+            raise OSError("injected publication failure")
+        real(path, value)
+    monkeypatch.setattr(library, "atomic_bytes", fail_judge_once)
+    result = asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
+    assert result.outcome == "failed" and "injected" in result.reason
+    assert fixture.source_path.read_text() == SOURCE
+    assert fixture.registry.read_bytes() == registry_before
+    assert not (fixture.config.judge_folder / "Counter.json").exists()
+    assert not fixture.receipt.exists()
+
+
+def test_crash_receipt_recovers_before_the_next_batch(fixture, monkeypatch):
+    real = library.atomic_bytes
+    def crash_after_source(path, value):
+        if path == fixture.registry.resolve():
+            raise SystemExit("simulated process death")
+        real(path, value)
+    # Simulate an uncatchable kill: leave receipt and partially replaced source.
+    monkeypatch.setattr(library, "atomic_bytes", crash_after_source)
+    monkeypatch.setattr(library, "_restore", lambda *_: (_ for _ in ()).throw(SystemExit("killed")))
+    with pytest.raises(SystemExit):
+        asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
+    assert fixture.source_path.read_text() == FIXED
+    assert fixture.receipt.exists()
+    monkeypatch.undo()
+    assert recover_pending_publication(fixture.registry, fixture.config.tool_folder)
+    assert fixture.source_path.read_text() == SOURCE
+    assert not fixture.receipt.exists()
+
+
+def test_a_commit_heals_a_receipt_left_by_a_dead_committer(fixture, monkeypatch):
+    real = library.atomic_bytes
+    def crash_after_source(path, value):
+        if path == fixture.registry.resolve():
+            raise SystemExit("simulated process death")
+        real(path, value)
+    monkeypatch.setattr(library, "atomic_bytes", crash_after_source)
+    monkeypatch.setattr(library, "_restore", lambda *_: (_ for _ in ()).throw(SystemExit("killed")))
+    with pytest.raises(SystemExit):
+        asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
+    monkeypatch.undo()
+    # An admission in another process never called recover first; its commit restores the dead receipt itself
+    other = fixture.config.tool_folder / "Other.py"
+    assert library.commit(fixture.config.tool_folder, fixture.registry, {other: b"x = 1\n"},
+                          lambda registry: {**registry, "Other": {"path": str(other)}}) == ""
+    assert fixture.source_path.read_text() == SOURCE and other.read_bytes() == b"x = 1\n"
+    assert not fixture.receipt.exists() and "Other" in json.loads(fixture.registry.read_text())
+
+
+def test_active_attempt_cannot_evolve(fixture, monkeypatch):
+    (fixture.folder / "status.json").write_text('{"outcome":"running"}')
+    result = asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
+    assert result.outcome == "failed" and "active" in result.reason
+    assert fixture.source_path.read_text() == SOURCE
+
+
+def test_stale_shared_edit_is_not_overwritten(fixture, monkeypatch):
+    gen = _generator(fixture, monkeypatch)
+    revise = gen.revise
+
+    async def change_during_revision(**kwargs):
+        candidate = await revise(**kwargs)
+        fixture.source_path.write_text(SOURCE + "\n# other change\n")
+        return candidate
+
+    gen.revise = change_during_revision
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "rejected" and "Stale edit" in result.reason
+    assert fixture.source_path.read_text().endswith("# other change\n")
+    assert json.loads((fixture.folder / "run.json").read_text())["evolution"]["outcome"] == "rejected"
+
+
+def _library_bytes(fixture):
+    return {path: path.read_bytes() for path in sorted(fixture.shared.rglob("*")) if path.is_file()} | {
+        fixture.registry: fixture.registry.read_bytes()}
+
+
+def test_dry_run_validates_but_changes_nothing_outside_its_logs(fixture, monkeypatch):
+    fixture.config = replace(fixture.config, evolve_mode="dry_run")
+    before, run_json = _library_bytes(fixture), (fixture.folder / "run.json").read_bytes()
+    result = asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
+    assert result.outcome == "would_publish" and result.changed_environments == ["Counter"], result
+    assert _library_bytes(fixture) == before
+    assert (fixture.folder / "run.json").read_bytes() == run_json
+    logs = fixture.folder / "logs" / "EnvEvo"
+    assert {"decision.json", "validation.json", "revision.diff", "result.json"} <= {p.name for p in logs.iterdir()}
+
+
+def test_critique_only_stops_at_the_decision(fixture, monkeypatch):
+    fixture.config = replace(fixture.config, evolve_mode="critique_only")
+    gen = _generator(fixture, monkeypatch)
+    gen.revise = lambda **_: pytest.fail("critique-only run started a revision")
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "proposed" and result.action == "repair" and result.reason.startswith("Counter:")
+    assert {p.name for p in (fixture.folder / "logs" / "EnvEvo").iterdir()} == {"decision.json", "result.json"}
+
+
+def test_folder_without_run_json_is_critiqued(fixture, monkeypatch):
+    (fixture.folder / "run.json").unlink()
+    fixture.config = replace(fixture.config, evolve_mode="critique_only")
+    result = asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
+    assert result.outcome == "proposed", result
+    assert not (fixture.folder / "run.json").exists()
+
+
+def test_clean_batch_without_decompose_skips_the_critique(fixture, monkeypatch):
+    (fixture.folder / "status.json").write_text(json.dumps({"outcome": "completed"}))
+    fixture.config = replace(fixture.config, evolve_actions=list(DEFECT_ACTIONS))
+    gen = _bare(fixture.config)
+    gen._critique = lambda *_: pytest.fail("clean batch was critiqued without a complexity action")
+    gen.revise = lambda **_: pytest.fail("clean batch was revised")
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "unchanged" and "no failure evidence" in result.reason
+
+
+def test_read_only_mode_refuses_a_pending_publication(fixture, monkeypatch):
+    fixture.receipt.write_text("{}")
+    fixture.config = replace(fixture.config, evolve_mode="dry_run")
+    result = asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
+    assert result.outcome == "failed" and "pending" in result.reason
+    assert fixture.receipt.read_text() == "{}"
+
+
+HELPER_SOURCE = SOURCE.replace('''        self.config.value += amount + 1
+        return {"value": self.config.value}''', '''        return self._bump(amount)
+
+    def _bump(self, amount: int) -> dict:
+        self.config.value += _scaled(amount)
+        return {"value": self.config.value}
+
+    def _unrelated(self) -> None:
+        return None''').replace("TOOL_CLASS = Counter", '''def _scaled(amount: int) -> int:
+    return amount + 1
+
+TOOL_CLASS = Counter''')
+
+
+def test_environment_context_follows_cited_tools_to_their_helpers():
+    from src.gen.env_gen.evidence import environment_context
+    context = environment_context("Counter", HELPER_SOURCE, {"description": "counter", "tools": [
+        {"name": "add", "behavior": "adds"}, {"name": "get", "behavior": "reads"}]},
+        '{"call": "counter_add {\\"amount\\": 2}"}', 20000)
+    assert set(context["tools"]) == {"counter_add", "counter_get"}
+    assert context["tools"]["counter_add"].startswith("(amount: int) Increment")
+    assert context["cited_tools"] == ["counter_add"]
+    for name in ("def add", "def _bump", "def _scaled", "def __init__", "@tool"):
+        assert name in context["code"]
+    assert "def get" not in context["code"] and "def _unrelated" not in context["code"]
+    assert "class CounterState" in context["state_schema"]
+    assert '"adds"' in context["sketch"] and '"reads"' not in context["sketch"]
+    uncited = environment_context("Counter", HELPER_SOURCE, {}, "no tools here", 20000)
+    assert set(uncited) == {"description", "tools"}
+
+
+def test_standalone_runner_processes_folders_in_order_with_one_mode(fixture, monkeypatch):
+    from scripts.gen import run_envgen
+    monkeypatch.chdir(fixture.tmp)
+    seen = []
+
+    class FakeEvolution:
+        def __init__(self, config):
+            self.config = config
+
+        async def evolve(self, folder):
+            seen.append((folder.name, self.config.evolve_mode, self.config.evolve, self.config.log_folder,
+                         self.config.environment_config_path))
+            return EvolutionResult("failed" if len(seen) == 2 else "proposed", "stub")
+
+    monkeypatch.setattr(run_envgen, "EnvGen", SimpleNamespace(for_evolution=FakeEvolution))
+    monkeypatch.setenv("ENVIRONMENT_CONFIG_PATH", str(fixture.registry))
+    second = fixture.folder.parent / "batch_0001"
+    second.mkdir()
+    assert asyncio.run(run_envgen.run_evolve([str(fixture.folder), str(second)], "critique_only")) == 1
+    assert [item[:3] for item in seen] == [("batch_0000", "critique_only", True), ("batch_0001", "critique_only", True)]
+    # A read-only audit logs beside the batch's own evolution record; the registry is the one run_gen evolved
+    assert seen[1][3] == second.resolve() / "logs" / "EnvEvo" / "critique_only"
+    assert seen[1][4] == fixture.registry
+
+
+def test_requested_envs_lists_unregistered_requests_once(fixture, monkeypatch):
+    from scripts.gen import run_envgen
+    monkeypatch.setattr(run_envgen, "build_config", lambda *_: SimpleNamespace(environment_config_path=fixture.registry))
+    root = fixture.folder.parent
+    for name, outcome, env, reason in (("a", "requested", "CounterAuditDesk", "needs audits"),
+                                       ("b", "requested", "CounterAuditDesk", "needs audits"),
+                                       ("c", "requested", "Counter", "already registered"),
+                                       ("d", "published", "Other", "not a request")):
+        folder = root / name
+        folder.mkdir()
+        (folder / "run.json").write_text(json.dumps({"evolution": {
+            "outcome": outcome, "changed_environments": [env], "reason": f"{env}: {reason}"}}))
+    requests = run_envgen.requested_envs(str(root))
+    assert list(requests) == ["CounterAuditDesk"] and requests["CounterAuditDesk"].count("needs audits") == 1
+
+
+@pytest.mark.parametrize("candidate_extra,outcome", [([], "published"), (["new defect"], "rejected")])
+def test_only_findings_the_baseline_lacks_block_a_repair(fixture, monkeypatch, candidate_extra, outcome):
+    import src.gen.env_gen.validation as validation
+
+    def checks(manager, env, _writers):
+        extra = candidate_extra if manager._servers[env]["path"].endswith("candidate.py") else []
+        return ["old finding", *extra]
+
+    monkeypatch.setattr(validation, "run_checks", checks)
+    gen = _generator(fixture, monkeypatch)
+    inner = gen.revise
+    revised = {}
+
+    async def revise(**kwargs):
+        revised.update(kwargs)
+        return await inner(**kwargs)
+
+    gen.revise = revise
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == outcome, result
+    assert revised["accepted_findings"] == ["old finding"]
+    assert outcome == "published" or "new defect" in result.reason
+    detail = json.loads((fixture.folder / "logs" / "EnvEvo" / "validation.json").read_text())
+    assert detail["baseline_findings"] == ["old finding"]
+
+
+def test_assessment_tool_exceptions_are_evidence_but_policy_failures_are_not():
+    from src.gen.env_gen.evidence import _construction_rows
+    trials = [{"outcome": "confirmed_failure", "success": False},
+              {"outcome": "unknown", "error": "Tool exception: Error calling desk_act: KeyError 'queue'"}]
+    rows = _construction_rows({"construction": {"assessments": [{"label": "screen", "trials": trials}]}, "candidates": []})
+    assert [(priority, row["diagnostic"]) for priority, row in rows] == [
+        (0, "Tool exception: Error calling desk_act: KeyError 'queue'")]
+
+
+def test_cited_tools_survive_escaped_line_breaks():
+    from src.gen.env_gen.evidence import cited_tools
+    text = json.dumps({"trace": json.dumps({"error": "Traceback\ncounter_add failed"})})
+    assert cited_tools("Counter", SOURCE, text) == ["counter_add"]
+
+
+def test_unrelated_registry_change_during_revision_still_publishes(fixture, monkeypatch):
+    gen = _generator(fixture, monkeypatch)
+    revise = gen.revise
+
+    async def register_other(**kwargs):
+        candidate = await revise(**kwargs)
+        registry = json.loads(fixture.registry.read_text())
+        fixture.registry.write_text(json.dumps({**registry, "Other": {"path": "elsewhere.py"}}))
+        return candidate
+
+    gen.revise = register_other
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "published", result.reason
+    assert set(json.loads(fixture.registry.read_text())) >= {"Counter", "Other"}
+
+
+def test_an_invalid_witness_opening_is_returned_to_the_critic(fixture):
+    gen = _bare(fixture.config)
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    context = EvolveContext(id=fixture.folder.name)
+    prompts = []
+
+    async def stage(*args, **kwargs):
+        gen.context_manager.remember_prompt_contract(context.id, "EnvCritiqueAgent", "contract")
+        prompts.append(kwargs["build_prompt"]())
+        regression = {**fixture.decision.regression, "initial_state": {"Counter": {"value": "not a number"}}}
+        if len(prompts) == 1:
+            return {"decision": {**fixture.decision.__dict__, "regression": regression}}
+        return {"decision": fixture.decision.__dict__}
+
+    gen._run_stage = stage
+    result = asyncio.run(gen._critique(context, fixture.folder, {}, {
+        "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS))
+    assert result.action == "repair" and len(prompts) == 2
+    gen.context_manager.close_session(context.id)
+
+
+EXTENDED = SOURCE.replace("TOOL_CLASS = Counter", '''    @tool
+    def get_parity(self) -> dict:
+        """Read whether the counter is even, without mutation."""
+        return {"even": self.config.value % 2 == 0}
+
+TOOL_CLASS = Counter''')
+PARITY = {"initial_state": {"Counter": {"value": 4}}, "calls": [{"tool": "counter_get_parity", "arguments": {}}],
+          "assertions": [{"target": "result", "call": 0, "path": "/even", "equals": True}]}
+
+
+@pytest.mark.parametrize("action,source,passed", [
+    ("extend", EXTENDED, True),
+    ("repair", EXTENDED, False),
+    ("extend", EXTENDED.replace("def get_parity", "def set_parity"), False),
+])
+def test_only_extend_adds_tools_and_only_read_tools(fixture, action, source, passed):
+    staging = fixture.tmp / "staging"
+    staging.mkdir()
+    decision = replace(fixture.decision, action=action, regression=PARITY)
+    candidate = replace(fixture.candidate, source=source.encode())
+    report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), candidate, decision, staging, [])
+    assert report["passed"] is passed, report
+    if passed:
+        assert report["regression"]["baseline"]["passed"] is False
+
+
+def test_description_may_refine_type_hints(fixture):
+    staging = fixture.tmp / "staging"
+    staging.mkdir()
+    decision = replace(fixture.decision, action="description", regression=None)
+    candidate = replace(fixture.candidate, source=SOURCE.replace(
+        "def add(self, amount: int)", "def add(self, amount: Annotated[int, Field(ge=0)])").replace(
+        "from typing import List", "from typing import Annotated, List\nfrom pydantic import Field").encode())
+    report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), candidate, decision, staging, [])
+    assert report["passed"], report
+
+
+def test_request_env_records_a_new_member_without_an_edit(fixture, monkeypatch):
+    fixture.decision = replace(fixture.decision, action="request_env", environment="CounterAuditDesk", regression=None)
+    gen = _generator(fixture, monkeypatch)
+    gen.revise = lambda **_: pytest.fail("request_env never edits")
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "requested" and result.reason.startswith("CounterAuditDesk: ")
+    assert fixture.source_path.read_text() == SOURCE
+    with pytest.raises(ValueError):
+        parse_decision({**fixture.decision.__dict__, "environment": "Counter"}, fixture.folder, {"Counter"}, DEFECT_ACTIONS)
+
+
+def test_an_offline_audit_writes_only_its_own_log_folder(fixture, monkeypatch):
+    audit = fixture.tmp / "audit" / "EnvEvo"
+    fixture.config = replace(fixture.config, evolve_mode="critique_only", log_folder=audit)
+    before = sorted(path.relative_to(fixture.folder) for path in fixture.folder.rglob("*"))
+    result = asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
+    assert result.outcome == "proposed"
+    assert sorted(path.relative_to(fixture.folder) for path in fixture.folder.rglob("*")) == before
+    assert {p.name for p in audit.iterdir()} == {"decision.json", "result.json"}
+
+
+def test_a_single_string_behavior_is_a_one_item_list(fixture, monkeypatch):
+    raw = {**json.loads(json.dumps(fixture.decision.__dict__)), "required_behavior": "Adding 2 adds exactly 2"}
+    decision = parse_decision(raw, fixture.folder, {"Counter"}, DEFECT_ACTIONS)
+    assert decision.required_behavior == ["Adding 2 adds exactly 2"]
+
+
+def test_a_saved_initial_state_is_the_batch_latest_world(fixture):
+    world = {"Counter": {"value": 5}}
+    opening = {"Counter": {"value": 0}}
+    (fixture.folder / "lifecycle.json").write_text(json.dumps({"scenarios": [{"state": opening, "turns": []}]}))
+    assert saved_world(fixture.folder) == opening
+    (fixture.folder / "phase_0").mkdir(exist_ok=True)
+    (fixture.folder / "phase_0" / "state.json").write_text(json.dumps(
+        {"init_state": opening, "final_state": {"Counter": {"value": 3}}, "next_state": world}))
+    (fixture.folder / "lifecycle.json").write_text(json.dumps({"scenarios": [{"state": opening, "turns": ["phase_0"]}]}))
+    assert saved_world(fixture.folder) == world
+    with pytest.raises(ValueError):
+        saved_world(fixture.tmp)
+
+
+def test_a_critique_without_a_valid_decision_is_rejected_not_failed(fixture):
+    from src.utils.decorator import ModelOutputError
+    gen = _bare(fixture.config)
+
+    async def critique(*_args):
+        raise ModelOutputError("Max output retries reached for EnvCritiqueAgent: invalid initial_state")
+
+    gen._critique = critique
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "rejected" and "no valid decision" in result.reason
+    assert json.loads((fixture.folder / "run.json").read_text())["evolution"]["outcome"] == "rejected"
+
+
+def test_evidence_about_only_a_since_published_env_skips_the_critique(fixture):
+    # Another batch already published Counter: the frozen copy no longer matches the shared source
+    fixture.source_path.write_text(FIXED)
+    gen = _bare(fixture.config)
+
+    async def critique(*_args):
+        pytest.fail("critique ran for evidence about a stale environment only")
+
+    gen._critique = critique
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "unchanged"

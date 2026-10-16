@@ -161,15 +161,15 @@ def trial(
     }
 
 
-def positive_trials(task: Task) -> List[dict]:
+def reference_trial(task: Task) -> dict:
     """Convert the judged Reference to a grading case."""
     attempt = task.reference
     if attempt is None:
         raise ValueError("A judged reference is required for grading.")
-    return [trial(
+    return trial(
         attempt, "reference", "reference", label_source="contract_audit",
         target_check_ids=list(attempt.judge.check_results),
-    )]
+    )
 
 
 def narrow_evidence(trials: List[dict], init_state: dict, envs: List[str]) -> dict:
@@ -229,7 +229,7 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
     if input_identity(gen, context, task) != task.construction.get("input_identity"):
         raise ValueError("Task inputs changed after contrast evidence was constructed.")
     trials = [
-        *positive_trials(task),
+        reference_trial(task),
         *deepcopy(task.construction.get("cases") or []),
     ]
     scenario = context.current_scenario
@@ -254,13 +254,11 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
     )
     initial_state = narrow_evidence(trials, context.current_turn.init_state, task_envs)
     grade_context = GradeGenContext(
-        config=gen.grade_gen.config,
         id=context.id,
         run_id=f"{len(context.turns)}:{task.candidate_index}",
         query=task.query,
         spec=task.spec,
         evidence=deepcopy(task.construction.get("evidence") or {}),
-        tool_calls=deepcopy(task.construction.get("tool_calls") or []),
         history=render_turns(context.turns),
         phase_scope=render_ladder(context.current_scenario),
         initial_state=initial_state,
@@ -270,9 +268,7 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         noop_evidence=task.construction.get("noop_evidence", ""),
         input_identity=deepcopy(task.construction["input_identity"]),
         env_refused_checks=list(task.construction.get("env_refused_checks") or []),
-        review=deepcopy(
-            (task.construction.get("judges") or {}).get("review") or {}
-        ),
+        review={"accepted": task.validity_status == "valid"},
     )
     grade_context.audit_case_runner = partial(run_audit_case, gen, context, task, grade_context)
 
@@ -296,7 +292,6 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         if reference_report is not None and task.reference is not None:
             task.reference.grade_score = reference_report.reward
             task.reference.grade_success = reference_report.success
-            task.reference.grade_report = reference_report.to_dict()
         gen.grade_gen.context_manager.close_session(context.id)
 
     gen.logger.logger.info(

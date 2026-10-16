@@ -1,4 +1,4 @@
-"""Generate n flat task folders in concurrent rounds; EnvEvo may update envs/ after each lifecycle."""
+"""Generate n flat task folders in concurrent rounds; EnvGen evolution may update envs/ after each lifecycle."""
 import asyncio
 import json
 import logging
@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from src.data.task_bundle import save_status
 from src.utils.run_metadata import merge_run_metadata
 from src.gen import Gen
-from src.gen.env_evo import EnvEvo, EnvEvoConfig, recover_pending_publication
+from src.gen.env_gen import EnvGen, EnvGenConfig, recover_pending_publication
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
 from src.gen.scen_gen import ScenGen, ScenGenConfig
@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 # n batches make n direct task folders, each one scenario with its own phase ladder.
 NUM_BATCHES = 1
-# Batches in a round run concurrently; EnvEvo runs once per finished lifecycle, one at a time.
+# Batches in a round run concurrently; evolution runs once per finished lifecycle, one at a time.
 BATCHES_PER_ROUND = 3
 CONFIG_FOLDER = Path(__file__).resolve().parents[2] / "configs" / "gen"
 
@@ -42,7 +42,7 @@ def _enabled_override() -> dict:
         return {}
     if value.lower() not in {"1", "0", "true", "false", "yes", "no", "on", "off"}:
         raise ValueError("ENV_EVO_ENABLED must be true or false.")
-    return {"enabled": value.lower() in {"1", "true", "yes", "on"}}
+    return {"evolve": value.lower() in {"1", "true", "yes", "on"}}
 
 
 def _batch_counts() -> tuple[int, int]:
@@ -60,7 +60,7 @@ def _run_prefix() -> str:
 
 
 def _new_batch_folder(index: int) -> Path:
-    root = Path(os.getenv("QUERYGEN_SAVE_FOLDER", "task")).resolve()
+    root = Path(os.getenv("QUERYGEN_SAVE_FOLDER", "tasks")).resolve()
     root.mkdir(parents=True, exist_ok=True)
     name = f"{_run_prefix()}_{index:04d}"
     while True:
@@ -88,9 +88,6 @@ def _scen_overrides() -> dict:
     for env, field in (("ECOSYSTEM_CONFIG_PATH", "ecosystem_config_path"), ("ECOSYSTEM_NAME", "ecosystem_name")):
         if value := os.getenv(env):
             overrides[field] = value
-    if int(os.getenv("SCENGEN_NUM_LIFECYCLES", "1")) != 1:
-        raise ValueError("Each batch has one lifecycle; set GEN_NUM_BATCHES and GEN_BATCHES_PER_ROUND instead.")
-    overrides["num_lifecycles"] = 1
     return overrides
 
 
@@ -118,7 +115,7 @@ def _shutdown(gen) -> None:
             logger.exception("Could not close generation tool manager")
 
 
-async def _generate(index: int, evo_config: EnvEvoConfig) -> tuple[Path | None, Exception | None]:
+async def _generate(index: int, evo_config: EnvGenConfig) -> tuple[Path | None, Exception | None]:
     """One batch reads the current shared environments and freezes its own copies."""
     try:
         folder = _new_batch_folder(index)
@@ -143,7 +140,7 @@ async def _generate(index: int, evo_config: EnvEvoConfig) -> tuple[Path | None, 
                 grade_gen_config=grade_config, batch_folder=folder)
             await gen.gen()
             summary = gen.last_batch_summary
-            for key in ("lifecycles_attempted", "lifecycles_completed", "valid_tasks", "qualified_graders"):
+            for key in ("lifecycles_completed", "valid_tasks", "qualified_graders"):
                 record[key] = summary.get(key, 0)
             record["generation_outcome"] = "completed" if record["valid_tasks"] else "failed"
             if not record["valid_tasks"]:
@@ -167,13 +164,13 @@ async def _generate(index: int, evo_config: EnvEvoConfig) -> tuple[Path | None, 
     return folder, generation_error
 
 
-async def _evolve(index: int, folder: Path, evo_config: EnvEvoConfig) -> Exception | None:
+async def _evolve(index: int, folder: Path, evo_config: EnvGenConfig) -> Exception | None:
     """Failed generations are evidence too; the outcome is recorded apart from generation."""
-    if not evo_config.enabled:
+    if not evo_config.evolve:
         merge_run_metadata(folder, evolution={"outcome": "disabled", "changed_environments": []})
         return None
     try:
-        result = await EnvEvo(replace(evo_config, log_folder=folder / "logs" / "EnvEvo")).gen(folder)
+        result = await EnvGen.for_evolution(replace(evo_config, log_folder=folder / "logs" / "EnvEvo")).evolve(folder)
     except Exception as exc:
         merge_run_metadata(folder, evolution={"outcome": "failed", "reason": str(exc)[:500],
                                               "error_type": type(exc).__name__})
@@ -187,7 +184,7 @@ async def _evolve(index: int, folder: Path, evo_config: EnvEvoConfig) -> Excepti
 async def run_scengen() -> None:
     """Each round generates its batches concurrently; each finished lifecycle is evolved right away."""
     batches, per_round = _batch_counts()
-    evo_config = Gen.load_config(EnvEvoConfig, CONFIG_FOLDER / "env_evo.yaml",
+    evo_config = Gen.load_config(EnvGenConfig, CONFIG_FOLDER / "env_gen.yaml",
         **_shared_overrides(), **_enabled_override())
     failures = []
     for start in range(0, batches, per_round):

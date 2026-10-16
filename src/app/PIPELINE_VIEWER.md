@@ -1,75 +1,45 @@
-# Pipeline walkthrough
-
-Run the standalone viewer without the training/data viewer dependencies:
+# Phase synthesis workflow
 
 ```sh
-TASK_ROOT=/path/to/ToolAgent/task python src/app/run_pipeline_ui.py
+python src/app/run_pipeline_ui.py
 ```
 
-Open http://127.0.0.1:5012/pipeline/. `PORT` selects another port; `HOST` defaults to
-loopback. The existing hpc3 service uses `/data/user/mxubh/ToolAgent/task` on port
-5012. The unified `viewer.py` app also registers `/pipeline/`.
+Open http://127.0.0.1:5012/pipeline/. `HOST` and `PORT` override the listener. The unified viewer uses the same blueprint.
 
-Filter task folders in the sidebar, select a lifecycle phase, and hover or click
-an available node. URLs preserve the root, task, phase, and selected output.
-The diagram shows concurrent judges, the grading/probe branch, optional
-assessment, and the transition to the next phase. Previous/next output buttons
-walk the saved outputs in execution order.
+Three tabs show the requested workflow:
 
-Use **Has component** to list tasks with saved EnvGen, ScenGen, QueryGen,
-GradeGen, or EnvEvo outputs. This combines with the folder search and is saved
-in the URL (`?component=envevo`). EnvGen means frozen source availability;
-EnvEvo includes saved outcomes such as unchanged or rejected, and excludes
-disabled runs. The folder filter does not expand component details. Click one of the five overview
-cards to show only that component’s agents and outputs; click it again to collapse.
-Phase changes preserve this selection. Previous/next output stays within the
-selected component. Links preserve the selected card using `?stage=querygen`;
-existing `node=querygen.propose` links also open the matching component.
+- **Initial:** ecosystem and environment generation → Seed → task → grader → final state.
+- **Intermediate:** previous final state → Advance → task → grader → final state.
+- **Final:** previous final state → Advance → task → grader → final state → environment evolution.
 
-The sidebar keeps filters and artifact settings visible while the task list scrolls.
-Folder names, dated run suffixes, run outcomes, and phase counts have separate
-visual treatments. Folder search highlights matching text; Clear search and
-Reset filters restore the list without changing the artifact root.
+ScenGen groups Plan and Seed side by side only in the initial phase. Intermediate and final phases show Advance alone in ScenGen, receiving the previous final state; Plan and Seed are absent from their diagrams and walkthroughs. Environment ready sits at the bottom of its lane, aligned with Grader qualified; its output feeds Seed. Seed and later Advance feed task construction directly, without an Opening world block.
 
-Open the single **Agent panel** button beside the sidebar filters to browse the
-pipeline reference. Choose a component from the segmented tabs, then an agent or host step from the
-custom picker. Component colors, agent kinds, and a checked selection aid scanning.
-Both controls support arrow keys; the agent picker also supports typing a name
-prefix, Home/End, and Escape. The panel
-works without a selected task or any saved output, and its selectors never change
-the task, phase, component diagram, or output selection underneath. It remembers
-the last browsed agent per component and the active guide tab. Escape, the close
-button, or the backdrop returns to the same UI. Guide content is fetched once, on
-first open, from `static/pipeline_agent_guide.json`; it summarizes current source
-rather than claiming to reproduce each historical run’s exact implementation.
+A rejected Review or Backward verdict routes by defect owner: goal/check defects return to Design; wording, grounding or execution defects return to Propose. Forward rejection returns to Propose. Design has priority when both owners appear. Proposal repairs are bounded; exhaustion returns to Design, while infrastructure failures stop construction. Pass and Fail sit directly under the three reviewers in the QueryGen column. Pass leads to difficulty; Fail returns to Design or Propose. Clicking Fail shows its two owner choices. Reviewer inspection shows the applicable routes.
 
-Execute's saved public trajectory has three views: readable call/response cards,
-a compact call sequence, and formatted JSON. Arguments and returned values are
-separate; large nested values and responses expand on demand. Propose uses the
-same presentation for its proposed calls, without inventing execution results.
+After the three QueryGen reviews, difficulty routes easy and medium candidates back through task evolution to Design. Hard candidates continue to acceptance and GradeGen. A numbered timeline and previous/next controls make the order explicit. Clicking an easy/medium branch and then Next follows the redesign path. Next phase opens the following phase view. Phase tabs support arrow keys, Home and End; URLs preserve phase and node, for example `/pipeline/?phase=intermediate#scengen/advance`.
 
-The guide’s **Output fields** tab documents field names, types, presence rules,
-allowed values, save locations, and an illustrative JSON/report shape for each
-agent or host step. It distinguishes authored responses, persisted host records,
-and viewer aliases. Examples use placeholders and are not selected-run evidence;
-contract notes cover conditional, error, and historical compatibility branches.
+This is the requested **workflow design**, not a claim that the current runtime implements this exact routing. Runtime generation code is unchanged. The current implementation assesses difficulty through the optional evolution path, rather than directly after the three reviews.
 
-The first request loads a compact diagram summary; selecting a node loads only
-that node's output. Bookmarked tasks load independently of the folder catalog.
-Small catalog headers and output details have bounded caches checked against
-file signatures, and Refresh revalidates the saved artifacts. JSON responses
-support compression and conditional requests in the standalone viewer as well
-as the unified app.
-
-The viewer reads saved JSON, requests, reward-file metadata, and environment
-source signatures. It does not execute environment/reward code or parse agent
-transcripts. Frozen environments are reused inputs; their presence does not
-establish that EnvGen agents ran in the selected lifecycle. Missing outputs
-remain disabled. A saved interrupted candidate is labeled as an uncommitted
-attempt. Task validity, grader qualification, and whole-run status are separate.
-
-Regression checks:
+The node/edge model is `static/pipeline_agent_guide.json`, served at `/pipeline/api/pipeline`. There are no task-folder scans or model calls. Every block is labeled Agent, Host or Data with a consistent color. Execute and Validate are Host blocks; world states and admitted artifacts are Data. Click a block for Role, IN and OUT, with key/value lists explaining each input and output. Source details are omitted. Narrow screens retain a scrollable diagram.
 
 ```sh
 python -m pytest -q tests/test_pipeline_viewer.py
+node --check src/app/static/pipeline_viewer.js
 ```
+
+Connectors use rounded orthogonal segments, shared review junctions and consistent arrowheads. Handoffs and repair paths use separate tracks; labels remain horizontal.
+
+## Sites hosting
+
+The hosted static copy lives in `sites/pipeline-ui/`, its own git repository (this repository ignores `sites/`), with its Sites identity in `.openai/hosting.json`. Keep that project ID when updating the deployment.
+
+Regenerate the export from the repository root before publishing a new version through Sites:
+
+```sh
+python src/app/export_pipeline_ui.py sites/pipeline-ui/dist
+```
+
+The export preserves the `/pipeline/` path and phase/node URLs. It serves the model as a static JSON asset, so the hosted copy needs no Flask server. `dist/` contains only the viewer template, styles, script and curated pipeline model. Task artifacts and generation runtime code are excluded.
+
+
+The Play/Pause control runs the main walkthrough at 3.6 seconds per step (1×) or 1.8 seconds (2×). Playback continues through Initial, Intermediate and Final phases, stops at the end, and offers Replay. Manual navigation, Escape, or hiding the tab pauses it. Autoplay replaces URL history entries, preserves keyboard focus, and uses smooth scrolling, panel fades and a moving connector highlight. Reduced-motion preferences suppress these animations.

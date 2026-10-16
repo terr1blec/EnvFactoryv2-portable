@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from src.gen.env_gen.evidence import reach, tool_methods
 from src.gen.env_gen.checks import contract_drift, declared_writers, is_read_tool, public_contract, run_checks
 from src.gen.query_gen.execute import replay_public_calls, unopenable_world
 from src.tools.tool_manager import AUTHOR_ENV, ToolManager
@@ -30,6 +31,51 @@ def _behavior_tree(source: bytes) -> str:
         if isinstance(node, ast.arg):
             node.annotation = None
     return ast.dump(tree, include_attributes=False)
+
+
+def _name(node) -> str | None:
+    """A definition's name; bare string statements such as docstrings are not behavior."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return node.name
+    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+        return None
+    return ast.unparse(getattr(node, "targets", [getattr(node, "target", node)])[0])
+
+
+def _definitions(source: bytes) -> dict[str, str]:
+    """Behavior of each module-level function, class member and constant, without docstrings or annotations."""
+    out = {}
+    for node in ast.parse(source.decode("utf-8")).body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)) or (name := _name(node)) is None:
+            continue
+        items = [(f"{name}.{_name(item)}", item) for item in node.body if _name(item)] if isinstance(node, ast.ClassDef) else [(name, node)]
+        out.update((key, _behavior_tree(ast.unparse(item).encode())) for key, item in items)
+    return out
+
+
+def changed_definitions(baseline: bytes, candidate: bytes) -> list[str]:
+    """Pre-existing definitions whose behavior the candidate changed; new definitions are not listed."""
+    before, after = _definitions(baseline), _definitions(candidate)
+    return sorted(name for name, body in before.items() if after.get(name, body) != body or name not in after)
+
+
+def revision_scope(env: str, baseline: bytes, decision) -> set | None:
+    """Existing definitions an extend or decompose may change: none, or what only the decomposed tool reaches."""
+    if decision.action not in ("extend", "decompose"):
+        return None
+    if decision.action == "extend":
+        return set()
+    targets = {call.get("tool") for call in (decision.regression or {}).get("calls") or [] if isinstance(call, dict)}
+    tree, tools, methods = tool_methods(env, baseline.decode("utf-8"))
+    reached = {name: set(reach(tree, methods, [method])) for name, method in tools.items()}
+    # A helper other tools also reach changes their results too (evo439 AirCargo changed create_shipment)
+    shared = set().union(*(names for tool, names in reached.items() if tool not in targets))
+    return set().union(*(reached[tool] for tool in targets if tool in reached)) - shared
+
+
+def out_of_scope(baseline: bytes, candidate: bytes, scope: set) -> list[str]:
+    """Changed existing definitions outside ``scope``; new definitions are always allowed."""
+    return [name for name in changed_definitions(baseline, candidate) if name.rsplit(".", 1)[-1] not in scope]
 
 
 def _manager(folder: Path, target: str, target_path: Path, staging: Path, label: str) -> ToolManager:
@@ -82,20 +128,38 @@ def regression_opening(manager: ToolManager, regression: dict) -> dict:
     return opening
 
 
-def witness_problem(folder: Path, env: str, baseline: bytes, regression: dict) -> str:
-    """Why the critique's regression opening is not a valid state of the published source, or ""."""
+def witness_problem(folder: Path, env: str, baseline: bytes, regression: dict, action: str) -> str:
+    """Feedback when the witness cannot hold on the published source, or "" (checked before any revision)."""
     with TemporaryDirectory(prefix="toolagent-witness-") as temporary:
         staging = Path(temporary)
         path = staging / "baseline.py"
         path.write_bytes(baseline)
         manager = _manager(folder, env, path, staging, "witness")
         try:
-            regression_opening(manager, regression)
-        except Exception as exc:
-            return f"{type(exc).__name__}: {exc}"
+            try:
+                opening = regression_opening(manager, regression)
+            except Exception as exc:
+                return (f"The regression initial_state is not a valid state of the published environment: "
+                        f"{type(exc).__name__}: {exc}. Return the decision with a schema-valid initial_state, "
+                        "or {} to use the default worlds.")
+            # Extend witnesses call tools the baseline lacks; repair and decompose run here already
+            if action not in ("repair", "decompose"):
+                return ""
+            try:
+                result = _witness(manager, regression, opening)
+            except Exception as exc:
+                return f"The regression witness cannot run on the published environment: {type(exc).__name__}: {exc}"
+            if result["passed"] == (action == "decompose"):
+                return ""
+            observed = json.dumps([{"assertion": item, "passed": ok, "observed": value} for item, ok, value
+                                   in zip(regression["assertions"], result["assertions"], result["observed"])],
+                                  ensure_ascii=False, default=str)[:6000]
+            expected = "pass" if action == "decompose" else "fail"
+            return (f"The {action} witness must {expected} on the published environment, but it does not. "
+                    f"Its assertions on the published environment: {observed}. Correct the calls, pointers or "
+                    "values so the witness states the published behavior exactly, or choose another action.")
         finally:
             manager.shutdown()
-    return ""
 
 
 def _witness(manager: ToolManager, regression: dict, initial_state: dict) -> dict:
@@ -136,7 +200,7 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict) -> dic
             except Exception as exc:
                 world_error = f"{env}: {type(exc).__name__}: {exc}"
                 break
-    passed = []
+    passed, observed = [], []
     for item in assertions:
         if not isinstance(item, dict) or "equals" not in item:
             raise ValueError("Regression assertion needs equals")
@@ -155,11 +219,15 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict) -> dic
         try:
             actual = resolve_pointer(value, pointer) if pointer else value
         except (KeyError, IndexError, TypeError, ValueError):
-            passed.append(False)
+            # An absent key is what "equals": null means for results such as {"error": null}
+            passed.append(item["equals"] is None)
+            observed.append("<absent>")
         else:
             # JSON bool is not the number 1.
             passed.append(json.dumps(actual, sort_keys=True) == json.dumps(item["equals"], sort_keys=True))
-    result = {"passed": all(passed) and not world_error, "assertions": passed, "results": results, "opened": opened}
+            observed.append(actual)
+    result = {"passed": all(passed) and not world_error, "assertions": passed, "observed": observed,
+              "results": results, "opened": opened}
     if world_error:
         result["world_error"] = world_error
     return result
@@ -172,7 +240,9 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
     managers = []
     try:
         if not candidate.admission.get("admitted"):
-            raise ValueError("EnvGen did not admit the candidate")
+            admission = candidate.admission
+            raise ValueError(f"EnvGen did not admit the candidate ({admission.get('outcome')}): "
+                             f"{admission.get('reason') or '; '.join(admission.get('check_findings') or [])}")
         if candidate.env_name != env or candidate.source == baseline:
             raise ValueError("Candidate has the wrong name or unchanged source")
         ast.parse(candidate.source.decode("utf-8"))
@@ -190,11 +260,24 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
             # Type hints may refine parameter schemas; tools and the state schema stay
             if set(old["tools"]) != set(new["tools"]) or old["state"] != new["state"]:
                 raise ValueError("Description edit adds or removes tools or changes the state schema")
-        elif drift := contract_drift(old, new, additive=decision.action == "extend"):
+        elif drift := contract_drift(old, new, additive=decision.action in ("extend", "decompose")):
             raise ValueError(drift[0])
         added = sorted(set(new["tools"]) - set(old["tools"]))
-        if decision.action == "extend" and (not added or not all(is_read_tool(name.split("_", 1)[-1]) for name in added)):
-            raise ValueError("Extension must add read tools only (get_/list_/search_ ...)")
+        if decision.action == "extend" and not added:
+            raise ValueError("Extension must add at least one read tool")
+        if not all(is_read_tool(name.split("_", 1)[-1]) for name in added):
+            raise ValueError("Added tools must be read tools only (get_/list_/search_ ...)")
+        # A decomposed tool is an existing read tool whose result changes; the witness calls name it
+        targets = set()
+        if decision.action == "decompose":
+            targets = {call.get("tool") for call in decision.regression.get("calls") or [] if isinstance(call, dict)}
+            writers = declared_writers(candidate.sketch)
+            if not targets or not targets <= set(old["tools"]) or not all(
+                    is_read_tool(name.split("_", 1)[-1], writers) for name in targets):
+                raise ValueError("Decompose witness calls must name existing read tools only")
+        if (scope := revision_scope(env, baseline, decision)) is not None and (
+                outside := out_of_scope(baseline, candidate.source, scope)):
+            raise ValueError(f"{decision.action} changed existing behavior it may not touch: {', '.join(outside[:5])}")
         if before.authoring_policy(env) != after.authoring_policy(env):
             raise ValueError("Repair changes state authoring permissions")
         report["checks"]["interface"] = "passed"
@@ -203,7 +286,7 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
         if new := [item for item in run_checks(after, env, declared_writers(candidate.sketch)) if item not in accepted]:
             raise ValueError("; ".join(new))
         report["checks"]["runtime"] = "passed"
-        if decision.action in ("repair", "extend"):
+        if decision.action in ("repair", "extend", "decompose"):
             # Fill omitted states and schema defaults once, using the frozen baseline.
             # Candidate defaults must not turn an unchanged defect into a passing witness.
             opening = regression_opening(before, decision.regression)
@@ -217,7 +300,21 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
             if after_result.pop("opened") != before_result.pop("opened"):
                 raise ValueError("Candidate constructor changes the regression opening")
             report["regression"] = {"baseline": before_result, "candidate": after_result}
-            if before_result["passed"] or not after_result["passed"]:
+            if decision.action == "decompose":
+                # The shortcut held before and is gone after; the chain still reaches the value
+                chain = _witness(after, decision.regression["chain"], opening)
+                chain.pop("opened")
+                report["regression"]["chain"] = chain
+                if not before_result["passed"] or after_result["passed"]:
+                    raise ValueError("Decompose witness must pass on the baseline and fail on the candidate")
+                # Every value the shortcut lost is one the chain asserts and reaches
+                lost = {json.dumps(item["equals"], sort_keys=True) for item, ok
+                        in zip(decision.regression["assertions"], after_result["assertions"]) if not ok}
+                reached = {json.dumps(item["equals"], sort_keys=True) for item, ok
+                           in zip(decision.regression["chain"]["assertions"], chain["assertions"]) if ok}
+                if not chain["passed"] or not lost <= reached:
+                    raise ValueError("Decompose chain must reach the same value on the candidate")
+            elif before_result["passed"] or not after_result["passed"]:
                 raise ValueError("Repair witness must fail before and pass after")
             report["checks"]["regression"] = "passed"
         if (folder / "lifecycle.json").is_file():
@@ -234,7 +331,8 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
                         continue
                     initial = turn["init_state"]
                     error = replay_public_calls(after, initial, list(initial), f"evo-{uuid4().hex}",
-                                                reference["trajectory"], reference["final_state"], fuse_limit)
+                                                reference["trajectory"], reference["final_state"], fuse_limit,
+                                                ignore_results=targets)
                     if error:
                         raise ValueError(f"Saved reference changed: {error}")
                     report["reference_replays"] += 1

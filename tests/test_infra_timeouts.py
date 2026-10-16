@@ -1,0 +1,218 @@
+"""Idle/total request timeouts, valid tool-call JSON in history, Advance block parsing, bare grade code, grader errors."""
+
+import asyncio
+from types import SimpleNamespace
+
+import litellm
+import openai
+import pytest
+from agents import ModelSettings
+from agents.extensions.models.litellm_model import LitellmModel
+
+from src.gen import Gen, GenContextManager, _final_blocked_reason, runtime_overrides
+from src.utils.litellm import DegenGuardLitellmModel, _sanitize_tool_arguments
+
+
+class _BareGen(Gen):
+    def load_models(self): ...
+    def load_agents(self): ...
+    def gen(self, **_overrides): ...
+
+
+def _call(arguments, type="function_call"):
+    return SimpleNamespace(type=type, arguments=arguments)
+
+
+class _Chunks:
+    def __init__(self, delays):
+        self.delays, self.closed = delays, False
+
+    def __aiter__(self):
+        return self._gen()
+
+    async def _gen(self):
+        for index, delay in enumerate(self.delays):
+            await asyncio.sleep(delay)
+            yield index
+
+    async def aclose(self):
+        self.closed = True
+
+
+def _model(monkeypatch, chunks, idle):
+    async def fetch(self, *args, stream=False, **kwargs):
+        return None, chunks
+
+    monkeypatch.setattr(LitellmModel, "_fetch_response", fetch)
+    monkeypatch.setattr(litellm, "stream_chunk_builder", lambda collected: SimpleNamespace(usage=SimpleNamespace(prompt_tokens=1), n=len(collected)))
+    model = DegenGuardLitellmModel(model="m")
+    model.idle_timeout = idle
+    return model
+
+
+@pytest.mark.asyncio
+async def test_a_slow_but_steady_stream_outlives_the_idle_timeout(monkeypatch):
+    chunks = _Chunks([0.03] * 6)
+    response = await _model(monkeypatch, chunks, idle=0.1)._fetch_response(None, [], ModelSettings())
+    assert response.n == 6 and chunks.closed
+
+
+@pytest.mark.asyncio
+async def test_a_silent_stream_times_out_and_is_closed(monkeypatch):
+    chunks = _Chunks([0.0, 0.0, 1.0])
+    model = _model(monkeypatch, chunks, idle=0.05)
+    with pytest.raises(litellm.Timeout, match="No chunk within"):
+        await model._fetch_response(None, [], ModelSettings())
+    assert chunks.closed and model.aborted_requests == 1
+
+
+@pytest.mark.asyncio
+async def test_the_total_cap_is_raised_to_fit_max_tokens(monkeypatch):
+    async def parent(self, *args, **kwargs):
+        await asyncio.sleep(0.1)
+        return SimpleNamespace(usage=None, output=[])
+
+    monkeypatch.setattr(LitellmModel, "get_response", parent)
+    model = DegenGuardLitellmModel(model="m")
+    # max_tokens 3 at 15 tok/s allows 0.2 s although the configured timeout is 0.01 s
+    await model.get_response(None, [], ModelSettings(max_tokens=3, extra_args={"timeout": 0.01}), [], None, [], None)
+    with pytest.raises(litellm.Timeout):
+        await model.get_response(None, [], ModelSettings(max_tokens=0, extra_args={"timeout": 0.01}), [], None, [], None)
+
+
+def test_tool_call_arguments_are_valid_json_before_they_enter_history():
+    items = [
+        _call('{"path": "a.py", "code": "x"}'), _call('{"code": "unterminated'), _call(""),
+        _call("not json", type="message"),
+    ]
+    assert _sanitize_tool_arguments(items) == 2
+    assert items[0].arguments == '{"path": "a.py", "code": "x"}'
+    assert items[1].arguments.startswith('{"_invalid_arguments": "{\\"code\\"')
+    assert items[2].arguments == "{}"
+    assert items[3].arguments == "not json"
+
+
+@pytest.mark.asyncio
+async def test_degenerate_truncation_cannot_leave_invalid_json_arguments(monkeypatch):
+    call = _call('{"code": "' + "ab" * 4000 + '"}')
+
+    async def parent(self, *args, **kwargs):
+        return SimpleNamespace(usage=None, output=[call])
+
+    monkeypatch.setattr(LitellmModel, "get_response", parent)
+    await DegenGuardLitellmModel(model="m").get_response(None, [], ModelSettings(), [], None, [], None)
+    import json
+    assert "_invalid_arguments" in json.loads(call.arguments)
+
+
+def _gen_for_attempts(max_retries=5):
+    gen = object.__new__(_BareGen)
+    gen.config = SimpleNamespace(connection_max_retries=max_retries, connection_retry_delay=0.0)
+    gen.logger = SimpleNamespace(logger=SimpleNamespace(warning=lambda *a, **k: None))
+    gen._request_gate = asyncio.Semaphore(1)
+    return gen
+
+
+@pytest.mark.asyncio
+async def test_a_timed_out_request_is_retried_once(monkeypatch):
+    calls = []
+
+    async def run(agent, **kwargs):
+        calls.append(1)
+        raise litellm.Timeout("slow", model="m", llm_provider="litellm")
+
+    monkeypatch.setattr("src.gen.Runner.run", run)
+    with pytest.raises(openai.APITimeoutError):
+        await _gen_for_attempts()._run_agent_attempts(SimpleNamespace(name="A"), None)
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_other_connection_errors_still_use_every_attempt(monkeypatch):
+    calls = []
+
+    async def run(agent, **kwargs):
+        calls.append(1)
+        raise litellm.ServiceUnavailableError("down", model="m", llm_provider="litellm")
+
+    monkeypatch.setattr("src.gen.Runner.run", run)
+    with pytest.raises(litellm.ServiceUnavailableError):
+        await _gen_for_attempts(max_retries=2)._run_agent_attempts(SimpleNamespace(name="A"), None)
+    assert len(calls) == 3
+
+
+def test_timeouts_are_overridable_from_the_environment(monkeypatch):
+    monkeypatch.setenv("GEN_REQUEST_TIMEOUT", "3600")
+    monkeypatch.setenv("GEN_IDLE_TIMEOUT", "120")
+    assert runtime_overrides() == {"request_timeout": 3600.0, "idle_timeout": 120.0}
+
+
+def test_litellm_transport_retries_are_off():
+    gen = object.__new__(_BareGen)
+    gen.config = SimpleNamespace(
+        reasoning_effort="high", max_tokens=100, max_tokens_cap=None, effort_cap=None, temperature=1.0, top_p=1.0,
+        presence_penalty=0.0, frequency_penalty=0.0, request_timeout=900.0,
+    )
+    extra = gen._load_model_setting().extra_args
+    assert extra["timeout"] == 900.0 and extra["num_retries"] == 0 and extra["max_retries"] == 0
+    # drop_params would otherwise strip the effort sglang needs to enable thinking
+    assert extra["allowed_openai_params"] == ["reasoning_effort"]
+
+
+@pytest.mark.parametrize("final, parsed, expected", [
+    ("<blocked>Lease 3 is missing</blocked>", {"blocked": "Lease 3 is missing"}, "Lease 3 is missing"),
+    ("Rule 7: <blocked>specific unsupported requirement</blocked>", {"blocked": "specific unsupported requirement"}, ""),
+    ("quote <blocked>Lease 3</blocked> then <summary>done</summary>", {"blocked": "Lease 3", "summary": "done"}, ""),
+    ("<summary>done</summary> but <blocked>No path</blocked>", {"blocked": "No path", "summary": "done"}, "No path"),
+    ("<blocked>specific unsupported requirement</blocked> <blocked>No path</blocked>",
+     {"blocked": ["specific unsupported requirement", "No path"]}, "No path"),
+    ("<summary>done</summary>", {"summary": "done"}, ""),
+])
+def test_only_a_final_real_blocked_tag_blocks_advance(final, parsed, expected):
+    assert _final_blocked_reason(final, parsed) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", [
+    "```python\n<grade>\nSUBGOALS = []\n```",
+    "```python\n<grade>\nSUBGOALS = []\n</grade>\n```",
+    "```python\nSUBGOALS = []\n</grade>\n```",
+])
+async def test_stage_tags_inside_a_bare_code_fence_are_stripped(reply):
+    generator = object.__new__(_BareGen)
+    generator.config = SimpleNamespace(max_agent_turns=3)
+    generator.context_manager = GenContextManager()
+
+    async def log(**_kwargs):
+        return {}
+
+    async def run_agent(_agent, **_kwargs):
+        return SimpleNamespace(final_output=reply)
+
+    generator.log, generator._run_agent = log, run_agent
+    result = await Gen._run_stage(
+        generator, SimpleNamespace(name="GradeAgent"), id="run", sub_id="g", context=None,
+        build_prompt=lambda: "contract", tags=("grade",), bare_code_tag="grade",
+    )
+    assert result["grade"].strip() == "SUBGOALS = []" and "<" not in result["grade"]
+
+
+def test_a_crashing_grader_is_not_reported_as_graded(monkeypatch):
+    import src.rewards.tool_reward_fcn as module
+    from src.gen.grade_gen.grade import GradeReport
+    evaluated = []
+
+    class Crashing:
+        def evaluate(self, *args):
+            evaluated.append(args)
+            return GradeReport(error="NameError: x")
+
+    class Parser:
+        def reconstruct_trajectory(self, text):
+            return []
+
+    monkeypatch.setattr(module, "compile_grade_fcn_cache", lambda code, timeout=None: Crashing())
+    monkeypatch.setattr(module, "get_tool_parser", lambda fmt: Parser())
+    result = module.compute_tool_reward_fcn("src", "", "[]", {"grade_fcn": "code"})
+    # The grader ran and reported its own crash; a stub that raised would only exercise the generic except
+    assert evaluated and result["graded"] == 0.0 and result["score"] == 0.0

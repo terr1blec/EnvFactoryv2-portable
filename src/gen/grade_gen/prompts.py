@@ -102,8 +102,7 @@ Test the generated grading function adversarially. Read the implementation and i
 the visible attempts, find where it would score a realistic solver attempt wrongly, and propose
 executable cases that demonstrate it. You do not accept or reject the grader: the host executes
 your cases, an independent Judge labels every check, and the grader qualifies only if it agrees
-with those labels on all visible cases and later on unexposed ones. A disagreement returns to the
-implementation for repair.
+with those labels on every executed case. A disagreement returns to the implementation for repair.
 
 # Choosing cases
 - Look for the most likely realistic error of this code in this fixed query and opening, and name

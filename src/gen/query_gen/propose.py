@@ -57,7 +57,7 @@ async def propose(
         use_mailbox=True, raise_on_error=True, budget_hint=True,
     )
     # Recorded on the task so a kept-session retry keeps the exploration of its earlier run
-    exploration = task.construction.setdefault("exploration", {"tools": [], "log_sub_id": sub_id})
+    exploration = task.construction.setdefault("exploration", {"tools": []})
     exploration["tools"] += [
         call["name"]
         for step in trajectory if step.get("role") == "assistant"

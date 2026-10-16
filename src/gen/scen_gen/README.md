@@ -57,16 +57,16 @@ from pathlib import Path
 
 from src.gen.scen_gen import ScenGen
 
-gen = ScenGen(scen_config, query_config, grade_config, batch_folder=Path("task/<batch_id>"))
+gen = ScenGen(scen_config, query_config, grade_config, batch_folder=Path("tasks/<batch_id>"))
 chains = await gen.gen()  # List[QueryGenContext], including failed chains
 summary = gen.last_batch_summary
 ```
 
-Settings live in [scen_gen.yaml](../../../configs/gen/scen_gen.yaml). A batch folder holds exactly one lifecycle (`run_gen.py` overrides `num_lifecycles` to 1); the shipped configuration allows at most 2 phases, a queue threshold of 8, and separate caps of 16 members per ecosystem and 8 distinct environments per lifecycle. These caps do not require every member to participate. `ecosystem_model` controls maintenance; `plan_model` and `seed_model` control production.
+Settings live in [scen_gen.yaml](../../../configs/gen/scen_gen.yaml). A batch folder holds exactly one lifecycle; the shipped configuration allows at most 2 phases, a queue threshold of 8, and separate caps of 16 members per ecosystem and 8 distinct environments per lifecycle. These caps do not require every member to participate. `ecosystem_model` controls maintenance; `plan_model` and `seed_model` control production.
 
 Maintenance writes model logs and `maintenance_<id>.json` reports under `log_v5/EcosystemGen/`, with membership in `configs/ecosystem_config.json` and queue/check history in `configs/ecosystem_pending.json`. Pending environments are an explicit outcome; the CLI reports admission exclusions or API/validation failures as errors.
 
-The batch summary is merged into the batch folder's `run.json`; the same folder ([layout](../query_gen/README.md#saved-tasks)) holds the Plan, status, environment snapshots and every stage's logs, including for a lifecycle that fails before its Plan is accepted. The summary saves the selected ecosystem definition, target environments, chain outcomes, errors, and artifact paths. Scheduling attempts are recorded before model work, so failed attempts count too; they are not evidence of successful tool use. Inspect `lifecycles_completed`, `valid_tasks`, and `qualified_graders` separately. Task folders and exports follow QueryGen's configuration.
+The batch summary is merged into the batch folder's `run.json`; the same folder ([layout](../query_gen/README.md#saved-tasks)) holds the Plan, status, environment snapshots and every stage's logs, including for a lifecycle that fails before its Plan is accepted. The summary saves target environments, chain outcomes, errors, and artifact paths. Scheduling attempts are recorded before model work, so failed attempts count too; they are not evidence of successful tool use. Inspect `lifecycles_completed`, `valid_tasks`, and `qualified_graders` separately. Task folders and exports follow QueryGen's configuration.
 
 ## File structure
 

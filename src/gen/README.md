@@ -38,7 +38,6 @@ counts. An unavailable or unknown requested ecosystem fails selection.
 | `ECOSYSTEM_CONFIG_PATH` | Select the ecosystem registry |
 | `ENVIRONMENT_CONFIG_PATH` | Select the environment registry for ScenGen and QueryGen |
 | `SCENGEN_SEED` | Set the scheduling seed; model outputs remain stochastic |
-| `SCENGEN_NUM_LIFECYCLES` | Set the number of isolated lifecycles |
 | `SCENGEN_MAX_PHASES` | Set the maximum phase count; plans may use fewer phases |
 
 Every entry point (run_gen, run_envgen, run_ecosystemgen, resume_gradegen) also reads serving
@@ -62,6 +61,17 @@ python scripts/gen/run_ecosystemgen.py
 python scripts/gen/run_ecosystemgen.py --flush
 ```
 
+EnvGen also evolves existing environments. `run_gen.py` evolves after each lifecycle when
+`evolve: true` in `configs/gen/env_gen.yaml`; offline use `--evolve` or `--requests`:
+
+```bash
+python scripts/gen/run_envgen.py --evolve tasks/<batch_a> tasks/<batch_b> --dry-run
+python scripts/gen/run_envgen.py --requests tasks   # build systems evolution requested
+```
+
+See [evolution](env_gen/EVOLVE.md) for actions (repair, description, extend, request_env, decompose),
+validation and publication.
+
 These are separate development and maintenance commands. Ecosystem membership
 can overlap; it does not imply shared mutable state or automatic API integration.
 See [ScenGen](../../src/gen/scen_gen/README.md#ecosystem-maintenance) for admission,
@@ -72,7 +82,7 @@ queue handling, membership caps, persistence, and CLI overrides.
 Replay the saved reference on its frozen opening state:
 
 ```bash
-python scripts/gen/run_rollout.py --checkpoint task/<task_name>/phase_1 --task 1
+python scripts/gen/run_rollout.py --checkpoint tasks/<task_name>/phase_1 --task 1
 ```
 
 This executes calls without advancing the lifecycle or running judges. Its
@@ -83,9 +93,9 @@ A phase folder selects its scenario and turn (`--scenario` / `--turn` select wit
 Rebuild the Contrast packet and rerun GradeGen for every valid committed task of saved runs:
 
 ```bash
-python scripts/gen/resume_gradegen.py --batch task/<batch_id>/run.json --tag <name>
-python scripts/gen/resume_gradegen.py task/<task_name> --only 0:1
-python scripts/gen/resume_gradegen.py task/<task_name>/phase_1 --keep-cases
+python scripts/gen/resume_gradegen.py --batch tasks/<batch_id>/run.json --tag <name>
+python scripts/gen/resume_gradegen.py tasks/<task_name> --only 0:1
+python scripts/gen/resume_gradegen.py tasks/<task_name>/phase_1 --keep-cases
 ```
 
 This is the fast GradeGen iteration loop: no Design, Propose or lifecycle work runs.
@@ -102,22 +112,21 @@ Default production paths come from the stage YAML files:
 
 | Artifact | Default location |
 |---|---|
-| One planned lifecycle: Plan, resume state, environment snapshot, agent logs, phases | `task/<task_name>/` ([layout](query_gen/README.md#saved-tasks)) |
-| Batch accounting and provenance | `task/<batch_id>/run.json` |
+| One planned lifecycle: Plan, resume state, environment snapshot, agent logs, phases | `tasks/<task_name>/` ([layout](query_gen/README.md#saved-tasks)) |
+| Batch accounting and provenance | `tasks/<batch_id>/run.json` |
 | GradeGen resume experiments | `log_v5/GradeGenResume/<tag>/` |
 | SFT and RL exports | written explicitly by `process_data.py` |
 
 Use `run.json`'s chain IDs and artifact paths to collect one cohort.
-During a run, inspect console milestones and `task/<batch_id>/logs/*/in_progress/`; the batch
+During a run, inspect console milestones and `tasks/<batch_id>/logs/*/in_progress/`; the batch
 summary in `run.json` is written at scheduling and completion, so its initial zero counts are
 not a live progress meter. Inspect the final process exit status and final summary.
 
 Count `lifecycles_completed`, `valid_tasks`, and `qualified_graders` separately.
 QueryGen can commit a valid task whose grader failed, and a completed lifecycle
 can have no qualified grader. A qualified grader passed its available evidence
-gates; this does not prove full reward fidelity. The solver probe
-(`construction.solver_probe`: an ordinary assistant's attempt, Backward-judged)
-runs beside GradeGen and only labels difficulty; it is not an acceptance gate.
+gates; this does not prove full reward fidelity. A qualified grader advances the
+lifecycle; no independent solver runs unless task evolution (`max_evolve`) is on.
 Graders read tool use and final state only, never the final reply.
 
 Focused offline regression checks:
