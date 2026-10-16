@@ -16,9 +16,10 @@ if TYPE_CHECKING:
 
 
 async def _witness(gen, context: QueryGenContext, parent: Task, child: Task, operator: dict, witness: dict) -> str:
-    """The first failed witness (W3 more write work, then W2 the parent's own solution), else empty."""
+    """The first failed witness (W3 more work, then W2 the parent's own solution), else empty."""
     before, after = parent.construction["evolution"]["profile"], child.construction["evolution"]["profile"]
-    witness["W3"] = after["writes"] > before["writes"] or after["write_values"] > before["write_values"]
+    # A derived value rewrites an existing write: more reads, not more writes
+    witness["W3"] = any(after[key] > before[key] for key in ("calls", "writes", "write_values"))
     if not witness["W3"]:
         return "W3"
     # W2: the parent's calls, executed under the child request, fail a named check and pass the rest

@@ -11,7 +11,7 @@ import pytest
 from src.gen import GenContextManager, GenLogger
 from src.gen.env_gen import CandidateRevision, EnvGen, EnvGenConfig
 from src.gen.env_gen.evolve import COMPLEXITY_ACTIONS, DEFECT_ACTIONS, EvolutionDecision, EvolveContext, parse_decision
-from src.gen.env_gen.validation import _manager, decompose_problem, validate_candidate, witness_problem
+from src.gen.env_gen.validation import _ids, _manager, decompose_problem, validate_candidate, witness_problem
 from src.gen.query_gen.execute import replay_public_calls
 from src.tools.tool_manager import ToolManager
 
@@ -471,6 +471,46 @@ def test_another_read_that_still_hands_over_the_record_is_a_bypass(referenced):
     report = validate_candidate(referenced.folder, "Orders", before, replace(referenced.candidate, source=closed),
                                 both, referenced.staging, [])
     assert report["passed"], report
+
+
+LIST_IDS = '''
+    @tool
+    def list_orders(self) -> dict:
+        """List orders with their shipment ids.
+
+        Returns:
+            Every order.
+        """
+        return {"data": [{"id": order.id, "shipment_id": order.shipment_id} for order in self.config.orders]}
+'''
+
+
+def test_a_decomposed_list_resolves_every_returned_id_beyond_the_first_twenty(tmp_path, monkeypatch):
+    # 12 orders return 24 ids; the shipment ids sorted after the order ids were once never resolved
+    before = HEADER % ("", BEFORE_READS + LIST_ORDERS % TRACKING, "note")
+    world = {"Orders": {"orders": [{"id": f"o{index}", "shipment_id": f"s{index}"} for index in range(1, 13)],
+                        "shipments": [{"id": f"s{index}", "status": "shipped", "tracking": f"TRK-880{index:02d}"}
+                                      for index in range(1, 13)]}}
+    monkeypatch.setitem(globals(), "BEFORE", before)
+    monkeypatch.setitem(globals(), "WORLD", world)
+    monkeypatch.setitem(globals(), "GET_ORDER", {"tool": "orders_list_orders", "arguments": {}})
+    w = _build(tmp_path, reference=True)
+    decision = replace(w.decision, decompose={**SPLIT, "tools": ["orders_get_order", "orders_list_orders"]})
+    after = (HEADER % ("", AFTER_READS + LIST_IDS, "note")).encode()
+    report = validate_candidate(w.folder, "Orders", before.encode(), replace(w.candidate, source=after), decision,
+                                w.staging, [])
+    assert report["passed"], report.get("reason")
+
+
+def test_returned_ids_include_integers_under_id_named_keys_only():
+    found = set(_ids({"id": 7, "shipment_ids": [10001, "S-2"], "lineId": 3, "paid": "yes", "valid": "V-1", "is_id": True}))
+    assert found == {"7", "10001", '"S-2"', "3"}
+
+
+def test_a_batch_whose_references_cannot_load_rejects_the_decompose_decision(referenced):
+    (referenced.folder / "lifecycle.json").write_text("{")
+    problem = decompose_problem(referenced.folder, "Orders", BEFORE.encode(), SPLIT)
+    assert problem.startswith("The decomposition cannot be checked on this batch")
 
 
 def test_decompose_problem_checks_the_tools_against_the_published_source_and_references(referenced):

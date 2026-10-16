@@ -17,6 +17,8 @@ from src.tools.world_author import resolve_pointer, validate_authoring_compatibi
 from src.utils.query_sample import load_query_sample
 from src.utils.tool_result import is_tool_error
 
+MAX_RESOLVED = 200 # Resolver calls per decomposed call; resolving stops once every lost value is reached
+
 
 def _behavior_tree(source: bytes) -> str:
     """The source without imports, docstrings and parameter or return annotations."""
@@ -257,15 +259,20 @@ def _values(value) -> set:
     return set() if value is None or isinstance(value, bool) or value == "" else {json.dumps(value)}
 
 
+def _id_named(key: str) -> bool:
+    """shipment_id, cargo_line_ids, id, shipmentId; not paid or valid."""
+    return key.lower() in ("id", "ids") or key.lower().endswith(("_id", "_ids")) or key.endswith(("Id", "Ids"))
+
+
 def _ids(value, key=""):
-    """JSON of every string under an id-named key (shipment_id, cargo_line_ids, id)."""
+    """JSON of every non-empty string or integer under an id-named key."""
     if isinstance(value, dict):
         for name, item in value.items():
             yield from _ids(item, str(name))
     elif isinstance(value, list):
         for item in value:
             yield from _ids(item, key)
-    elif isinstance(value, str) and value and key.lower().endswith(("id", "ids")):
+    elif (isinstance(value, str) and value or isinstance(value, int) and not isinstance(value, bool)) and _id_named(key):
         yield json.dumps(value)
 
 
@@ -328,6 +335,13 @@ def _reference_calls(trajectory: list) -> list[tuple[str, dict]]:
 
 def decompose_problem(folder: Path, env: str, baseline: bytes, spec: dict) -> str:
     """Feedback when the decomposition cannot apply to the published source and this batch, or "" (before revision)."""
+    try:
+        return _decompose_problem(folder, env, baseline, spec)
+    except Exception as exc: # A batch that cannot be checked rejects the decision instead of failing evolution
+        return f"The decomposition cannot be checked on this batch: {type(exc).__name__}: {exc}"
+
+
+def _decompose_problem(folder: Path, env: str, baseline: bytes, spec: dict) -> str:
     with TemporaryDirectory(prefix="toolagent-decompose-") as temporary:
         staging = Path(temporary)
         path = staging / "baseline.py"
@@ -385,16 +399,20 @@ def decomposition(before: ToolManager, after: ToolManager, env: str, folder: Pat
                     continue
                 report["lost"] += 1
                 # Ids the result returns: under id-named keys, or values the old result named as ids ("samples": [...])
-                ids = sorted((set(_ids(new)) | set(_ids(old))) & _values(new) - {json.dumps(value) for value in arguments.values()})
+                # Ids the decomposition introduced come first
+                ids = (set(_ids(new)) | set(_ids(old))) & _values(new) - {json.dumps(value) for value in arguments.values()}
+                ids = sorted(sorted(ids), key=lambda item: item in _values(old))
                 # The resolver takes a returned id; any other argument it needs comes from the decomposed call
                 missing = [param for param in required if param not in arguments] or [
-                    param for param in properties if param not in arguments and param.lower().endswith(("id", "ids"))]
+                    param for param in properties if param not in arguments and _id_named(param)]
                 if len(missing) != 1 or set(required) - set(arguments) - set(missing) or not ids:
                     raise ValueError(f"{resolver} must take an id that {name} now returns, plus only arguments {name} "
                                      f"already takes (its parameters: {sorted(properties)}; ids returned: {ids[:5]})")
                 listed = properties[missing[0]].get("type") == "array"
                 reached = _values(new)
-                for item in ids[:20]:
+                for item in ids[:MAX_RESOLVED]:
+                    if lost <= reached:
+                        break
                     value = json.loads(item)
                     result = _read(after, env, state, resolver,
                                    {**{param: arguments[param] for param in required if param in arguments},
@@ -406,8 +424,9 @@ def decomposition(before: ToolManager, after: ToolManager, env: str, folder: Pat
                                      f"the returned ids does not reach {sorted(unreached)[:5]}; each id must resolve "
                                      "to the same record the tool embedded (ids unique across parents)")
                 # The call's subject is its id-like arguments; filters such as status="open" name no record
-                anchors = {json.dumps(value) for value in arguments.values()
-                           if isinstance(value, str) and any(char.isdigit() for char in value)}
+                anchors = {json.dumps(value) for key, value in arguments.items()
+                           if isinstance(value, str) and any(char.isdigit() for char in value)
+                           or isinstance(value, int) and not isinstance(value, bool) and _id_named(key)}
                 hidden = {item for item in lost if _distinctive(item)}
                 others = [(other, args) for other, args in calls if other in free]
                 others += [(other, {}) for other in free if not tools[other].get("required")]

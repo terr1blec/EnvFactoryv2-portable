@@ -102,7 +102,8 @@ round that keeps its parent ends evolution:
    check and rejects changes outside the named checks.
 3. `construct_task(spec=..., start_plan=...)` builds the child like a parent (same repairs, same
    leak acceptance) but with no Design call, and a failure returns `None` instead of discarding the turn.
-4. Witness, cheapest first: W3 more write work; W2 the parent's own calls, executed once under the
+4. Witness, cheapest first: W3 more work (calls, writes or write values; a derived value can rewrite an
+   existing write after new reads); W2 the parent's own calls, executed once under the
    child request, pass every unnamed check and fail a named one (Backward Judge, one fresh rerun on
    a disagreement).
 5. The child is selected only if every witness holds; otherwise, or on any error, the parent is

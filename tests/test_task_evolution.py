@@ -206,8 +206,8 @@ def test_the_parent_solution_witness(monkeypatch, labels, failed):
                         lambda *args: executed.append(args) or (Attempt(termination_reason="assistant_final"), ""))
     judge, judged = _labels(*labels)
     monkeypatch.setattr(execute_stage, "judge_backward", judge)
-    parent.construction["evolution"] = {"profile": {"writes": 1, "write_values": 1}}
-    child.construction["evolution"] = {"profile": {"writes": 3, "write_values": 6}}
+    parent.construction["evolution"] = {"profile": {"calls": 1, "writes": 1, "write_values": 1}}
+    child.construction["evolution"] = {"profile": {"calls": 3, "writes": 3, "write_values": 6}}
     witness = {}
     assert asyncio.run(evolve_stage._witness(gen, context, parent, child, DEPTH, witness)) == failed
     assert len(judged) == len(labels) and witness.get("W2_rerun", False) == (len(labels) == 2)
@@ -215,14 +215,26 @@ def test_the_parent_solution_witness(monkeypatch, labels, failed):
     assert len(executed) == 1 and witness["W2"] == labels[-1]
 
 
-def test_no_more_write_work_fails_before_any_replay_or_judge_call(monkeypatch):
+def test_no_more_work_fails_before_any_replay_or_judge_call(monkeypatch):
     monkeypatch.setattr(execute_stage, "execute_calls", lambda *args: pytest.fail("no replay"))
     monkeypatch.setattr(execute_stage, "judge_backward", AsyncMock(side_effect=AssertionError("no judge")))
     gen, context, parent = _setup()
-    parent.construction["evolution"] = {"profile": {"writes": 3, "write_values": 6}}
+    parent.construction["evolution"] = {"profile": {"calls": 5, "writes": 3, "write_values": 6}}
     child = _child()
-    child.construction["evolution"] = {"profile": {"writes": 3, "write_values": 6}}
+    child.construction["evolution"] = {"profile": {"calls": 5, "writes": 3, "write_values": 6}}
     assert asyncio.run(evolve_stage._witness(gen, context, parent, child, DEPTH, {})) == "W3"
+
+
+def test_a_derived_value_with_more_reads_but_the_same_writes_passes_w3(monkeypatch):
+    # smoke446_0002: converting KG to the master's LB rewrote an existing write after four new reads
+    monkeypatch.setattr(execute_stage, "execute_calls", lambda *args: (Attempt(), "stop after W3"))
+    gen, context, parent = _setup()
+    parent.construction["evolution"] = {"profile": {"calls": 14, "writes": 11, "write_values": 28}}
+    child = _child()
+    child.construction["evolution"] = {"profile": {"calls": 18, "writes": 11, "write_values": 28}}
+    witness = {}
+    assert asyncio.run(evolve_stage._witness(gen, context, parent, child, DEPTH, witness)) == "W2"
+    assert witness["W3"] is True
 
 
 def test_a_parent_replay_error_fails_the_witness_without_a_judge(monkeypatch):
@@ -230,8 +242,8 @@ def test_a_parent_replay_error_fails_the_witness_without_a_judge(monkeypatch):
     child = _child()
     monkeypatch.setattr(execute_stage, "execute_calls", lambda *args: (Attempt(), "c1 failed"))
     monkeypatch.setattr(execute_stage, "judge_backward", AsyncMock(side_effect=AssertionError("no judge")))
-    parent.construction["evolution"] = {"profile": {"writes": 1, "write_values": 1}}
-    child.construction["evolution"] = {"profile": {"writes": 3, "write_values": 6}}
+    parent.construction["evolution"] = {"profile": {"calls": 1, "writes": 1, "write_values": 1}}
+    child.construction["evolution"] = {"profile": {"calls": 3, "writes": 3, "write_values": 6}}
     witness = {}
     assert asyncio.run(evolve_stage._witness(gen, context, parent, child, DEPTH, witness)) == "W2"
     assert witness["W2_error"] == "c1 failed"

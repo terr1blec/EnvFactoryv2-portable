@@ -140,7 +140,8 @@ def parse_task_spec(value, *, authoring: bool = False) -> TaskSpec:
     levers = []
     for item in levers_raw:
         if not isinstance(item, dict) or set(item) != {"lever", "realization"}:
-            raise ModelOutputValidationError("Each lever needs exactly lever and realization.")
+            keys = sorted(item) if isinstance(item, dict) else type(item).__name__
+            raise ModelOutputValidationError(f"Each lever needs exactly lever and realization, not {keys}.")
         if item["lever"] not in DIFFICULTY_LEVERS:
             raise ModelOutputValidationError(
                 f"lever must be one of {list(DIFFICULTY_LEVERS)}, not {item['lever']!r}."
