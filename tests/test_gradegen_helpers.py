@@ -70,6 +70,17 @@ def evaluate(trajectory, initial_state, final_state):
     assert bind_grade_spec(_spec(), code).count("def table(") == 1
 
 
+
+def test_dates_in_grader_evidence_are_saved_as_strings():
+    # evo445: a qualified grader returned a date in its evidence and construction.json failed to save
+    code = bind_grade_spec(_spec(), '''
+from datetime import date
+def evaluate(trajectory, initial_state, final_state):
+    return verdict({"finish": (True, {"due": date(2026, 3, 1)}), "keep": (True, {})})
+''')
+    report = compile_grade_fcn(code, execution_timeout=5).evaluate([], {}, {})
+    assert report.subgoals[0]["evidence"] == {"due": "2026-03-01"}
+
 def test_model_cannot_redefine_a_host_helper():
     with pytest.raises(ValueError, match="calls is provided by the host"):
         bind_grade_spec(_spec(), "def calls(t):\n    return []\ndef evaluate(t, i, f):\n    pass\n")

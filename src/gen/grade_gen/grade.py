@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import json
 import signal
 import threading
 import traceback
@@ -299,7 +300,8 @@ def _normalize_results(
             "id": definition["id"],
             "description": definition["description"], # Evalsystem reports each requirement by it
             "passed": by_id[definition["id"]]["passed"],
-            "evidence": by_id[definition["id"]]["evidence"],
+            # Grader evidence is persisted; dates and other objects become strings
+            "evidence": json.loads(json.dumps(by_id[definition["id"]]["evidence"], default=str)),
         }
         results.append(item)
     return results

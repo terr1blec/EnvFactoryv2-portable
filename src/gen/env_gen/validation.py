@@ -60,17 +60,25 @@ def changed_definitions(baseline: bytes, candidate: bytes) -> list[str]:
 
 
 def revision_scope(env: str, baseline: bytes, decision) -> set | None:
-    """Existing definitions an extend or decompose may change: none, or what only the decomposed tool reaches."""
+    """Existing definitions an extend or decompose may change: dead methods, plus what only the decomposed tool reaches."""
     if decision.action not in ("extend", "decompose"):
         return None
-    if decision.action == "extend":
-        return set()
-    targets = {call.get("tool") for call in (decision.regression or {}).get("calls") or [] if isinstance(call, dict)}
     tree, tools, methods = tool_methods(env, baseline.decode("utf-8"))
+    # Tools, dunders and other decorated methods are entry points; a method none of them reaches has no behavior
+    entries = [name for name, node in methods.items() if name.startswith("__") or node.decorator_list]
+    # Dispatch by name (getattr, string literals) hides callees from reach, so it makes nothing dead
+    named = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+    dynamic = any(isinstance(node, ast.Call) and getattr(node.func, "id", "") == "getattr" and len(node.args) > 1
+                  and getattr(node.args[0], "id", "") == "self" and not isinstance(node.args[1], ast.Constant)
+                  for node in ast.walk(tree))
+    dead = set() if dynamic else set(methods) - set(reach(tree, methods, entries)) - named
+    if decision.action == "extend":
+        return dead
+    targets = {call.get("tool") for call in (decision.regression or {}).get("calls") or [] if isinstance(call, dict)}
     reached = {name: set(reach(tree, methods, [method])) for name, method in tools.items()}
     # A helper other tools also reach changes their results too (evo439 AirCargo changed create_shipment)
     shared = set().union(*(names for tool, names in reached.items() if tool not in targets))
-    return set().union(*(reached[tool] for tool in targets if tool in reached)) - shared
+    return dead | set().union(*(reached[tool] for tool in targets if tool in reached)) - shared
 
 
 def out_of_scope(baseline: bytes, candidate: bytes, scope: set) -> list[str]:

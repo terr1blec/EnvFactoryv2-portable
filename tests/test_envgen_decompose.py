@@ -429,7 +429,7 @@ class Env:
     assert changed_definitions(base, edited) == ["Env._helper", "Env.limit", "RATE"]
 
 
-def test_revision_scope_is_empty_for_extend_and_the_decomposed_tools_own_path():
+def test_revision_scope_is_dead_code_for_extend_plus_the_decomposed_tools_own_path():
     from types import SimpleNamespace
     from src.gen.env_gen.validation import out_of_scope, revision_scope
     source = b'''from src.utils.decorator import tool
@@ -444,6 +444,9 @@ class Shop:
     def _audit(self):
         return 1
 
+    def _unused(self):
+        return 0
+
     @tool
     def get_order(self, order_id: str) -> dict:
         """Read an order."""
@@ -456,12 +459,16 @@ class Shop:
 '''
     decompose = SimpleNamespace(action="decompose", regression={"calls": [{"tool": "shop_get_order", "arguments": {}}]})
     # _load is shared with cancel_order, so changing it would change a write tool's result too
-    assert revision_scope("Shop", source, decompose) == {"get_order", "_fmt"}
-    assert revision_scope("Shop", source, SimpleNamespace(action="extend", regression={})) == set()
+    assert revision_scope("Shop", source, decompose) == {"get_order", "_fmt", "_unused"}
+    # evo445: an extend reused a private helper no tool called; editing dead code changes no behavior
+    assert revision_scope("Shop", source, SimpleNamespace(action="extend", regression={})) == {"_unused"}
     assert revision_scope("Shop", source, SimpleNamespace(action="repair", regression={})) is None
     edited = (source.replace(b'return {"id": order}', b'return {"order_id": order}').replace(b"return 1", b"return 2")
               .replace(b"return order_id", b"return str(order_id)"))
     assert out_of_scope(source, edited, {"get_order", "_fmt"}) == ["Shop._audit", "Shop._load"]
+    # A method dispatched by name is not dead
+    dispatched = source.replace(b"return 1", b'return getattr(self, "_" + "unused")()')
+    assert revision_scope("Shop", dispatched, SimpleNamespace(action="extend", regression={})) == set()
 
 
 def test_witness_problem_checks_the_shortcut_on_the_baseline_before_any_revision(world):
