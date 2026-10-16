@@ -7,7 +7,7 @@ batch, and commits it through the same library transaction.
 
 ```text
 EnvGen.for_evolution(config).evolve(batch_folder)
-  failing batch  -> critique (defects mode)    -> repair | description | extend | request_env | unchanged
+  failing batch  -> critique (defects mode)    -> repair | clarify | extend | request | unchanged
   qualified batch -> critique (complexity mode) -> decompose | unchanged
   edit           -> EnvGen.revise (private runtime, frozen interface) -> validate -> library.commit
 ```
@@ -36,7 +36,7 @@ All settings are in `configs/gen/env_gen.yaml`:
 | Key | Meaning |
 |---|---|
 | `evolve` | run_gen evolves after each lifecycle (`ENV_EVO_ENABLED` overrides) |
-| `evolve_actions` | allowed subset of repair, description, extend, request_env, decompose |
+| `evolve_actions` | allowed subset of repair, clarify, extend, request, decompose |
 | `evolve_mode` | `publish`, `dry_run` (validate, never publish) or `critique_only` |
 | `critique_model`, `agent_settings.critique` | the critique agent |
 | `max_evidence_chars` | evidence plus code-view budget for the critique |
@@ -58,13 +58,24 @@ evolves against `ENVIRONMENT_CONFIG_PATH` when set (the launchers point it at an
 | Action | When | What may change | Witness |
 |---|---|---|---|
 | repair | wrong behavior on schema-valid input | tool bodies | fails before, passes after |
-| description | misleading docstring or type hint | docstrings and hints only (AST-checked) | none |
-| extend | needed state has no reader | new read tools | fails before, passes after (calls the new tool) |
-| request_env | a whole system is missing | nothing; recorded as `requested` for `run_envgen.py --requests` | none |
-| decompose | every phase qualified and one read tool embeds a related record the reference used | that tool's result returns the reference id, through definitions no other tool reaches; a resolving read tool may be added | `calls` invoke only that tool and pass before, fail after; `chain` calls it and the resolver and reaches every value the shortcut lost |
+| clarify | misleading docstring or type hint | docstrings and hints only (AST-checked) | none |
+| extend | tasks need state no tool reads, or a step the real system supports that no tool performs | new read or write tools over existing state fields | fails before, passes after (calls the new tool) |
+| request | a whole system is missing | nothing; recorded as `requested` for `run_envgen.py --requests` | none |
+| decompose | every phase qualified and read tools embed a related record the reference used | those tools return the record's id, through definitions no other tool reaches; a resolver read tool may be added | derived from the batch's references (below); the critique names only `{"tools", "resolver"}` |
 
 **Decompose** turns a one-hop lookup (A→C) into a reference hop (A→B, B→C). Tasks built on the
-evolved environment then have to follow the reference.
+evolved environment then have to follow the reference. Validation re-runs every call the batch's
+saved references made to the decomposed tools, on each reference's opening and final world, on the
+baseline and the candidate:
+- **Lost.** Some call must lose values; otherwise nothing moved.
+- **Hop.** The resolver takes an id the tool now returns, plus only arguments the tool already
+  takes. A "chain" that re-reads the subject by its own argument is no hop (UCC evo444).
+- **Reach.** The tool's new result plus the resolver on each returned id gives back every lost
+  value. An id that repeats across parents resolves to the wrong record and fails (AirCargo `ln_01`).
+- **No bypass.** No other read tool, called as the reference called it, without arguments, or with
+  the tool's own arguments, still returns a lost distinctive value (free text, codes, amounts) for
+  the same subject (DrinkingWater `list_sample_collections`). Name such tools in `tools` too.
+- An environment is decomposed at most once per run (`run_id` on its judge revisions).
 - Parameters, write tools and the state schema never change, so saved worlds stay valid.
 - Saved references replay with result comparison skipped for the decomposed tool only, which must
   still succeed where it succeeded. The final state must still match, because read results never
@@ -79,9 +90,11 @@ reference's replay. So were new business rules: they change outcomes of old traj
 
 - **Admission.** The candidate must pass EnvGen admission: a frozen interface, and `run_checks`
   findings beyond those the baseline already had.
-- **Contract.** Authoring permissions are unchanged. Added tools must be read tools.
-- **Witness.** The declarative regression runs on both sources from the same opening. That opening
-  is the default worlds, the batch's latest saved world (`"saved"`) or a written state.
+- **Contract.** Authoring permissions are unchanged. Decompose may add read tools only.
+- **Witness.** Repair and extend: the declarative regression runs on both sources from the same
+  opening (default worlds, the batch's latest saved world `"saved"`, or a written state). A repair
+  witness is first run on the baseline, so one that already passes goes back to the critique.
+  Decompose: the reference-derived checks above, with the tools and resolver checked before revision.
 - **References.** Every saved valid reference must replay. A checker crash rejects the edit.
 - **Publication.** A commit holds an exclusive `flock` on `envs/` and writes a receipt holding every
   replaced file's previous bytes. A receipt left by a crash is restored by the next commit (under the

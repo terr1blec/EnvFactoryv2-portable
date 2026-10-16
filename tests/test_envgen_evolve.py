@@ -197,18 +197,18 @@ def test_wrong_witness_or_unadmitted_candidate_never_publishes(fixture, monkeypa
     assert {path.name for path in fixture.shared.iterdir()} == LIBRARY
 
 
-def test_description_cannot_change_runtime_behavior(fixture):
+def test_clarify_cannot_change_runtime_behavior(fixture):
     staging = fixture.tmp / "staging"
     staging.mkdir()
-    decision = replace(fixture.decision, action="description", regression=None)
+    decision = replace(fixture.decision, action="clarify", regression=None)
     report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), fixture.candidate, decision, staging, [])
     assert not report["passed"] and "docstrings and type hints" in report["reason"]
 
 
-def test_description_only_correction_preserves_executable_behavior(fixture):
+def test_clarify_only_correction_preserves_executable_behavior(fixture):
     staging = fixture.tmp / "staging"
     staging.mkdir()
-    decision = replace(fixture.decision, action="description", regression=None)
+    decision = replace(fixture.decision, action="clarify", regression=None)
     candidate = replace(fixture.candidate, source=SOURCE.replace(
         "Read the current counter without mutation.", "Return the current value; state is unchanged.").encode())
     report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), candidate, decision, staging, [])
@@ -609,17 +609,28 @@ EXTENDED = SOURCE.replace("TOOL_CLASS = Counter", '''    @tool
 TOOL_CLASS = Counter''')
 PARITY = {"initial_state": {"Counter": {"value": 4}}, "calls": [{"tool": "counter_get_parity", "arguments": {}}],
           "assertions": [{"target": "result", "call": 0, "path": "/even", "equals": True}]}
+RESETTABLE = SOURCE.replace("TOOL_CLASS = Counter", '''    @tool
+    def reset(self) -> dict:
+        """Set the counter back to zero."""
+        self.config.value = 0
+        return {"value": 0}
+
+TOOL_CLASS = Counter''')
+RESET = {"initial_state": {"Counter": {"value": 4}}, "calls": [{"tool": "counter_reset", "arguments": {}}],
+         "assertions": [{"target": "state", "path": "/Counter/value", "equals": 0}]}
 
 
-@pytest.mark.parametrize("action,source,passed", [
-    ("extend", EXTENDED, True),
-    ("repair", EXTENDED, False),
-    ("extend", EXTENDED.replace("def get_parity", "def set_parity"), False),
+@pytest.mark.parametrize("action,source,witness,passed", [
+    ("extend", EXTENDED, PARITY, True),
+    ("repair", EXTENDED, PARITY, False),
+    # A step the real system supports but the environment lacks is a new write tool
+    ("extend", RESETTABLE, RESET, True),
+    ("repair", RESETTABLE, RESET, False),
 ])
-def test_only_extend_adds_tools_and_only_read_tools(fixture, action, source, passed):
+def test_only_extend_adds_tools_read_or_write(fixture, action, source, witness, passed):
     staging = fixture.tmp / "staging"
     staging.mkdir()
-    decision = replace(fixture.decision, action=action, regression=PARITY)
+    decision = replace(fixture.decision, action=action, regression=witness)
     candidate = replace(fixture.candidate, source=source.encode())
     report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), candidate, decision, staging, [])
     assert report["passed"] is passed, report
@@ -627,10 +638,10 @@ def test_only_extend_adds_tools_and_only_read_tools(fixture, action, source, pas
         assert report["regression"]["baseline"]["passed"] is False
 
 
-def test_description_may_refine_type_hints(fixture):
+def test_clarify_may_refine_type_hints(fixture):
     staging = fixture.tmp / "staging"
     staging.mkdir()
-    decision = replace(fixture.decision, action="description", regression=None)
+    decision = replace(fixture.decision, action="clarify", regression=None)
     candidate = replace(fixture.candidate, source=SOURCE.replace(
         "def add(self, amount: int)", "def add(self, amount: Annotated[int, Field(ge=0)])").replace(
         "from typing import List", "from typing import Annotated, List\nfrom pydantic import Field").encode())
@@ -638,10 +649,10 @@ def test_description_may_refine_type_hints(fixture):
     assert report["passed"], report
 
 
-def test_request_env_records_a_new_member_without_an_edit(fixture, monkeypatch):
-    fixture.decision = replace(fixture.decision, action="request_env", environment="CounterAuditDesk", regression=None)
+def test_request_records_a_new_member_without_an_edit(fixture, monkeypatch):
+    fixture.decision = replace(fixture.decision, action="request", environment="CounterAuditDesk", regression=None)
     gen = _generator(fixture, monkeypatch)
-    gen.revise = lambda **_: pytest.fail("request_env never edits")
+    gen.revise = lambda **_: pytest.fail("request never edits")
     result = asyncio.run(gen.evolve(fixture.folder))
     assert result.outcome == "requested" and result.reason.startswith("CounterAuditDesk: ")
     assert fixture.source_path.read_text() == SOURCE

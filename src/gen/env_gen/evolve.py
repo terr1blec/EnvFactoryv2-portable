@@ -23,27 +23,30 @@ from src.utils.provenance import run_id, utc_now
 from src.utils.run_metadata import merge_run_metadata
 from .evidence import build_evidence, cited_tools, environment_context, reference_evidence
 from .library import atomic_bytes, commit, json_bytes, pending_receipt, recover_pending_publication, sha256_bytes
-from .validation import baseline_findings, revision_scope, validate_candidate, witness_problem
+from .validation import baseline_findings, decompose_problem, revision_scope, validate_candidate, witness_problem
 
 logger = logging.getLogger(__name__)
 
 
 MODES = ("publish", "dry_run", "critique_only")
 # Defect actions answer failure evidence; decompose deepens a batch that fully qualified.
-DEFECT_ACTIONS = ("repair", "description", "extend", "request_env")
+DEFECT_ACTIONS = ("repair", "clarify", "extend", "request")
 COMPLEXITY_ACTIONS = ("decompose",)
 ACTIONS = DEFECT_ACTIONS + COMPLEXITY_ACTIONS
-# Actions whose candidate is edited and validated by a fail-before/pass-after witness
-WITNESSED = ("repair", "extend", "decompose")
+# Actions whose candidate is validated by a fail-before/pass-after witness; decompose derives its own from references
+WITNESSED = ("repair", "extend")
 SCOPES = {
     "repair": "Fix the defect inside the existing tools; keep every tool, parameter and the state schema.",
-    "description": "Edit only docstrings and type hints; executable behavior must not change.",
-    "extend": "Add the read tools the decision requires; keep every existing tool and the state schema. "
-              "New tools return existing state and never write it.",
-    "decompose": "Change only the named read tool's result: return the related record's reference (its id) instead "
-                 "of the embedded data, and add the read tool that resolves the reference if none exists. Keep every "
-                 "parameter, every write tool and the state schema; update the changed tool's docstring. Leave helpers "
-                 "that other tools also call unchanged; write a new helper for this tool if it needs one.",
+    "clarify": "Edit only docstrings and type hints; executable behavior must not change.",
+    "extend": "Add the read or write tools the decision requires; keep every existing tool, parameter and the state "
+              "schema. A new write tool changes only existing state fields and enforces the same rules, validations "
+              "and error envelopes as the existing tools.",
+    "decompose": "Change only the named read tools' results: return the related record's id instead of the embedded "
+                 "data, and add the read tool that resolves the id if none exists. The resolver takes that id (plus "
+                 "only arguments the decomposed tool already takes) and returns the same record the tool embedded; "
+                 "ids that repeat across parents need the parent's id as a resolver argument. Keep every parameter, "
+                 "every write tool and the state schema; update the changed tools' docstrings. Leave helpers that "
+                 "other tools also call unchanged; write a new helper for these tools if they need one.",
 }
 
 
@@ -61,6 +64,7 @@ class EvolutionDecision:
     required_behavior: list[str] = field(default_factory=list)
     preserve: list[str] = field(default_factory=list)
     regression: dict | None = None
+    decompose: dict | None = None # {"tools": [read tools that stop embedding], "resolver": read tool taking the id}
 
 
 @dataclass
@@ -102,10 +106,6 @@ def _validation_summary(report: dict) -> dict:
             "path": "logs/EnvEvo/validation.json"}
 
 
-def _called(calls) -> set:
-    return {call.get("tool") for call in calls if isinstance(call, dict)} if isinstance(calls, list) else set()
-
-
 def parse_decision(raw, folder: Path, environments: set[str], actions: tuple[str, ...]) -> EvolutionDecision:
     if isinstance(raw, str):
         try:
@@ -139,10 +139,10 @@ def parse_decision(raw, folder: Path, environments: set[str], actions: tuple[str
         return decision
     if decision.action not in actions:
         raise ModelOutputValidationError(f"Unsupported action; use one of {list(actions)} or unchanged")
-    if decision.action == "request_env":
+    if decision.action == "request":
         if (not isinstance(decision.environment, str) or not re.fullmatch(r"[A-Z][A-Za-z0-9]*", decision.environment)
                 or decision.environment in environments):
-            raise ModelOutputValidationError("request_env names a new CamelCase environment, not a supplied one")
+            raise ModelOutputValidationError("request names a new CamelCase environment, not a supplied one")
     elif decision.environment not in environments:
         raise ModelOutputValidationError("Unsupported environment")
     if not decision.evidence or not decision.required_behavior or not decision.preserve:
@@ -158,16 +158,16 @@ def parse_decision(raw, folder: Path, environments: set[str], actions: tuple[str
         if not path.is_relative_to(folder) or not path.is_file() or "EnvEvo" in path.relative_to(folder).parts:
             raise ModelOutputValidationError("Evidence must reference existing original batch artifacts")
     if decision.action in WITNESSED and not isinstance(decision.regression, dict):
-        raise ModelOutputValidationError("Repair, extend and decompose require a declarative regression witness")
+        raise ModelOutputValidationError("Repair and extend require a declarative regression witness")
     if decision.action == "decompose":
-        chain = decision.regression.get("chain")
-        if not isinstance(chain, dict):
-            raise ModelOutputValidationError("Decompose requires regression.chain: the calls that reach the value afterwards")
-        # Validation's edit scope and replay tolerance follow the one decomposed tool
-        target, steps = _called(decision.regression.get("calls")), _called(chain.get("calls"))
-        if len(target) != 1 or not target < steps:
-            raise ModelOutputValidationError("Decompose calls invoke only the decomposed tool; chain calls invoke it "
-                                             "and the read tool that resolves its reference")
+        spec = decision.decompose
+        # Validation re-runs the references' own calls, so the critique writes no witness
+        if (not isinstance(spec, dict) or set(spec) != {"tools", "resolver"} or not isinstance(spec["tools"], list)
+                or not spec["tools"] or not all(isinstance(name, str) for name in spec["tools"])
+                or not isinstance(spec["resolver"], str) or spec["resolver"] in spec["tools"]):
+            raise ModelOutputValidationError('Decompose requires decompose: {"tools": [read tools that stop embedding '
+                                             'the record], "resolver": "the read tool that resolves the returned id"}')
+        decision.regression = None
     return decision
 
 
@@ -197,10 +197,12 @@ class EnvEvolution:
         decision = parse_decision(last_payload(output["decision"]), folder, set(descriptions), actions)
         if decision.regression and decision.regression.get("initial_state") == "saved":
             decision.regression["initial_state"] = saved_world(folder)
+        source = (folder / "envs" / f"{decision.environment}.py").read_bytes() if decision.environment in environments else b""
         if decision.action in WITNESSED and (problem := await asyncio.to_thread(
-                witness_problem, folder, decision.environment,
-                (folder / "envs" / f"{decision.environment}.py").read_bytes(), decision.regression,
-                decision.action)):
+                witness_problem, folder, decision.environment, source, decision.regression, decision.action)):
+            raise ModelOutputValidationError(problem)
+        if decision.action == "decompose" and (problem := await asyncio.to_thread(
+                decompose_problem, folder, decision.environment, source, decision.decompose)):
             raise ModelOutputValidationError(problem)
         return decision
 
@@ -216,7 +218,7 @@ class EnvEvolution:
         # The original admission and its Judge verdict stay; each publish appends its revision
         prior = json.loads(baseline_files[judge_path]) if baseline_files[judge_path] else {}
         revision = {**candidate.admission, "action": decision.action, "trigger_batch": folder.name,
-                    "edit_id": edit_id, "validation": summary}
+                    "edit_id": edit_id, "run_id": run_id(), "validation": summary}
         judge = {**prior, "registered": True, "code_sha256": sha256_bytes(candidate.source),
                  "validation": summary, "revisions": [*prior.get("revisions", []), revision]}
 
@@ -238,6 +240,11 @@ class EnvEvolution:
             on_written=lambda: merge_run_metadata(folder, durable=True, evolution=result.to_dict()),
         )
         return EvolutionResult("rejected", refusal, decision.action, validation=summary) if refusal else result
+
+    def _decomposed_this_run(self, env: str) -> bool:
+        judge = self.config.judge_folder / f"{env}.json"
+        revisions = json.loads(judge.read_text()).get("revisions", []) if judge.is_file() else []
+        return any(item.get("action") == "decompose" and item.get("run_id") == run_id() for item in revisions)
 
     def _frozen_environments(self, folder: Path):
         """This batch's environments whose frozen source still equals the shared one."""
@@ -317,8 +324,13 @@ class EnvEvolution:
             actions = tuple(action for action in (COMPLEXITY_ACTIONS if clean else DEFECT_ACTIONS)
                             if action in self.config.evolve_actions)
             environments, entries, baseline_metadata = self._frozen_environments(folder)
+            # One decomposition per environment per run; the next run's tasks show whether it deepened them
+            done = [env for env in environments if clean and self._decomposed_this_run(env)]
+            for env in done:
+                environments.pop(env)
             if not environments:
-                result = EvolutionResult("unchanged", "No current shared environment has a matching frozen source/sketch.")
+                result = EvolutionResult("unchanged", f"Already decomposed in this run: {', '.join(done)}." if done else
+                                         "No current shared environment has a matching frozen source/sketch.")
             elif not actions:
                 result = EvolutionResult("unchanged", "The batch completed with every grader qualified; no failure evidence to diagnose."
                                          if clean else "No evolution action is enabled for this batch.")
@@ -344,8 +356,8 @@ class EnvEvolution:
                     pass
                 elif decision.action == "unchanged":
                     result = EvolutionResult("unchanged", decision.reason)
-                elif decision.action == "request_env":
-                    result = EvolutionResult("requested", f"{decision.environment}: {decision.reason}", "request_env",
+                elif decision.action == "request":
+                    result = EvolutionResult("requested", f"{decision.environment}: {decision.reason}", "request",
                                              [decision.environment])
                 elif self.config.evolve_mode == "critique_only":
                     result = EvolutionResult("proposed", f"{decision.environment}: {decision.reason}", decision.action)

@@ -5,6 +5,7 @@ import ast
 from copy import deepcopy
 import json
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
@@ -14,6 +15,7 @@ from src.gen.query_gen.execute import replay_public_calls, unopenable_world
 from src.tools.tool_manager import AUTHOR_ENV, ToolManager
 from src.tools.world_author import resolve_pointer, validate_authoring_compatibility
 from src.utils.query_sample import load_query_sample
+from src.utils.tool_result import is_tool_error
 
 
 def _behavior_tree(source: bytes) -> str:
@@ -74,7 +76,7 @@ def revision_scope(env: str, baseline: bytes, decision) -> set | None:
     dead = set() if dynamic else set(methods) - set(reach(tree, methods, entries)) - named
     if decision.action == "extend":
         return dead
-    targets = {call.get("tool") for call in (decision.regression or {}).get("calls") or [] if isinstance(call, dict)}
+    targets = set(decision.decompose["tools"])
     reached = {name: set(reach(tree, methods, [method])) for name, method in tools.items()}
     # A helper other tools also reach changes their results too (evo439 AirCargo changed create_shipment)
     shared = set().union(*(names for tool, names in reached.items() if tool not in targets))
@@ -150,22 +152,20 @@ def witness_problem(folder: Path, env: str, baseline: bytes, regression: dict, a
                 return (f"The regression initial_state is not a valid state of the published environment: "
                         f"{type(exc).__name__}: {exc}. Return the decision with a schema-valid initial_state, "
                         "or {} to use the default worlds.")
-            # Extend witnesses call tools the baseline lacks; repair and decompose run here already
-            if action not in ("repair", "decompose"):
+            # Extend witnesses call tools the baseline lacks; a repair witness runs here already
+            if action != "repair":
                 return ""
             try:
                 result = _witness(manager, regression, opening)
             except Exception as exc:
                 return f"The regression witness cannot run on the published environment: {type(exc).__name__}: {exc}"
-            if result["passed"] == (action == "decompose"):
+            if not result["passed"]:
                 return ""
-            observed = json.dumps([{"assertion": item, "passed": ok, "observed": value} for item, ok, value
-                                   in zip(regression["assertions"], result["assertions"], result["observed"])],
+            observed = json.dumps([{"assertion": item, "observed": value} for item, value
+                                   in zip(regression["assertions"], result["observed"])],
                                   ensure_ascii=False, default=str)[:6000]
-            expected = "pass" if action == "decompose" else "fail"
-            return (f"The {action} witness must {expected} on the published environment, but it does not. "
-                    f"Its assertions on the published environment: {observed}. Correct the calls, pointers or "
-                    "values so the witness states the published behavior exactly, or choose another action.")
+            return (f"The repair witness must fail on the published environment, but it passes: {observed}. "
+                    "Assert the corrected behavior the published environment lacks, or choose another action.")
         finally:
             manager.shutdown()
 
@@ -241,6 +241,191 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict) -> dic
     return result
 
 
+def _decode(result):
+    try:
+        return json.loads(result)
+    except (TypeError, ValueError):
+        return result
+
+
+def _values(value) -> set:
+    """Every scalar leaf as JSON; nulls, booleans and empty strings carry no record data."""
+    if isinstance(value, dict):
+        return set().union(*(_values(item) for item in value.values()))
+    if isinstance(value, list):
+        return set().union(*(_values(item) for item in value))
+    return set() if value is None or isinstance(value, bool) or value == "" else {json.dumps(value)}
+
+
+def _ids(value, key=""):
+    """JSON of every string under an id-named key (shipment_id, cargo_line_ids, id)."""
+    if isinstance(value, dict):
+        for name, item in value.items():
+            yield from _ids(item, str(name))
+    elif isinstance(value, list):
+        for item in value:
+            yield from _ids(item, key)
+    elif isinstance(value, str) and value and key.lower().endswith(("id", "ids")):
+        yield json.dumps(value)
+
+
+def _distinctive(item: str) -> bool:
+    """Values unlikely to coincide across records: free text, codes, amounts; not enums, flags or dates."""
+    value = json.loads(item)
+    if isinstance(value, str):
+        if re.match(r"\d{4}-\d{2}-\d{2}", value):
+            return False
+        return len(value) >= 12 or (len(value) >= 4 and any(not char.isalpha() for char in value))
+    return isinstance(value, float) and not value.is_integer() or abs(value) >= 100
+
+
+def _anchored(result, anchors: set, lost: set) -> bool:
+    """A record that names the decomposed call's subject and still carries a value the decomposition hid."""
+    if isinstance(result, list):
+        return any(_anchored(item, anchors, lost) for item in result)
+    if not isinstance(result, dict):
+        return False
+    own = {json.dumps(item) for item in result.values() if isinstance(item, (str, int, float)) and not isinstance(item, bool)}
+    if own & anchors and _values(result) & lost:
+        return True
+    return any(_anchored(item, anchors, lost) for item in result.values())
+
+
+def _read(manager: ToolManager, env: str, state: dict, name: str, arguments: dict):
+    client = f"{env}-split-{uuid4().hex}"
+    manager.get_or_create_client(client, deepcopy(state[env]))
+    try:
+        return manager.call_tool(client, name, deepcopy(arguments))
+    finally:
+        manager.close_client(client)
+
+
+def _reference_runs(folder: Path):
+    """(opening, final state, trajectory) of every valid saved reference in the batch."""
+    if not (folder / "lifecycle.json").is_file():
+        return []
+    runs = []
+    for scenario in load_query_sample(folder)["scenarios"]:
+        for turn in scenario["turns"]:
+            task = turn.get("best_task") or {}
+            reference = task.get("reference") or {}
+            if task.get("validity_status") == "valid" and reference.get("trajectory"):
+                runs.append((turn["init_state"], reference["final_state"], reference["trajectory"]))
+    return runs
+
+
+def _reference_calls(trajectory: list) -> list[tuple[str, dict]]:
+    """Distinct (tool, arguments) the reference called, in order."""
+    calls = {}
+    for step in trajectory:
+        for call in (step.get("tools") or []) if step.get("role") == "assistant" else []:
+            arguments = call.get("arguments")
+            arguments = _decode(arguments) if isinstance(arguments, str) else arguments
+            if isinstance(arguments, dict):
+                calls.setdefault(json.dumps([call.get("name"), arguments], sort_keys=True), (call.get("name"), arguments))
+    return list(calls.values())
+
+
+def decompose_problem(folder: Path, env: str, baseline: bytes, spec: dict) -> str:
+    """Feedback when the decomposition cannot apply to the published source and this batch, or "" (before revision)."""
+    with TemporaryDirectory(prefix="toolagent-decompose-") as temporary:
+        staging = Path(temporary)
+        path = staging / "baseline.py"
+        path.write_bytes(baseline)
+        manager = _manager(folder, env, path, staging, "decompose")
+        try:
+            tools = public_contract(manager, env)["tools"]
+        finally:
+            manager.shutdown()
+    reads = sorted(name for name in tools if is_read_tool(name.split("_", 1)[-1]))
+    if not set(spec["tools"]) <= set(reads):
+        return f"Decompose tools must be existing read tools of {env}: {reads}"
+    if spec["resolver"] in tools and spec["resolver"] not in reads:
+        return f"The resolver must be a read tool; {spec['resolver']} writes"
+    called = sorted({name for _opening, _final, trajectory in _reference_runs(folder)
+                     for name, _arguments in _reference_calls(trajectory) if name in reads})
+    if not set(spec["tools"]) & set(called):
+        return (f"No saved reference in this batch calls {spec['tools']}, so nothing shows what they hand over. "
+                f"The references call these read tools of {env}: {called}")
+    return ""
+
+
+def decomposition(before: ToolManager, after: ToolManager, env: str, folder: Path, spec: dict, writers: frozenset) -> dict:
+    """Re-run the references' calls to the decomposed tools on their opening and final worlds, before and after.
+
+    Each call must lose values, return ids the resolver takes, and the resolver must give every lost value
+    back; no other single read may still hand over a lost value for the same subject (a bypass).
+    """
+    targets, resolver = set(spec["tools"]), spec["resolver"]
+    tools = public_contract(after, env)["tools"]
+    if resolver not in tools or not is_read_tool(resolver.split("_", 1)[-1], writers):
+        raise ValueError(f"The resolver {resolver} must be a read tool of the candidate")
+    required = tools[resolver].get("required") or []
+    properties = tools[resolver].get("properties") or {}
+    # Reads a solver could use instead: any without required arguments, or keyed like the decomposed call
+    free = [name for name in tools if name not in targets | {resolver} and is_read_tool(name.split("_", 1)[-1], writers)]
+    report = {"calls": 0, "lost": 0}
+    for opening, final, trajectory in _reference_runs(folder):
+        calls = _reference_calls(trajectory)
+        if env not in opening:
+            continue
+        for state in (opening, final):
+            for name, arguments in calls:
+                if name not in targets:
+                    continue
+                shown, now = _read(before, env, state, name, arguments), _read(after, env, state, name, arguments)
+                if is_tool_error(shown):
+                    continue
+                if is_tool_error(now):
+                    raise ValueError(f"{name}({json.dumps(arguments)}) succeeds before and fails after")
+                old, new = _decode(shown), _decode(now)
+                lost = _values(old) - _values(new)
+                report["calls"] += 1
+                if not lost:
+                    continue
+                report["lost"] += 1
+                # Ids the result returns: under id-named keys, or values the old result named as ids ("samples": [...])
+                ids = sorted((set(_ids(new)) | set(_ids(old))) & _values(new) - {json.dumps(value) for value in arguments.values()})
+                # The resolver takes a returned id; any other argument it needs comes from the decomposed call
+                missing = [param for param in required if param not in arguments] or [
+                    param for param in properties if param not in arguments and param.lower().endswith(("id", "ids"))]
+                if len(missing) != 1 or set(required) - set(arguments) - set(missing) or not ids:
+                    raise ValueError(f"{resolver} must take an id that {name} now returns, plus only arguments {name} "
+                                     f"already takes (its parameters: {sorted(properties)}; ids returned: {ids[:5]})")
+                listed = properties[missing[0]].get("type") == "array"
+                reached = _values(new)
+                for item in ids[:20]:
+                    value = json.loads(item)
+                    result = _read(after, env, state, resolver,
+                                   {**{param: arguments[param] for param in required if param in arguments},
+                                    missing[0]: [value] if listed else value})
+                    if not is_tool_error(result):
+                        reached |= _values(_decode(result))
+                if unreached := lost - reached:
+                    raise ValueError(f"After the decomposition, {name}({json.dumps(arguments)}) followed by {resolver} on "
+                                     f"the returned ids does not reach {sorted(unreached)[:5]}; each id must resolve "
+                                     "to the same record the tool embedded (ids unique across parents)")
+                # The call's subject is its id-like arguments; filters such as status="open" name no record
+                anchors = {json.dumps(value) for value in arguments.values()
+                           if isinstance(value, str) and any(char.isdigit() for char in value)}
+                hidden = {item for item in lost if _distinctive(item)}
+                others = [(other, args) for other, args in calls if other in free]
+                others += [(other, {}) for other in free if not tools[other].get("required")]
+                others += [(other, {param: arguments[param] for param in tools[other]["required"]}) for other in free
+                           if tools[other].get("required") and set(tools[other]["required"]) <= set(arguments)]
+                for other, args in others:
+                    result = _decode(_read(after, env, state, other, args))
+                    keyed = bool({json.dumps(value) for value in args.values()} & anchors)
+                    if hidden and ((keyed and _values(result) & hidden) or _anchored(result, anchors, hidden)):
+                        raise ValueError(f"{other}({json.dumps(args)}) still returns {sorted(_values(result) & hidden)[:3]} "
+                                         f"for the subject of {name}; a solver skips the new hop. Decompose it too "
+                                         "or leave the environment unchanged")
+    if not report["lost"]:
+        raise ValueError("The decomposed tools return the same values on every saved reference call; nothing moved "
+                         "behind the resolver")
+    return report
+
+
 def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decision, staging: Path,
                        accepted: list[str]) -> dict:
     """A required incomplete check is a rejection, never an empty pass; ``accepted`` are baseline findings."""
@@ -254,8 +439,8 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
         if candidate.env_name != env or candidate.source == baseline:
             raise ValueError("Candidate has the wrong name or unchanged source")
         ast.parse(candidate.source.decode("utf-8"))
-        if decision.action == "description" and _behavior_tree(baseline) != _behavior_tree(candidate.source):
-            raise ValueError("Description edit changes more than docstrings and type hints")
+        if decision.action == "clarify" and _behavior_tree(baseline) != _behavior_tree(candidate.source):
+            raise ValueError("Clarify edit changes more than docstrings and type hints")
         before_path, after_path = staging / "baseline.py", staging / "candidate.py"
         before_path.write_bytes(baseline)
         after_path.write_bytes(candidate.source)
@@ -264,25 +449,21 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
         after = _manager(folder, env, after_path, staging, "candidate")
         managers.append(after)
         old, new = public_contract(before, env), public_contract(after, env)
-        if decision.action == "description":
+        if decision.action == "clarify":
             # Type hints may refine parameter schemas; tools and the state schema stay
             if set(old["tools"]) != set(new["tools"]) or old["state"] != new["state"]:
-                raise ValueError("Description edit adds or removes tools or changes the state schema")
+                raise ValueError("Clarify edit adds or removes tools or changes the state schema")
         elif drift := contract_drift(old, new, additive=decision.action in ("extend", "decompose")):
             raise ValueError(drift[0])
         added = sorted(set(new["tools"]) - set(old["tools"]))
         if decision.action == "extend" and not added:
-            raise ValueError("Extension must add at least one read tool")
-        if not all(is_read_tool(name.split("_", 1)[-1]) for name in added):
-            raise ValueError("Added tools must be read tools only (get_/list_/search_ ...)")
-        # A decomposed tool is an existing read tool whose result changes; the witness calls name it
-        targets = set()
-        if decision.action == "decompose":
-            targets = {call.get("tool") for call in decision.regression.get("calls") or [] if isinstance(call, dict)}
-            writers = declared_writers(candidate.sketch)
-            if not targets or not targets <= set(old["tools"]) or not all(
-                    is_read_tool(name.split("_", 1)[-1], writers) for name in targets):
-                raise ValueError("Decompose witness calls must name existing read tools only")
+            raise ValueError("Extension must add at least one tool")
+        writers = declared_writers(candidate.sketch)
+        # A decomposed tool is an existing read tool whose result changes; only its resolver may be added
+        targets = set(decision.decompose["tools"]) if decision.action == "decompose" else set()
+        if targets and (not targets <= set(old["tools"]) or not all(
+                is_read_tool(name.split("_", 1)[-1], writers) for name in [*targets, *added])):
+            raise ValueError("Decompose changes existing read tools and may add read tools only")
         if (scope := revision_scope(env, baseline, decision)) is not None and (
                 outside := out_of_scope(baseline, candidate.source, scope)):
             raise ValueError(f"{decision.action} changed existing behavior it may not touch: {', '.join(outside[:5])}")
@@ -291,10 +472,13 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
         report["checks"]["interface"] = "passed"
         validate_authoring_compatibility(after, env)
         # Only findings the baseline did not already have block the edit.
-        if new := [item for item in run_checks(after, env, declared_writers(candidate.sketch)) if item not in accepted]:
+        if new := [item for item in run_checks(after, env, writers) if item not in accepted]:
             raise ValueError("; ".join(new))
         report["checks"]["runtime"] = "passed"
-        if decision.action in ("repair", "extend", "decompose"):
+        if decision.action == "decompose":
+            report["decomposition"] = decomposition(before, after, env, folder, decision.decompose, writers)
+            report["checks"]["regression"] = "passed"
+        elif decision.action in ("repair", "extend"):
             # Fill omitted states and schema defaults once, using the frozen baseline.
             # Candidate defaults must not turn an unchanged defect into a passing witness.
             opening = regression_opening(before, decision.regression)
@@ -308,22 +492,8 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
             if after_result.pop("opened") != before_result.pop("opened"):
                 raise ValueError("Candidate constructor changes the regression opening")
             report["regression"] = {"baseline": before_result, "candidate": after_result}
-            if decision.action == "decompose":
-                # The shortcut held before and is gone after; the chain still reaches the value
-                chain = _witness(after, decision.regression["chain"], opening)
-                chain.pop("opened")
-                report["regression"]["chain"] = chain
-                if not before_result["passed"] or after_result["passed"]:
-                    raise ValueError("Decompose witness must pass on the baseline and fail on the candidate")
-                # Every value the shortcut lost is one the chain asserts and reaches
-                lost = {json.dumps(item["equals"], sort_keys=True) for item, ok
-                        in zip(decision.regression["assertions"], after_result["assertions"]) if not ok}
-                reached = {json.dumps(item["equals"], sort_keys=True) for item, ok
-                           in zip(decision.regression["chain"]["assertions"], chain["assertions"]) if ok}
-                if not chain["passed"] or not lost <= reached:
-                    raise ValueError("Decompose chain must reach the same value on the candidate")
-            elif before_result["passed"] or not after_result["passed"]:
-                raise ValueError("Repair witness must fail before and pass after")
+            if before_result["passed"] or not after_result["passed"]:
+                raise ValueError(f"{decision.action.capitalize()} witness must fail before and pass after")
             report["checks"]["regression"] = "passed"
         if (folder / "lifecycle.json").is_file():
             sample = load_query_sample(folder)

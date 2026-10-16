@@ -1,4 +1,4 @@
-"""Decompose evolution: a read tool's embedded value moves behind a resolving read tool, checked with real tools."""
+"""Decompose evolution: a read tool's embedded record moves behind a resolver, checked on the saved references."""
 import asyncio
 from dataclasses import replace
 import hashlib
@@ -11,7 +11,7 @@ import pytest
 from src.gen import GenContextManager, GenLogger
 from src.gen.env_gen import CandidateRevision, EnvGen, EnvGenConfig
 from src.gen.env_gen.evolve import COMPLEXITY_ACTIONS, DEFECT_ACTIONS, EvolutionDecision, EvolveContext, parse_decision
-from src.gen.env_gen.validation import _manager, validate_candidate, witness_problem
+from src.gen.env_gen.validation import _manager, decompose_problem, validate_candidate, witness_problem
 from src.gen.query_gen.execute import replay_public_calls
 from src.tools.tool_manager import ToolManager
 
@@ -22,6 +22,7 @@ from src.utils.decorator import tool
 class Shipment(BaseModel):
     id: str
     status: str
+    tracking: str = ""
 
 class Order(BaseModel):
     id: str
@@ -69,7 +70,8 @@ BEFORE_READS = '''    @tool
         if order is None:
             return {"error": "unknown order"}
         shipment = next((item for item in self.config.shipments if item.id == order.shipment_id), None)
-        return {"id": order.id, "note": order.note, "shipment_status": shipment.status if shipment else None}
+        return {"id": order.id, "note": order.note, "shipment_status": shipment.status if shipment else None,
+                "shipment_tracking": shipment.tracking if shipment else None}
 '''
 AFTER_READS = '''    @tool
     def get_order(self, order_id: str) -> dict:
@@ -93,18 +95,16 @@ AFTER_READS = '''    @tool
         shipment = next((item for item in self.config.shipments if item.id == shipment_id), None)
         if shipment is None:
             return {"error": "unknown shipment"}
-        return {"id": shipment.id, "status": shipment.status}
+        return {"id": shipment.id, "status": shipment.status, "tracking": shipment.tracking}
 '''
 BEFORE = HEADER % ("", BEFORE_READS, "note")
 AFTER = HEADER % ("", AFTER_READS, "note")
-WORLD = {"Orders": {"orders": [{"id": "o1", "shipment_id": "s1"}], "shipments": [{"id": "s1", "status": "shipped"}]}}
+WORLD = {"Orders": {"orders": [{"id": "o1", "shipment_id": "s1"}],
+                    "shipments": [{"id": "s1", "status": "shipped", "tracking": "TRK-88231"}]}}
 GET_ORDER = {"tool": "orders_get_order", "arguments": {"order_id": "o1"}}
 GET_SHIPMENT = {"tool": "orders_get_shipment", "arguments": {"shipment_id": "s1"}}
 ADD_NOTE = {"tool": "orders_add_note", "arguments": {"order_id": "o1", "note": "call customer"}}
-SHOWS_STATUS = {"target": "result", "call": 0, "path": "/shipment_status", "equals": "shipped"}
-REGRESSION = {"initial_state": WORLD, "calls": [GET_ORDER], "assertions": [SHOWS_STATUS],
-              "chain": {"calls": [GET_ORDER, GET_SHIPMENT],
-                        "assertions": [{"target": "result", "call": 1, "path": "/status", "equals": "shipped"}]}}
+SPLIT = {"tools": ["orders_get_order"], "resolver": "orders_get_shipment"}
 SKETCH = {"name": "Orders", "tools": [
     {"name": "get_order", "behavior": "read-only; returns the order"},
     {"name": "get_shipment", "behavior": "read-only; returns the shipment"},
@@ -170,7 +170,8 @@ def _build(tmp_path, *, reference=False):
     decision = EvolutionDecision(
         "decompose", "Orders", "get_order embeds the shipment status",
         [{"path": "phase_0/task.json", "detail": "one get_order call answers the shipment question"}],
-        ["get_order returns shipment_id; get_shipment resolves it"], ["Keep every parameter and add_note"], REGRESSION)
+        ["get_order returns shipment_id; get_shipment resolves it"], ["Keep every parameter and add_note"],
+        decompose=SPLIT)
     candidate = CandidateRevision("Orders", AFTER.encode(), SKETCH, {"admitted": True})
     staging = tmp_path / "staging"
     staging.mkdir()
@@ -188,84 +189,8 @@ def _validate(w, candidate=None, decision=None):
                               decision or w.decision, w.staging, [])
 
 
-def _with_regression(w, **changes):
-    return replace(w.decision, regression={**REGRESSION, **changes})
-
-
-def test_correct_decompose_passes_fail_before_pass_after_and_chain(world):
-    report = _validate(world)
-    assert report["passed"], report
-    assert report["regression"]["baseline"]["passed"] is True
-    assert report["regression"]["candidate"]["passed"] is False
-    assert report["regression"]["chain"]["passed"] is True
-    assert report["checks"]["regression"] == "passed"
-
-
-def test_a_witness_that_names_a_write_tool_is_rejected(world):
-    regression = {**REGRESSION, "calls": [ADD_NOTE],
-                  "assertions": [{"target": "result", "call": 0, "path": "/note", "equals": "call customer"}]}
-    report = _validate(world, decision=replace(world.decision, regression=regression))
-    assert not report["passed"] and "existing read tools only" in report["reason"]
-
-
-def test_a_witness_naming_only_the_new_tool_is_rejected(world):
-    regression = {**REGRESSION, "calls": [GET_SHIPMENT],
-                  "assertions": [{"target": "result", "call": 0, "path": "/status", "equals": "shipped"}]}
-    report = _validate(world, decision=replace(world.decision, regression=regression))
-    assert not report["passed"] and "existing read tools only" in report["reason"]
-
-
-def test_a_chain_that_does_not_reach_the_value_is_rejected(world):
-    chain = {**REGRESSION["chain"],
-             "assertions": [{"target": "result", "call": 1, "path": "/status", "equals": "delivered"}]}
-    report = _validate(world, decision=_with_regression(world, chain=chain))
-    assert not report["passed"] and "chain must reach the same value" in report["reason"]
-
-
-def test_parse_decision_requires_one_decomposed_tool_that_the_chain_calls(world):
-    environments, actions = {"Orders"}, COMPLEXITY_ACTIONS
-    status = REGRESSION["chain"]["assertions"]
-    for regression in ({**REGRESSION, "chain": {"calls": [GET_SHIPMENT], "assertions": status}},
-                       {**REGRESSION, "chain": {"calls": [GET_ORDER], "assertions": [SHOWS_STATUS]}},
-                       {**REGRESSION, "calls": [GET_ORDER, GET_SHIPMENT]}):
-        with pytest.raises(ValueError, match="only the decomposed tool"):
-            parse_decision(_decision_with(world, regression=regression), world.folder, environments, actions)
-
-
-def test_a_chain_must_reach_the_values_the_shortcut_lost(world):
-    # Its own assertion holds, but it never reads the shipment status the shortcut gave up
-    chain = {**REGRESSION["chain"], "assertions": [{"target": "result", "call": 1, "path": "/id", "equals": "s1"}]}
-    report = _validate(world, decision=_with_regression(world, chain=chain))
-    assert not report["passed"] and "chain must reach the same value" in report["reason"]
-
-
-def test_a_witness_that_still_passes_after_is_rejected(world):
-    # The candidate keeps the embedded status, so nothing was decomposed
-    kept = AFTER.replace('"note": order.note, "shipment_id": order.shipment_id}',
-                         '"note": order.note, "shipment_id": order.shipment_id, "shipment_status": "shipped"}')
-    report = _validate(world, candidate=replace(world.candidate, source=kept.encode()))
-    assert not report["passed"] and "pass on the baseline and fail on the candidate" in report["reason"]
-
-
-def test_changing_an_existing_tool_parameter_is_rejected(world):
-    changed = AFTER.replace("def get_order(self, order_id: str)", "def get_order(self, order_id: str, verbose: bool = False)").replace(
-        "            order_id: Order identifier.\n        \"\"\"\n        order = self._order(order_id)\n        if order is None:\n            return {\"error\": \"unknown order\"}\n        return",
-        "            order_id: Order identifier.\n            verbose: Unused flag.\n        \"\"\"\n        order = self._order(order_id)\n        if order is None:\n            return {\"error\": \"unknown order\"}\n        return")
-    assert "verbose: Unused" in changed
-    report = _validate(world, candidate=replace(world.candidate, source=changed.encode()))
-    assert not report["passed"] and "changed parameters of orders_get_order" in report["reason"]
-
-
-def test_changing_the_state_schema_is_rejected(world):
-    changed = HEADER % ("    priority: int = 0\n", AFTER_READS, "note")
-    report = _validate(world, candidate=replace(world.candidate, source=changed.encode()))
-    assert not report["passed"] and "changed the state schema" in report["reason"]
-
-
-def test_adding_a_write_tool_is_rejected(world):
-    changed = AFTER.replace("def get_shipment", "def set_shipment")
-    report = _validate(world, candidate=replace(world.candidate, source=changed.encode()))
-    assert not report["passed"] and "read tools only" in report["reason"]
+def _source(reads: str) -> bytes:
+    return (HEADER % ("", reads, "note")).encode()
 
 
 @pytest.fixture
@@ -317,14 +242,15 @@ def _decision_with(world, **changes):
     return {**world.decision.__dict__, **changes}
 
 
-def test_parse_decision_requires_a_regression_chain(world):
+def test_parse_decision_requires_the_decomposed_tools_and_a_resolver(world):
     environments, actions = {"Orders"}, COMPLEXITY_ACTIONS
-    assert parse_decision(_decision_with(world), world.folder, environments, actions).action == "decompose"
-    no_chain = {key: value for key, value in REGRESSION.items() if key != "chain"}
-    with pytest.raises(ValueError, match="regression.chain"):
-        parse_decision(_decision_with(world, regression=no_chain), world.folder, environments, actions)
-    with pytest.raises(ValueError, match="regression witness"):
-        parse_decision(_decision_with(world, regression=None), world.folder, environments, actions)
+    decision = parse_decision(_decision_with(world, regression={"calls": []}), world.folder, environments, actions)
+    # The critique writes no witness for decompose; validation derives it from the references
+    assert decision.decompose == SPLIT and decision.regression is None
+    for spec in (None, {"tools": []}, {"tools": ["orders_get_order"], "resolver": "orders_get_order"},
+                 {"tools": "orders_get_order", "resolver": "orders_get_shipment"}):
+        with pytest.raises(ValueError, match="Decompose requires decompose"):
+            parse_decision(_decision_with(world, decompose=spec), world.folder, environments, actions)
 
 
 def test_decompose_is_not_a_defect_action(world):
@@ -457,7 +383,7 @@ class Shop:
         """Cancel an order."""
         return {"ok": self._audit(), "id": self._load(order_id)}
 '''
-    decompose = SimpleNamespace(action="decompose", regression={"calls": [{"tool": "shop_get_order", "arguments": {}}]})
+    decompose = SimpleNamespace(action="decompose", decompose={"tools": ["shop_get_order"], "resolver": "shop_get_line"})
     # _load is shared with cancel_order, so changing it would change a write tool's result too
     assert revision_scope("Shop", source, decompose) == {"get_order", "_fmt", "_unused"}
     # evo445: an extend reused a private helper no tool called; editing dead code changes no behavior
@@ -471,12 +397,122 @@ class Shop:
     assert revision_scope("Shop", dispatched, SimpleNamespace(action="extend", regression={})) == set()
 
 
-def test_witness_problem_checks_the_shortcut_on_the_baseline_before_any_revision(world):
+def test_witness_problem_rejects_a_repair_witness_that_already_holds(world):
     source = BEFORE.encode()
-    assert witness_problem(world.folder, "Orders", source, REGRESSION, "decompose") == ""
-    wrong = {**REGRESSION, "assertions": [{**SHOWS_STATUS, "equals": "delivered"}]}
-    problem = witness_problem(world.folder, "Orders", source, wrong, "decompose")
-    assert "must pass on the published environment" in problem and '"observed": "shipped"' in problem
-    # A repair witness that already holds witnesses no defect
-    assert "must fail on the published environment" in witness_problem(world.folder, "Orders", source,
-                                                                        REGRESSION, "repair")
+    shipped = {"initial_state": WORLD, "calls": [GET_ORDER],
+               "assertions": [{"target": "result", "call": 0, "path": "/shipment_status", "equals": "shipped"}]}
+    problem = witness_problem(world.folder, "Orders", source, shipped, "repair")
+    assert "must fail on the published environment" in problem and '"observed": "shipped"' in problem
+    delivered = {**shipped, "assertions": [{**shipped["assertions"][0], "equals": "delivered"}]}
+    assert witness_problem(world.folder, "Orders", source, delivered, "repair") == ""
+
+
+def test_correct_decompose_reaches_every_lost_value_through_the_resolver(referenced):
+    report = _validate(referenced)
+    assert report["passed"], report
+    # get_order on the opening and final worlds each lost the shipment's values
+    assert report["decomposition"] == {"calls": 2, "lost": 2}
+    assert report["checks"]["regression"] == "passed" and report["reference_replays"] == 1
+
+
+def test_decompose_without_saved_references_has_nothing_to_check(world):
+    report = _validate(world)
+    assert not report["passed"] and "nothing moved" in report["reason"]
+
+
+def test_a_candidate_that_keeps_the_embedded_record_is_rejected(referenced):
+    kept = AFTER.replace('"note": order.note, "shipment_id": order.shipment_id}',
+                         '"note": order.note, "shipment_id": order.shipment_id, "shipment_status": "shipped", '
+                         '"shipment_tracking": "TRK-88231"}')
+    report = _validate(referenced, candidate=replace(referenced.candidate, source=kept.encode()))
+    assert not report["passed"] and "nothing moved" in report["reason"]
+
+
+def test_a_resolver_that_loses_values_is_rejected(referenced):
+    # AirCargo evo439: a resolver keyed so that it returns another parent's record
+    partial = AFTER.replace('return {"id": shipment.id, "status": shipment.status, "tracking": shipment.tracking}',
+                            'return {"id": shipment.id, "status": shipment.status}')
+    report = _validate(referenced, candidate=replace(referenced.candidate, source=partial.encode()))
+    assert not report["passed"] and "does not reach" in report["reason"] and "TRK-88231" in report["reason"]
+
+
+def test_a_resolver_that_does_not_take_the_returned_id_is_no_hop(referenced):
+    # UCC evo444: the "chain" re-read the subject by an argument it already had
+    by_order = AFTER.replace("def get_shipment(self, shipment_id: str)", "def get_shipment(self, order_id: str)").replace(
+        "shipment_id: Shipment identifier.", "order_id: Order identifier.").replace(
+        "if item.id == shipment_id", "if item.id == self._order(order_id).shipment_id")
+    report = _validate(referenced, candidate=replace(referenced.candidate, source=by_order.encode()))
+    assert not report["passed"] and "must take an id that orders_get_order now returns" in report["reason"]
+
+
+LIST_ORDERS = '''
+    @tool
+    def list_orders(self) -> dict:
+        """List orders with their shipment tracking.
+
+        Returns:
+            Every order.
+        """
+        return {"data": [{"id": order.id, "tracking": %s} for order in self.config.orders]}
+'''
+TRACKING = "next(item.tracking for item in self.config.shipments if item.id == order.shipment_id)"
+
+
+def test_another_read_that_still_hands_over_the_record_is_a_bypass(referenced):
+    # DrinkingWater evo444: list_sample_collections still returned what get_sample_collection stopped embedding
+    before = _source(BEFORE_READS + LIST_ORDERS % TRACKING)
+    after = _source(AFTER_READS + LIST_ORDERS % TRACKING)
+    report = validate_candidate(referenced.folder, "Orders", before, replace(referenced.candidate, source=after),
+                                referenced.decision, referenced.staging, [])
+    assert not report["passed"] and "orders_list_orders" in report["reason"] and "skips the new hop" in report["reason"]
+    # Decomposing the list too closes the bypass
+    closed = _source(AFTER_READS + LIST_ORDERS % "order.shipment_id")
+    both = replace(referenced.decision, decompose={**SPLIT, "tools": ["orders_get_order", "orders_list_orders"]})
+    report = validate_candidate(referenced.folder, "Orders", before, replace(referenced.candidate, source=closed),
+                                both, referenced.staging, [])
+    assert report["passed"], report
+
+
+def test_decompose_problem_checks_the_tools_against_the_published_source_and_references(referenced):
+    source = BEFORE.encode()
+    assert decompose_problem(referenced.folder, "Orders", source, SPLIT) == ""
+    assert "existing read tools" in decompose_problem(referenced.folder, "Orders", source,
+                                                      {**SPLIT, "tools": ["orders_add_note"]})
+    assert "must be a read tool" in decompose_problem(referenced.folder, "Orders", source,
+                                                      {**SPLIT, "resolver": "orders_add_note"})
+
+
+def test_decompose_problem_names_the_reads_the_references_call(world):
+    problem = decompose_problem(world.folder, "Orders", BEFORE.encode(), SPLIT)
+    assert "No saved reference in this batch calls" in problem
+
+
+def test_an_environment_is_decomposed_once_per_run(referenced):
+    from src.utils.provenance import run_id
+    judge = referenced.config.judge_folder / "Orders.json"
+    judge.write_text(json.dumps({"revisions": [{"action": "decompose", "run_id": run_id()}]}))
+    gen = _bare(referenced.config)
+    gen._critique = lambda *_: pytest.fail("an environment already decomposed in this run was critiqued")
+    result = asyncio.run(gen.evolve(referenced.folder))
+    assert result.outcome == "unchanged" and "Already decomposed in this run: Orders" in result.reason
+
+
+def test_changing_an_existing_tool_parameter_is_rejected(world):
+    changed = AFTER.replace("def get_order(self, order_id: str)", "def get_order(self, order_id: str, verbose: bool = False)").replace(
+        "            order_id: Order identifier.\n        \"\"\"\n        order = self._order(order_id)\n        if order is None:\n            return {\"error\": \"unknown order\"}\n        return",
+        "            order_id: Order identifier.\n            verbose: Unused flag.\n        \"\"\"\n        order = self._order(order_id)\n        if order is None:\n            return {\"error\": \"unknown order\"}\n        return")
+    assert "verbose: Unused" in changed
+    report = _validate(world, candidate=replace(world.candidate, source=changed.encode()))
+    assert not report["passed"] and "changed parameters of orders_get_order" in report["reason"]
+
+
+def test_changing_the_state_schema_is_rejected(world):
+    changed = HEADER % ("    priority: int = 0\n", AFTER_READS, "note")
+    report = _validate(world, candidate=replace(world.candidate, source=changed.encode()))
+    assert not report["passed"] and "changed the state schema" in report["reason"]
+
+
+def test_decompose_may_not_add_a_write_tool(world):
+    changed = AFTER.replace("def get_shipment", "def set_shipment")
+    report = _validate(world, candidate=replace(world.candidate, source=changed.encode()))
+    assert not report["passed"] and "may add read tools only" in report["reason"]

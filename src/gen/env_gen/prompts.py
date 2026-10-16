@@ -655,16 +655,18 @@ Actions:
   input, a closed constant table or vocabulary missing values tasks need, a value computed wrongly
   (such as an amount that is always 0), or an error message that does not name the valid values.
   Tools, parameters and the state schema stay unchanged.
-- description: a docstring or type hint misleads callers (wrong units, formats, defaults, valid
+- clarify: a docstring or type hint misleads callers (wrong units, formats, defaults, valid
   values). Only docstrings and type hints change; names never change.
-- extend: state that tasks need exists but no tool reads it. Add read tools (get_/list_/search_...)
-  that return existing state; never a write tool, a new state field or a changed existing tool.
-- request_env: tasks need an institution or system this ecosystem lacks entirely. Name the new
+- extend: tasks need an operation the environment lacks: no tool reads state they need, or no tool
+  performs a step the real system supports (e.g. replacing an expiring bond). Add read or write tools
+  over the existing state fields; never a new state field or a changed existing tool.
+- request: tasks need an institution or system this ecosystem lacks entirely. Name the new
   environment (CamelCase) and its responsibilities; it is recorded for EnvGen, not built here.
-- decompose (complexity mode): a read tool's result embeds a related record (or values copied from
-  it) that the reference used, e.g. an order embedding its shipment's status. The edited tool returns
-  the related record's id instead, and a read tool resolves that id (added if none exists). Parameters,
-  write tools and the state schema never change.
+- decompose (complexity mode): read tools embed a related record (or values copied from it) that the
+  reference used, e.g. an order embedding its shipment's status. The edited tools return the related
+  record's id instead, and a resolver read tool returns the record for that id (added if none
+  exists). Name every read tool that hands over the record for the same subject, list tools
+  included, or the solver skips the new hop. Parameters, write tools and the state schema never change.
 - unchanged: anything else, including insufficient evidence.
 
 Each environment lists every tool's signature; for tools the evidence names it also gives their
@@ -673,12 +675,15 @@ sketch entries. Base an edit on that code, not on guesses about code you were no
 
 Return one <decision> JSON object with these fields:
 action: one of the input's actions (unchanged is always allowed)
-environment: one supplied environment name; the new name for request_env; null for unchanged
+environment: one supplied environment name; the new name for request; null for unchanged
 reason: concrete explanation
 evidence: [{"path": "relative/path/in/the/batch", "detail": "observed evidence"}]
-required_behavior: [intended publicly specified behavior; for extend each new tool's name and result]
+required_behavior: [intended publicly specified behavior; for extend each new tool's name and effect]
 preserve: [behavior/contracts that must remain unchanged]
-regression: null for unchanged/description/request_env, otherwise {
+decompose: for decompose only, {"tools": ["environmentname_tool", ...], "resolver": "environmentname_tool"};
+  validation re-runs the references' calls to these tools on their saved worlds: they must lose
+  values, return ids the resolver takes, and the resolver must return every lost value
+regression: for repair and extend only (null otherwise) {
   "initial_state": {"EnvironmentName": {...}},
   "calls": [{"tool": "environmentname_tool", "arguments": {...}}],
   "assertions": [{"target": "result", "call": 0, "path": "/field", "equals": value},
@@ -688,10 +693,6 @@ Regression initial_state may be {} to use frozen default worlds, or "saved" for 
 latest saved world (where its last phase started); prefer these to writing a state. Calls are ordinary public
 tools, never Author tools; an extend witness calls the new tool. Assertions use JSON pointers
 (empty path means the whole value), with exact intended values derived from the existing
-contract, not guessed desired outputs. For repair and extend the same witness must fail on the
-baseline and pass on the edited candidate. For decompose, calls invoke only the decomposed tool and
-assertions read the embedded value: they pass on the baseline and fail on the candidate; add
-"chain": {"calls": [...], "assertions": [...]} that reaches the same value on the candidate through
-the decomposed tool and the resolving tool. Chain assertions restate the shortcut's values; assert
-nothing else you have not seen. Never emit Python.
+contract, not guessed desired outputs. The same witness must fail on the baseline and pass on the
+edited candidate; a new write tool's witness asserts the state it changes. Never emit Python.
 """

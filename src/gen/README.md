@@ -69,7 +69,7 @@ python scripts/gen/run_envgen.py --evolve tasks/<batch_a> tasks/<batch_b> --dry-
 python scripts/gen/run_envgen.py --requests tasks   # build systems evolution requested
 ```
 
-See [evolution](env_gen/EVOLVE.md) for actions (repair, description, extend, request_env, decompose),
+See [evolution](env_gen/EVOLVE.md) for actions (repair, clarify, extend, request, decompose),
 validation and publication.
 
 These are separate development and maintenance commands. Ecosystem membership
