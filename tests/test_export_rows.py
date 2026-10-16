@@ -83,28 +83,45 @@ def test_exported_rows_carry_clock_and_identity():
     assert system.endswith(f"Current time: {start}") and meta["start_time"] == start
     assert meta["environment_config_path"] == f"task/{TASK.name}/lifecycle.json"
     assert meta["qualification"]["grade_fcn_sha256"] and row["id"] == f"{sample['id']}:{meta['phase_id']}"
-    assert meta["difficulty"]["level"] in {"easy", "medium", "hard", "unknown"}
+    assert meta["difficulty"]["level"] in {"easy", "medium", "hard"}
     assert log.counts["exported"] >= 1
 
 
-def test_difficulty_prefers_the_assessment_band_then_the_probe():
+def _trajectory(*calls):
+    return [{"role": "assistant", "tools": [{"name": name, "arguments": args}]} for name, args in calls]
+
+
+def test_difficulty_comes_from_the_references_write_work_not_the_probe():
     from src.data.process_data import _task_difficulty
-    spec = {"checks": [{"id": "a"}, {"id": "b"}, {"id": "c"}], "levers": [{"lever": "affected_set"}]}
-    reference = {"trajectory": []}
-    probe = {"solved": False, "termination": "assistant_final", "failed_checks": ["a"], "calls": 7}
-    task = {"spec": spec, "construction": {"solver_probe": probe}}
-    assert _task_difficulty(task, reference)["level"] == "medium"
-    task["construction"]["solver_probe"] = {**probe, "failed_checks": ["a", "b"]}
-    assert _task_difficulty(task, reference)["level"] == "hard"
-    task["construction"]["solver_probe"] = {**probe, "solved": True, "failed_checks": []}
-    assert _task_difficulty(task, reference) | {} == {
-        "level": "easy", "source": "solver_probe", "solver_probe": "solved", "probe_failed_checks": 0,
-        "probe_calls": 7, "checks": 3, "reference_calls": 0, "levers": ["affected_set"],
+    spec = {"checks": [{"id": "a"}, {"id": "b"}], "levers": [{"lever": "affected_set"}]}
+    reads = [("Crm_get_account", {"account_id": "ACC-1"})] * 6
+    write = ("Crm_update_account", json.dumps({"account_id": "ACC-1", "status": "closed", "note": "ok", "flag": True}))
+    task = {"spec": spec, "construction": {"solver_probe": {"solved": True, "failed_checks": [], "calls": 3}}}
+    # The string arguments decode; the short value and the bool carry no write work
+    assert _task_difficulty(task, {"trajectory": _trajectory(*reads, write)}) == {
+        "level": "easy", "source": "structure", "calls": 7, "writes": 1, "write_values": 2,
+        "checks": 2, "reference_calls": 7, "levers": ["affected_set"],
     }
-    task["construction"]["assessments"] = [{"band": "very_hard"}]
-    assert _task_difficulty(task, reference)["source"] == "assessment"
-    assert _task_difficulty(task, reference)["level"] == "hard"
-    assert _task_difficulty({"spec": spec, "construction": {}}, reference)["level"] == "unknown"
+    assert _task_difficulty({"spec": spec}, {"trajectory": []})["level"] == "easy"
+
+
+def test_difficulty_levels_split_on_calls_and_write_values():
+    from src.gen.query_gen.complexity import difficulty_level
+    assert difficulty_level({"calls": 5, "write_values": 40}) == "easy"
+    assert difficulty_level({"calls": 6, "write_values": 6}) == "easy"
+    assert difficulty_level({"calls": 6, "write_values": 7}) == "medium"
+    assert difficulty_level({"calls": 6, "write_values": 20}) == "medium"
+    assert difficulty_level({"calls": 6, "write_values": 21}) == "hard"
+
+
+def test_profile_counts_nested_write_values_and_skips_reads():
+    from src.gen.query_gen.complexity import reference_profile
+    trajectory = _trajectory(
+        ("Desk_check_in_guest", {"guest": {"id": "G-17", "rooms": ["R-101", "R-102"]}, "count": 2}),
+        ("Desk_check_availability", {"room": "R-101"}),
+        ("Desk_list_rooms", {}),
+    )
+    assert reference_profile(trajectory) == {"calls": 3, "writes": 1, "write_values": 3}
 
 
 def test_bundled_rows_resolve_to_their_own_env_snapshots(tmp_path, monkeypatch):

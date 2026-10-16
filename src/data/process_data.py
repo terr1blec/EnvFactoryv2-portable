@@ -10,6 +10,7 @@ from src.data.task_bundle import LIFECYCLE, assessment_verdict
 from src.gen.evidence import current_time_note
 from src.gen.query_gen.prompts import REFERENCE_ASSISTANT_PROMPT as INSTRUCTION
 from src.gen.grade_gen.evidence import candidate_input_identity, qualification_problem
+from src.gen.query_gen.complexity import difficulty_level, reference_profile
 from src.gen.query_gen.execute import probe_outcome
 from src.gen.query_gen.query import load_turn, render_turns
 from src.tools.tool_manager import ToolManager
@@ -281,29 +282,14 @@ def _task_metrics(task: dict, reference: dict) -> dict:
     }
 
 
-_BAND_LEVELS = {"easy": "easy", "mixed": "medium", "very_hard": "hard"}
-
-
 def _task_difficulty(task: dict, reference: dict) -> dict:
-    """One difficulty label for curricula: a multi-trial assessment band, else the one-attempt solver probe."""
-    construction = task.get("construction") or {}
-    checks = len((task.get("spec") or {}).get("checks") or [])
-    probe = construction.get("solver_probe") or {}
-    outcome = probe_outcome(probe)
-    bands = [run["band"] for run in construction.get("assessments") or [] if run.get("band") in _BAND_LEVELS]
-    if bands:
-        level, source = _BAND_LEVELS[bands[-1]], "assessment"
-    elif outcome == "solved":
-        level, source = "easy", "solver_probe"
-    elif outcome == "failed":
-        # A probe that still met most checks missed a detail; one that met few found the task hard
-        level, source = "medium" if 2 * len(probe.get("failed_checks") or []) < checks else "hard", "solver_probe"
-    else:
-        level, source = "unknown", None
+    """One difficulty label for curricula, from the work the judged reference does."""
+    trajectory = reference.get("trajectory") or []
+    profile = reference_profile(trajectory)
     return {
-        "level": level, "source": source, "solver_probe": outcome,
-        "probe_failed_checks": len(probe.get("failed_checks") or []), "probe_calls": probe.get("calls"),
-        "checks": checks, "reference_calls": len(_gold_tool_calls(reference.get("trajectory") or [])),
+        "level": difficulty_level(profile), "source": "structure", **profile,
+        "checks": len((task.get("spec") or {}).get("checks") or []),
+        "reference_calls": len(_gold_tool_calls(trajectory)),
         "levers": [lever.get("lever") for lever in (task.get("spec") or {}).get("levers") or []],
     }
 

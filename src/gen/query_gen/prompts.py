@@ -148,8 +148,7 @@ at binding.
 Put difficulty in what the world determines. An obligation that documented policy, tool
 documentation or the records settle may stay unstated in the request: Propose grounds it in that
 public basis and the solver must find it. Only what the user alone decides must be requested.
-Earlier tasks show their levers and what an ordinary solver did with them: do not rebuild what it
-found easy, and treat the checks it failed as what is genuinely hard. A larger set of records
+Earlier tasks show their levers: do not rebuild the same task. A larger set of records
 handled the same way, or more checks, is breadth, not difficulty.
 
 # Checks
