@@ -105,13 +105,18 @@ def test_difficulty_comes_from_the_references_write_work_not_the_probe():
     assert _task_difficulty({"spec": spec}, {"trajectory": []})["level"] == "easy"
 
 
-def test_difficulty_levels_split_on_calls_and_write_values():
+def test_difficulty_levels_score_write_work_and_checks():
     from src.gen.query_gen.complexity import difficulty_level
-    assert difficulty_level({"calls": 5, "write_values": 40}) == "easy"
-    assert difficulty_level({"calls": 6, "write_values": 6}) == "easy"
-    assert difficulty_level({"calls": 6, "write_values": 7}) == "medium"
-    assert difficulty_level({"calls": 6, "write_values": 20}) == "medium"
-    assert difficulty_level({"calls": 6, "write_values": 21}) == "hard"
+    # Write work: a short reference or few write values scores 0, 21+ values 2, else 1
+    assert difficulty_level({"calls": 5, "write_values": 40}, 2) == "easy"
+    assert difficulty_level({"calls": 5, "write_values": 40}, 3) == "easy"
+    assert difficulty_level({"calls": 6, "write_values": 6}, 6) == "easy"
+    assert difficulty_level({"calls": 6, "write_values": 7}, 2) == "easy"
+    # Three or more checks add a point
+    assert difficulty_level({"calls": 6, "write_values": 7}, 3) == "medium"
+    assert difficulty_level({"calls": 6, "write_values": 21}, 2) == "medium"
+    assert difficulty_level({"calls": 6, "write_values": 20}, 6) == "medium"
+    assert difficulty_level({"calls": 6, "write_values": 21}, 3) == "hard"
 
 
 def test_profile_counts_nested_write_values_and_skips_reads():

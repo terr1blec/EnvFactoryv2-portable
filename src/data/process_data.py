@@ -286,9 +286,9 @@ def _task_difficulty(task: dict, reference: dict) -> dict:
     """One difficulty label for curricula, from the work the judged reference does."""
     trajectory = reference.get("trajectory") or []
     profile = reference_profile(trajectory)
+    checks = len((task.get("spec") or {}).get("checks") or [])
     return {
-        "level": difficulty_level(profile), "source": "structure", **profile,
-        "checks": len((task.get("spec") or {}).get("checks") or []),
+        "level": difficulty_level(profile, checks), "source": "structure", **profile, "checks": checks,
         "reference_calls": len(_gold_tool_calls(trajectory)),
         "levers": [lever.get("lever") for lever in (task.get("spec") or {}).get("levers") or []],
     }

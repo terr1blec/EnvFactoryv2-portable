@@ -27,7 +27,7 @@ The user request authorizes the work; Design goal IDs organize its verification.
 CHECK_KINDS = ("subgoal", "constraint")
 EVIDENCE_KINDS = ("state", "report", "preservation") # "report" loads legacy packets only
 AUTHORED_EVIDENCE_KINDS = ("state", "preservation") # Graders read tool use and state, never the reply
-MAX_CHECKS = 5 # Authoring bound; six-check specs qualified 2/7 graders vs 8/12 (it1)
+MAX_CHECKS = 6 # Authoring bound; raised from 5 on Oct 16 for difficulty (early it1 six-check specs qualified 2/7)
 MIN_LEVERS = 2
 MAX_LEVERS = 4
 # Design's difficulty rubric: request levers shape the wording, world levers bind to real records

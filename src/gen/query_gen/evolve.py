@@ -1,4 +1,4 @@
-"""Evolve an easy judged task into a harder child before GradeGen; the parent's own solution is the witness."""
+"""Evolve an easy or medium judged task into harder children before GradeGen; each parent's own solution is the witness."""
 from __future__ import annotations
 
 import json
@@ -91,12 +91,23 @@ async def _witness(gen, context: QueryGenContext, parent: Task, child: Task, ope
     return "" if kept and any(not labels[check_id] for check_id in named) else "W2"
 
 
-async def evolve(gen, context: QueryGenContext, parent: Task) -> Task:
+async def evolve(gen, context: QueryGenContext, task: Task) -> Task:
+    """Up to `max_task_evolve` rounds; an evolved child is the next round's parent, and a kept parent ends them."""
+    for _ in range(gen.config.max_task_evolve):
+        child = await evolve_round(gen, context, task)
+        if child is task:
+            break
+        task = child
+    return task
+
+
+async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
     """One evolution round for a gated parent; the parent stays selected unless a child passes every witness."""
     turn = context.current_turn
     profile = reference_profile(parent.reference.trajectory)
-    record = parent.construction["evolution"] = {"role": "parent", "profile": profile, "level": difficulty_level(profile)}
-    if record["level"] not in gen.config.evolve_levels:
+    record = parent.construction.setdefault("evolution", {"role": "parent"})
+    record.update(profile=profile, level=difficulty_level(profile, len(parent.spec.checks)))
+    if record["level"] not in gen.config.task_evolve_levels:
         return parent
     headroom = {"checks": MAX_CHECKS - len(parent.spec.checks), "calls": gen.config.max_plan_calls - profile["calls"]}
     record["headroom"] = headroom
@@ -119,7 +130,7 @@ async def evolve(gen, context: QueryGenContext, parent: Task) -> Task:
             record["outcome"] = "no_supported_change"
             return parent
         spec, operator = proposal
-        record["operator"] = operator
+        record["child_operator"] = operator
         child = await gen.construct_task(context, spec=spec, start_plan=propose.start_plan(parent))
         if child is None:
             record["outcome"] = "child_failed"
@@ -128,8 +139,9 @@ async def evolve(gen, context: QueryGenContext, parent: Task) -> Task:
         child_profile = reference_profile(child.reference.trajectory)
         witness: dict = {}
         child.construction["evolution"] = {
-            "role": "child", "parent": parent.candidate_index, "operator": operator,
-            "profile": child_profile, "level": difficulty_level(child_profile), "witness": witness,
+            "role": "child", "parent": parent.candidate_index, "round": record.get("round", 0) + 1,
+            "operator": operator, "profile": child_profile,
+            "level": difficulty_level(child_profile, len(child.spec.checks)), "witness": witness,
         }
         failed = await _witness(gen, context, parent, child, operator, witness)
         record["outcome"] = f"witness_failed:{failed}" if failed else "evolved"
@@ -142,5 +154,6 @@ async def evolve(gen, context: QueryGenContext, parent: Task) -> Task:
         gen.logger.logger.warning("⚠️ Evolve failed, keeping the parent: %s: %s", type(exc).__name__, exc)
     finally:
         turn.best_task = chosen
-        gen.logger.logger.info("🧬 Evolve | %s | candidate %d", record.get("outcome"), chosen.candidate_index)
+        gen.logger.logger.info("🧬 Evolve | round %d | %s | candidate %d",
+                               record.get("round", 0) + 1, record.get("outcome"), chosen.candidate_index)
     return chosen

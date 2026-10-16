@@ -6,7 +6,7 @@ Review compares the request with the frozen Design and asks three questions no j
 
 The construction contracts share the same Design check IDs:
 
-- **Design:** `{goal, rationale, levers: [{lever, realization}], checks: [{id, intent, evidence_kind, mistake}]}` with 1-5 checks of kind `state` or `preservation` (the final reply is not graded; stored `report` checks load but are not gradable) and at least one state check, and 2-4 distinct levers (stored specs are not re-bounded). `kind` is derived: a preservation check is a constraint, every other check a subgoal; stored specs keep their `kind`, and a stored `depends_on` is dropped on load; a stored `required_evidence` loads but is never authored or read. This is the sole design artifact; Propose cannot edit it, but must realize every lever or reject naming it.
+- **Design:** `{goal, rationale, levers: [{lever, realization}], checks: [{id, intent, evidence_kind, mistake}]}` with 1-6 checks of kind `state` or `preservation` (the final reply is not graded; stored `report` checks load but are not gradable) and at least one state check, and 2-4 distinct levers (stored specs are not re-bounded). `kind` is derived: a preservation check is a constraint, every other check a subgoal; stored specs keep their `kind`, and a stored `depends_on` is dropped on load; a stored `required_evidence` loads but is never authored or read. This is the sole design artifact; Propose cannot edit it, but must realize every lever or reject naming it.
 - **Propose:** `{task: {request, reference_reply}, tool_calls: [{id, tool, arguments}], evidence: {check_id: {task_description?, basis?}}}` with at least one of the two. `task_description` quotes a span of `request` (whitespace and letter case ignored; `...` may join ordered spans), and every miss is reported at once; `basis` names the public source and rule of an implied obligation. Stored packets with `tool_calls_proof` still load for regrading. Tool arguments may refer to earlier results with `$from`.
 - **Review:** `{checks: [{check_id, verdict: ok|propose|design, problem}], levers: [{lever, leak}], unchecked_asks: [{quote, problem}]}`, one entry per check and lever. Leak and ask quotes must be exact request spans. The host derives acceptance and routed feedback. A leaked lever makes a task easier, not wrong: it gets a Propose repair, and once repairs run out a candidate whose only findings are leaks is accepted with `construction.lever_leaks`.
 - **Backward Judge:** `<decision>`, `<evidence>`, and `<check_results>` containing one Boolean for every Design check ID. Rejection also supplies `<owner>design or propose</owner>`.
@@ -84,14 +84,17 @@ Once the three judges pass, the task is solvable and GradeGen grades it; a quali
 advances the lifecycle to the next phase. No solver runs during generation.
 
 **Difficulty.** `complexity.reference_profile` measures the judged reference's work (calls, write
-calls, substantive write-argument values) and `difficulty_level` maps it to `easy` (≤5 calls or
-≤6 write values), `hard` (≥21 write values) or `medium`, thresholds fitted on the Oct 15
-Evalsystem learner outcomes. Export writes this level for every folder (`source: "structure"`).
+calls, substantive write-argument values). `difficulty_level` scores that work 0 (≤5 calls or ≤6
+write values), 2 (≥21 write values) or 1, adds a point for 3 or more checks, and maps a score of at
+most 1 to `easy`, 3 to `hard` and 2 to `medium`, fitted on the Oct 15 Evalsystem learner outcomes.
+Declared levers are recorded but not scored: adding them made the order less stable. Export writes
+this level for every folder (`source: "structure"`).
 
-**Evolution** (`evolve: true`, default off; `evolve_levels`, default `[easy]`) runs one round
-between the judges and GradeGen (`evolve.py`):
+**Evolution** (`max_task_evolve`, default 1, 0 disables; `task_evolve_levels`, default `[easy, medium]`)
+runs between the judges and GradeGen (`evolve.py`). Each round evolves the last accepted child; a
+round that keeps its parent ends evolution:
 
-1. A parent outside `evolve_levels`, or with no call headroom, is kept without a model call.
+1. A parent outside `task_evolve_levels`, or with no call headroom, is kept without a model call.
 2. Design (`design.evolve_design`) sees the parent spec, request, executed calls, headroom and the
    planted complications marked used/unused, and answers one operator or `<no_change>`:
    `depth` adds a check whose write needs a value the parent's work produced; `breadth` widens a
@@ -104,8 +107,9 @@ between the judges and GradeGen (`evolve.py`):
    executed under the child request, pass every unnamed check and fail a named one (Backward
    Judge, one fresh rerun on a disagreement).
 5. The child is selected only if every witness holds; otherwise, or on any error, the parent is
-   graded. `construction.evolution` records role, profile, level, operator, outcome and witness,
-   and EnvGen's evidence skips evolution candidates.
+   graded. `construction.evolution` records role, profile and level; a parent its outcome,
+   headroom and `child_operator`; a child its parent, round, operator and witness. Every child
+   candidate is tagged, so EnvGen's evidence skips them.
 
 **Older folders.** Batches from Oct 12–16 may hold `construction.json` `assessments` (solver
 trial runs) and `assessment_review` (`{verdict: keep|drop, note, at}`). Export still honors them:

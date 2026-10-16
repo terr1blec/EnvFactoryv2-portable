@@ -24,6 +24,7 @@ def count_tool_calls(trajectory: list[dict]) -> int:
 
 # Fitted on the Oct 15 Evalsystem learner outcomes (docs/2026-10-16/plan/task_evolution_before_gradegen.md §6)
 EASY_CALLS, EASY_WRITE_VALUES, HARD_WRITE_VALUES = 5, 6, 21
+MANY_CHECKS = 3 # Three or more checks add one point; declared levers made the order worse (Oct 16 implementation plan)
 DIFFICULTY_LEVELS = ("easy", "medium", "hard")
 
 
@@ -52,8 +53,11 @@ def reference_profile(trajectory: list[dict]) -> dict:
     return {"calls": len(calls), "writes": len(writes), "write_values": len(values)}
 
 
-def difficulty_level(profile: dict) -> str:
-    """Easy wins ties: a short reference is easy however many values it writes."""
+def difficulty_level(profile: dict, checks: int) -> str:
+    """Write work (0-2 points) plus one point for many checks: at most 1 is easy, 3 is hard."""
     if profile["calls"] <= EASY_CALLS or profile["write_values"] <= EASY_WRITE_VALUES:
-        return "easy"
-    return "hard" if profile["write_values"] >= HARD_WRITE_VALUES else "medium"
+        work = 0
+    else:
+        work = 2 if profile["write_values"] >= HARD_WRITE_VALUES else 1
+    score = work + (checks >= MANY_CHECKS)
+    return "easy" if score <= 1 else "hard" if score == 3 else "medium"

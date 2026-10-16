@@ -81,9 +81,9 @@ class QueryGenConfig(GenConfig):
     max_designs: int = 3 # Design drafts per phase; each gets one Propose plus max_repairs repairs
     max_repairs: int = 2 # Propose repairs per Design before it is redesigned
 
-    # Task evolution: one child of an easy judged task, before GradeGen
-    evolve: bool = False
-    evolve_levels: tuple = ("easy",) # Difficulty levels whose parents are evolved
+    # Task evolution before GradeGen: each round evolves the last accepted child
+    max_task_evolve: int = 1 # Evolution rounds per phase; 0 disables
+    task_evolve_levels: tuple = ("easy", "medium") # Difficulty levels whose parents are evolved
 
     # File management
     environment_config_path: str = "configs/environment_config.json"
@@ -105,9 +105,11 @@ class QueryGenConfig(GenConfig):
             raise ValueError("max_repeated_results must be positive.")
         if not 1 <= self.max_plan_calls <= self.max_interaction_steps:
             raise ValueError("Step budgets must satisfy 1 <= max_plan_calls <= max_interaction_steps.")
-        self.evolve_levels = tuple(self.evolve_levels)
-        if not set(self.evolve_levels) <= set(DIFFICULTY_LEVELS):
-            raise ValueError(f"evolve_levels must be drawn from {DIFFICULTY_LEVELS}.")
+        if type(self.max_task_evolve) is not int or self.max_task_evolve < 0:
+            raise ValueError("max_task_evolve must be a non-negative integer.")
+        self.task_evolve_levels = tuple(self.task_evolve_levels)
+        if not set(self.task_evolve_levels) <= set(DIFFICULTY_LEVELS):
+            raise ValueError(f"task_evolve_levels must be drawn from {DIFFICULTY_LEVELS}.")
         self.environment_config_path = Path(self.environment_config_path)
         self.save_folder = Path(self.save_folder)
         self.save_folder.mkdir(parents=True, exist_ok=True)
@@ -336,7 +338,7 @@ class QueryGen(Gen):
         """Run Design -> Propose -> reference -> Review and two Judges with repair, evolve, then grade and commit."""
         task = await self.construct_task(context)
         if task is not None:
-            if self.config.evolve:
+            if self.config.max_task_evolve:
                 task = await evolve.evolve(self, context, task)
             await self._grade_for_commit(context, task)
             await self._commit_turn(context, len(context.turns))
@@ -388,6 +390,8 @@ class QueryGen(Gen):
                 candidate_index=len(turn.tasks),
                 covered=[pending[0].id],
                 spec=design_spec,
+                # Child rejections test the evolved spec, not the environment: EnvGen evidence skips them
+                construction={"evolution": {"role": "child"}} if fixed else {},
             )
             turn.tasks.append(task)
             fixable = False # A mechanical plan failure or a propose-owned judge finding

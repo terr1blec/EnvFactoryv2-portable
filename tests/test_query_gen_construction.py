@@ -35,7 +35,7 @@ from src.gen.query_gen.query import (
 )
 from src.gen.query_gen.run import QueryGen, QueryGenContext
 from src.gen.task_contract import (
-    load_task_spec, parse_proposal, parse_task_spec, validate_check_results,
+    MAX_CHECKS, load_task_spec, parse_proposal, parse_task_spec, validate_check_results,
 )
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError
 
@@ -551,7 +551,7 @@ def test_construct_redesigns_only_for_design_owned_failures(monkeypatch):
         second.goal = "A revised reachable goal"
         proposal = {**_proposal(), "exploration": {"tool_calls": 1}}
         gen = SimpleNamespace(
-            config=SimpleNamespace(max_designs=3, max_repairs=2, evolve=False),
+            config=SimpleNamespace(max_designs=3, max_repairs=2, max_task_evolve=0),
             logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
             design_agent=SimpleNamespace(name="DesignAgent"),
             propose_agent=SimpleNamespace(name="ProposeAgent"),
@@ -609,7 +609,7 @@ def test_an_accepted_task_is_graded_once_and_committed_without_a_solver(monkeypa
         )],
     )
     gen = SimpleNamespace(
-        config=SimpleNamespace(max_designs=3, max_repairs=0, evolve=False),
+        config=SimpleNamespace(max_designs=3, max_repairs=0, max_task_evolve=0),
         logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
         design_agent=SimpleNamespace(name="DesignAgent"),
         propose_agent=SimpleNamespace(name="ProposeAgent"),
@@ -1659,8 +1659,8 @@ def test_authoring_bounds_check_count_and_report_checks_but_stored_specs_load():
 
     raw = {key: value for key, value in asdict(_design()).items() if key != "required_evidence"}
     check = {key: value for key, value in raw["checks"][0].items() if key != "kind"}
-    raw["checks"] = [{**check, "id": f"c{index}"} for index in range(6)]
-    parse_task_spec(raw) # A stored six-check spec still loads
+    raw["checks"] = [{**check, "id": f"c{index}"} for index in range(MAX_CHECKS + 1)]
+    parse_task_spec(raw) # A stored over-bound spec still loads
     with pytest.raises(ModelOutputValidationError, match="checks"):
         parse_task_spec(raw, authoring=True)
     # Graders never read the reply, so Design cannot author a report check; stored ones still load
@@ -1804,7 +1804,7 @@ def test_a_mechanical_plan_failure_gets_one_repair_without_a_redesign(monkeypatc
         )],
     )
     gen = SimpleNamespace(
-        config=SimpleNamespace(max_designs=1, max_repairs=0, evolve=False),
+        config=SimpleNamespace(max_designs=1, max_repairs=0, max_task_evolve=0),
         logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
         design_agent=SimpleNamespace(name="DesignAgent"),
         propose_agent=SimpleNamespace(name="ProposeAgent"),

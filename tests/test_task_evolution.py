@@ -57,17 +57,17 @@ def _task(index, spec, calls, query="Refund the late line."):
     )
 
 
-def _setup(parent_calls=PARENT_CALLS, levels=("easy",), max_plan_calls=20):
+def _setup(parent_calls=PARENT_CALLS, levels=("easy",), max_plan_calls=20, spec=None, rounds=1):
     context = QueryGenContext(config=None, id="test", scenarios=[Scenario(
         start_time="2026-01-01T00:00:00", phases=[Phase(id="phase", event=Event(description="Start"))],
         state={"Shop": {"orders": {"ORD-1": {"status": "late"}}}},
     )])
     turn = context.start_turn()
-    parent = _task(0, _spec(), parent_calls)
+    parent = _task(0, spec or _spec(), parent_calls)
     turn.tasks.append(parent)
     turn.best_task = parent
     gen = SimpleNamespace(
-        config=SimpleNamespace(evolve_levels=levels, max_plan_calls=max_plan_calls),
+        config=SimpleNamespace(task_evolve_levels=levels, max_plan_calls=max_plan_calls, max_task_evolve=rounds),
         logger=SimpleNamespace(logger=logging.getLogger("evolve-test")),
         design_agent=SimpleNamespace(name="DesignAgent"),
         backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
@@ -101,9 +101,10 @@ def _run(gen, context, parent):
     return asyncio.run(evolve_stage.evolve(gen, context, parent))
 
 
-def test_a_parent_outside_the_evolve_levels_makes_no_model_call(monkeypatch):
+def test_a_parent_outside_the_task_evolve_levels_makes_no_model_call(monkeypatch):
     calls = tuple(("Shop_refund_line", {"line_id": f"LN-{index}", "reason": "late delivery"}) for index in range(8))
-    gen, context, parent = _setup(calls)
+    # Medium write work and three checks make a medium parent
+    gen, context, parent = _setup(calls, spec=_spec(_check("a"), _check("b"), _check("c")))
     monkeypatch.setattr(design_stage, "evolve_design", AsyncMock(side_effect=AssertionError("no model call")))
     assert _run(gen, context, parent) is parent
     assert parent.construction["evolution"] == {
@@ -159,10 +160,34 @@ def test_a_harder_child_the_parents_solution_fails_is_selected(monkeypatch):
     assert judged == ["BackwardJudgeAgent:0:1:parent"]
     assert parent.construction["evolution"]["outcome"] == "evolved"
     assert child.construction["evolution"] == {
-        "role": "child", "parent": 0, "operator": DEPTH, "level": "easy",
+        "role": "child", "parent": 0, "round": 1, "operator": DEPTH, "level": "easy",
         "profile": {"calls": 4, "writes": 3, "write_values": 6},
         "witness": {"W3": True, "W4": True, "W2": {"refund": True, "notify": False}},
     }
+
+
+def test_an_evolved_child_is_the_next_rounds_parent_and_a_kept_parent_ends_the_rounds(monkeypatch):
+    gen, context, parent = _setup(rounds=3)
+    child = _child()
+
+    async def construct_task(context, *, spec, start_plan):
+        context.current_turn.tasks.append(child)
+        context.current_turn.best_task = child
+        return child
+    gen.construct_task = construct_task
+    design_mock = AsyncMock(side_effect=[(child.spec, DEPTH), None])
+    monkeypatch.setattr(design_stage, "evolve_design", design_mock)
+    monkeypatch.setattr(execute_stage, "execute_calls",
+                        lambda *args: (Attempt(termination_reason="assistant_final"), ""))
+    monkeypatch.setattr(execute_stage, "judge_backward", _labels({"refund": True, "notify": False})[0])
+
+    assert _run(gen, context, parent) is child and context.current_turn.best_task is child
+    # Round 2 evolves the child, finds no supported change and ends before a third round
+    assert design_mock.await_count == 2 and design_mock.await_args.args[2] is child
+    assert parent.construction["evolution"]["child_operator"] == DEPTH
+    record = child.construction["evolution"]
+    assert record["role"] == "child" and record["round"] == 1 and record["operator"] == DEPTH
+    assert record["outcome"] == "no_supported_change" and "child_operator" not in record
 
 
 @pytest.mark.parametrize("labels, failed", [
@@ -233,7 +258,7 @@ def test_child_spec_keeps_the_parent_and_changes_only_what_its_operator_names():
         (_answer({"name": "breadth", "check_ids": ["refund"]}, widened, keep, _check("notify")), "breadth widens"),
         (_answer(DEPTH, _check("refund"), _check("keep", "Changed"), _check("notify")), "keep their intent"),
         (_answer({"name": "rewrite", "check_ids": ["refund"]}, _check("refund"), keep), "<operator> must be"),
-        (_answer(DEPTH, _check("refund"), keep, *(_check(f"n{i}") for i in range(4))), "at most|checks"),
+        (_answer(DEPTH, _check("refund"), keep, *(_check(f"n{i}") for i in range(5))), "at most|checks"),
     ):
         with pytest.raises(ModelOutputValidationError, match=message):
             design_stage._child_spec(answer, parent)
@@ -241,7 +266,7 @@ def test_child_spec_keeps_the_parent_and_changes_only_what_its_operator_names():
 
 def _construct_gen(context, propose_mock, judge_mock):
     gen = SimpleNamespace(
-        config=SimpleNamespace(max_designs=3, max_repairs=2, evolve=False),
+        config=SimpleNamespace(max_designs=3, max_repairs=2, max_task_evolve=0),
         logger=SimpleNamespace(logger=logging.getLogger("evolve-test")),
         design_agent=SimpleNamespace(name="DesignAgent"), propose_agent=SimpleNamespace(name="ProposeAgent"),
         _discard_turn=lambda *args: pytest.fail("A child failure discarded the turn"),
@@ -269,6 +294,8 @@ def test_a_fixed_spec_child_skips_design_gets_one_repair_and_never_accepts_leaks
     assert propose_mock.await_count == 2 and context.current_turn.best_task is parent
     assert [call.kwargs["start_plan"] for call in propose_mock.await_args_list] == ["PLAN", "PLAN"]
     assert [task.candidate_index for task in context.current_turn.tasks] == [0, 1, 2]
+    # Failed children are tagged so EnvGen evidence never reads them as environment defects
+    assert [task.construction.get("evolution") for task in context.current_turn.tasks[1:]] == [{"role": "child"}] * 2
 
     # A Propose rejection of the child spec ends the round without a redesign
     propose_mock = AsyncMock(return_value={"rejection": {"reason": "unsupported_transition", "evidence": "x"}})
@@ -277,11 +304,13 @@ def test_a_fixed_spec_child_skips_design_gets_one_repair_and_never_accepts_leaks
     assert propose_mock.await_count == 1
 
 
-def test_evolve_levels_coerce_and_validate(tmp_path):
-    config = QueryGenConfig(save_folder=str(tmp_path / "tasks"), evolve_levels=["easy", "medium"])
-    assert config.evolve is False and config.evolve_levels == ("easy", "medium")
-    with pytest.raises(ValueError, match="evolve_levels"):
-        QueryGenConfig(save_folder=str(tmp_path / "tasks"), evolve_levels=["trivial"])
+def test_evolution_config_coerces_and_validates(tmp_path):
+    config = QueryGenConfig(save_folder=str(tmp_path / "tasks"), task_evolve_levels=["easy"])
+    assert config.max_task_evolve == 1 and config.task_evolve_levels == ("easy",)
+    assert QueryGenConfig(save_folder=str(tmp_path / "tasks")).task_evolve_levels == ("easy", "medium")
+    for field, value in (("task_evolve_levels", ["trivial"]), ("max_task_evolve", -1), ("max_task_evolve", True)):
+        with pytest.raises(ValueError, match=field):
+            QueryGenConfig(save_folder=str(tmp_path / "tasks"), **{field: value})
 
 
 def test_envgen_evidence_skips_evolution_candidates():
@@ -327,10 +356,10 @@ def test_evolve_design_shows_the_parent_and_marks_used_complications():
 def test_construct_grades_the_evolved_task_once(monkeypatch):
     _, context, parent = _setup()
     child = _child()
-    gen = SimpleNamespace(config=SimpleNamespace(evolve=True), construct_task=AsyncMock(return_value=parent),
+    gen = SimpleNamespace(config=SimpleNamespace(max_task_evolve=1), construct_task=AsyncMock(return_value=parent),
                           _grade_for_commit=AsyncMock(), _commit_turn=AsyncMock())
     monkeypatch.setattr(evolve_stage, "evolve", AsyncMock(return_value=child))
     assert asyncio.run(QueryGen.construct(gen, context)) is child
     gen._grade_for_commit.assert_awaited_once_with(context, child)
-    gen.config.evolve = False
+    gen.config.max_task_evolve = 0
     assert asyncio.run(QueryGen.construct(gen, context)) is parent
