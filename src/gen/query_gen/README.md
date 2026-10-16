@@ -81,25 +81,48 @@ Each check assesses its own requested outcome; one check's failure does not prop
 ## Task evolution
 
 Once the three judges pass, the task is solvable and GradeGen grades it; a qualified grader
-advances the lifecycle to the next phase. No solver runs during generation. The solver-based
-difficulty assessment and redesign loop (`max_evolve`) were removed on Oct 16; a solver-free
-evolution before GradeGen is planned.
+advances the lifecycle to the next phase. No solver runs during generation.
+
+**Difficulty.** `complexity.reference_profile` measures the judged reference's work (calls, write
+calls, substantive write-argument values) and `difficulty_level` maps it to `easy` (≤5 calls or
+≤6 write values), `hard` (≥21 write values) or `medium`, thresholds fitted on the Oct 15
+Evalsystem learner outcomes. Export writes this level for every folder (`source: "structure"`).
+
+**Evolution** (`evolve: true`, default off; `evolve_levels`, default `[easy]`) runs one round
+between the judges and GradeGen (`evolve.py`):
+
+1. A parent outside `evolve_levels`, or with no call headroom, is kept without a model call.
+2. Design (`design.evolve_design`) sees the parent spec, request, executed calls, headroom and the
+   planted complications marked used/unused, and answers one operator or `<no_change>`:
+   `depth` adds a check whose write needs a value the parent's work produced; `breadth` widens a
+   parent check to more records, one needing different handling. The host keeps every parent
+   check and rejects changes outside the named checks.
+3. `construct_task(spec=..., start_plan=...)` builds the child: no Design call, one Propose repair,
+   no leak acceptance, and a failure returns `None` instead of discarding the turn.
+4. Witness, cheapest first: W1 no forced leak acceptance; W3 more write work; W4 (depth) a new
+   write takes a `$from` value from a call the parent also made; W2 the parent's own calls,
+   executed under the child request, pass every unnamed check and fail a named one (Backward
+   Judge, one fresh rerun on a disagreement).
+5. The child is selected only if every witness holds; otherwise, or on any error, the parent is
+   graded. `construction.evolution` records role, profile, level, operator, outcome and witness,
+   and EnvGen's evidence skips evolution candidates.
 
 **Older folders.** Batches from Oct 12–16 may hold `construction.json` `assessments` (solver
 trial runs) and `assessment_review` (`{verdict: keep|drop, note, at}`). Export still honors them:
 a parent whose current grader has a disputed trial is quarantined (`assessment_disputed`) unless
-a review kept it, `drop` excludes it (`assessment_drop`), and the last band feeds
-`difficulty.level`; folders from before Oct 16 may fall back to their saved solver probe.
+a review kept it, and `drop` excludes it (`assessment_drop`). Their saved probe and assessment
+results stay under `metrics`, not the difficulty level.
 
 ```text
 query_gen/
 ├── run.py           # Construction, feedback routing, lifecycle commit, persistence
-├── design.py        # State-independent TaskSpec
+├── design.py        # State-independent TaskSpec and its evolved child
+├── evolve.py        # One evolution round before GradeGen and its parent-solution witness
 ├── propose.py       # Public exploration and task/call/goal mapping
 ├── review.py        # Request-vs-Design review: coverage, lever leaks, unchecked asks
 ├── execute.py       # Public execution, replay, Forward and Backward Judges
 ├── query.py         # Task, Attempt, Turn, Scenario, and strict checkpoint loaders
 ├── prompts.py       # QueryGen prompt contracts
 ├── instructions.py  # Agent instruction builders
-└── complexity.py    # Argument canonicalization and tool-call counts
+└── complexity.py    # Argument canonicalization, tool-call counts and the difficulty profile
 ```

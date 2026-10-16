@@ -3,17 +3,19 @@ from __future__ import annotations
 
 from collections import Counter
 import json
-from typing import TYPE_CHECKING, Sequence, Tuple
+from typing import TYPE_CHECKING, Optional, Sequence, Tuple
 
 from src.gen.task_contract import (
     TaskSpec,
+    json_payload,
     parse_task_spec,
 )
 from src.gen.evidence import last_payload
 from src.tools.tool_template import render_tools
-from src.utils.decorator import retry
-from src.gen.query_gen.query import render_ladder, render_turns
-from src.gen.query_gen.prompts import DESIGN_USER_PROMPT
+from src.utils.decorator import ModelOutputValidationError, retry
+from src.utils.parser import truncate
+from src.gen.query_gen.query import Task, render_ladder, render_turns
+from src.gen.query_gen.prompts import DESIGN_EVOLVE_PROMPT, DESIGN_EVOLVE_USER_PROMPT, DESIGN_USER_PROMPT
 
 if TYPE_CHECKING:
     from .run import QueryGenContext
@@ -87,6 +89,40 @@ def _manifest_line(item: dict) -> str:
     return f"- {item['claim']}" + (" - " + "; ".join(item["resolved"][:4]) if item.get("resolved") else "")
 
 
+def _context_fields(gen, context: QueryGenContext, manifest: str) -> dict:
+    """The phase context Design and its evolve pass share."""
+    turn = context.current_turn
+    pending = context.current_scenario.pending_phases
+    active = gen._active_envs(context)
+    opening_state = {env: turn.init_state[env] for env in active if env in turn.init_state}
+    situation = pending[0].event.situation
+    advance = context.turns[-1].advance if context.turns else None
+    if advance and advance.summary:
+        situation += (
+            "\n\nBoundary author's note on what was actually materialized (authoritative "
+            f"where it differs from the situation):\n{advance.summary}"
+        )
+    return dict(
+        scenario=context.current_scenario.narrative,
+        persona=context.persona,
+        ladder=render_ladder(context.current_scenario),
+        clock=context.current_time or "unspecified",
+        event=pending[0].event.description,
+        situation=situation,
+        tools=render_tools(context.assistant_tools, mode="md"),
+        history=render_turns(context.turns),
+        difficulty="\n".join(
+            f"- Turn {index + 1}: levers: "
+            f"{', '.join(item['lever'] for item in past.best_task.spec.levers)}"
+            for index, past in enumerate(context.turns)
+            if past.best_task and past.best_task.spec
+        ) or "No earlier task.",
+        inventory=render_opening_inventory(opening_state),
+        manifest=manifest,
+        max_plan_calls=gen.config.max_plan_calls,
+    )
+
+
 @retry("design_agent")
 async def design(
     gen,
@@ -96,42 +132,16 @@ async def design(
     sub_id: str,
 ) -> TaskSpec:
     """Create the record-independent TaskSpec for the current phase."""
-    turn = context.start_turn()
-    pending = context.current_scenario.pending_phases
-    assert pending, "Design requires a pending phase."
+    context.start_turn()
+    assert context.current_scenario.pending_phases, "Design requires a pending phase."
     # A new turn may unlock the next phase's environments
     gen._prepare_context(context)
-    active = gen._active_envs(context)
-    agent = gen.design_agent
 
     def build_prompt() -> str:
-        opening_state = {
-            env: turn.init_state[env] for env in active if env in turn.init_state
-        }
-        situation = pending[0].event.situation
-        advance = context.turns[-1].advance if context.turns else None
-        if advance and advance.summary:
-            situation += (
-                "\n\nBoundary author's note on what was actually materialized (authoritative "
-                f"where it differs from the situation):\n{advance.summary}"
-            )
-        prompt = DESIGN_USER_PROMPT.format(
-            scenario=context.current_scenario.narrative,
-            persona=context.persona,
-            ladder=render_ladder(context.current_scenario),
-            clock=context.current_time or "unspecified",
-            event=pending[0].event.description,
-            situation=situation,
-            tools=render_tools(context.assistant_tools, mode="md"),
-            history=render_turns(context.turns),
-            difficulty="\n".join(
-                f"- Turn {index + 1}: levers: "
-                f"{', '.join(item['lever'] for item in past.best_task.spec.levers)}"
-                for index, past in enumerate(context.turns)
-                if past.best_task and past.best_task.spec
-            ) or "No earlier task.",
-            inventory=render_opening_inventory(opening_state),
-            manifest="\n".join(_manifest_line(item) for item in _phase_manifest(context)) or "None",
+        return DESIGN_USER_PROMPT.format(
+            **_context_fields(
+                gen, context, "\n".join(_manifest_line(item) for item in _phase_manifest(context)) or "None",
+            ),
             # Goal and checks only: the full spec invites copying the rejected design back
             rejected="\n".join(
                 f"- {reason}\n" + json.dumps({
@@ -140,12 +150,10 @@ async def design(
                 }, ensure_ascii=False)
                 for item, reason in rejected
             ) or "None",
-            max_plan_calls=gen.config.max_plan_calls,
         )
-        return prompt
 
     output_json = await gen._run_stage(
-        agent,
+        gen.design_agent,
         id=context.id,
         sub_id=sub_id,
         context=context,
@@ -156,3 +164,124 @@ async def design(
     spec = parse_task_spec(last_payload(output_json["spec"]), authoring=True)
     gen.logger.logger.info("✏️ Design | %s", spec.goal)
     return spec
+
+
+EVOLVE_OPERATORS = ("depth", "breadth")
+_RESULT_BRIEF = 600 # Characters of one parent call result Design sees
+
+
+def _spec_json(spec: TaskSpec) -> str:
+    return json.dumps({
+        "goal": spec.goal, "rationale": spec.rationale, "levers": spec.levers,
+        "checks": [{"id": check.id, "evidence_kind": check.evidence_kind, "intent": check.intent,
+                    "mistake": check.mistake} for check in spec.checks],
+    }, ensure_ascii=False, indent=2)
+
+
+def _parent_calls(parent: Task) -> str:
+    """The parent reference's executed calls with abbreviated results."""
+    rows, trajectory = [], parent.reference.trajectory
+    for index, step in enumerate(trajectory):
+        if step.get("role") != "assistant" or not step.get("tools"):
+            continue
+        results = trajectory[index + 1].get("tools") or [] if index + 1 < len(trajectory) else []
+        for position, call in enumerate(step["tools"]):
+            result = str(results[position].get("result", "")) if position < len(results) else ""
+            rows.append({"tool": call["name"], "arguments": call.get("arguments"), "result": truncate(result, _RESULT_BRIEF)})
+    return json.dumps(rows, ensure_ascii=False, indent=2)
+
+
+def _touched_ids(parent: Task) -> set:
+    """Scalar argument values of the parent's calls: the records its solution addressed."""
+    def leaves(value):
+        if isinstance(value, dict):
+            for item in value.values():
+                yield from leaves(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from leaves(item)
+        elif isinstance(value, (str, int)) and not isinstance(value, bool):
+            yield str(value)
+    return {
+        value for step in parent.reference.trajectory if step.get("role") == "assistant"
+        for call in step.get("tools") or [] for value in leaves(call.get("arguments"))
+    }
+
+
+def _marked_manifest(context: QueryGenContext, parent: Task) -> str:
+    """Planted complications, each marked by whether the parent's solution addressed its record."""
+    touched = _touched_ids(parent)
+    lines = []
+    for item in _phase_manifest(context):
+        records = {pointer.strip("/").split("/")[2] for pointer in item.get("paths") or [] if pointer.count("/") >= 3}
+        lines.append(_manifest_line(item) + (" (used by the parent)" if records & touched else " (unused)"))
+    return "\n".join(lines) or "None"
+
+
+def _child_spec(output_json: dict, parent: TaskSpec) -> Tuple[TaskSpec, dict]:
+    """Parse an evolve answer and check the child keeps the parent and changes only what its operator names."""
+    operator = json_payload(last_payload(output_json["operator"]))
+    if (not isinstance(operator, dict) or set(operator) != {"name", "check_ids"}
+            or operator["name"] not in EVOLVE_OPERATORS or not isinstance(operator["check_ids"], list)
+            or not operator["check_ids"] or not all(isinstance(item, str) for item in operator["check_ids"])):
+        raise ModelOutputValidationError(
+            '<operator> must be {"name": "depth" or "breadth", "check_ids": [check ids]}.'
+        )
+    spec = parse_task_spec(last_payload(output_json["spec"]), authoring=True)
+    before = {check.id: check for check in parent.checks}
+    after = {check.id: check for check in spec.checks}
+    named = set(operator["check_ids"])
+    if missing := sorted(set(before) - set(after)):
+        raise ModelOutputValidationError(f"The child must keep every parent check; missing: {missing}.")
+    if operator["name"] == "depth" and named != set(after) - set(before):
+        raise ModelOutputValidationError(
+            "depth adds new checks: check_ids must list exactly the child's new check ids "
+            f"({sorted(set(after) - set(before))}), none of the parent's."
+        )
+    if operator["name"] == "breadth" and (set(after) != set(before) or not named <= set(before)):
+        raise ModelOutputValidationError(
+            "breadth widens parent checks: keep exactly the parent's check ids and name only those you widened."
+        )
+    changed = sorted(
+        check_id for check_id, check in before.items() if check_id not in named
+        and (after[check_id].intent, after[check_id].evidence_kind) != (check.intent, check.evidence_kind)
+    )
+    if changed:
+        raise ModelOutputValidationError(
+            f"Checks your operator does not name must keep their intent and evidence_kind exactly: {changed}."
+        )
+    return spec, {"name": operator["name"], "check_ids": sorted(named)}
+
+
+@retry("design_agent")
+async def evolve_design(
+    gen,
+    context: QueryGenContext,
+    parent: Task,
+    *,
+    headroom: str,
+    sub_id: str,
+) -> Optional[Tuple[TaskSpec, dict]]:
+    """Ask Design for a child of a judged parent and its operator; None when the world supports no change."""
+    agent = gen.design_agent.clone(instructions=DESIGN_EVOLVE_PROMPT)
+
+    def build_prompt() -> str:
+        return DESIGN_EVOLVE_USER_PROMPT.format(
+            **_context_fields(gen, context, _marked_manifest(context, parent)),
+            parent_spec=_spec_json(parent.spec), parent_request=parent.query,
+            parent_calls=_parent_calls(parent), headroom=headroom,
+        )
+
+    output_json = await gen._run_stage(
+        agent, id=context.id, sub_id=sub_id, context=context, build_prompt=build_prompt,
+    )
+    if "no_change" in output_json:
+        gen.logger.logger.info("🧬 Evolve | no supported change: %s", truncate(str(output_json["no_change"]), 300))
+        return None
+    if "spec" not in output_json or "operator" not in output_json:
+        raise ModelOutputValidationError(
+            "Reply with <operator>...</operator> and <spec>...</spec>, or only <no_change>...</no_change>."
+        )
+    spec, operator = _child_spec(output_json, parent.spec)
+    gen.logger.logger.info("🧬 Evolve | %s %s | %s", operator["name"], ", ".join(operator["check_ids"]), spec.goal)
+    return spec, operator

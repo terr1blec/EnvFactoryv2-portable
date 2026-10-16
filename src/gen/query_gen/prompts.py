@@ -196,7 +196,7 @@ Use """ + str(MIN_LEVERS) + """ to """ + str(MAX_LEVERS) + """ distinct levers t
 """
 
 
-DESIGN_USER_PROMPT = """# Scenario
+DESIGN_CONTEXT_USER_PROMPT = """# Scenario
 {scenario}
 
 # User Persona and Authority Boundary
@@ -228,12 +228,62 @@ DESIGN_USER_PROMPT = """# Scenario
 
 # Planted Complications (Seed's claims with the values read from the seeded state; private; trust the values where a claim or the situation differs, and never copy ids or amounts into checks)
 {manifest}
+"""
 
+DESIGN_USER_PROMPT = DESIGN_CONTEXT_USER_PROMPT + """
 # Rejected Designs (drop checks named unsupported, inaccessible or already satisfied; revise the rest)
 {rejected}
 
 Design one user-valued TaskSpec for the CURRENT phase.
 The reference solution may contain at most {max_plan_calls} public tool calls; there is no minimum.
+"""
+
+_DESIGN_HEAD, _, _DESIGN_OUTPUT = DESIGN_AGENT_PROMPT.partition("# Output\n")
+_SPEC_FORMAT = _DESIGN_OUTPUT.split("\n", 1)[1] # The TaskSpec JSON shape and lever count, without its framing line
+
+DESIGN_EVOLVE_PROMPT = _DESIGN_HEAD + """# Evolution
+You receive a PARENT TaskSpec for this phase that passed Review and both Judges, with its executed
+reference solution. The parent asks too little consequential work. Return a CHILD TaskSpec that
+keeps every parent check and changes one decision, so that the parent's own solution is no longer
+correct for the child. Use exactly one operator:
+- depth: add a check whose state change needs a value the parent's work produced or discovered
+  (a record it created, a result it read, an amount it derived): a latent_goal or ordering
+  consequence the situation and documented policy support. Its id is new.
+- breadth: widen a parent check to further existing records the world puts in scope (the
+  inventory and the planted complications the parent left unused show what exists), where at
+  least one of them needs different handling from the rest (affected_set, differential_treatment).
+  Keep its id; revise its intent and mistake.
+Rules:
+- Keep every parent check id. A check your operator does not name keeps its intent and
+  evidence_kind exactly; the parent's solution must still satisfy it.
+- The parent's solution must fail at least one check your operator names.
+- Add work the solver must get right. Hiding steps or rewording the request is not evolution.
+- Stay in the current phase and within the headroom shown. Never copy record ids or amounts from
+  the parent's calls into checks.
+- Update goal, rationale and levers so they describe the child.
+- If the world supports no such change, reply only <no_change>the reason</no_change>.
+
+# Output
+<operator>{"name": "depth or breadth", "check_ids": ["the checks the operator added or widened"]}</operator>
+<spec>the complete child TaskSpec</spec>
+The TaskSpec has this shape:
+""" + _SPEC_FORMAT
+
+DESIGN_EVOLVE_USER_PROMPT = DESIGN_CONTEXT_USER_PROMPT + """
+# Parent TaskSpec (passed Review and both Judges)
+{parent_spec}
+
+# Parent Request
+{parent_request}
+
+# Parent Reference Solution (executed public calls, results abbreviated; private)
+{parent_calls}
+
+# Parent Work and Headroom
+{headroom}
+
+Evolve the parent into one child TaskSpec for the CURRENT phase, or reply <no_change>.
+The child's reference solution may contain at most {max_plan_calls} public tool calls.
 """
 
 PROPOSE_AGENT_PROMPT = """# Role
@@ -342,9 +392,16 @@ PROPOSE_USER_PROMPT = """{context}
 # Design TaskSpec
 {design}
 
-{feedback}
+{start_plan}{feedback}
 Inspect the public tools, then realize or reject this design.
 The reference solution may contain at most {max_plan_calls} public tool calls; there is no minimum.
+"""
+
+PROPOSE_START_PLAN = """# Parent task (verified on this world; extend it, re-verify every value with tools, never copy ids blindly)
+The Design TaskSpec above evolves this judged parent task. Its calls succeeded on this world; build
+the new request and plan on them and add the work the new or widened checks need.
+{parent}
+
 """
 
 WORLD_AGENT_PROMPT = """# Role

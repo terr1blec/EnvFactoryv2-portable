@@ -9,7 +9,7 @@ from src.gen.task_contract import parse_proposal, render_design_brief
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.parser import json_error_context, loads_lenient, parse_structured_output
 from src.gen.query_gen.query import Task, render_ladder, render_turns
-from src.gen.query_gen.prompts import PROPOSE_CONTEXT_USER_PROMPT, PROPOSE_USER_PROMPT
+from src.gen.query_gen.prompts import PROPOSE_CONTEXT_USER_PROMPT, PROPOSE_START_PLAN, PROPOSE_USER_PROMPT
 
 from .execute import run_public_tool_loop
 
@@ -38,12 +38,14 @@ async def propose(
     *,
     sub_id: str,
     feedback: str = "",
+    start_plan: str = "",
 ) -> dict:
     """Realize the task's Design spec after exploring public tools on a disposable world."""
     agent = gen.propose_agent
     prompt = PROPOSE_USER_PROMPT.format(
         context=render_context(gen, context),
         design=render_design_brief(task.spec),
+        start_plan=start_plan,
         feedback=(
             "# Prior Proposal or Judge Failure\n"
             f"{feedback}\nCorrect the task, tool_calls or evidence while preserving Design. "
@@ -116,6 +118,14 @@ def _proposal_payload(final_text: str) -> dict:
     raise ModelOutputValidationError(failure or (
         "Your final reply contains no <proposal> block. Reply with the <proposal> object itself, "
         "never an announcement of it."
+    ))
+
+
+def start_plan(parent: Task) -> str:
+    """A judged parent's request and calls, which an evolved child's Propose extends."""
+    return PROPOSE_START_PLAN.format(parent=json.dumps(
+        {"request": parent.query, "tool_calls": parent.construction.get("tool_calls", [])},
+        ensure_ascii=False, indent=2,
     ))
 
 

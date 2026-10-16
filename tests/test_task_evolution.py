@@ -1,0 +1,336 @@
+"""Task evolution before GradeGen: gate, Design child validation, fixed-spec construction and the witness."""
+
+import asyncio
+import json
+import logging
+from copy import deepcopy
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+import src.gen.query_gen.design as design_stage
+import src.gen.query_gen.evolve as evolve_stage
+import src.gen.query_gen.execute as execute_stage
+import src.gen.query_gen.propose as propose_stage
+from src.gen.env_gen.evidence import _construction_rows
+from src.gen.query_gen.query import Attempt, Event, Phase, Scenario, Task
+from src.gen.query_gen.run import QueryGen, QueryGenConfig, QueryGenContext
+from src.gen.task_contract import parse_task_spec
+from src.utils.decorator import ModelOutputValidationError
+
+_LEVERS = [
+    {"lever": "implicit_reference", "realization": "The user names the order, not its id"},
+    {"lever": "affected_set", "realization": "The solver must find the late lines"},
+]
+
+
+def _check(check_id, intent="Refund the late lines", evidence_kind="state"):
+    return {"id": check_id, "evidence_kind": evidence_kind, "intent": intent, "mistake": "Refund the wrong line"}
+
+
+def _spec(*checks):
+    return parse_task_spec({"goal": "Settle the order", "rationale": "Late lines need refunds",
+                            "levers": _LEVERS, "checks": list(checks or [_check("refund")])}, authoring=True)
+
+
+def _trajectory(*calls):
+    steps = [{"role": "user", "content": "request"}]
+    for name, arguments in calls:
+        steps += [{"role": "assistant", "content": "", "tools": [{"name": name, "arguments": arguments}]},
+                  {"role": "tool", "content": "", "tools": [{"name": name, "result": "{}"}]}]
+    return steps + [{"role": "assistant", "content": "Done."}]
+
+
+def _plan(*calls):
+    return [{"id": f"c{index}", "tool": name, "arguments": deepcopy(arguments)} for index, (name, arguments) in enumerate(calls)]
+
+
+PARENT_CALLS = (("Shop_get_order", {"order_id": "ORD-1"}), ("Shop_refund_line", {"line_id": "LN-1"}))
+
+
+def _task(index, spec, calls, query="Refund the late line."):
+    return Task(
+        query=query, candidate_index=index, covered=["phase"], spec=spec, validity_status="valid",
+        construction={"tool_calls": _plan(*calls), "reference_reply": "Refunded."},
+        reference=Attempt(trajectory=_trajectory(*calls), termination_reason="assistant_final"),
+    )
+
+
+def _setup(parent_calls=PARENT_CALLS, levels=("easy",), max_plan_calls=20):
+    context = QueryGenContext(config=None, id="test", scenarios=[Scenario(
+        start_time="2026-01-01T00:00:00", phases=[Phase(id="phase", event=Event(description="Start"))],
+        state={"Shop": {"orders": {"ORD-1": {"status": "late"}}}},
+    )])
+    turn = context.start_turn()
+    parent = _task(0, _spec(), parent_calls)
+    turn.tasks.append(parent)
+    turn.best_task = parent
+    gen = SimpleNamespace(
+        config=SimpleNamespace(evolve_levels=levels, max_plan_calls=max_plan_calls),
+        logger=SimpleNamespace(logger=logging.getLogger("evolve-test")),
+        design_agent=SimpleNamespace(name="DesignAgent"),
+        backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
+    )
+    return gen, context, parent
+
+
+DEPTH = {"name": "depth", "check_ids": ["notify"]}
+CHILD_CALLS = (*PARENT_CALLS, ("Shop_refund_line", {"line_id": "LN-2", "reason": "late delivery"}),
+               ("Shop_create_credit", {"order_id": "ORD-1", "amount": "12.50", "memo": "late lines"}))
+
+
+def _child(index=1, calls=CHILD_CALLS):
+    child = _task(index, _spec(_check("refund"), _check("notify", "Credit the order")), calls, "Refund and credit.")
+    # The credit takes the order id from the parent's own lookup
+    child.construction["tool_calls"][-1]["arguments"]["order_id"] = {"$from": {"call": "c0", "path": ["id"]}}
+    return child
+
+
+def _labels(*results):
+    """judge_backward stubs that label the parent's attempt with each result in turn."""
+    calls = []
+
+    async def judge(gen, context, *, sub_id, task, attempt, route_owner=False):
+        calls.append(sub_id)
+        attempt.judge.check_results = dict(results[len(calls) - 1])
+    return judge, calls
+
+
+def _run(gen, context, parent):
+    return asyncio.run(evolve_stage.evolve(gen, context, parent))
+
+
+def test_a_parent_outside_the_evolve_levels_makes_no_model_call(monkeypatch):
+    calls = tuple(("Shop_refund_line", {"line_id": f"LN-{index}", "reason": "late delivery"}) for index in range(8))
+    gen, context, parent = _setup(calls)
+    monkeypatch.setattr(design_stage, "evolve_design", AsyncMock(side_effect=AssertionError("no model call")))
+    assert _run(gen, context, parent) is parent
+    assert parent.construction["evolution"] == {
+        "role": "parent", "profile": {"calls": 8, "writes": 8, "write_values": 16}, "level": "medium",
+    }
+
+
+def test_no_call_headroom_skips_without_a_model_call(monkeypatch):
+    gen, context, parent = _setup(max_plan_calls=2)
+    monkeypatch.setattr(design_stage, "evolve_design", AsyncMock(side_effect=AssertionError("no model call")))
+    assert _run(gen, context, parent) is parent
+    assert parent.construction["evolution"]["outcome"] == "no_headroom"
+
+
+def test_no_supported_change_and_a_failed_child_keep_the_parent(monkeypatch):
+    for proposal, child, outcome in ((None, None, "no_supported_change"),
+                                     ((_spec(), DEPTH), None, "child_failed")):
+        gen, context, parent = _setup()
+        gen.construct_task = AsyncMock(return_value=child)
+        monkeypatch.setattr(design_stage, "evolve_design", AsyncMock(return_value=proposal))
+        assert _run(gen, context, parent) is parent and context.current_turn.best_task is parent
+        assert parent.construction["evolution"]["outcome"] == outcome
+
+
+def test_an_error_inside_evolution_keeps_the_parent(monkeypatch):
+    gen, context, parent = _setup()
+    monkeypatch.setattr(design_stage, "evolve_design", AsyncMock(side_effect=RuntimeError("provider down")))
+    assert _run(gen, context, parent) is parent
+    assert parent.construction["evolution"]["outcome"] == "error:RuntimeError"
+
+
+def test_a_harder_child_the_parents_solution_fails_is_selected(monkeypatch):
+    gen, context, parent = _setup()
+    child = _child()
+
+    async def construct_task(context, *, spec, start_plan):
+        assert "Parent task" in start_plan and json.dumps(parent.query) in start_plan
+        context.current_turn.tasks.append(child)
+        context.current_turn.best_task = child
+        return child
+    gen.construct_task = construct_task
+    design_mock = AsyncMock(return_value=(child.spec, DEPTH))
+    monkeypatch.setattr(design_stage, "evolve_design", design_mock)
+    executed = []
+    monkeypatch.setattr(execute_stage, "execute_calls", lambda gen, context, query, calls, reply, prefix: (
+        executed.append((query, calls, prefix)) or (Attempt(termination_reason="assistant_final"), "")))
+    judge, judged = _labels({"refund": True, "notify": False})
+    monkeypatch.setattr(execute_stage, "judge_backward", judge)
+
+    assert _run(gen, context, parent) is child and context.current_turn.best_task is child
+    assert design_mock.await_args.kwargs["sub_id"] == "DesignAgent:0:1:evolve"
+    assert executed == [("Refund and credit.", parent.construction["tool_calls"], "test-evolve:0:1")]
+    assert judged == ["BackwardJudgeAgent:0:1:parent"]
+    assert parent.construction["evolution"]["outcome"] == "evolved"
+    assert child.construction["evolution"] == {
+        "role": "child", "parent": 0, "operator": DEPTH, "level": "easy",
+        "profile": {"calls": 4, "writes": 3, "write_values": 6},
+        "witness": {"W3": True, "W4": True, "W2": {"refund": True, "notify": False}},
+    }
+
+
+@pytest.mark.parametrize("labels, failed", [
+    # The parent's solution still meets the new check: no decision changed
+    ([{"refund": True, "notify": True}], "W2"),
+    # An unchanged check fails twice: the child changed what it was told to keep
+    ([{"refund": False, "notify": False}, {"refund": False, "notify": False}], "W2"),
+    # A one-off judge disagreement is settled by the fresh rerun
+    ([{"refund": False, "notify": False}, {"refund": True, "notify": False}], ""),
+])
+def test_the_parent_solution_witness(monkeypatch, labels, failed):
+    gen, context, parent = _setup()
+    child = _child()
+    monkeypatch.setattr(execute_stage, "execute_calls",
+                        lambda *args: (Attempt(termination_reason="assistant_final"), ""))
+    judge, judged = _labels(*labels)
+    monkeypatch.setattr(execute_stage, "judge_backward", judge)
+    parent.construction["evolution"] = {"profile": {"writes": 1, "write_values": 1}}
+    child.construction["evolution"] = {"profile": {"writes": 3, "write_values": 6}}
+    witness = {}
+    assert asyncio.run(evolve_stage._witness(gen, context, parent, child, DEPTH, witness)) == failed
+    assert len(judged) == len(labels) and witness.get("W2_rerun", False) == (len(labels) == 2)
+
+
+def test_free_witnesses_fail_before_any_judge_call(monkeypatch):
+    monkeypatch.setattr(execute_stage, "judge_backward", AsyncMock(side_effect=AssertionError("no judge")))
+    gen, context, parent = _setup()
+    parent.construction["evolution"] = {"profile": {"writes": 3, "write_values": 6}}
+    child = _child()
+    child.construction["evolution"] = {"profile": {"writes": 3, "write_values": 6}}
+    assert asyncio.run(evolve_stage._witness(gen, context, parent, child, DEPTH, {})) == "W3"
+    # A new write whose values the parent's work never produced does not build on it
+    child = _child()
+    child.construction["tool_calls"][-1]["arguments"]["order_id"] = "ORD-1"
+    child.construction["evolution"] = {"profile": {"writes": 4, "write_values": 9}}
+    assert asyncio.run(evolve_stage._witness(gen, context, parent, child, DEPTH, {})) == "W4"
+    child.construction["lever_leaks"] = ["leak"]
+    assert asyncio.run(evolve_stage._witness(gen, context, parent, child, DEPTH, {})) == "W1"
+
+
+def test_a_parent_replay_error_fails_the_witness_without_a_judge(monkeypatch):
+    gen, context, parent = _setup()
+    child = _child()
+    monkeypatch.setattr(execute_stage, "execute_calls", lambda *args: (Attempt(), "c1 failed"))
+    monkeypatch.setattr(execute_stage, "judge_backward", AsyncMock(side_effect=AssertionError("no judge")))
+    parent.construction["evolution"] = {"profile": {"writes": 1, "write_values": 1}}
+    child.construction["evolution"] = {"profile": {"writes": 3, "write_values": 6}}
+    witness = {}
+    assert asyncio.run(evolve_stage._witness(gen, context, parent, child, DEPTH, witness)) == "W2"
+    assert witness["W2_error"] == "c1 failed"
+
+
+def _answer(operator, *checks):
+    spec = {"goal": "Settle the order", "rationale": "r", "levers": _LEVERS, "checks": list(checks)}
+    return {"operator": json.dumps(operator), "spec": json.dumps(spec)}
+
+
+def test_child_spec_keeps_the_parent_and_changes_only_what_its_operator_names():
+    parent = _spec(_check("refund"), _check("keep", "Leave paid lines alone", "preservation"))
+    keep = _check("keep", "Leave paid lines alone", "preservation")
+    spec, operator = design_stage._child_spec(_answer(DEPTH, _check("refund"), keep, _check("notify", "Credit")), parent)
+    assert [check.id for check in spec.checks] == ["refund", "keep", "notify"] and operator == DEPTH
+    widened = _check("refund", "Refund every late line, the damaged one at its own rate")
+    assert design_stage._child_spec(_answer({"name": "breadth", "check_ids": ["refund"]}, widened, keep), parent)
+    for answer, message in (
+        (_answer(DEPTH, _check("refund"), _check("notify")), "keep every parent check"),
+        (_answer(DEPTH, _check("refund"), keep), "depth adds new checks"),
+        (_answer({"name": "breadth", "check_ids": ["refund"]}, widened, keep, _check("notify")), "breadth widens"),
+        (_answer(DEPTH, _check("refund"), _check("keep", "Changed"), _check("notify")), "keep their intent"),
+        (_answer({"name": "rewrite", "check_ids": ["refund"]}, _check("refund"), keep), "<operator> must be"),
+        (_answer(DEPTH, _check("refund"), keep, *(_check(f"n{i}") for i in range(4))), "at most|checks"),
+    ):
+        with pytest.raises(ModelOutputValidationError, match=message):
+            design_stage._child_spec(answer, parent)
+
+
+def _construct_gen(context, propose_mock, judge_mock):
+    gen = SimpleNamespace(
+        config=SimpleNamespace(max_designs=3, max_repairs=2, evolve=False),
+        logger=SimpleNamespace(logger=logging.getLogger("evolve-test")),
+        design_agent=SimpleNamespace(name="DesignAgent"), propose_agent=SimpleNamespace(name="ProposeAgent"),
+        _discard_turn=lambda *args: pytest.fail("A child failure discarded the turn"),
+    )
+    gen.construct_task = QueryGen.construct_task.__get__(gen)
+    gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
+    return gen
+
+
+def test_a_fixed_spec_child_skips_design_gets_one_repair_and_never_accepts_leaks(monkeypatch):
+    _, context, parent = _setup()
+    leaky = {"accepted": False, "leaks_only": True, "route": "propose", "reason": "defect",
+             "feedback": [{"judge": "review", "owner": "propose", "check_id": "refund", "lever": "affected_set",
+                           "evidence": "The request names the line"}]}
+    proposal = {"task": {"request": "Refund LN-1.", "reference_reply": "Done."},
+                "tool_calls": _plan(*PARENT_CALLS), "evidence": {}}
+    propose_mock = AsyncMock(return_value=proposal)
+    monkeypatch.setattr(design_stage, "design", AsyncMock(side_effect=AssertionError("no Design call")))
+    monkeypatch.setattr(propose_stage, "propose", propose_mock)
+    monkeypatch.setattr(propose_stage, "proposal_feedback", lambda task, failure: failure)
+    monkeypatch.setattr(execute_stage, "execute_plan", lambda *args: Attempt(termination_reason="assistant_final"))
+    monkeypatch.setattr(execute_stage, "judge_candidate", AsyncMock(return_value=leaky))
+    gen = _construct_gen(context, propose_mock, None)
+    assert asyncio.run(gen.construct_task(context, spec=_spec(), start_plan="PLAN")) is None
+    assert propose_mock.await_count == 2 and context.current_turn.best_task is parent
+    assert [call.kwargs["start_plan"] for call in propose_mock.await_args_list] == ["PLAN", "PLAN"]
+    assert [task.candidate_index for task in context.current_turn.tasks] == [0, 1, 2]
+
+    # A Propose rejection of the child spec ends the round without a redesign
+    propose_mock = AsyncMock(return_value={"rejection": {"reason": "unsupported_transition", "evidence": "x"}})
+    monkeypatch.setattr(propose_stage, "propose", propose_mock)
+    assert asyncio.run(gen.construct_task(context, spec=_spec(), start_plan="PLAN")) is None
+    assert propose_mock.await_count == 1
+
+
+def test_evolve_levels_coerce_and_validate(tmp_path):
+    config = QueryGenConfig(save_folder=str(tmp_path / "tasks"), evolve_levels=["easy", "medium"])
+    assert config.evolve is False and config.evolve_levels == ("easy", "medium")
+    with pytest.raises(ValueError, match="evolve_levels"):
+        QueryGenConfig(save_folder=str(tmp_path / "tasks"), evolve_levels=["trivial"])
+
+
+def test_envgen_evidence_skips_evolution_candidates():
+    failed = {"construction": {"rejection": {"reason": "defect", "evidence": "tool crashed"}}}
+    rows = _construction_rows({"construction": {}, "candidates": [
+        failed, {**failed, "construction": {**failed["construction"], "evolution": {"role": "child"}}},
+    ]})
+    assert [row["location"] for _, row in rows] == ["candidates[0].construction.rejection"]
+
+
+def test_evolve_design_shows_the_parent_and_marks_used_complications():
+    gen, context, parent = _setup()
+    context.current_scenario.seed_receipt = {"manifest": [
+        {"claim": "Order ORD-1 is late", "paths": ["/Shop/orders/ORD-1/status"], "resolved": ["/Shop/orders/ORD-1/status = late"]},
+        {"claim": "Order ORD-9 is damaged", "paths": ["/Shop/orders/ORD-9/status"]},
+    ]}
+    prompts, replies = [], [{"no_change": "nothing"}, {
+        "operator": DEPTH, "spec": json.loads(json.dumps({
+            "goal": "Settle and credit", "rationale": "r", "levers": _LEVERS,
+            "checks": [_check("refund"), _check("notify", "Credit the order")]})),
+    }]
+
+    async def run_stage(agent, *, id, sub_id, context, build_prompt, **kwargs):
+        prompts.append((agent.instructions, build_prompt()))
+        return replies.pop(0)
+    gen.config.max_retries = 0
+    gen.design_agent = SimpleNamespace(name="DesignAgent", clone=lambda instructions: SimpleNamespace(
+        name="DesignAgent", instructions=instructions))
+    gen.context_manager = SimpleNamespace(get_prompt_contract=lambda *a: "", clear_prompt_contract=lambda *a: None)
+    gen._run_stage, gen._active_envs = run_stage, lambda context: ["Shop"]
+    context.assistant_tools = []
+    run = lambda: asyncio.run(design_stage.evolve_design(gen, context, parent, headroom="{}", sub_id="s"))
+    assert run() is None
+    spec, operator = run()
+    assert operator == DEPTH and [check.id for check in spec.checks] == ["refund", "notify"]
+    instructions, prompt = prompts[0]
+    assert "# Evolution" in instructions and "# Parent Reference Solution" in prompt
+    assert "Shop_refund_line" in prompt and parent.query in prompt
+    assert "Order ORD-1 is late - /Shop/orders/ORD-1/status = late (used by the parent)" in prompt
+    assert "Order ORD-9 is damaged (unused)" in prompt and "# Rejected Designs" not in prompt
+
+
+def test_construct_grades_the_evolved_task_once(monkeypatch):
+    _, context, parent = _setup()
+    child = _child()
+    gen = SimpleNamespace(config=SimpleNamespace(evolve=True), construct_task=AsyncMock(return_value=parent),
+                          _grade_for_commit=AsyncMock(), _commit_turn=AsyncMock())
+    monkeypatch.setattr(evolve_stage, "evolve", AsyncMock(return_value=child))
+    assert asyncio.run(QueryGen.construct(gen, context)) is child
+    gen._grade_for_commit.assert_awaited_once_with(context, child)
+    gen.config.evolve = False
+    assert asyncio.run(QueryGen.construct(gen, context)) is parent

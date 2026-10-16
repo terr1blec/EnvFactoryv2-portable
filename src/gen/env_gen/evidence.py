@@ -88,7 +88,8 @@ def _construction_rows(value) -> list[tuple[int, dict]]:
         return rows
     candidates = [("construction", value.get("construction", {}))]
     for index, candidate in enumerate(value.get("candidates", [])):
-        if isinstance(candidate, dict):
+        # An evolution round's failures say the child was not harder, not that the environment is wrong
+        if isinstance(candidate, dict) and "evolution" not in (candidate.get("construction") or {}):
             candidates.append((f"candidates[{index}].construction", candidate.get("construction", {})))
             for key in ("error", "rejection_reason", "validity_status", "grade_trustworthy", "grade_error"):
                 if key in candidate:

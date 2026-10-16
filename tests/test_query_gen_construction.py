@@ -551,7 +551,7 @@ def test_construct_redesigns_only_for_design_owned_failures(monkeypatch):
         second.goal = "A revised reachable goal"
         proposal = {**_proposal(), "exploration": {"tool_calls": 1}}
         gen = SimpleNamespace(
-            config=SimpleNamespace(max_designs=3, max_repairs=2),
+            config=SimpleNamespace(max_designs=3, max_repairs=2, evolve=False),
             logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
             design_agent=SimpleNamespace(name="DesignAgent"),
             propose_agent=SimpleNamespace(name="ProposeAgent"),
@@ -609,7 +609,7 @@ def test_an_accepted_task_is_graded_once_and_committed_without_a_solver(monkeypa
         )],
     )
     gen = SimpleNamespace(
-        config=SimpleNamespace(max_designs=3, max_repairs=0),
+        config=SimpleNamespace(max_designs=3, max_repairs=0, evolve=False),
         logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
         design_agent=SimpleNamespace(name="DesignAgent"),
         propose_agent=SimpleNamespace(name="ProposeAgent"),
@@ -1804,7 +1804,7 @@ def test_a_mechanical_plan_failure_gets_one_repair_without_a_redesign(monkeypatc
         )],
     )
     gen = SimpleNamespace(
-        config=SimpleNamespace(max_designs=1, max_repairs=0),
+        config=SimpleNamespace(max_designs=1, max_repairs=0, evolve=False),
         logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
         design_agent=SimpleNamespace(name="DesignAgent"),
         propose_agent=SimpleNamespace(name="ProposeAgent"),
