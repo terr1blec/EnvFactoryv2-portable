@@ -82,12 +82,6 @@ def _trace_rows(trace) -> list[tuple[int, dict]]:
     return sorted(reversed(rows), key=lambda item: item[0])[:60]
 
 
-def assessment_crash(trial: dict) -> str:
-    """The env exception a task-evolution trial hit, whether or not the trial passed."""
-    error = str(trial.get("error", ""))
-    return str(trial.get("crash") or "") or (error if error.startswith("Tool exception") else "")
-
-
 def _construction_rows(value) -> list[tuple[int, dict]]:
     rows = []
     if not isinstance(value, dict):
@@ -107,11 +101,6 @@ def _construction_rows(value) -> list[tuple[int, dict]]:
                 diagnostic = _text(construction[key])
                 rows.append((0 if key in {"rejection", "failed_case", "grade_error"} or _FAILURE.search(diagnostic) else 2,
                              {"location": f"{location}.{key}", "diagnostic": _excerpt(diagnostic)}))
-        # Task-evolution trials: only implementation exceptions, not the policy's own failures
-        for run_index, run in enumerate(construction.get("assessments") or []):
-            for trial in run.get("trials") or []:
-                if crash := assessment_crash(trial):
-                    rows.append((0, {"location": f"{location}.assessments[{run_index}]", "diagnostic": _excerpt(crash)}))
     return sorted(rows, key=lambda item: item[0])[:60]
 
 
@@ -357,14 +346,7 @@ def reference_evidence(folder: Path, max_chars: int) -> dict[str, str]:
             continue
         request = next((m.get("content") for m in reference["trajectory"]
                         if isinstance(m, dict) and m.get("role") == "user"), "")
-        row = {"request": _excerpt(request, 1200), "calls": _call_rows(reference["trajectory"])}
-        construction, _ = _read(path.parent / "construction.json") if (path.parent / "construction.json").is_file() else ({}, None)
-        # Task-evolution trials (max_evolve > 0) by a thinking-off solver: how easily the phase was solved
-        counts = [run.get("counts") for run in ((construction or {}).get("construction") or {}).get("assessments") or []
-                  if isinstance(run, dict) and isinstance(run.get("counts"), dict)]
-        if counts:
-            row["solver_trials"] = {"solved": counts[-1].get("success", 0), "trials": sum(counts[-1].values())}
-        text = _text(row)
+        text = _text({"request": _excerpt(request, 1200), "calls": _call_rows(reference["trajectory"])})
         used = len(json.dumps(packet, ensure_ascii=False))
         _fit(packet, str(path.relative_to(folder)), text, used + (max_chars - used) // (len(phases) - index))
     return packet

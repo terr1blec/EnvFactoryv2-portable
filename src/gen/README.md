@@ -126,7 +126,7 @@ Count `lifecycles_completed`, `valid_tasks`, and `qualified_graders` separately.
 QueryGen can commit a valid task whose grader failed, and a completed lifecycle
 can have no qualified grader. A qualified grader passed its available evidence
 gates; this does not prove full reward fidelity. A qualified grader advances the
-lifecycle; no independent solver runs unless task evolution (`max_evolve`) is on.
+lifecycle; no solver runs during generation.
 Graders read tool use and final state only, never the final reply.
 
 Focused offline regression checks:

@@ -78,25 +78,18 @@ enter the Solver prompt.
 
 Each check assesses its own requested outcome; one check's failure does not propagate to the others.
 
-## Optional task evolution
+## Task evolution
 
 Once the three judges pass, the task is solvable and GradeGen grades it; a qualified grader
-advances the lifecycle to the next phase with no independent solver run.
+advances the lifecycle to the next phase. No solver runs during generation. The solver-based
+difficulty assessment and redesign loop (`max_evolve`) were removed on Oct 16; a solver-free
+evolution before GradeGen is planned.
 
-`QueryGenConfig.max_evolve` (default 0, off) turns on difficulty-based task evolution: the
-qualified task gets 4 thinking-off solver trials (`agent_settings.solver`), and an `easy` or
-`mixed` band sends it back to Design as a `too_easy:` rejected draft, up to `max_evolve`
-redesigns. The commit picks the qualified, undisputed candidate fewest trials solved. A trial
-the judge passes but the grader fails is `disputed`: its trajectory becomes a case and the
-grader is regraded once. It was turned off on Oct 15: 1 harder phase in 20 at about 2.7x tokens.
-
-**Storage.** `construction.json` `assessments` holds the runs (protocol, identity, counts,
-trials with outcome, calls, crash and error); EnvGen evolution reads trial crashes from it. Older folders
-may also hold `assessment_review` (`{verdict: keep|drop, note, at}`), which export still honors.
-
-**Export.** A parent whose current grader has a disputed trial is quarantined
-(`assessment_disputed`) unless a review kept it; `drop` excludes it (`assessment_drop`).
-The last band feeds `difficulty.level`; folders from before Oct 16 may fall back to their saved solver probe.
+**Older folders.** Batches from Oct 12–16 may hold `construction.json` `assessments` (solver
+trial runs) and `assessment_review` (`{verdict: keep|drop, note, at}`). Export still honors them:
+a parent whose current grader has a disputed trial is quarantined (`assessment_disputed`) unless
+a review kept it, `drop` excludes it (`assessment_drop`), and the last band feeds
+`difficulty.level`; folders from before Oct 16 may fall back to their saved solver probe.
 
 ```text
 query_gen/

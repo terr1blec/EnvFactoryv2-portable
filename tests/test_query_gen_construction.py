@@ -584,7 +584,6 @@ def test_construct_redesigns_only_for_design_owned_failures(monkeypatch):
             lambda task, failure: failure,
         )
         gen.construct_task = QueryGen.construct_task.__get__(gen)
-        gen._evolve_difficulty = AsyncMock(side_effect=lambda context, task: task)
         gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
         result = asyncio.run(QueryGen.construct(gen, context))
         assert result is context.current_turn.best_task
@@ -627,7 +626,6 @@ def test_an_accepted_task_is_graded_once_and_committed_without_a_solver(monkeypa
         return_value={"accepted": True, "route": "", "reason": "", "feedback": []}))
 
     gen.construct_task = QueryGen.construct_task.__get__(gen)
-    gen._evolve_difficulty = AsyncMock(side_effect=lambda context, task: task)
     gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
     result = asyncio.run(QueryGen.construct(gen, context))
     assert result is context.current_turn.best_task and result.candidate_index == 0
@@ -1831,7 +1829,6 @@ def test_a_mechanical_plan_failure_gets_one_repair_without_a_redesign(monkeypatc
     monkeypatch.setattr(execute_stage, "judge_candidate", AsyncMock(
         return_value={"accepted": True, "route": "", "reason": "", "feedback": []}))
     gen.construct_task = QueryGen.construct_task.__get__(gen)
-    gen._evolve_difficulty = AsyncMock(side_effect=lambda context, task: task)
     gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
     result = asyncio.run(QueryGen.construct(gen, context))
     assert result.candidate_index == 1 and design_mock.await_count == 1 and propose_mock.await_count == 2
@@ -1974,7 +1971,6 @@ def test_construct_stops_after_two_designs_blocked_for_the_same_reason(monkeypat
     monkeypatch.setattr(design_stage, "design", design_mock)
     monkeypatch.setattr(propose_stage, "propose", propose_mock)
     gen.construct_task = QueryGen.construct_task.__get__(gen)
-    gen._evolve_difficulty = AsyncMock(side_effect=lambda context, task: task)
     gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
     assert asyncio.run(QueryGen.construct(gen, context)) is None
     assert design_mock.await_count == (2 if stops else 3)
@@ -2236,7 +2232,6 @@ def test_construct_stops_when_two_plans_die_on_the_same_tool_exception(monkeypat
     monkeypatch.setattr(propose_stage, "propose", propose)
     monkeypatch.setattr(execute_stage, "execute_plan", execute)
     gen.construct_task = QueryGen.construct_task.__get__(gen)
-    gen._evolve_difficulty = AsyncMock(side_effect=lambda context, task: task)
     gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
     assert asyncio.run(QueryGen.construct(gen, context)) is None
     assert len(feedbacks) == 2 and "broken in this world" in feedbacks[1]
@@ -2313,78 +2308,9 @@ def test_leak_only_review_is_marked_for_acceptance_once_repairs_run_out(monkeypa
     assert result["feedback"][0]["lever"] == "implicit_reference"
 
 
-@pytest.mark.parametrize("max_evolve,band,designs", [(0, "easy", 0), (1, "hard", 0), (1, "easy", 1)])
-def test_task_evolution_redesigns_only_easy_or_mixed_tasks_when_enabled(max_evolve, band, designs):
-    parent = Task(candidate_index=0, query="q", spec=_design(), grade_status="successful")
-    child = Task(candidate_index=1, query="q2", spec=_design(), grade_status="successful")
-
-    async def assess(context, task, policy):
-        trials = [{"outcome": "success", "tools": ["env_get"], "calls": 2}]
-        task.construction.setdefault("assessments", []).append(
-            {"band": band if task is parent else "hard", "successes": 1, "resolved": 1, "trials": trials})
-
-    construct_task = AsyncMock(return_value=child)
-    context = SimpleNamespace(current_turn=SimpleNamespace(best_task=parent))
-    gen = SimpleNamespace(
-        config=SimpleNamespace(max_evolve=max_evolve, model_family="Qwen3", agent_settings={}), template=None,
-        contrast_agent=SimpleNamespace(model=None), _load_model_setting=lambda **kwargs: kwargs, _assess=assess,
-        construct_task=construct_task, _grade_for_commit=AsyncMock(),
-        logger=SimpleNamespace(logger=logging.getLogger("evolve-test")),
-    )
-    chosen = asyncio.run(QueryGen._evolve_difficulty(gen, context, parent))
-    assert construct_task.await_count == designs
-    if designs:
-        assert construct_task.await_args.kwargs["discard"] is False
-        assert construct_task.await_args.kwargs["rejected"][0][1].startswith("too_easy:")
-        assert chosen is child and context.current_turn.best_task is child
-    else:
-        assert chosen is parent
-        assert ("assessments" in parent.construction) is bool(max_evolve)
-
-
-def test_a_judged_pass_the_grader_failed_regrades_once_then_reassesses(monkeypatch):
-    task = Task(candidate_index=0, query="q", spec=_design())
-    task.grade_status = "successful"
-    runs = iter([
-        {"band": "unknown", "successes": 0, "resolved": 0,
-         "trials": [{"outcome": "disputed", "case": {"id": "assessment_x_0"}}]},
-        {"band": "very_hard", "successes": 0, "resolved": 4,
-         "trials": [{"outcome": "disputed", "case": {"id": "assessment_y_0"}}]},
-    ])
-    monkeypatch.setattr(execute_stage, "assess_task", AsyncMock(side_effect=lambda *a: next(runs)))
-    gen = SimpleNamespace(logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
-                          _grade_for_commit=AsyncMock())
-    gen._assess = QueryGen._assess.__get__(gen)
-    asyncio.run(gen._assess(None, task, None))
-    assert gen._grade_for_commit.await_args.kwargs == {"with_contrast": False}
-    assert [case["id"] for case in task.construction["cases"]] == ["assessment_x_0"]
-    assert len(task.construction["assessments"]) == 2
-    assert all("case" not in trial for run in task.construction["assessments"] for trial in run["trials"])
-
-
-def test_a_disputed_pass_is_a_valid_alternative_grading_case():
-    from src.gen.grade_gen.state import CONTRAST_PROVENANCE, validate_contrast_labels
-    attempt = SimpleNamespace(
-        trajectory=[], final_state={}, state_diff="", termination_reason="assistant_final",
-        judge=SimpleNamespace(decision=True, evidence="all met", check_results={"a": True, "b": True}),
-    )
-    case = execute_stage.disputed_case(attempt, "assessment_x_0", ["b", "not_a_check"])
-    assert case["provenance"] in CONTRAST_PROVENANCE and case["target_check_ids"] == ["b"]
-    validate_contrast_labels(case, {"a", "b"})
-
-
-def test_a_failed_regrade_keeps_the_disputed_grader(monkeypatch):
-    task = Task(candidate_index=0, query="q", spec=_design())
-    task.grade_status, task.grade_fcn = "successful", "old grader"
-    run = {"band": "unknown", "successes": 0, "resolved": 0,
-           "trials": [{"outcome": "disputed", "case": {"id": "assessment_x_0"}}]}
-    monkeypatch.setattr(execute_stage, "assess_task", AsyncMock(return_value=run))
-
-    async def fail(_context, task, with_contrast):
-        task.grade_status, task.grade_fcn = "failed", ""
-
-    gen = SimpleNamespace(logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")), _grade_for_commit=fail)
-    gen._assess = QueryGen._assess.__get__(gen)
-    asyncio.run(gen._assess(None, task, None))
-    assert (task.grade_status, task.grade_fcn) == ("successful", "old grader")
-    assert "cases" not in task.construction and task.construction["assessments"][-1]["trials"][0]["outcome"] == "disputed"
+def test_a_malformed_call_is_the_solvers_mistake_not_a_tool_crash():
+    from src.utils.tool_result import is_tool_crash
+    assert not is_tool_crash("Error calling desk_get: unknown tool for environment desk. Available tools: []")
+    assert not is_tool_crash("Error calling desk_list: Desk.list() got an unexpected keyword argument 'when'")
+    assert is_tool_crash("Error calling desk_quote: could not convert string to float: 'txn_1'")
+    assert not is_tool_crash('{"error": "not found"}')

@@ -142,7 +142,7 @@ def test_environment_context_shows_referenced_constants():
     assert "UNUSED" not in context["constants"]
 
 
-def test_reference_evidence_reports_solver_trials(tmp_path):
+def test_reference_evidence_lists_the_reference_calls(tmp_path):
     from src.gen.env_gen.evidence import reference_evidence
     phase = tmp_path / "phase_0"
     phase.mkdir()
@@ -150,11 +150,8 @@ def test_reference_evidence_reports_solver_trials(tmp_path):
                   {"role": "assistant", "tools": [{"name": "env_get_claim", "arguments": {"id": "c1"}}]},
                   {"role": "tool", "tools": [{"name": "env_get_claim", "result": "{\"status\": \"open\"}"}]}]
     (phase / "task.json").write_text(json.dumps({"best_task": {"reference": {"trajectory": trajectory}}}))
-    (phase / "construction.json").write_text(json.dumps({"construction": {"assessments": [
-        {"counts": {"success": 4, "confirmed_failure": 0, "disputed": 0, "unknown": 0}}]}}))
     packet = reference_evidence(tmp_path, 4000)
     row = json.loads(packet["phase_0/task.json"])
-    assert row["solver_trials"] == {"solved": 4, "trials": 4}
     assert row["calls"] == ['env_get_claim({"id": "c1"}) -> {"status": "open"}']
 
 

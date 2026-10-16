@@ -558,15 +558,6 @@ def test_only_findings_the_baseline_lacks_block_a_repair(fixture, monkeypatch, c
     assert detail["baseline_findings"] == ["old finding"]
 
 
-def test_assessment_tool_exceptions_are_evidence_but_policy_failures_are_not():
-    from src.gen.env_gen.evidence import _construction_rows
-    trials = [{"outcome": "confirmed_failure", "success": False},
-              {"outcome": "unknown", "error": "Tool exception: Error calling desk_act: KeyError 'queue'"}]
-    rows = _construction_rows({"construction": {"assessments": [{"label": "screen", "trials": trials}]}, "candidates": []})
-    assert [(priority, row["diagnostic"]) for priority, row in rows] == [
-        (0, "Tool exception: Error calling desk_act: KeyError 'queue'")]
-
-
 def test_cited_tools_survive_escaped_line_breaks():
     from src.gen.env_gen.evidence import cited_tools
     text = json.dumps({"trace": json.dumps({"error": "Traceback\ncounter_add failed"})})

@@ -55,7 +55,7 @@ verification. Stage behavior is documented beside the implementation:
 
 A valid task can have a failed grader; a completed lifecycle can have no qualified
 grader. Read those outcomes separately. A qualified grader advances the lifecycle; no
-independent solver runs unless task evolution (`max_evolve`) is on. Graders read tool use and
+solver runs during generation. Graders read tool use and
 final state only, never the final reply.
 
 ## Independent evaluation

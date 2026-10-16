@@ -4,10 +4,9 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from copy import copy, deepcopy
-from dataclasses import asdict, dataclass, replace
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
-from uuid import uuid4
+from copy import deepcopy
+from dataclasses import replace
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 from agents import Agent
 
@@ -16,7 +15,7 @@ from src.gen.task_contract import (
     resolve_path,
     validate_check_results,
 )
-from src.gen.evidence import FINAL_REPLY, current_time_note, final_reply_text, last_payload, normalize_trajectory, render_state_diff
+from src.gen.evidence import FINAL_REPLY, final_reply_text, last_payload, normalize_trajectory, render_state_diff
 from src.utils.tool_result import is_tool_crash, is_tool_error
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
@@ -25,7 +24,6 @@ from src.utils.parser import truncate
 from src.gen.query_gen.complexity import canonical_arguments, count_tool_calls
 from src.gen.query_gen.query import Task, Attempt, render_turns
 from src.gen.query_gen.prompts import (
-    REFERENCE_ASSISTANT_PROMPT,
     JUDGE_AGENT_USER_PROMPT,
     BACKWARD_AUDIT_PROMPT,
     CHECK_RESULTS_PROMPT,
@@ -664,7 +662,7 @@ async def run_public_tool_loop(
 @retry("backward_judge_agent", fresh_session=True)
 async def judge_backward(
     gen, context: QueryGenContext, *, sub_id: str, task: Task, attempt: Attempt,
-    route_owner: bool = False, public_audit: bool = False,
+    route_owner: bool = False,
 ) -> None:
     """Judge one explicit attempt against the frozen task contract.
 
@@ -691,21 +689,13 @@ async def judge_backward(
             clock=context.current_time or "unspecified",
             history=render_evidence_history(gen, context.turns),
             query=task.query,
-            phase_event="Not supplied for public-outcome audit." if public_audit else scenario.phases[phase_index].event.description,
-            future_events=(", ".join(
-                (
-                    f"{phase.event.scheduled_at}: {phase.event.description}"
-                )
+            phase_event=scenario.phases[phase_index].event.description,
+            future_events=", ".join(
+                f"{phase.event.scheduled_at}: {phase.event.description}"
                 for phase in scenario.phases[phase_index + 1:]
-            ) or "None") if not public_audit else "Not supplied for public-outcome audit.",
+            ) or "None",
             spec=render_checks(task.spec, mistakes=False),
-            evidence=json.dumps(
-                ({check_id: {key: value for key, value in item.items() if key in {"task_description", "basis"}}
-                  for check_id, item in (task.construction.get("evidence") or {}).items()}
-                 if public_audit else task.construction.get("evidence") or {}),
-                ensure_ascii=False,
-                indent=2,
-            ),
+            evidence=json.dumps(task.construction.get("evidence") or {}, ensure_ascii=False, indent=2),
             trajectory=json.dumps(normalized_trajectory, ensure_ascii=False, indent=2),
             final_reply=final_reply or "(missing)",
             verification_contract=(BACKWARD_AUDIT_PROMPT if route_owner else CHECK_RESULTS_PROMPT)
@@ -716,15 +706,6 @@ async def judge_backward(
             + "\nFor state and preservation checks, a claim in the final reply is not proof of a state change. "
               "Judge each check's own obligation; record other mistakes under their corresponding checks.\n"
         )
-        if public_audit:
-            prompt += (
-                "\n# Public-outcome audit\nThe supplied checks and basis descriptions are hypotheses, not authority. "
-                "Verify each obligation against the public request, earlier conversation, tool documentation and "
-                "discoverable records. Do not require a private Design choice, an exact reference value or an "
-                "unrequested workflow. If a check rejects a supported alternative, contradicts the request, or "
-                "its claimed public basis cannot be verified, reject with owner=design and explain the disputed "
-                "obligation. Use owner=propose only for an executed violation of an established public obligation.\n"
-            )
     gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
 
     trajectory = [{"role": "user", "content": prompt}]
@@ -1041,153 +1022,6 @@ async def judge_candidate(
     }
     task.construction["review"] = result
     return result
-
-
-@dataclass
-class Policy:
-    """The measured policy: provider key, chat template, model and sampling, loaded once per job."""
-    name: str
-    family: str
-    template: Any
-    model: Any
-    settings: Any
-    trials: int
-
-
-def disputed_case(attempt, case_id: str, failed_checks: list) -> dict:
-    """A judged pass the grader failed: an alternative path targeting the checks the grader got wrong."""
-    from src.gen.grade_gen.evidence import trial
-    targets = sorted(set(failed_checks) & set(attempt.judge.check_results)) or sorted(attempt.judge.check_results)
-    return trial(attempt, case_id, "alternative", target_check_ids=targets)
-
-
-ASSESSMENT_OUTCOMES = ("success", "confirmed_failure", "disputed", "unknown")
-MIN_RESOLVED_TRIALS = 3  # A band needs this many resolved trials; an unknown trial does not void it
-
-
-async def assess_task(gen, context: QueryGenContext, task: Task, policy: Policy) -> dict:
-    """Measure a frozen qualified task with the policy in its own template; never change its acceptance."""
-    from src.gen.grade_gen.evidence import input_identity, qualification_problem
-    from src.utils.hashing import sha256_json
-    from src.gen.grade_gen.grade import compile_grade_fcn
-
-    planned = policy.trials
-    assessment = {"status": "skipped", "band": "unknown", "planned": planned,
-                  "resolved": 0, "successes": 0, "trials": []}
-    try:
-        identity = input_identity(gen, context, task)
-        if (not task.solvable or task.reference.termination_reason != "assistant_final"
-                or qualification_problem(task, identity)):
-            assessment["reason"] = "Task/reference/qualification identity is not trusted."
-            return assessment
-        grader = compile_grade_fcn(task.grade_fcn, execution_timeout=10.0)
-        reference = grader.evaluate(task.reference.trajectory, context.current_turn.init_state, task.reference.final_state)
-        if reference.error or not reference.success:
-            assessment["reason"] = reference.error or "The qualified reference no longer passes its grader."
-            return assessment
-        # Same runtime, gate and logger; only the chat format is the policy's.
-        solver = copy(gen)
-        solver.template = policy.template
-        agent = gen.propose_agent.clone(
-            name="SolverAgent", model=policy.model, model_settings=policy.settings,
-            instructions=policy.template.build_system(REFERENCE_ASSISTANT_PROMPT, context.assistant_tools)
-            + current_time_note(context.current_time),
-        )
-        protocol = {
-            "version": 2, "policy": policy.name, "model": str(getattr(policy.model, "model", "unspecified")),
-            "model_family": policy.family, "settings": asdict(policy.settings),
-            "budgets": {name: getattr(gen.config, name) for name in (
-                "max_interaction_steps", "max_agent_turns", "max_repeated_results",
-                "max_shown_tool_response_len", "max_history_chars",
-            )},
-            "tools_sha256": sha256_json(context.assistant_tools),
-            "implementations_sha256": (identity.get("component_hashes") or {}).get("implementations"),
-        }
-        assessment["protocol"] = {**protocol, "digest": sha256_json(protocol)}
-        assessment["identity"] = {"input_sha256": identity["digest"],
-                                  "grade_fcn_sha256": task.construction["qualification"]["grade_fcn_sha256"]}
-        last = (task.construction.get("assessments") or [{}])[-1]
-        if (last.get("status") == "complete" and (last.get("protocol") or {}).get("digest") == assessment["protocol"]["digest"]
-                and last.get("identity") == assessment["identity"]):
-            assessment["reason"] = "A complete assessment with this protocol and identity already exists."
-            return assessment
-    except Exception as exc:
-        assessment["reason"] = f"{type(exc).__name__}: {exc}"[:500]
-        return assessment
-
-    prompt = "# Committed Conversation\n" + render_turns(context.turns) + "\n\n# User request\n" + task.query
-    prefix = f"{len(context.turns)}:{task.candidate_index}:assessment:{uuid4().hex[:8]}"
-    init_state = context.current_turn.init_state
-
-    async def run_trial(index: int) -> dict:
-        solver_id = f"SolverAgent:{prefix}:{index}"
-        judge_id = f"{gen.backward_judge_agent.name}:{prefix}:{index}"
-        trial = {"outcome": "unknown", "trace": solver_id}
-        attempt = None
-        try:
-            # A unique session and disposable runtime ensure repeated assessments never resume a solver.
-            result = await run_public_tool_loop(solver, context, agent, prompt, sub_id=solver_id,
-                                                shown=task.query, raise_on_error=True)
-            attempt = make_attempt(result[:3], init_state)
-            trial.update(termination=attempt.termination_reason, calls=attempt.tool_calls,
-                         tools=[call["name"] for step in attempt.trajectory if step.get("role") == "assistant"
-                                for call in step.get("tools") or []])
-            if attempt.termination_reason not in {"assistant_final", "max_step", "repeated_failure"}:
-                trial["error"] = "The solver did not complete a clean protocol execution."
-                return trial
-            crash = next((str(event["result"]) for event in normalize_trajectory(attempt.trajectory)
-                          if is_tool_crash(event.get("result", ""))), "")
-            if crash:
-                trial["crash"] = crash[:300]  # Kept verbatim for EnvEvo
-            if error := unopenable_world(gen.tool_manager, attempt.final_state, gen._active_envs(context)):
-                trial["error"] = f"Invalid resulting world: {error}"
-                return trial
-            report = grader.evaluate(attempt.trajectory, init_state, attempt.final_state)
-            attempt.grade_score, attempt.grade_success, attempt.grade_report = report.reward, report.success, report.to_dict()
-            trial.update(reward=report.reward, success=report.success,
-                         failed_checks=sorted(report.failed_constraint_ids + report.failed_subgoal_ids))
-            if report.error:
-                trial["error"] = report.error
-            elif report.success and attempt.termination_reason == "assistant_final":
-                trial["outcome"] = "success"  # Graded first: a passing trial that hit a tool crash still counts
-            elif crash:
-                trial["error"] = f"Tool exception: {crash[:300]}"
-            elif attempt.termination_reason in {"max_step", "repeated_failure"}:
-                trial["outcome"] = "confirmed_failure"
-                trial["evidence"] = "Clean protocol budget exhausted without a complete final response."
-            else:
-                await judge_backward(gen, context, sub_id=judge_id, task=task, attempt=attempt,
-                                     route_owner=True, public_audit=True)
-                failed = {check for check, passed in attempt.judge.check_results.items() if not passed}
-                trial["outcome"] = (
-                    "confirmed_failure" if not attempt.judge.decision and attempt.judge.owner == "propose"
-                    and set(trial["failed_checks"]).issubset(failed) else "disputed"
-                )
-                trial["evidence"] = attempt.judge.evidence
-                if trial["outcome"] == "disputed" and attempt.judge.decision:
-                    # A judged pass the grader failed: another valid path the repaired grader must pass
-                    trial["case"] = disputed_case(attempt, f"assessment_{prefix.rsplit(':', 1)[-1]}_{index}",
-                                                  trial["failed_checks"])
-        except Exception as exc:
-            trial["error"] = f"{type(exc).__name__}: {exc}"[:500]
-        finally:
-            if attempt is not None:
-                gen.logger.add_log(context.id, solver_id, {"assessment_attempt": asdict(attempt)})
-            gen.context_manager.close_session(context.id, solver_id)
-            gen.context_manager.close_session(context.id, judge_id)
-        return trial
-
-    assessment["trials"] = list(await asyncio.gather(*(run_trial(index) for index in range(planned))))
-    counts = {name: sum(trial["outcome"] == name for trial in assessment["trials"]) for name in ASSESSMENT_OUTCOMES}
-    resolved = counts["success"] + counts["confirmed_failure"]
-    enough = resolved >= min(MIN_RESOLVED_TRIALS, planned)
-    assessment.update(counts=counts, resolved=resolved, successes=counts["success"],
-                      status="complete" if enough else "incomplete")
-    if enough:
-        assessment["band"] = "easy" if counts["success"] / resolved >= .75 else "mixed" if counts["success"] else "very_hard"
-    gen.logger.logger.info("🧪 Qualified assessment | %s | %d/%d solved | %d unresolved",
-                           assessment["band"], counts["success"], resolved, planned - resolved)
-    return assessment
 
 
 def probe_outcome(probe: dict | None) -> str:

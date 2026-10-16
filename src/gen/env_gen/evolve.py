@@ -21,7 +21,7 @@ from src.gen.evidence import last_payload
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, retry
 from src.utils.provenance import run_id, utc_now
 from src.utils.run_metadata import merge_run_metadata
-from .evidence import assessment_crash, build_evidence, cited_tools, environment_context, reference_evidence
+from .evidence import build_evidence, cited_tools, environment_context, reference_evidence
 from .library import atomic_bytes, commit, json_bytes, pending_receipt, recover_pending_publication, sha256_bytes
 from .validation import baseline_findings, revision_scope, validate_candidate, witness_problem
 
@@ -90,14 +90,10 @@ def saved_world(folder: Path) -> dict:
 
 
 def clean_batch(folder: Path) -> bool:
-    """Completed with every phase's grader qualified and no task-evolution trial hitting an env exception."""
+    """Completed with every phase's grader qualified."""
     status = json.loads((folder / "status.json").read_text()) if (folder / "status.json").is_file() else {}
     return status.get("outcome") == "completed" and all(
-        phase.get("qualified") is True for phase in status.get("phases") or []) and not any(
-        assessment_crash(trial)
-        for path in folder.glob("phase_*/construction.json")
-        for run in json.loads(path.read_text()).get("assessments") or []
-        for trial in run.get("trials") or [])
+        phase.get("qualified") is True for phase in status.get("phases") or [])
 
 
 def _validation_summary(report: dict) -> dict:

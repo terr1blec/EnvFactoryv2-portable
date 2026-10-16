@@ -648,8 +648,7 @@ Mode "complexity" (every phase qualified): the evidence is each phase's request 
 calls that solved it. Decide whether one read tool hands over too much at once, so tasks never need to
 follow a reference to a related record. Decompose when embedded data from a related record carried a
 saved task's decision and the real system (or, for designed APIs, a coherent design) exposes that
-record through its own lookup; otherwise unchanged. Solver trial counts appear only when task
-evolution ran: a phase every trial solved strengthens the case, and their absence is no evidence.
+record through its own lookup; otherwise unchanged.
 
 Actions:
 - repair: behavior is wrong. An exception raised inside environment code on a schema-valid state or

@@ -57,9 +57,6 @@ from src.utils.hashing import sha256_json, sha256_text
 load_dotenv()
 set_tracing_disabled(True)
 
-EVOLVE_TRIALS = 4 # Solver trials per difficulty assessment
-REDESIGN_BANDS = ("easy", "mixed") # Assessment bands sent back to Design
-
 
 @dataclass
 class QueryGenConfig(GenConfig):
@@ -82,7 +79,6 @@ class QueryGenConfig(GenConfig):
     # Construction budget
     max_designs: int = 3 # Design drafts per phase; each gets one Propose plus max_repairs repairs
     max_repairs: int = 2 # Propose repairs per Design before it is redesigned
-    max_evolve: int = 0 # Off since Oct 15 (1 harder phase in 20 at ~2.7x tokens); >0 assesses and redesigns easy or medium tasks
 
     # File management
     environment_config_path: str = "configs/environment_config.json"
@@ -98,8 +94,8 @@ class QueryGenConfig(GenConfig):
         for name, value in positive.items():
             if value < 1:
                 raise ValueError(f"{name} must be positive.")
-        if min(self.max_repairs, self.max_evolve, self.max_shown_tool_response_len, self.max_history_chars) < 0:
-            raise ValueError("max_repairs, max_evolve, max_shown_tool_response_len and max_history_chars must be non-negative.")
+        if min(self.max_repairs, self.max_shown_tool_response_len, self.max_history_chars) < 0:
+            raise ValueError("max_repairs, max_shown_tool_response_len and max_history_chars must be non-negative.")
         if self.max_repeated_results < 1:
             raise ValueError("max_repeated_results must be positive.")
         if not 1 <= self.max_plan_calls <= self.max_interaction_steps:
@@ -333,76 +329,13 @@ class QueryGen(Gen):
         task = await self.construct_task(context)
         if task is not None:
             await self._grade_for_commit(context, task)
-            task = await self._evolve_difficulty(context, task)
             await self._commit_turn(context, len(context.turns))
         return task
 
-    async def _evolve_difficulty(self, context: QueryGenContext, task: Task) -> Task:
-        """Redesign a qualified task the solver finds easy or medium, up to max_evolve times; select the hardest."""
-        if not self.config.max_evolve:
-            return task
-        # Thinking off: the generator measured as a policy closer to the smaller trained one
-        settings = self._load_model_setting(effort="none", max_tokens=self.config.agent_settings.get("solver", {}).get("max_tokens"))
-        policy = execute.Policy("generator-no-thinking", self.config.model_family, self.template,
-                                self.contrast_agent.model, settings, EVOLVE_TRIALS)
-        candidates, rejected = [], []
-        for evolution in range(self.config.max_evolve + 1):
-            if task.grade_status == "successful":
-                await self._assess(context, task, policy)
-            candidates.append(task)
-            run = (task.construction.get("assessments") or [{}])[-1]
-            # Both harder tasks in fix431-434 came from a second redesign after a first that was no harder
-            if run.get("band") not in REDESIGN_BANDS or evolution == self.config.max_evolve:
-                break
-            self.logger.logger.info("📈 Evolve %d/%d | band %s | redesign", evolution + 1, self.config.max_evolve, run["band"])
-            example = next((trial for trial in run["trials"] if trial["outcome"] == "success"), {})
-            path = " -> ".join(dict.fromkeys(name.split("_", 1)[-1] for name in example.get("tools") or []))
-            rejected.append((task.spec, (
-                f"too_easy: the solver solved this qualified request in {run['successes']} of {run['resolved']} "
-                f"attempts; one solve took {example.get('calls', '?')} calls: {path or 'unknown'}. Its levers "
-                f"({', '.join(item['lever'] for item in task.spec.levers)}) made it work nothing out, and a reworded "
-                "request with the same levers is no harder. Keep the goal this world supports and add a lever this "
-                "path skips: a required step the request leaves unstated that only a record reveals, a look-alike "
-                f"peer to rule out, or a value derived across records. Request: {task.query}"
-            )))
-            evolved = await self.construct_task(context, rejected=rejected, discard=False)
-            if evolved is None:
-                break
-            await self._grade_for_commit(context, evolved)
-            task = evolved
-
-        def rank(item: Tuple[int, Task]) -> tuple:
-            # Qualified, then exportable (no disputed trial), then fewest solved; later designs break ties
-            index, candidate = item
-            run = (candidate.construction.get("assessments") or [{}])[-1]
-            solved = run["successes"] / run["resolved"] if run.get("resolved") else 1.0
-            disputed = any(trial.get("outcome") == "disputed" for trial in run.get("trials") or [])
-            return candidate.grade_status == "successful", not disputed, -solved, index
-        chosen = max(enumerate(candidates), key=rank)[1]
-        context.current_turn.best_task = chosen
-        return chosen
-
-    async def _assess(self, context: QueryGenContext, task: Task, policy: execute.Policy, regrade: bool = True) -> None:
-        """Assess a qualified task; judged passes its grader failed regrade it once as cases, then reassess."""
-        run = await execute.assess_task(self, context, task, policy)
-        cases = [trial.pop("case") for trial in run["trials"] if "case" in trial]
-        task.construction["assessments"] = [*task.construction.get("assessments", []), run]
-        if cases and regrade:
-            self.logger.logger.info("🧮 Regrade with %d disputed assessment case(s)", len(cases))
-            graded = deepcopy(task.__dict__)
-            task.construction["cases"] = [*task.construction.get("cases", []), *cases]
-            await self._grade_for_commit(context, task, with_contrast=False)
-            if task.grade_status == "successful":
-                await self._assess(context, task, policy, regrade=False)
-            else: # Keep the disputed grader; export holds it for review
-                task.__dict__.update(graded)
-
-    async def construct_task(
-        self, context: QueryGenContext, *, rejected: Optional[List[Tuple[TaskSpec, str]]] = None, discard: bool = True,
-    ) -> Optional[Task]:
+    async def construct_task(self, context: QueryGenContext) -> Optional[Task]:
         """Build a judged candidate without grading, committing, advancing or saving it."""
         turn = context.start_turn()
-        rejected = list(rejected or [])
+        rejected: List[Tuple[TaskSpec, str]] = []
         design_spec: Optional[TaskSpec] = None
         feedback = ""
         repairs = 0
@@ -564,8 +497,6 @@ class QueryGen(Gen):
             repairs = 0
 
         current = turn.current_task
-        if not discard: # An evolution keeps the turn and its qualified parent
-            return None
         self._discard_turn(
             context,
             current,
@@ -580,23 +511,14 @@ class QueryGen(Gen):
         )
         return None
 
-    async def _grade_for_commit(
-        self,
-        context: QueryGenContext,
-        task: Task,
-        with_contrast: bool = True,
-    ) -> None:
-        """Qualify the judged reference and select it for commit regardless of grade trust.
-
-        ``with_contrast=False`` regrades with the task's existing cases.
-        """
+    async def _grade_for_commit(self, context: QueryGenContext, task: Task) -> None:
+        """Qualify the judged reference and select it for commit regardless of grade trust."""
         task.grade_status = "failed"
         task.grade_error = ""
         task.grade_trustworthy = False
         stage = "contrast"
         try:
-            if with_contrast:
-                await contrast.build_contrast_cases(self, context, task)
+            await contrast.build_contrast_cases(self, context, task)
             stage = "grade"
             await evidence.generate_grader(self, context, task)
         except Exception as e:
