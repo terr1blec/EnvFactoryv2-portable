@@ -14,6 +14,7 @@ from src.gen.evidence import last_payload
 from src.tools.tool_template import render_tools
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.parser import truncate
+from src.gen.query_gen.complexity import leaves
 from src.gen.query_gen.query import Task, render_ladder, render_turns
 from src.gen.query_gen.prompts import DESIGN_EVOLVE_PROMPT, DESIGN_EVOLVE_USER_PROMPT, DESIGN_USER_PROMPT
 
@@ -193,18 +194,10 @@ def _parent_calls(parent: Task) -> str:
 
 def _touched_ids(parent: Task) -> set:
     """Scalar argument values of the parent's calls: the records its solution addressed."""
-    def leaves(value):
-        if isinstance(value, dict):
-            for item in value.values():
-                yield from leaves(item)
-        elif isinstance(value, list):
-            for item in value:
-                yield from leaves(item)
-        elif isinstance(value, (str, int)) and not isinstance(value, bool):
-            yield str(value)
     return {
-        value for step in parent.reference.trajectory if step.get("role") == "assistant"
+        str(value) for step in parent.reference.trajectory if step.get("role") == "assistant"
         for call in step.get("tools") or [] for value in leaves(call.get("arguments"))
+        if isinstance(value, (str, int)) and not isinstance(value, bool)
     }
 
 

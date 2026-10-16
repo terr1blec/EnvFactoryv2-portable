@@ -2217,7 +2217,7 @@ def test_construct_stops_when_two_plans_die_on_the_same_tool_exception(monkeypat
     )
     feedback = []
 
-    async def propose(_gen, _context, _task, *, sub_id, feedback=""):
+    async def propose(_gen, _context, _task, *, sub_id, feedback="", start_plan=""):
         feedbacks.append(feedback)
         return _proposal()
 

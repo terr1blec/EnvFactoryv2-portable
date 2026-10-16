@@ -100,12 +100,11 @@ round that keeps its parent ends evolution:
    `depth` adds a check whose write needs a value the parent's work produced; `breadth` widens a
    parent check to more records, one needing different handling. The host keeps every parent
    check and rejects changes outside the named checks.
-3. `construct_task(spec=..., start_plan=...)` builds the child: no Design call, one Propose repair,
-   no leak acceptance, and a failure returns `None` instead of discarding the turn.
-4. Witness, cheapest first: W1 no forced leak acceptance; W3 more write work; W4 (depth) a new
-   write takes a `$from` value from a call the parent also made; W2 the parent's own calls,
-   executed under the child request, pass every unnamed check and fail a named one (Backward
-   Judge, one fresh rerun on a disagreement).
+3. `construct_task(spec=..., start_plan=...)` builds the child like a parent (same repairs, same
+   leak acceptance) but with no Design call, and a failure returns `None` instead of discarding the turn.
+4. Witness, cheapest first: W3 more write work; W2 the parent's own calls, executed once under the
+   child request, pass every unnamed check and fail a named one (Backward Judge, one fresh rerun on
+   a disagreement).
 5. The child is selected only if every witness holds; otherwise, or on any error, the parent is
    graded. `construction.evolution` records role, profile and level; a parent its outcome,
    headroom and `child_operator`; a child its parent, round, operator and witness. Every child
@@ -121,7 +120,7 @@ results stay under `metrics`, not the difficulty level.
 query_gen/
 ├── run.py           # Construction, feedback routing, lifecycle commit, persistence
 ├── design.py        # State-independent TaskSpec and its evolved child
-├── evolve.py        # One evolution round before GradeGen and its parent-solution witness
+├── evolve.py        # Evolution rounds before GradeGen and their parent-solution witness
 ├── propose.py       # Public exploration and task/call/goal mapping
 ├── review.py        # Request-vs-Design review: coverage, lever leaks, unchecked asks
 ├── execute.py       # Public execution, replay, Forward and Backward Judges

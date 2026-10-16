@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Dict, Iterator, List, Tuple
+from typing import TYPE_CHECKING
 
 from src.gen.task_contract import MAX_CHECKS
 from src.utils.parser import truncate
-from src.gen.query_gen.complexity import canonical_arguments, difficulty_level, reference_profile
+from src.gen.query_gen.complexity import difficulty_level, reference_profile
 from src.gen.query_gen.query import Task
 
 from . import design, execute, propose
@@ -15,80 +15,30 @@ if TYPE_CHECKING:
     from .run import QueryGenContext
 
 
-def _executed_calls(trajectory: list) -> List[Tuple[str, str]]:
-    return [
-        (call["name"], canonical_arguments(call.get("arguments")))
-        for step in trajectory if step.get("role") == "assistant" for call in step.get("tools") or []
-    ]
-
-
-def _from_refs(value) -> Iterator[str]:
-    """The call ids a planned argument takes `$from` values of."""
-    if isinstance(value, dict):
-        if set(value) == {"$from"}:
-            if isinstance(value["$from"], dict):
-                yield value["$from"].get("call")
-            return
-        for item in value.values():
-            yield from _from_refs(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from _from_refs(item)
-
-
-def builds_on_parent(parent: Task, child: Task) -> bool:
-    """A child write the parent never made takes a `$from` value from a call the parent also made."""
-    from src.gen.env_gen.checks import is_read_tool # env_gen imports query_gen, so import lazily
-
-    made = set(_executed_calls(parent.reference.trajectory))
-    steps = child.construction["tool_calls"]
-    executed = dict(zip((step["id"] for step in steps), _executed_calls(child.reference.trajectory)))
-    return any(
-        not is_read_tool(step["tool"].split("_", 1)[-1]) and executed.get(step["id"]) not in made
-        and any(executed.get(ref) in made for ref in _from_refs(step["arguments"]))
-        for step in steps
-    )
-
-
-async def parent_labels(
-    gen, context: QueryGenContext, parent: Task, child: Task, *, sub_id: str,
-) -> Tuple[Dict[str, bool], str]:
-    """The Backward Judge's child check labels on the parent's own calls, executed under the child request."""
-    attempt, error = execute.execute_calls(
-        gen, context, child.query, parent.construction["tool_calls"], parent.construction["reference_reply"],
-        f"{context.id}-evolve:{len(context.turns)}:{child.candidate_index}",
-    )
-    if error:
-        return {}, error
-    await execute.judge_backward(gen, context, sub_id=sub_id, task=child, attempt=attempt)
-    return dict(attempt.judge.check_results), ""
-
-
 async def _witness(gen, context: QueryGenContext, parent: Task, child: Task, operator: dict, witness: dict) -> str:
-    """The first failed witness (W1-W4), else empty; the judge call runs only after the free checks pass."""
-    if "lever_leaks" in child.construction:
-        return "W1"
+    """The first failed witness (W3 more write work, then W2 the parent's own solution), else empty."""
     before, after = parent.construction["evolution"]["profile"], child.construction["evolution"]["profile"]
     witness["W3"] = after["writes"] > before["writes"] or after["write_values"] > before["write_values"]
     if not witness["W3"]:
         return "W3"
-    if operator["name"] == "depth":
-        witness["W4"] = builds_on_parent(parent, child)
-        if not witness["W4"]:
-            return "W4"
-    named = set(operator["check_ids"])
-    sub_id = f"{gen.backward_judge_agent.name}:{len(context.turns)}:{child.candidate_index}:parent"
-    labels, error = await parent_labels(gen, context, parent, child, sub_id=sub_id)
+    # W2: the parent's calls, executed under the child request, fail a named check and pass the rest
+    attempt, error = execute.execute_calls(
+        gen, context, child.query, parent.construction["tool_calls"], parent.construction["reference_reply"],
+        f"{context.id}-evolve:{len(context.turns)}:{child.candidate_index}",
+    )
     if error: # On the parent's own world its calls must replay; a failure here is not a harder child
         witness["W2_error"] = truncate(error, 500)
         return "W2"
-    if not all(passed for check_id, passed in labels.items() if check_id not in named):
+    named = set(operator["check_ids"])
+    sub_id = f"{gen.backward_judge_agent.name}:{len(context.turns)}:{child.candidate_index}:parent"
+    await execute.judge_backward(gen, context, sub_id=sub_id, task=child, attempt=attempt)
+    if not all(passed for check_id, passed in attempt.judge.check_results.items() if check_id not in named):
         # An unchanged check the parent's solution fails is a judge disagreement: ask once more, fresh
-        labels, _ = await parent_labels(gen, context, parent, child, sub_id=f"{sub_id}:rerun")
+        await execute.judge_backward(gen, context, sub_id=f"{sub_id}:rerun", task=child, attempt=attempt)
         witness["W2_rerun"] = True
-    witness["W2"] = labels
+    labels = witness["W2"] = dict(attempt.judge.check_results)
     kept = all(passed for check_id, passed in labels.items() if check_id not in named)
-    return "" if kept and any(not labels[check_id] for check_id in named) else "W2"
+    return "" if kept and any(labels.get(check_id) is False for check_id in named) else "W2"
 
 
 async def evolve(gen, context: QueryGenContext, task: Task) -> Task:

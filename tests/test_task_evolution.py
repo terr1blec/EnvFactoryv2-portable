@@ -162,7 +162,7 @@ def test_a_harder_child_the_parents_solution_fails_is_selected(monkeypatch):
     assert child.construction["evolution"] == {
         "role": "child", "parent": 0, "round": 1, "operator": DEPTH, "level": "easy",
         "profile": {"calls": 4, "writes": 3, "write_values": 6},
-        "witness": {"W3": True, "W4": True, "W2": {"refund": True, "notify": False}},
+        "witness": {"W3": True, "W2": {"refund": True, "notify": False}},
     }
 
 
@@ -201,8 +201,9 @@ def test_an_evolved_child_is_the_next_rounds_parent_and_a_kept_parent_ends_the_r
 def test_the_parent_solution_witness(monkeypatch, labels, failed):
     gen, context, parent = _setup()
     child = _child()
+    executed = []
     monkeypatch.setattr(execute_stage, "execute_calls",
-                        lambda *args: (Attempt(termination_reason="assistant_final"), ""))
+                        lambda *args: executed.append(args) or (Attempt(termination_reason="assistant_final"), ""))
     judge, judged = _labels(*labels)
     monkeypatch.setattr(execute_stage, "judge_backward", judge)
     parent.construction["evolution"] = {"profile": {"writes": 1, "write_values": 1}}
@@ -210,22 +211,18 @@ def test_the_parent_solution_witness(monkeypatch, labels, failed):
     witness = {}
     assert asyncio.run(evolve_stage._witness(gen, context, parent, child, DEPTH, witness)) == failed
     assert len(judged) == len(labels) and witness.get("W2_rerun", False) == (len(labels) == 2)
+    # A rerun judges the same execution again
+    assert len(executed) == 1 and witness["W2"] == labels[-1]
 
 
-def test_free_witnesses_fail_before_any_judge_call(monkeypatch):
+def test_no_more_write_work_fails_before_any_replay_or_judge_call(monkeypatch):
+    monkeypatch.setattr(execute_stage, "execute_calls", lambda *args: pytest.fail("no replay"))
     monkeypatch.setattr(execute_stage, "judge_backward", AsyncMock(side_effect=AssertionError("no judge")))
     gen, context, parent = _setup()
     parent.construction["evolution"] = {"profile": {"writes": 3, "write_values": 6}}
     child = _child()
     child.construction["evolution"] = {"profile": {"writes": 3, "write_values": 6}}
     assert asyncio.run(evolve_stage._witness(gen, context, parent, child, DEPTH, {})) == "W3"
-    # A new write whose values the parent's work never produced does not build on it
-    child = _child()
-    child.construction["tool_calls"][-1]["arguments"]["order_id"] = "ORD-1"
-    child.construction["evolution"] = {"profile": {"writes": 4, "write_values": 9}}
-    assert asyncio.run(evolve_stage._witness(gen, context, parent, child, DEPTH, {})) == "W4"
-    child.construction["lever_leaks"] = ["leak"]
-    assert asyncio.run(evolve_stage._witness(gen, context, parent, child, DEPTH, {})) == "W1"
 
 
 def test_a_parent_replay_error_fails_the_witness_without_a_judge(monkeypatch):
@@ -264,9 +261,9 @@ def test_child_spec_keeps_the_parent_and_changes_only_what_its_operator_names():
             design_stage._child_spec(answer, parent)
 
 
-def _construct_gen(context, propose_mock, judge_mock):
+def _construct_gen(context):
     gen = SimpleNamespace(
-        config=SimpleNamespace(max_designs=3, max_repairs=2, max_task_evolve=0),
+        config=SimpleNamespace(max_designs=3, max_repairs=1, max_task_evolve=0),
         logger=SimpleNamespace(logger=logging.getLogger("evolve-test")),
         design_agent=SimpleNamespace(name="DesignAgent"), propose_agent=SimpleNamespace(name="ProposeAgent"),
         _discard_turn=lambda *args: pytest.fail("A child failure discarded the turn"),
@@ -276,26 +273,36 @@ def _construct_gen(context, propose_mock, judge_mock):
     return gen
 
 
-def test_a_fixed_spec_child_skips_design_gets_one_repair_and_never_accepts_leaks(monkeypatch):
+def _review(**fields):
+    return {"accepted": False, "route": "propose", "reason": "defect", **fields,
+            "feedback": [{"judge": "review", "owner": "propose", "check_id": "refund", "lever": "affected_set",
+                          "evidence": "The request names the line"}]}
+
+
+def test_a_fixed_spec_child_skips_design_and_is_repaired_and_judged_like_a_parent(monkeypatch):
     _, context, parent = _setup()
-    leaky = {"accepted": False, "leaks_only": True, "route": "propose", "reason": "defect",
-             "feedback": [{"judge": "review", "owner": "propose", "check_id": "refund", "lever": "affected_set",
-                           "evidence": "The request names the line"}]}
-    proposal = {"task": {"request": "Refund LN-1.", "reference_reply": "Done."},
+    proposal = {"task": {"request": "Refund line LN-1 of order ORD-1.", "reference_reply": "Done."},
                 "tool_calls": _plan(*PARENT_CALLS), "evidence": {}}
     propose_mock = AsyncMock(return_value=proposal)
     monkeypatch.setattr(design_stage, "design", AsyncMock(side_effect=AssertionError("no Design call")))
     monkeypatch.setattr(propose_stage, "propose", propose_mock)
     monkeypatch.setattr(propose_stage, "proposal_feedback", lambda task, failure: failure)
     monkeypatch.setattr(execute_stage, "execute_plan", lambda *args: Attempt(termination_reason="assistant_final"))
-    monkeypatch.setattr(execute_stage, "judge_candidate", AsyncMock(return_value=leaky))
-    gen = _construct_gen(context, propose_mock, None)
-    assert asyncio.run(gen.construct_task(context, spec=_spec(), start_plan="PLAN")) is None
-    assert propose_mock.await_count == 2 and context.current_turn.best_task is parent
+    gen = _construct_gen(context)
+
+    # Leaks only, once repairs run out: accepted with its leaks, as a parent would be
+    monkeypatch.setattr(execute_stage, "judge_candidate", AsyncMock(return_value=_review(leaks_only=True)))
+    child = asyncio.run(gen.construct_task(context, spec=_spec(), start_plan="PLAN"))
+    assert child is not None and "lever_leaks" in child.construction and child.candidate_index == 2
     assert [call.kwargs["start_plan"] for call in propose_mock.await_args_list] == ["PLAN", "PLAN"]
-    assert [task.candidate_index for task in context.current_turn.tasks] == [0, 1, 2]
-    # Failed children are tagged so EnvGen evidence never reads them as environment defects
-    assert [task.construction.get("evolution") for task in context.current_turn.tasks[1:]] == [{"role": "child"}] * 2
+    # Every child candidate is tagged so EnvGen evidence never reads it as an environment defect
+    assert [task.construction["evolution"] for task in context.current_turn.tasks[1:]] == [{"role": "child"}] * 2
+
+    # A propose-owned finding gets the repair plus the extra in-place repair, then returns None
+    propose_mock.reset_mock()
+    monkeypatch.setattr(execute_stage, "judge_candidate", AsyncMock(return_value=_review()))
+    assert asyncio.run(gen.construct_task(context, spec=_spec(), start_plan="PLAN")) is None
+    assert propose_mock.await_count == 3
 
     # A Propose rejection of the child spec ends the round without a redesign
     propose_mock = AsyncMock(return_value={"rejection": {"reason": "unsupported_transition", "evidence": "x"}})

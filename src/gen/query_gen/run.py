@@ -349,8 +349,8 @@ class QueryGen(Gen):
     ) -> Optional[Task]:
         """Build a judged candidate without grading, committing, advancing or saving it.
 
-        A given `spec` (an evolved child) skips Design, gets one Propose repair and no leak acceptance,
-        and returns None on failure instead of discarding the turn, which still holds its parent.
+        A given `spec` (an evolved child) skips Design and returns None on failure instead of discarding
+        the turn, which still holds its parent; repairs and leak acceptance are a parent's.
         """
         turn = context.start_turn()
         fixed = spec is not None
@@ -359,7 +359,6 @@ class QueryGen(Gen):
         feedback = ""
         repairs = 0
         designs = self.config.max_designs if fixed else 0
-        max_repairs = min(1, self.config.max_repairs) if fixed else self.config.max_repairs
         extra_repaired = False # One extra repair per Design for a failure Propose can fix in place
         blocked = "" # Set when the world defeats two candidates the same way, which a third cannot fix
         last_crash = "" # The tool exception the previous plan died on, if any
@@ -405,7 +404,7 @@ class QueryGen(Gen):
                         f"{len(context.turns)}:{task.candidate_index}"
                     ),
                     feedback=feedback,
-                    **({"start_plan": start_plan} if start_plan else {}),
+                    start_plan=start_plan,
                 )
             except ContextOverflowError as exc:
                 # One overlong exploration costs this candidate, never the lifecycle
@@ -473,7 +472,7 @@ class QueryGen(Gen):
                 else:
                     # Provider failures come back as an infrastructure route, never as an exception
                     review_result = await execute.judge_candidate(self, context, task)
-                    if review_result.get("leaks_only") and not fixed and repairs >= max_repairs:
+                    if review_result.get("leaks_only") and repairs >= self.config.max_repairs:
                         task.construction["lever_leaks"] = review_result["feedback"]
                         review_result["accepted"] = True
                     if review_result["accepted"]:
@@ -509,8 +508,8 @@ class QueryGen(Gen):
                     fixable = True
 
             # A failed call, a copied id or a judge finding on the plan is fixable in the kept session
-            extra = fixable and not fixed and not extra_repaired and repairs >= max_repairs
-            if repairs < max_repairs or extra:
+            extra = fixable and not extra_repaired and repairs >= self.config.max_repairs
+            if repairs < self.config.max_repairs or extra:
                 feedback = propose.proposal_feedback(task, failure)
                 repairs += 1
                 extra_repaired |= extra

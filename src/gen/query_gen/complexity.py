@@ -28,13 +28,13 @@ MANY_CHECKS = 3 # Three or more checks add one point; declared levers made the o
 DIFFICULTY_LEVELS = ("easy", "medium", "hard")
 
 
-def _leaves(value: Any):
+def leaves(value: Any):
     if isinstance(value, dict):
         for item in value.values():
-            yield from _leaves(item)
+            yield from leaves(item)
     elif isinstance(value, list):
         for item in value:
-            yield from _leaves(item)
+            yield from leaves(item)
     else:
         yield value
 
@@ -47,7 +47,7 @@ def reference_profile(trajectory: list[dict]) -> dict:
     calls = [call for step in trajectory or [] if step.get("role") == "assistant" for call in step.get("tools") or []]
     writes = [call for call in calls if not is_read_tool(str(call.get("name") or "").split("_", 1)[-1])]
     values = [
-        value for call in writes for value in _leaves(json_object(call.get("arguments")) or {})
+        value for call in writes for value in leaves(json_object(call.get("arguments")) or {})
         if isinstance(value, (str, int, float)) and not isinstance(value, bool) and len(str(value)) >= 3
     ]
     return {"calls": len(calls), "writes": len(writes), "write_values": len(values)}

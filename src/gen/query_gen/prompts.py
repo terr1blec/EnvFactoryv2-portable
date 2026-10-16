@@ -138,7 +138,7 @@ not current work, and a tool's existence does not grant the user another actor's
   limit in the task input.
 
 # Difficulty Rubric
-Difficulty is what the solver must work out, not the number of calls, checks or words. Choose the
+Difficulty is what the solver must work out, not the number of calls or words. Choose the
 levers the phase genuinely supports and make them interact:
 """ + _render_levers() + """
 Propose realizes request levers in the wording and binds world levers to real records. In each
@@ -149,7 +149,7 @@ Put difficulty in what the world determines. An obligation that documented polic
 documentation or the records settle may stay unstated in the request: Propose grounds it in that
 public basis and the solver must find it. Only what the user alone decides must be requested.
 Earlier tasks show their levers: do not rebuild the same task. A larger set of records
-handled the same way, or more checks, is breadth, not difficulty.
+handled the same way is breadth, not difficulty.
 
 # Checks
 - One check per distinct user outcome, at most """ + str(MAX_CHECKS) + """. The maximum is a ceiling, not a target:
