@@ -76,6 +76,8 @@ baseline and the candidate:
   at a time. Values, JSON types, nulls, booleans, row order, duplicates and all unmapped data must
   match. The resolver's declared identity must equal the requested string/integer id, with parent
   context when needed. Returning the right bag of values on the wrong fields/parents fails.
+  Related ID lists resolve in their original order, including duplicates; each projected field
+  reconstructs a list. Empty lists are checked but cannot alone demonstrate a split.
   Every required record is checked; more than 200 distinct resolutions per call rejects as incomplete.
 - **No bypass.** No other read tool, called as the reference called it, without arguments, or with
   the tool's own arguments, still returns a lost distinctive value (free text, codes, amounts) for
@@ -108,10 +110,14 @@ The critique declares the small projection contract before CodeAgent revises the
 ```
 
 `records` points to the same result object or list of objects before/after (e.g. `/data`). `id`
-is a direct field on each candidate object. `fields` maps each removed field to a JSON pointer
+is a direct field on each candidate object holding one ID or an ordered ID list. `fields` maps each removed field to a JSON pointer
 in the resolver result; `""` can copy a whole embedded object. Envelopes use pointers such as
-`/data/id` and `/data/status`. Lists keep their object rows with id fields; bare id lists, changed
-container shapes and multiple unrelated splits per tool are outside this bounded contract.
+`/data/id` and `/data/status`. For a grant returning `assignment_ids`, use
+`"fields": {"assignments": ""}` and resolve each ID to its full assignment record. Empty lists
+remain valid when another saved-world probe demonstrates a nonempty split.
+The selected records container keeps its object rows; related fields may become ID lists. Changed
+outer container shapes, partial-object transformations and multiple unrelated splits per tool
+are outside this bounded contract.
 The tool map replaces the former name list; old decision shapes are rejected, with no legacy branch.
 
 Exact reconstruction establishes preservation on the probed worlds, not general semantic identity

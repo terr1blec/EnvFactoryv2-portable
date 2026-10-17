@@ -584,6 +584,81 @@ def test_resolver_envelopes_use_explicit_json_pointers(referenced, listed):
     assert report["passed"], report
 
 
+@pytest.mark.parametrize("mode,passes", [
+    ("ordered", True), ("duplicates", True), ("empty", False),
+    ("drop_duplicate", False), ("reorder", False), ("scalar", False), ("boolean_id", False),
+])
+def test_related_id_lists_reconstruct_whole_records_in_order(tmp_path, monkeypatch, mode, passes):
+    # Grants -> assignment_ids and releases -> notificationIds use this shape in the hpc3 runs.
+    before_reads = BEFORE_READS[:BEFORE_READS.index("        shipment =")] + (
+        '        return {"id": order.id, "note": order.note,\n'
+        '                "shipments": [item.model_dump() for item in self.config.shipments]}\n')
+    ids = '[item.id for item in self.config.shipments]'
+    shipments = [{"id": "s1", "status": "ready", "tracking": "TRACK-1"},
+                 {"id": "s2", "status": "ready", "tracking": "TRACK-2"}]
+    if mode in ("duplicates", "drop_duplicate"):
+        shipments[1] = dict(shipments[0])
+    if mode == "drop_duplicate":
+        ids = 'list(dict.fromkeys(item.id for item in self.config.shipments))'
+    elif mode == "reorder":
+        ids = '[item.id for item in self.config.shipments[::-1]]'
+    elif mode == "scalar":
+        shipments = shipments[:1]
+        ids = '"s1"'
+    elif mode == "boolean_id":
+        ids = '[True]'
+    elif mode == "empty":
+        shipments = []
+    after_reads = AFTER_READS.replace(
+        'return {"id": order.id, "note": order.note, "shipment_id": order.shipment_id}',
+        'return {"id": order.id, "note": order.note, "shipment_ids": ' + ids + '}')
+    before = HEADER % ("", before_reads, "note")
+    after = HEADER % ("", after_reads, "note")
+    monkeypatch.setitem(globals(), "BEFORE", before)
+    monkeypatch.setitem(globals(), "WORLD", {"Orders": {
+        "orders": [{"id": "o1", "shipment_id": "s1"}], "shipments": shipments}})
+    w = _build(tmp_path, reference=True)
+    spec = {**SPLIT, "tools": {"orders_get_order": {
+        "records": "", "id": "shipment_ids", "fields": {"shipments": ""}}}}
+    report = _validate(w, candidate=replace(w.candidate, source=after.encode()),
+                       decision=replace(w.decision, decompose=spec))
+    assert report["passed"] is passes, report
+    if mode == "empty":
+        assert "No demonstrated saved-world decomposition" in report["reason"], report
+
+
+def test_empty_opening_list_is_valid_when_the_final_world_demonstrates_recovery(tmp_path, monkeypatch):
+    before_reads = BEFORE_READS[:BEFORE_READS.index("        shipment =")] + (
+        '        return {"id": order.id, "note": order.note,\n'
+        '                "shipments": [item.model_dump() for item in self.config.shipments]}\n')
+    after_reads = AFTER_READS.replace(
+        'return {"id": order.id, "note": order.note, "shipment_id": order.shipment_id}',
+        'return {"id": order.id, "note": order.note, "shipment_ids": [item.id for item in self.config.shipments]}')
+    writer = '''
+    @tool
+    def add_shipment(self, shipment_id: str) -> dict:
+        """Create a shipment.
+
+        Args:
+            shipment_id: New shipment identifier.
+        """
+        self.config.shipments.append(Shipment(id=shipment_id, status="ready", tracking="TRACK-1"))
+        return {"id": shipment_id}
+'''
+    before = HEADER % ("", before_reads + writer, "note")
+    after = HEADER % ("", after_reads + writer, "note")
+    monkeypatch.setitem(globals(), "BEFORE", before)
+    monkeypatch.setitem(globals(), "WORLD", {"Orders": {
+        "orders": [{"id": "o1", "shipment_id": "s1"}], "shipments": []}})
+    w = _build(tmp_path, reference=True, calls=[
+        GET_ORDER, {"tool": "orders_add_shipment", "arguments": {"shipment_id": "s1"}}])
+    spec = {**SPLIT, "tools": {"orders_get_order": {
+        "records": "", "id": "shipment_ids", "fields": {"shipments": ""}}}}
+    report = _validate(w, candidate=replace(w.candidate, source=after.encode()),
+                       decision=replace(w.decision, decompose=spec))
+    assert report["passed"] and report["decomposition"] == {"calls": 2, "lost": 1}, report
+
+
 def test_resolver_cannot_mutate_a_nondefault_saved_world(referenced):
     # Default-world probes see no shipments, and the saved reference never calls
     # the new resolver. Its mutation must still block decomposition admission.

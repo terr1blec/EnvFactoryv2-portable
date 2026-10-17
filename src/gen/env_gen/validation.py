@@ -266,7 +266,7 @@ def _decode(result):
 
 
 def _values(value) -> set:
-    """Scalar leaves for distinctive-value bypass probes only; never used to prove recovery."""
+    """Nonempty scalar leaves for bypass probes and known arguments; never a recovery proof."""
     if isinstance(value, dict):
         return set().union(*(_values(item) for item in value.values()))
     if isinstance(value, list):
@@ -329,32 +329,37 @@ def _recover(manager: ToolManager, env: str, state: dict, name: str, arguments: 
     if len(missing) != 1 or set(required) - set(arguments) - set(missing):
         raise ValueError(f"{resolver} must take an id that {name} now returns, plus only arguments {name} already takes")
     listed = properties[missing[0]].get("type") == "array"
-    resolved = {}
+    resolved, known = {}, _values(arguments)
     for original, row in zip(expected, rows):
         if any(field in row for field in projection["fields"]):
             raise ValueError(f"{name} still returns projected fields; nothing moved behind the resolver")
         identity = row.get(projection["id"])
-        if (not (type(identity) is int or isinstance(identity, str) and identity)
-                or any(json.dumps(identity) == json.dumps(value) for value in arguments.values())):
+        identities = identity if isinstance(identity, list) else [identity]
+        if (not all(type(item) is int or isinstance(item, str) and item for item in identities)
+                or any(json.dumps(item) in known for item in identities)):
             raise ValueError(f"{resolver} must take an id that {name} now returns, distinct from its existing arguments")
-        key = json.dumps(identity)
-        if key not in resolved:
-            if len(resolved) >= MAX_RESOLVED:
-                raise ValueError(f"{name} needs more than {MAX_RESOLVED} resolver calls; recovery is incomplete")
-            raw = _read(manager, env, state, resolver,
-                        {**{param: arguments[param] for param in required if param in arguments},
-                         missing[0]: [identity] if listed else identity})
-            if is_tool_error(raw):
-                raise ValueError(f"{resolver} does not reach the record {key} returned by {name}")
-            result = _decode(raw)
-            if json.dumps(read_pointer(result, resolver_id)) != key:
-                raise ValueError(f"{resolver} returned the wrong record identity for {key}")
-            resolved[key] = result
+        records = []
+        for item in identities:
+            key = json.dumps(item)
+            if key not in resolved:
+                if len(resolved) >= MAX_RESOLVED:
+                    raise ValueError(f"{name} needs more than {MAX_RESOLVED} resolver calls; recovery is incomplete")
+                raw = _read(manager, env, state, resolver,
+                            {**{param: arguments[param] for param in required if param in arguments},
+                             missing[0]: [item] if listed else item})
+                if is_tool_error(raw):
+                    raise ValueError(f"{resolver} does not reach the record {key} returned by {name}")
+                result = _decode(raw)
+                if json.dumps(read_pointer(result, resolver_id)) != key:
+                    raise ValueError(f"{resolver} returned the wrong record identity for {key}")
+                resolved[key] = result
+            records.append(resolved[key])
         for field, pointer in projection["fields"].items():
             if field not in original:
                 raise ValueError(f"{name} projection names an absent original field: {field}")
             try:
-                value = read_pointer(resolved[key], pointer)
+                values = [read_pointer(record, pointer) for record in records]
+                value = values if isinstance(identity, list) else values[0]
             except (KeyError, IndexError, TypeError, ValueError) as exc:
                 raise ValueError(f"{resolver} does not reach {field}={json.dumps(original[field])} for {name}") from exc
             if json.dumps(value, sort_keys=True) != json.dumps(original[field], sort_keys=True):
@@ -366,6 +371,7 @@ def _recover(manager: ToolManager, env: str, state: dict, name: str, arguments: 
     if json.dumps(restored, sort_keys=True) != json.dumps(old, sort_keys=True):
         raise ValueError(f"{name} followed by {resolver} does not reach the same fields and records: "
                          "reconstruction differs in values, types, identity, order or multiplicity")
+    return bool(resolved)
 
 
 def _reference_runs(folder: Path):
@@ -463,9 +469,8 @@ def decomposition(before: ToolManager, after: ToolManager, env: str, folder: Pat
                 old, new = _decode(shown), _decode(now)
                 lost = _values(old) - _values(new)
                 report["calls"] += 1
-                _recover(after, env, state, name, arguments, old, new, spec["tools"][name], resolver,
-                         spec["resolver_id"], required, properties)
-                if json.dumps(old, sort_keys=True) == json.dumps(new, sort_keys=True):
+                if not _recover(after, env, state, name, arguments, old, new, spec["tools"][name], resolver,
+                                spec["resolver_id"], required, properties):
                     continue
                 checked.add(name)
                 report["lost"] += 1

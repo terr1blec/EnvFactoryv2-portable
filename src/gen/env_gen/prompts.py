@@ -689,14 +689,19 @@ decompose: for decompose only, {
 }
   Each tool maps its old related fields to JSON pointers in the resolver's result. records is a
   JSON pointer to the unchanged result container: one object ("" for the root) or a list of objects
-  (e.g. "/data"). id names a field on each candidate object holding one related string/integer id.
+  (e.g. "/data"). id names a field on each candidate object holding a related string/integer id,
+  or an ordered list of such ids when a related-record list is split.
   fields maps old field names on that object to resolver JSON pointers ("" means the whole result).
-  Only those fields disappear; all other data, record order and duplicates stay unchanged. The
+  A list id field reconstructs each mapped old field as a list, one projected value per resolved
+  id in the same order (including duplicates). Empty lists must reconstruct exactly, but an
+  empty-only rename does not demonstrate a useful split. Only those fields disappear; all other
+  data, record order and duplicates stay unchanged. The
   resolver_id pointer must equal the requested id, including its type. Resolver envelopes are
   supported by pointers such as "/data/id" and "/data/status". The resolver takes the returned id
   plus only required context arguments the original call already has; a repeated local id needs
-  parent context. A bare list of ids, a changed container shape or multiple unrelated splits in
-  one tool are outside this small projection contract: use an id field per object or unchanged.
+  parent context. The selected records container keeps its object rows; a related field may
+  become an id list. Changed outer container shapes, partial-object transformations and multiple
+  unrelated splits in one tool are outside this small contract: choose unchanged when unsupported.
   Validation reconstructs every original result on saved worlds, preserving fields, types,
   booleans, nulls and multiplicity; it never accepts a bag of recovered values as proof.
 regression: for repair and extend only (null otherwise) {

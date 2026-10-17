@@ -49,7 +49,7 @@ SCOPES = {
                  "every write tool and the state schema; update the changed tools' docstrings. Leave helpers that "
                  "other tools also call unchanged; write a new helper for these tools if they need one. Follow the "
                  "decision's record/field projections exactly: preserve each result container, record order and "
-                 "unmapped field; replace the projected fields with one related id field per record.",
+                 "unmapped field; replace the projected fields with a related id or id-list field per record.",
 }
 
 
