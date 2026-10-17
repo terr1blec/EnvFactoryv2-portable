@@ -202,7 +202,7 @@ def test_clarify_cannot_change_runtime_behavior(fixture):
     staging.mkdir()
     decision = replace(fixture.decision, action="clarify", regression=None)
     report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), fixture.candidate, decision, staging, [])
-    assert not report["passed"] and "docstrings and type hints" in report["reason"]
+    assert not report["passed"] and "docstrings only" in report["reason"]
 
 
 def test_clarify_only_correction_preserves_executable_behavior(fixture):
@@ -638,7 +638,7 @@ def test_only_extend_adds_tools_read_or_write(fixture, action, source, witness, 
         assert report["regression"]["baseline"]["passed"] is False
 
 
-def test_clarify_may_refine_type_hints(fixture):
+def test_clarify_cannot_narrow_previously_valid_inputs(fixture):
     staging = fixture.tmp / "staging"
     staging.mkdir()
     decision = replace(fixture.decision, action="clarify", regression=None)
@@ -646,7 +646,29 @@ def test_clarify_may_refine_type_hints(fixture):
         "def add(self, amount: int)", "def add(self, amount: Annotated[int, Field(ge=0)])").replace(
         "from typing import List", "from typing import Annotated, List\nfrom pydantic import Field").encode())
     report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), candidate, decision, staging, [])
-    assert report["passed"], report
+    assert not report["passed"] and "docstrings only" in report["reason"], report
+
+
+def test_clarify_cannot_change_an_import_binding(fixture):
+    staging = fixture.tmp / "staging"
+    staging.mkdir()
+    decision = replace(fixture.decision, action="clarify", regression=None)
+    baseline = ("from math import sqrt\n" + SOURCE).replace(
+        'return {"value": self.config.value}', 'return {"value": sqrt(self.config.value)}')
+    candidate = replace(fixture.candidate, source=baseline.replace(
+        "from math import sqrt", "from math import floor as sqrt").encode())
+    report = validate_candidate(fixture.folder, "Counter", baseline.encode(), candidate, decision, staging, [])
+    assert not report["passed"] and "imports" in report["reason"], report
+
+
+def test_clarify_cannot_change_a_return_annotation(fixture):
+    staging = fixture.tmp / "staging"
+    staging.mkdir()
+    decision = replace(fixture.decision, action="clarify", regression=None)
+    candidate = replace(fixture.candidate, source=SOURCE.replace(
+        "def get(self) -> dict:", "def get(self) -> object:").encode())
+    report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), candidate, decision, staging, [])
+    assert not report["passed"] and "annotations" in report["reason"], report
 
 
 def test_request_records_a_new_member_without_an_edit(fixture, monkeypatch):

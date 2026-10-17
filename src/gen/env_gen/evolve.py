@@ -37,10 +37,11 @@ ACTIONS = DEFECT_ACTIONS + COMPLEXITY_ACTIONS
 WITNESSED = ("repair", "extend")
 SCOPES = {
     "repair": "Fix the defect inside the existing tools; keep every tool, parameter and the state schema.",
-    "clarify": "Edit only docstrings and type hints; executable behavior must not change.",
+    "clarify": "Edit docstrings only; keep imports, annotations, schemas and executable behavior unchanged.",
     "extend": "Add the read or write tools the decision requires; keep every existing tool, parameter and the state "
               "schema. A new write tool changes only existing state fields and enforces the same rules, validations "
-              "and error envelopes as the existing tools.",
+              "and error envelopes as the existing tools. Keep existing fixtures, constants, import bindings and live "
+              "helpers unchanged; add dedicated helpers and new import bindings if needed.",
     "decompose": "Change only the named read tools' results: return the related record's id instead of the embedded "
                  "data, and add the read tool that resolves the id if none exists. The resolver takes that id (plus "
                  "only arguments the decomposed tool already takes) and returns the same record the tool embedded; "

@@ -215,6 +215,24 @@ def test_interface_drift_that_survives_a_bounce_ends_the_revision_without_a_judg
     assert result.admission["outcome"] == "aborted" and "added example_add" in result.admission["reason"]
 
 
+@pytest.mark.parametrize("baseline,old,new,binding", [
+    (b"from math import sqrt\nvalue = 'old'\n", b"import sqrt", b"import floor as sqrt", "sqrt"),
+    (b"class Example:\n    RATE = LIMIT = 2\n", b"LIMIT = 2", b"LIMIT = 2\n    LIMIT = 3", "Example.LIMIT"),
+])
+def test_binding_revisions_block_the_real_revision_path(generator, tmp_path, baseline, old, new, binding):
+    edits = iter(range(3))
+
+    async def stage(_agent, *, context, **_kwargs):
+        context.code_path.write_bytes(baseline.replace(old, new)
+                                      + f"# candidate {next(edits)}\n".encode())
+
+    generator._run_stage = stage
+    originals = shared_files(generator)
+    result = revise(generator, tmp_path, source=baseline, scope=set(), additive=True)
+    assert not result.admission["admitted"] and binding in result.admission["reason"]
+    assert shared_files(generator) == originals
+
+
 @pytest.mark.parametrize("additive", [False, True])
 def test_only_an_additive_revision_may_add_tools(generator, monkeypatch, tmp_path, additive):
     contracts = iter([{"tools": {"example_read": {}}, "state": []}])

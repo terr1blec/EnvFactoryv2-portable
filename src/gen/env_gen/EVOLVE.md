@@ -58,7 +58,7 @@ evolves against `ENVIRONMENT_CONFIG_PATH` when set (the launchers point it at an
 | Action | When | What may change | Witness |
 |---|---|---|---|
 | repair | wrong behavior on schema-valid input | tool bodies | fails before, passes after |
-| clarify | misleading docstring or type hint | docstrings and hints only (AST-checked) | none |
+| clarify | misleading documentation | docstrings only; imports, annotations, schemas and executable code stay unchanged (AST-checked) | none |
 | extend | tasks need state no tool reads, or a step the real system supports that no tool performs | new read or write tools over existing state fields | fails before, passes after (calls the new tool) |
 | request | a whole system is missing | nothing; recorded as `requested` for `run_envgen.py --requests` | none |
 | decompose | every phase qualified and read tools embed a related record the reference used | those tools return the record's id, through definitions no other tool reaches; a resolver read tool may be added | derived from the batch's references (below); the critique names only `{"tools", "resolver"}` |
@@ -82,6 +82,9 @@ baseline and the candidate:
   change state.
 - A helper that another tool also reaches stays unchanged: the published AirCargo decompose
   (evo439_0002) changed `_shipment_summary`, which also shaped `create_shipment`'s result.
+- Every decomposition probe checks that its read leaves the opened world unchanged, including
+  resolver and alternate-read calls that return errors. Default-world probes alone do not cover
+  these reads on nonempty saved worlds.
 
 Write-side splits were left out on purpose: changed parameters would break every saved
 reference's replay. So were new business rules: they change outcomes of old trajectories.
@@ -91,6 +94,10 @@ reference's replay. So were new business rules: they change outcomes of old traj
 - **Admission.** The candidate must pass EnvGen admission: a frozen interface, and `run_checks`
   findings beyond those the baseline already had.
 - **Contract.** Authoring permissions are unchanged. Decompose may add read tools only.
+- **Edit scope.** Extend and decompose preserve existing module/class import bindings, class bases,
+  class decorators and definitions outside their allowed scope. New helpers and fresh import
+  bindings are allowed; rebinding an existing name is not a new definition. Clarify uses the
+  same interface check as repair and cannot narrow input acceptance through annotations.
 - **Witness.** Repair and extend: the declarative regression runs on both sources from the same
   opening (default worlds, the batch's latest saved world `"saved"`, or a written state). A repair
   witness is first run on the baseline, so one that already passes goes back to the critique.

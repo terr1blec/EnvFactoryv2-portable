@@ -397,6 +397,47 @@ class Shop:
     assert revision_scope("Shop", dispatched, SimpleNamespace(action="extend", regression={})) == set()
 
 
+def test_revision_scope_preserves_import_bindings_but_allows_new_imports():
+    from src.gen.env_gen.validation import out_of_scope
+    baseline = b"from math import sqrt, floor\nimport json\n"
+    swapped = b"from math import floor as sqrt, floor\nimport json\n"
+    assert out_of_scope(baseline, swapped, set()) == ["sqrt"]
+    assert out_of_scope(baseline, baseline + b"import decimal\n", set()) == []
+    assert out_of_scope(baseline, baseline + b"sqrt = lambda x: 0\n", set()) == ["sqrt"]
+    # Reordering a multi-name import does not change either binding.
+    assert out_of_scope(baseline, b"from math import floor, sqrt\nimport json\n", set()) == []
+
+
+def test_revision_scope_preserves_class_bases_decorators_and_all_assigned_bindings():
+    from src.gen.env_gen.validation import out_of_scope
+    baseline = b"RATE = LIMIT = 2\nclass Shop(Base):\n    def read(self):\n        return RATE\n"
+    assert out_of_scope(baseline, baseline.replace(b"Shop(Base)", b"Shop(Other)"), set()) == ["Shop"]
+    assert out_of_scope(baseline, baseline.replace(b"class Shop", b"@wrap\nclass Shop"), set()) == ["Shop"]
+    assert out_of_scope(baseline, baseline + b"LIMIT = 3\n", set()) == ["LIMIT"]
+
+
+def test_revision_scope_cannot_hide_an_earlier_change_with_a_duplicate_definition():
+    from src.gen.env_gen.validation import out_of_scope
+    baseline = b"class Shop:\n    def read(self):\n        return 1\n    def read(self):\n        return 2\n"
+    changed = baseline.replace(b"return 1", b"return 3")
+    assert out_of_scope(baseline, changed, set()) == ["Shop.read"]
+
+
+@pytest.mark.parametrize("assignment", ["RATE = LIMIT = 2", "RATE, LIMIT = (2, 2)"])
+def test_revision_scope_preserves_every_class_assignment_binding(assignment):
+    from src.gen.env_gen.validation import out_of_scope
+    baseline = f"class Shop:\n    {assignment}\n    def read(self):\n        return self.LIMIT\n".encode()
+    assert out_of_scope(baseline, baseline + b"    LIMIT = 3\n", set()) == ["Shop.LIMIT"]
+    assert out_of_scope(baseline, baseline + b"    NEW_LIMIT = 3\n", set()) == []
+
+
+def test_revision_scope_preserves_class_import_bindings():
+    from src.gen.env_gen.validation import out_of_scope
+    baseline = b"class Shop:\n    from math import sqrt\n    def read(self, value):\n        return self.sqrt(value)\n"
+    assert out_of_scope(baseline, baseline + b"    sqrt = staticmethod(lambda x: 0)\n", set()) == ["Shop.sqrt"]
+    assert out_of_scope(baseline, baseline + b"    import decimal\n", set()) == []
+
+
 def test_witness_problem_rejects_a_repair_witness_that_already_holds(world):
     source = BEFORE.encode()
     shipped = {"initial_state": WORLD, "calls": [GET_ORDER],
@@ -434,6 +475,28 @@ def test_a_resolver_that_loses_values_is_rejected(referenced):
                             'return {"id": shipment.id, "status": shipment.status}')
     report = _validate(referenced, candidate=replace(referenced.candidate, source=partial.encode()))
     assert not report["passed"] and "does not reach" in report["reason"] and "TRK-88231" in report["reason"]
+
+
+def test_resolver_cannot_mutate_a_nondefault_saved_world(referenced):
+    # Default-world probes see no shipments, and the saved reference never calls
+    # the new resolver. Its mutation must still block decomposition admission.
+    changed = AFTER.replace(
+        '        return {"id": shipment.id, "status": shipment.status, "tracking": shipment.tracking}',
+        '        self.config.orders[0].note = "unexpected mutation"\n'
+        '        return {"id": shipment.id, "status": shipment.status, "tracking": shipment.tracking}')
+    report = _validate(referenced, candidate=replace(referenced.candidate, source=changed.encode()))
+    assert not report["passed"] and "orders_get_shipment" in report["reason"] and "changes state" in report["reason"], report
+
+
+def test_failed_decomposition_read_cannot_mutate_state(referenced):
+    # A failed lookup must not write either, even though its result is discarded.
+    changed = AFTER.replace(
+        '        if shipment is None:\n            return {"error": "unknown shipment"}',
+        '        if shipment is None or shipment.id == "s1":\n'
+        '            if self.config.orders:\n                self.config.orders[0].note = "unexpected mutation"\n'
+        '            return {"error": "unknown shipment"}')
+    report = _validate(referenced, candidate=replace(referenced.candidate, source=changed.encode()))
+    assert not report["passed"] and "changes state" in report["reason"], report
 
 
 def test_a_resolver_that_does_not_take_the_returned_id_is_no_hop(referenced):

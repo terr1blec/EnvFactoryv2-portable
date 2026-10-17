@@ -655,8 +655,9 @@ Actions:
   input, a closed constant table or vocabulary missing values tasks need, a value computed wrongly
   (such as an amount that is always 0), or an error message that does not name the valid values.
   Tools, parameters and the state schema stay unchanged.
-- clarify: a docstring or type hint misleads callers (wrong units, formats, defaults, valid
-  values). Only docstrings and type hints change; names never change.
+- clarify: documentation misleads callers (wrong units, formats, defaults, valid values).
+  Change docstrings only; imports, annotations, schemas and executable behavior stay unchanged.
+  Do not use clarify to change an input schema.
 - extend: tasks need an operation the environment lacks: no tool reads state they need, or no tool
   performs a step the real system supports (e.g. replacing an expiring bond). Add read or write tools
   over the existing state fields; never a new state field or a changed existing tool.

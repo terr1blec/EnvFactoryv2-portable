@@ -21,19 +21,14 @@ MAX_RESOLVED = 200 # Resolver calls per decomposed call; resolving stops once ev
 
 
 def _behavior_tree(source: bytes) -> str:
-    """The source without imports, docstrings and parameter or return annotations."""
+    """Executable structure, including imports and annotations, without docstrings."""
     tree = ast.parse(source.decode("utf-8"))
-    tree.body = [node for node in tree.body if not isinstance(node, (ast.Import, ast.ImportFrom))]
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             if node.body and isinstance(node.body[0], ast.Expr):
                 value = node.body[0].value
                 if isinstance(value, ast.Constant) and isinstance(value.value, str):
                     node.body.pop(0)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            node.returns = None
-        if isinstance(node, ast.arg):
-            node.annotation = None
     return ast.dump(tree, include_attributes=False)
 
 
@@ -47,14 +42,34 @@ def _name(node) -> str | None:
 
 
 def _definitions(source: bytes) -> dict[str, str]:
-    """Behavior of each module-level function, class member and constant, without docstrings or annotations."""
+    """Existing bindings and class headers; repeated bindings must not hide earlier changes."""
     out = {}
+
+    def record(node, prefix=""):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                name = alias.asname or (alias.name.split(".")[0] if isinstance(node, ast.Import) else alias.name)
+                single = deepcopy(node)
+                single.names = [alias]
+                out.setdefault(prefix + name, []).append(_behavior_tree(ast.unparse(single).encode()))
+            return
+        if (name := _name(node)) is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+            names = {child.id for target in targets for child in ast.walk(target)
+                     if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store)}
+            for binding in sorted(names or {name}):
+                out.setdefault(prefix + binding, []).append(_behavior_tree(ast.unparse(node).encode()))
+
     for node in ast.parse(source.decode("utf-8")).body:
-        if isinstance(node, (ast.Import, ast.ImportFrom)) or (name := _name(node)) is None:
-            continue
-        items = [(f"{name}.{_name(item)}", item) for item in node.body if _name(item)] if isinstance(node, ast.ClassDef) else [(name, node)]
-        out.update((key, _behavior_tree(ast.unparse(item).encode())) for key, item in items)
-    return out
+        if isinstance(node, ast.ClassDef):
+            header = deepcopy(node)
+            header.body = [ast.Pass()]
+            record(header)
+            for item in node.body:
+                record(item, f"{node.name}.")
+        else:
+            record(node)
+    return {name: "\n".join(parts) for name, parts in out.items()}
 
 
 def changed_definitions(baseline: bytes, candidate: bytes) -> list[str]:
@@ -302,9 +317,13 @@ def _read(manager: ToolManager, env: str, state: dict, name: str, arguments: dic
     client = f"{env}-split-{uuid4().hex}"
     manager.get_or_create_client(client, deepcopy(state[env]))
     try:
-        return manager.call_tool(client, name, deepcopy(arguments))
+        opening = deepcopy(manager.get_config(client))
+        result = manager.call_tool(client, name, deepcopy(arguments))
     finally:
-        manager.close_client(client)
+        final = manager.close_client(client)
+    if json.dumps(opening, sort_keys=True) != json.dumps(final, sort_keys=True):
+        raise ValueError(f"Decomposition read {name}({json.dumps(arguments)}) changes state")
+    return result
 
 
 def _reference_runs(folder: Path):
@@ -459,7 +478,7 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
             raise ValueError("Candidate has the wrong name or unchanged source")
         ast.parse(candidate.source.decode("utf-8"))
         if decision.action == "clarify" and _behavior_tree(baseline) != _behavior_tree(candidate.source):
-            raise ValueError("Clarify edit changes more than docstrings and type hints")
+            raise ValueError("Clarify may change docstrings only; imports, annotations and executable code must stay unchanged")
         before_path, after_path = staging / "baseline.py", staging / "candidate.py"
         before_path.write_bytes(baseline)
         after_path.write_bytes(candidate.source)
@@ -468,11 +487,7 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
         after = _manager(folder, env, after_path, staging, "candidate")
         managers.append(after)
         old, new = public_contract(before, env), public_contract(after, env)
-        if decision.action == "clarify":
-            # Type hints may refine parameter schemas; tools and the state schema stay
-            if set(old["tools"]) != set(new["tools"]) or old["state"] != new["state"]:
-                raise ValueError("Clarify edit adds or removes tools or changes the state schema")
-        elif drift := contract_drift(old, new, additive=decision.action in ("extend", "decompose")):
+        if drift := contract_drift(old, new, additive=decision.action in ("extend", "decompose")):
             raise ValueError(drift[0])
         added = sorted(set(new["tools"]) - set(old["tools"]))
         if decision.action == "extend" and not added:
