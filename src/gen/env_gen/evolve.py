@@ -47,7 +47,9 @@ SCOPES = {
                  "only arguments the decomposed tool already takes) and returns the same record the tool embedded; "
                  "ids that repeat across parents need the parent's id as a resolver argument. Keep every parameter, "
                  "every write tool and the state schema; update the changed tools' docstrings. Leave helpers that "
-                 "other tools also call unchanged; write a new helper for these tools if they need one.",
+                 "other tools also call unchanged; write a new helper for these tools if they need one. Follow the "
+                 "decision's record/field projections exactly: preserve each result container, record order and "
+                 "unmapped field; replace the projected fields with one related id field per record.",
 }
 
 
@@ -65,7 +67,7 @@ class EvolutionDecision:
     required_behavior: list[str] = field(default_factory=list)
     preserve: list[str] = field(default_factory=list)
     regression: dict | None = None
-    decompose: dict | None = None # {"tools": [read tools that stop embedding], "resolver": read tool taking the id}
+    decompose: dict | None = None # Per-tool record/field projections and the resolver's identity pointer
 
 
 @dataclass
@@ -163,11 +165,23 @@ def parse_decision(raw, folder: Path, environments: set[str], actions: tuple[str
     if decision.action == "decompose":
         spec = decision.decompose
         # Validation re-runs the references' own calls, so the critique writes no witness
-        if (not isinstance(spec, dict) or set(spec) != {"tools", "resolver"} or not isinstance(spec["tools"], list)
-                or not spec["tools"] or not all(isinstance(name, str) for name in spec["tools"])
-                or not isinstance(spec["resolver"], str) or spec["resolver"] in spec["tools"]):
-            raise ModelOutputValidationError('Decompose requires decompose: {"tools": [read tools that stop embedding '
-                                             'the record], "resolver": "the read tool that resolves the returned id"}')
+        pointer = lambda value: isinstance(value, str) and (not value or value.startswith("/"))
+        if (not isinstance(spec, dict) or set(spec) != {"tools", "resolver", "resolver_id"}
+                or not isinstance(spec["tools"], dict) or not spec["tools"]
+                or not all(isinstance(name, str) and name for name in spec["tools"])
+                or not isinstance(spec["resolver"], str) or not spec["resolver"] or spec["resolver"] in spec["tools"]
+                or not pointer(spec["resolver_id"])):
+            raise ModelOutputValidationError('Decompose requires decompose: {"tools": {"read_tool": '
+                                             '{"records": "", "id": "related_id", "fields": {"old_field": "/field"}}}, '
+                                             '"resolver": "read_tool_resolving_the_id", "resolver_id": "/id"}')
+        for projection in spec["tools"].values():
+            if (not isinstance(projection, dict) or set(projection) != {"records", "id", "fields"}
+                    or not pointer(projection["records"]) or not isinstance(projection["id"], str) or not projection["id"]
+                    or not isinstance(projection["fields"], dict) or not projection["fields"]
+                    or projection["id"] in projection["fields"] or not all(
+                        isinstance(field, str) and field and pointer(path) for field, path in projection["fields"].items())):
+                raise ModelOutputValidationError("Decompose projection needs a records JSON pointer, an id field, "
+                                                 "and old field names mapped to resolver JSON pointers")
         decision.regression = None
     return decision
 

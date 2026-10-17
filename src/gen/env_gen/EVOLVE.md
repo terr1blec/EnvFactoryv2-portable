@@ -61,17 +61,22 @@ evolves against `ENVIRONMENT_CONFIG_PATH` when set (the launchers point it at an
 | clarify | misleading documentation | docstrings only; imports, annotations, schemas and executable code stay unchanged (AST-checked) | none |
 | extend | tasks need state no tool reads, or a step the real system supports that no tool performs | new read or write tools over existing state fields | fails before, passes after (calls the new tool) |
 | request | a whole system is missing | nothing; recorded as `requested` for `run_envgen.py --requests` | none |
-| decompose | every phase qualified and read tools embed a related record the reference used | those tools return the record's id, through definitions no other tool reaches; a resolver read tool may be added | derived from the batch's references (below); the critique names only `{"tools", "resolver"}` |
+| decompose | every phase qualified and read tools embed a related record the reference used | those tools return the record's id, through definitions no other tool reaches; a resolver read tool may be added | explicit field projections checked on the saved worlds (below) |
 
 **Decompose** turns a one-hop lookup (A→C) into a reference hop (A→B, B→C). Tasks built on the
 evolved environment then have to follow the reference. Validation re-runs every call the batch's
 saved references made to the decomposed tools, on each reference's opening and final world, on the
 baseline and the candidate:
-- **Lost.** Some call must lose values; otherwise nothing moved.
+- **Lost.** Every named tool must demonstrate a split on a successful saved-world probe. Projected
+  fields disappear from each result object; leaving a named shortcut unchanged cannot exempt it
+  from bypass checks. Uncalled tools are probed with saved arguments or no arguments when supported.
 - **Hop.** The resolver takes an id the tool now returns, plus only arguments the tool already
   takes. A "chain" that re-reads the subject by its own argument is no hop (UCC evo444).
-- **Reach.** The tool's new result plus the resolver on each returned id gives back every lost
-  value. An id that repeats across parents resolves to the wrong record and fails (AirCargo `ln_01`).
+- **Reach.** Reconstruct the complete old JSON result using the declared field mapping, one record
+  at a time. Values, JSON types, nulls, booleans, row order, duplicates and all unmapped data must
+  match. The resolver's declared identity must equal the requested string/integer id, with parent
+  context when needed. Returning the right bag of values on the wrong fields/parents fails.
+  Every required record is checked; more than 200 distinct resolutions per call rejects as incomplete.
 - **No bypass.** No other read tool, called as the reference called it, without arguments, or with
   the tool's own arguments, still returns a lost distinctive value (free text, codes, amounts) for
   the same subject (DrinkingWater `list_sample_collections`). Name such tools in `tools` too.
@@ -85,6 +90,33 @@ baseline and the candidate:
 - Every decomposition probe checks that its read leaves the opened world unchanged, including
   resolver and alternate-read calls that return errors. Default-world probes alone do not cover
   these reads on nonempty saved worlds.
+
+The critique declares the small projection contract before CodeAgent revises the environment:
+
+```json
+{
+  "tools": {
+    "orders_get_order": {
+      "records": "",
+      "id": "shipment_id",
+      "fields": {"shipment_status": "/status", "shipment_tracking": "/tracking"}
+    }
+  },
+  "resolver": "orders_get_shipment",
+  "resolver_id": "/id"
+}
+```
+
+`records` points to the same result object or list of objects before/after (e.g. `/data`). `id`
+is a direct field on each candidate object. `fields` maps each removed field to a JSON pointer
+in the resolver result; `""` can copy a whole embedded object. Envelopes use pointers such as
+`/data/id` and `/data/status`. Lists keep their object rows with id fields; bare id lists, changed
+container shapes and multiple unrelated splits per tool are outside this bounded contract.
+The tool map replaces the former name list; old decision shapes are rejected, with no legacy branch.
+
+Exact reconstruction establishes preservation on the probed worlds, not general semantic identity
+when records are indistinguishable in every observed field. The existing bypass heuristic still
+misses some decisive statuses/flags and does not prove a necessary hop; that remains separate work.
 
 Write-side splits were left out on purpose: changed parameters would break every saved
 reference's replay. So were new business rules: they change outcomes of old trajectories.

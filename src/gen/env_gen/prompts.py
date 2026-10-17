@@ -681,9 +681,24 @@ reason: concrete explanation
 evidence: [{"path": "relative/path/in/the/batch", "detail": "observed evidence"}]
 required_behavior: [intended publicly specified behavior; for extend each new tool's name and effect]
 preserve: [behavior/contracts that must remain unchanged]
-decompose: for decompose only, {"tools": ["environmentname_tool", ...], "resolver": "environmentname_tool"};
-  validation re-runs the references' calls to these tools on their saved worlds: they must lose
-  values, return ids the resolver takes, and the resolver must return every lost value
+decompose: for decompose only, {
+  "tools": {"environmentname_get_order": {
+    "records": "", "id": "shipment_id",
+    "fields": {"shipment_status": "/status", "shipment_tracking": "/tracking"}
+  }}, "resolver": "environmentname_get_shipment", "resolver_id": "/id"
+}
+  Each tool maps its old related fields to JSON pointers in the resolver's result. records is a
+  JSON pointer to the unchanged result container: one object ("" for the root) or a list of objects
+  (e.g. "/data"). id names a field on each candidate object holding one related string/integer id.
+  fields maps old field names on that object to resolver JSON pointers ("" means the whole result).
+  Only those fields disappear; all other data, record order and duplicates stay unchanged. The
+  resolver_id pointer must equal the requested id, including its type. Resolver envelopes are
+  supported by pointers such as "/data/id" and "/data/status". The resolver takes the returned id
+  plus only required context arguments the original call already has; a repeated local id needs
+  parent context. A bare list of ids, a changed container shape or multiple unrelated splits in
+  one tool are outside this small projection contract: use an id field per object or unchanged.
+  Validation reconstructs every original result on saved worlds, preserving fields, types,
+  booleans, nulls and multiplicity; it never accepts a bag of recovered values as proof.
 regression: for repair and extend only (null otherwise) {
   "initial_state": {"EnvironmentName": {...}},
   "calls": [{"tool": "environmentname_tool", "arguments": {...}}],

@@ -11,7 +11,7 @@ import pytest
 from src.gen import GenContextManager, GenLogger
 from src.gen.env_gen import CandidateRevision, EnvGen, EnvGenConfig
 from src.gen.env_gen.evolve import COMPLEXITY_ACTIONS, DEFECT_ACTIONS, EvolutionDecision, EvolveContext, parse_decision
-from src.gen.env_gen.validation import _ids, _manager, decompose_problem, validate_candidate, witness_problem
+from src.gen.env_gen.validation import _manager, decompose_problem, validate_candidate, witness_problem
 from src.gen.query_gen.execute import replay_public_calls
 from src.tools.tool_manager import ToolManager
 
@@ -104,7 +104,10 @@ WORLD = {"Orders": {"orders": [{"id": "o1", "shipment_id": "s1"}],
 GET_ORDER = {"tool": "orders_get_order", "arguments": {"order_id": "o1"}}
 GET_SHIPMENT = {"tool": "orders_get_shipment", "arguments": {"shipment_id": "s1"}}
 ADD_NOTE = {"tool": "orders_add_note", "arguments": {"order_id": "o1", "note": "call customer"}}
-SPLIT = {"tools": ["orders_get_order"], "resolver": "orders_get_shipment"}
+ORDER_PROJECTION = {"records": "", "id": "shipment_id",
+                    "fields": {"shipment_status": "/status", "shipment_tracking": "/tracking"}}
+LIST_PROJECTION = {"records": "/data", "id": "shipment_id", "fields": {"tracking": "/tracking"}}
+SPLIT = {"tools": {"orders_get_order": ORDER_PROJECTION}, "resolver": "orders_get_shipment", "resolver_id": "/id"}
 SKETCH = {"name": "Orders", "tools": [
     {"name": "get_order", "behavior": "read-only; returns the order"},
     {"name": "get_shipment", "behavior": "read-only; returns the shipment"},
@@ -128,7 +131,7 @@ def _recorded(source: str, calls: list[dict], tmp_path: Path):
     return [{"role": "user", "content": "Note the shipped order."}, *trajectory], {"Orders": final}
 
 
-def _build(tmp_path, *, reference=False):
+def _build(tmp_path, *, reference=False, calls=None):
     folder = tmp_path / "task" / "batch_0000"
     (folder / "envs").mkdir(parents=True)
     (folder / "envs" / "Orders.py").write_text(BEFORE)
@@ -148,7 +151,7 @@ def _build(tmp_path, *, reference=False):
     evidence = folder / "phase_0" / "task.json"
     evidence.parent.mkdir()
     if reference:
-        trajectory, final = _recorded(BEFORE, [GET_ORDER, ADD_NOTE], tmp_path)
+        trajectory, final = _recorded(BEFORE, calls if calls is not None else [GET_ORDER, ADD_NOTE], tmp_path)
         (folder / "lifecycle.json").write_text(json.dumps({
             "environment_bindings": bindings,
             "scenarios": [{"state": WORLD, "turns": ["phase_0"], "phases": [{"status": "done"}]}]}))
@@ -251,6 +254,17 @@ def test_parse_decision_requires_the_decomposed_tools_and_a_resolver(world):
                  {"tools": "orders_get_order", "resolver": "orders_get_shipment"}):
         with pytest.raises(ValueError, match="Decompose requires decompose"):
             parse_decision(_decision_with(world, decompose=spec), world.folder, environments, actions)
+
+
+@pytest.mark.parametrize("projection", [
+    {}, {**ORDER_PROJECTION, "records": "data"}, {**ORDER_PROJECTION, "id": ""},
+    {**ORDER_PROJECTION, "fields": {}}, {**ORDER_PROJECTION, "fields": {"shipment_id": "/id"}},
+    {**ORDER_PROJECTION, "fields": {"shipment_status": "status"}},
+])
+def test_decompose_rejects_incomplete_or_ambiguous_projections(world, projection):
+    spec = {**SPLIT, "tools": {"orders_get_order": projection}}
+    with pytest.raises(ValueError, match="Decompose projection"):
+        parse_decision(_decision_with(world, decompose=spec), world.folder, {"Orders"}, COMPLEXITY_ACTIONS)
 
 
 def test_decompose_is_not_a_defect_action(world):
@@ -458,7 +472,7 @@ def test_correct_decompose_reaches_every_lost_value_through_the_resolver(referen
 
 def test_decompose_without_saved_references_has_nothing_to_check(world):
     report = _validate(world)
-    assert not report["passed"] and "nothing moved" in report["reason"]
+    assert not report["passed"] and "No demonstrated saved-world decomposition" in report["reason"]
 
 
 def test_a_candidate_that_keeps_the_embedded_record_is_rejected(referenced):
@@ -475,6 +489,99 @@ def test_a_resolver_that_loses_values_is_rejected(referenced):
                             'return {"id": shipment.id, "status": shipment.status}')
     report = _validate(referenced, candidate=replace(referenced.candidate, source=partial.encode()))
     assert not report["passed"] and "does not reach" in report["reason"] and "TRK-88231" in report["reason"]
+
+
+def test_a_resolver_cannot_swap_fields_even_when_it_recovers_the_same_values(referenced):
+    swapped = AFTER.replace('"status": shipment.status, "tracking": shipment.tracking',
+                            '"status": shipment.tracking, "tracking": shipment.status')
+    report = _validate(referenced, candidate=replace(referenced.candidate, source=swapped.encode()))
+    assert not report["passed"] and "shipment_status" in report["reason"] and "wrong field" in report["reason"], report
+
+
+def test_a_resolver_must_return_the_requested_record_identity(referenced):
+    wrong = AFTER.replace('"id": shipment.id, "status"', '"id": "s2", "status"')
+    report = _validate(referenced, candidate=replace(referenced.candidate, source=wrong.encode()))
+    assert not report["passed"] and "wrong record identity" in report["reason"], report
+
+
+def test_decomposition_preserves_unmapped_parent_fields(referenced):
+    wrong = AFTER.replace('"note": order.note, "shipment_id"', '"note": "changed", "shipment_id"')
+    report = _validate(referenced, candidate=replace(referenced.candidate, source=wrong.encode()))
+    assert not report["passed"] and "reconstruction differs" in report["reason"], report
+
+
+@pytest.mark.parametrize("original,wrong", [(True, False), (None, ""), (1, True), (1, 1.0), ("ok", "no")])
+def test_recovery_preserves_short_facts_nulls_and_json_types(tmp_path, monkeypatch, original, wrong):
+    from copy import deepcopy
+    before = BEFORE.replace("from typing import List", "from typing import Any, List").replace("status: str", "status: Any")
+    after = AFTER.replace("from typing import List", "from typing import Any, List").replace("status: str", "status: Any")
+    state = deepcopy(WORLD)
+    state["Orders"]["shipments"][0]["status"] = original
+    monkeypatch.setitem(globals(), "BEFORE", before)
+    monkeypatch.setitem(globals(), "WORLD", state)
+    w = _build(tmp_path, reference=True)
+    correct = replace(w.candidate, source=after.encode())
+    report = _validate(w, candidate=correct)
+    assert report["passed"], report
+    changed = after.replace('"status": shipment.status', f'"status": {wrong!r}')
+    report = _validate(w, candidate=replace(correct, source=changed.encode()))
+    assert not report["passed"] and "shipment_status" in report["reason"] and "wrong field" in report["reason"], report
+
+
+def test_parent_scoped_local_ids_need_parent_context_even_with_overlapping_values(tmp_path, monkeypatch):
+    # Both records carry the same bag of values; only their field/parent association distinguishes them.
+    before = BEFORE.replace("class Shipment(BaseModel):", "class Shipment(BaseModel):\n    order_id: str")
+    before = before.replace("item.id == order.shipment_id", "item.id == order.shipment_id and item.order_id == order.id")
+    after = AFTER.replace("class Shipment(BaseModel):", "class Shipment(BaseModel):\n    order_id: str")
+    after = after.replace("def get_shipment(self, shipment_id: str)", "def get_shipment(self, shipment_id: str, order_id: str)")
+    after = after.replace("            shipment_id: Shipment identifier.",
+                          "            shipment_id: Shipment identifier.\n            order_id: Parent order identifier.")
+    scoped = after.replace("item.id == shipment_id", "item.id == shipment_id and item.order_id == order_id")
+    state = {"Orders": {"orders": [{"id": "o1", "shipment_id": "local1"}, {"id": "o2", "shipment_id": "local1"}],
+                        "shipments": [{"id": "local1", "order_id": "o1", "status": "ready", "tracking": "TRACK-2"},
+                                      {"id": "local1", "order_id": "o2", "status": "TRACK-2", "tracking": "ready"}]}}
+    monkeypatch.setitem(globals(), "BEFORE", before)
+    monkeypatch.setitem(globals(), "WORLD", state)
+    w = _build(tmp_path, reference=True, calls=[GET_ORDER, {**GET_ORDER, "arguments": {"order_id": "o2"}}])
+    report = _validate(w, candidate=replace(w.candidate, source=scoped.encode()))
+    assert report["passed"], report
+    report = _validate(w, candidate=replace(w.candidate, source=after.encode()))
+    assert not report["passed"] and "wrong field" in report["reason"], report
+
+
+def test_integer_related_ids_do_not_need_an_id_named_field(tmp_path, monkeypatch):
+    from copy import deepcopy
+    before = BEFORE.replace("    id: str\n    status:", "    id: int\n    status:").replace("shipment_id: str", "shipment_id: int")
+    after = AFTER.replace("    id: str\n    status:", "    id: int\n    status:").replace("shipment_id: str", "shipment_id: int")
+    after = after.replace('"shipment_id": order.shipment_id', '"shipment_key": order.shipment_id')
+    state = deepcopy(WORLD)
+    state["Orders"]["orders"][0]["shipment_id"] = 17
+    state["Orders"]["shipments"][0]["id"] = 17
+    monkeypatch.setitem(globals(), "BEFORE", before)
+    monkeypatch.setitem(globals(), "WORLD", state)
+    w = _build(tmp_path, reference=True)
+    decision = replace(w.decision, decompose={**SPLIT, "tools": {
+        "orders_get_order": {**ORDER_PROJECTION, "id": "shipment_key"}}})
+    report = _validate(w, candidate=replace(w.candidate, source=after.encode()), decision=decision)
+    assert report["passed"], report
+    wrong = after.replace('"id": shipment.id, "status"', '"id": str(shipment.id), "status"')
+    report = _validate(w, candidate=replace(w.candidate, source=wrong.encode()), decision=decision)
+    assert not report["passed"] and "wrong record identity" in report["reason"], report
+
+
+@pytest.mark.parametrize("listed", [False, True])
+def test_resolver_envelopes_use_explicit_json_pointers(referenced, listed):
+    wrapped = AFTER.replace('return {"id": shipment.id, "status": shipment.status, "tracking": shipment.tracking}',
+                            'return {"data": {"id": shipment.id, "status": shipment.status, "tracking": shipment.tracking}}')
+    if listed:
+        wrapped = (wrapped.replace("def get_shipment(self, shipment_id: str)", "def get_shipment(self, shipment_ids: List[str])")
+                   .replace("shipment_id: Shipment identifier.", "shipment_ids: Shipment identifiers.")
+                   .replace("item.id == shipment_id", "item.id in shipment_ids"))
+    spec = {**SPLIT, "resolver_id": "/data/id", "tools": {"orders_get_order": {
+        **ORDER_PROJECTION, "fields": {"shipment_status": "/data/status", "shipment_tracking": "/data/tracking"}}}}
+    report = _validate(referenced, candidate=replace(referenced.candidate, source=wrapped.encode()),
+                       decision=replace(referenced.decision, decompose=spec))
+    assert report["passed"], report
 
 
 def test_resolver_cannot_mutate_a_nondefault_saved_world(referenced):
@@ -529,8 +636,12 @@ def test_another_read_that_still_hands_over_the_record_is_a_bypass(referenced):
                                 referenced.decision, referenced.staging, [])
     assert not report["passed"] and "orders_list_orders" in report["reason"] and "skips the new hop" in report["reason"]
     # Decomposing the list too closes the bypass
-    closed = _source(AFTER_READS + LIST_ORDERS % "order.shipment_id")
-    both = replace(referenced.decision, decompose={**SPLIT, "tools": ["orders_get_order", "orders_list_orders"]})
+    closed = _source(AFTER_READS + LIST_IDS)
+    both = replace(referenced.decision, decompose={**SPLIT, "tools": {
+        "orders_get_order": ORDER_PROJECTION, "orders_list_orders": LIST_PROJECTION}})
+    unclosed = validate_candidate(referenced.folder, "Orders", before, replace(referenced.candidate, source=after),
+                                   both, referenced.staging, [])
+    assert not unclosed["passed"] and "nothing moved" in unclosed["reason"], unclosed
     report = validate_candidate(referenced.folder, "Orders", before, replace(referenced.candidate, source=closed),
                                 both, referenced.staging, [])
     assert report["passed"], report
@@ -558,16 +669,53 @@ def test_a_decomposed_list_resolves_every_returned_id_beyond_the_first_twenty(tm
     monkeypatch.setitem(globals(), "WORLD", world)
     monkeypatch.setitem(globals(), "GET_ORDER", {"tool": "orders_list_orders", "arguments": {}})
     w = _build(tmp_path, reference=True)
-    decision = replace(w.decision, decompose={**SPLIT, "tools": ["orders_get_order", "orders_list_orders"]})
+    decision = replace(w.decision, decompose={**SPLIT, "tools": {
+        "orders_get_order": ORDER_PROJECTION, "orders_list_orders": LIST_PROJECTION}})
     after = (HEADER % ("", AFTER_READS + LIST_IDS, "note")).encode()
     report = validate_candidate(w.folder, "Orders", before.encode(), replace(w.candidate, source=after), decision,
                                 w.staging, [])
     assert report["passed"], report.get("reason")
 
 
-def test_returned_ids_include_integers_under_id_named_keys_only():
-    found = set(_ids({"id": 7, "shipment_ids": [10001, "S-2"], "lineId": 3, "paid": "yes", "valid": "V-1", "is_id": True}))
-    assert found == {"7", "10001", '"S-2"', "3"}
+@pytest.mark.parametrize("corruption,reason", [
+    ("truncated", "multiplicity"), ("lost_duplicate", "multiplicity"),
+    ("duplicate", "wrong field"), ("swapped_ids", "wrong field"),
+    ("reordered", "wrong field"), ("over_limit", "recovery is incomplete"),
+    ("unprobed_target", "No demonstrated saved-world decomposition"),
+])
+def test_every_list_record_and_declared_target_requires_recovery(tmp_path, monkeypatch, corruption, reason):
+    from src.gen.env_gen import validation
+    before = HEADER % ("", BEFORE_READS + LIST_ORDERS % TRACKING, "note")
+    after = HEADER % ("", AFTER_READS + LIST_IDS, "note")
+    state = {"Orders": {"orders": [{"id": "o1", "shipment_id": "s1"}, {"id": "o2", "shipment_id": "s2"}],
+                        "shipments": [{"id": "s1", "status": "ready", "tracking": "TRACK-1"},
+                                      {"id": "s2", "status": "ready", "tracking": "TRACK-2"}]}}
+    if corruption == "lost_duplicate":
+        state["Orders"]["orders"][1] = dict(state["Orders"]["orders"][0])
+    monkeypatch.setitem(globals(), "BEFORE", before)
+    monkeypatch.setitem(globals(), "WORLD", state)
+    calls = [{"tool": "orders_list_orders", "arguments": {}}]
+    if corruption != "unprobed_target":
+        calls.append(ADD_NOTE)
+    w = _build(tmp_path, reference=True, calls=calls)
+    decision = replace(w.decision, decompose={**SPLIT, "tools": {
+        "orders_get_order": ORDER_PROJECTION, "orders_list_orders": LIST_PROJECTION}})
+    if corruption == "lost_duplicate":
+        correct = _validate(w, candidate=replace(w.candidate, source=after.encode()), decision=decision)
+        assert correct["passed"], correct
+    if corruption in ("truncated", "lost_duplicate"):
+        after = after.replace("for order in self.config.orders]", "for order in self.config.orders[:1]]")
+    elif corruption == "duplicate":
+        after = after.replace("for order in self.config.orders]", "for order in [self.config.orders[0], self.config.orders[0]]]")
+    elif corruption == "swapped_ids":
+        after = after.replace('"shipment_id": order.shipment_id} for order',
+                              '"shipment_id": ("s2" if order.id == "o1" else "s1")} for order')
+    elif corruption == "reordered":
+        after = after.replace("for order in self.config.orders]", "for order in self.config.orders[::-1]]")
+    elif corruption == "over_limit":
+        monkeypatch.setattr(validation, "MAX_RESOLVED", 1)
+    report = _validate(w, candidate=replace(w.candidate, source=after.encode()), decision=decision)
+    assert not report["passed"] and reason in report["reason"], report
 
 
 def test_a_batch_whose_references_cannot_load_rejects_the_decompose_decision(referenced):

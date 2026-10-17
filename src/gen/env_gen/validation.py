@@ -13,11 +13,11 @@ from src.gen.env_gen.evidence import reach, tool_methods
 from src.gen.env_gen.checks import contract_drift, declared_writers, is_read_tool, public_contract, run_checks
 from src.gen.query_gen.execute import replay_public_calls, unopenable_world
 from src.tools.tool_manager import AUTHOR_ENV, ToolManager
-from src.tools.world_author import resolve_pointer, validate_authoring_compatibility
+from src.tools.world_author import read as read_pointer, resolve_pointer, validate_authoring_compatibility
 from src.utils.query_sample import load_query_sample
 from src.utils.tool_result import is_tool_error
 
-MAX_RESOLVED = 200 # Resolver calls per decomposed call; resolving stops once every lost value is reached
+MAX_RESOLVED = 200 # Distinct resolver calls per decomposed call; never silently truncate required recovery
 
 
 def _behavior_tree(source: bytes) -> str:
@@ -266,7 +266,7 @@ def _decode(result):
 
 
 def _values(value) -> set:
-    """Every scalar leaf as JSON; nulls, booleans and empty strings carry no record data."""
+    """Scalar leaves for distinctive-value bypass probes only; never used to prove recovery."""
     if isinstance(value, dict):
         return set().union(*(_values(item) for item in value.values()))
     if isinstance(value, list):
@@ -277,18 +277,6 @@ def _values(value) -> set:
 def _id_named(key: str) -> bool:
     """shipment_id, cargo_line_ids, id, shipmentId; not paid or valid."""
     return key.lower() in ("id", "ids") or key.lower().endswith(("_id", "_ids")) or key.endswith(("Id", "Ids"))
-
-
-def _ids(value, key=""):
-    """JSON of every non-empty string or integer under an id-named key."""
-    if isinstance(value, dict):
-        for name, item in value.items():
-            yield from _ids(item, str(name))
-    elif isinstance(value, list):
-        for item in value:
-            yield from _ids(item, key)
-    elif (isinstance(value, str) and value or isinstance(value, int) and not isinstance(value, bool)) and _id_named(key):
-        yield json.dumps(value)
 
 
 def _distinctive(item: str) -> bool:
@@ -324,6 +312,60 @@ def _read(manager: ToolManager, env: str, state: dict, name: str, arguments: dic
     if json.dumps(opening, sort_keys=True) != json.dumps(final, sort_keys=True):
         raise ValueError(f"Decomposition read {name}({json.dumps(arguments)}) changes state")
     return result
+
+
+def _recover(manager: ToolManager, env: str, state: dict, name: str, arguments: dict,
+             old, new, projection: dict, resolver: str, resolver_id: str, required: list, properties: dict):
+    """Reconstruct the exact old result, row by row, using only the declared related-record projection."""
+    restored = deepcopy(new)
+    expected, rows = read_pointer(old, projection["records"]), read_pointer(restored, projection["records"])
+    if isinstance(expected, dict) and isinstance(rows, dict):
+        expected, rows = [expected], [rows]
+    if (not isinstance(expected, list) or not isinstance(rows, list) or len(expected) != len(rows)
+            or not all(isinstance(row, dict) for row in [*expected, *rows])):
+        raise ValueError(f"{name} changes the projected record collection or its multiplicity")
+    missing = [param for param in required if param not in arguments] or [
+        param for param in properties if param not in arguments and _id_named(param)]
+    if len(missing) != 1 or set(required) - set(arguments) - set(missing):
+        raise ValueError(f"{resolver} must take an id that {name} now returns, plus only arguments {name} already takes")
+    listed = properties[missing[0]].get("type") == "array"
+    resolved = {}
+    for original, row in zip(expected, rows):
+        if any(field in row for field in projection["fields"]):
+            raise ValueError(f"{name} still returns projected fields; nothing moved behind the resolver")
+        identity = row.get(projection["id"])
+        if (not (type(identity) is int or isinstance(identity, str) and identity)
+                or any(json.dumps(identity) == json.dumps(value) for value in arguments.values())):
+            raise ValueError(f"{resolver} must take an id that {name} now returns, distinct from its existing arguments")
+        key = json.dumps(identity)
+        if key not in resolved:
+            if len(resolved) >= MAX_RESOLVED:
+                raise ValueError(f"{name} needs more than {MAX_RESOLVED} resolver calls; recovery is incomplete")
+            raw = _read(manager, env, state, resolver,
+                        {**{param: arguments[param] for param in required if param in arguments},
+                         missing[0]: [identity] if listed else identity})
+            if is_tool_error(raw):
+                raise ValueError(f"{resolver} does not reach the record {key} returned by {name}")
+            result = _decode(raw)
+            if json.dumps(read_pointer(result, resolver_id)) != key:
+                raise ValueError(f"{resolver} returned the wrong record identity for {key}")
+            resolved[key] = result
+        for field, pointer in projection["fields"].items():
+            if field not in original:
+                raise ValueError(f"{name} projection names an absent original field: {field}")
+            try:
+                value = read_pointer(resolved[key], pointer)
+            except (KeyError, IndexError, TypeError, ValueError) as exc:
+                raise ValueError(f"{resolver} does not reach {field}={json.dumps(original[field])} for {name}") from exc
+            if json.dumps(value, sort_keys=True) != json.dumps(original[field], sort_keys=True):
+                raise ValueError(f"{resolver} does not reach {field}={json.dumps(original[field])} for {name}; "
+                                 "wrong field, type or record")
+            row[field] = deepcopy(value)
+        if projection["id"] not in original:
+            del row[projection["id"]]
+    if json.dumps(restored, sort_keys=True) != json.dumps(old, sort_keys=True):
+        raise ValueError(f"{name} followed by {resolver} does not reach the same fields and records: "
+                         "reconstruction differs in values, types, identity, order or multiplicity")
 
 
 def _reference_runs(folder: Path):
@@ -386,8 +428,8 @@ def _decompose_problem(folder: Path, env: str, baseline: bytes, spec: dict) -> s
 def decomposition(before: ToolManager, after: ToolManager, env: str, folder: Path, spec: dict, writers: frozenset) -> dict:
     """Re-run the references' calls to the decomposed tools on their opening and final worlds, before and after.
 
-    Each call must lose values, return ids the resolver takes, and the resolver must give every lost value
-    back; no other single read may still hand over a lost value for the same subject (a bypass).
+    Reconstruct each old result under explicit record/field projections, preserving every other field.
+    Alternate reads are also probed for distinctive-value bypasses; this is separate from recovery.
     """
     targets, resolver = set(spec["tools"]), spec["resolver"]
     tools = public_contract(after, env)["tools"]
@@ -397,15 +439,22 @@ def decomposition(before: ToolManager, after: ToolManager, env: str, folder: Pat
     properties = tools[resolver].get("properties") or {}
     # Reads a solver could use instead: any without required arguments, or keyed like the decomposed call
     free = [name for name in tools if name not in targets | {resolver} and is_read_tool(name.split("_", 1)[-1], writers)]
-    report = {"calls": 0, "lost": 0}
+    report, checked = {"calls": 0, "lost": 0}, set()
     for opening, final, trajectory in _reference_runs(folder):
         calls = _reference_calls(trajectory)
         if env not in opening:
             continue
+        # A listed shortcut may not occur in the trace. Probe it with the saved target arguments or
+        # no arguments, just as bypass checks do, instead of silently exempting it from reconstruction.
+        probes = {json.dumps([name, args], sort_keys=True): (name, args) for name, args in calls if name in targets}
+        for name in sorted(targets):
+            params = tools[name].get("required") or []
+            for args in [args for _tool, args in calls] + [{}]:
+                if set(params) <= set(args):
+                    values = {param: args[param] for param in params}
+                    probes.setdefault(json.dumps([name, values], sort_keys=True), (name, values))
         for state in (opening, final):
-            for name, arguments in calls:
-                if name not in targets:
-                    continue
+            for name, arguments in probes.values():
                 shown, now = _read(before, env, state, name, arguments), _read(after, env, state, name, arguments)
                 if is_tool_error(shown):
                     continue
@@ -414,34 +463,12 @@ def decomposition(before: ToolManager, after: ToolManager, env: str, folder: Pat
                 old, new = _decode(shown), _decode(now)
                 lost = _values(old) - _values(new)
                 report["calls"] += 1
-                if not lost:
+                _recover(after, env, state, name, arguments, old, new, spec["tools"][name], resolver,
+                         spec["resolver_id"], required, properties)
+                if json.dumps(old, sort_keys=True) == json.dumps(new, sort_keys=True):
                     continue
+                checked.add(name)
                 report["lost"] += 1
-                # Ids the result returns: under id-named keys, or values the old result named as ids ("samples": [...])
-                # Ids the decomposition introduced come first
-                ids = (set(_ids(new)) | set(_ids(old))) & _values(new) - {json.dumps(value) for value in arguments.values()}
-                ids = sorted(sorted(ids), key=lambda item: item in _values(old))
-                # The resolver takes a returned id; any other argument it needs comes from the decomposed call
-                missing = [param for param in required if param not in arguments] or [
-                    param for param in properties if param not in arguments and _id_named(param)]
-                if len(missing) != 1 or set(required) - set(arguments) - set(missing) or not ids:
-                    raise ValueError(f"{resolver} must take an id that {name} now returns, plus only arguments {name} "
-                                     f"already takes (its parameters: {sorted(properties)}; ids returned: {ids[:5]})")
-                listed = properties[missing[0]].get("type") == "array"
-                reached = _values(new)
-                for item in ids[:MAX_RESOLVED]:
-                    if lost <= reached:
-                        break
-                    value = json.loads(item)
-                    result = _read(after, env, state, resolver,
-                                   {**{param: arguments[param] for param in required if param in arguments},
-                                    missing[0]: [value] if listed else value})
-                    if not is_tool_error(result):
-                        reached |= _values(_decode(result))
-                if unreached := lost - reached:
-                    raise ValueError(f"After the decomposition, {name}({json.dumps(arguments)}) followed by {resolver} on "
-                                     f"the returned ids does not reach {sorted(unreached)[:5]}; each id must resolve "
-                                     "to the same record the tool embedded (ids unique across parents)")
                 # The call's subject is its id-like arguments; filters such as status="open" name no record
                 anchors = {json.dumps(value) for key, value in arguments.items()
                            if isinstance(value, str) and any(char.isdigit() for char in value)
@@ -458,9 +485,8 @@ def decomposition(before: ToolManager, after: ToolManager, env: str, folder: Pat
                         raise ValueError(f"{other}({json.dumps(args)}) still returns {sorted(_values(result) & hidden)[:3]} "
                                          f"for the subject of {name}; a solver skips the new hop. Decompose it too "
                                          "or leave the environment unchanged")
-    if not report["lost"]:
-        raise ValueError("The decomposed tools return the same values on every saved reference call; nothing moved "
-                         "behind the resolver")
+    if targets - checked:
+        raise ValueError(f"No demonstrated saved-world decomposition for tools: {sorted(targets - checked)}")
     return report
 
 
