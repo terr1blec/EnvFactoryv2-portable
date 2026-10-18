@@ -320,7 +320,7 @@ def test_the_critique_prompt_carries_the_mode_and_actions(world):
     gen._run_stage = stage
     environments = {"Orders": {"source": BEFORE, "sketch": SKETCH}}
     for actions, mode in ((COMPLEXITY_ACTIONS, "complexity"), (DEFECT_ACTIONS, "defects")):
-        asyncio.run(gen._critique(context, world.folder, {}, environments, actions))
+        asyncio.run(gen._critique(context, world.folder, {}, environments, actions, mode))
         assert prompts[-1]["mode"] == mode and prompts[-1]["actions"] == [*actions, "unchanged"]
     gen.context_manager.close_session(context.id)
 
@@ -848,9 +848,15 @@ def test_a_clean_batch_with_a_tool_refusal_may_also_be_repaired(world):
     logs = world.folder / "logs" / "QueryGen"
     logs.mkdir(parents=True)
     refusal = '<tool_result>{"error": {"code": "order_locked", "message": "Order is locked."}}</tool_result>'
+    envelope = '<tool_result>{"success": false, "errors": [{"code": "NOT_CANCELLABLE", "message": "Shipped."}]}</tool_result>'
+    crash = "<tool_result>Error calling orders_list_orders: string indices must be integers</tool_result>"
+    malformed = "<tool_result>Error calling orders_list_orders: orders_list_orders() got an unexpected keyword argument 'x'</tool_result>"
     (logs / "trace.json").write_text(json.dumps({"ProposeAgent:0:0": [{"messages": [
         {"assistant": '<invoke name="orders_add_note">'}, {"user": refusal},
-        {"assistant": '<invoke name="orders_add_note">'}, {"user": refusal}]}],
+        {"assistant": '<invoke name="orders_add_note">'}, {"user": refusal},
+        {"assistant": '<invoke name="orders_cancel">'}, {"user": envelope},
+        {"assistant": '<invoke name="orders_list_orders">'}, {"user": crash},
+        {"assistant": '<invoke name="orders_list_orders">'}, {"user": malformed}]}],
         "ContrastAgent:0:0": [{"messages": [{"assistant": '<invoke name="orders_get_order">'}, {"user": refusal}]}]}))
     gen = _bare(world.config)
     seen = {}
@@ -863,8 +869,24 @@ def test_a_clean_batch_with_a_tool_refusal_may_also_be_repaired(world):
     assert asyncio.run(gen.evolve(world.folder)).outcome == "unchanged"
     assert seen["actions"] == ("decompose", "repair", "extend") and seen["mode"] == "complexity"
     # Only Propose's refusals count; a Contrast near-miss provokes them on purpose
-    assert "orders_add_note -> order_locked x2: Order is locked." in seen["packet"]["logs/QueryGen/trace.json"]
-    assert "orders_get_order" not in seen["packet"]["logs/QueryGen/trace.json"]
+    listed = seen["packet"]["logs/QueryGen/trace.json"]
+    assert "orders_add_note -> order_locked x2: Order is locked." in listed
+    # Every refusal envelope counts, and a crash inside env code is listed as an exception; a malformed call is not
+    assert "orders_cancel -> NOT_CANCELLABLE x1: Shipped." in listed
+    assert "orders_list_orders -> exception x1: string indices must be integers" in listed
+    assert "orders_get_order" not in listed and "unexpected keyword" not in listed
+
+
+def test_phases_the_soft_deadline_skipped_do_not_make_a_batch_unclean(tmp_path):
+    from src.gen.env_gen.evolve import clean_batch
+    qualified = {"phase": "phase_1", "status": "done", "skip_code": "", "qualified": True}
+    skipped = {"phase": "phase_2", "status": "skipped", "skip_code": "batch_deadline", "qualified": None}
+    for first, clean in ((qualified, True), ({**qualified, "qualified": False}, False)):
+        (tmp_path / "status.json").write_text(json.dumps(
+            {"outcome": "partial", "reason_code": "batch_deadline", "phases": [first, skipped]}))
+        assert clean_batch(tmp_path) is clean
+    (tmp_path / "status.json").write_text(json.dumps({"outcome": "blocked", "reason_code": "batch_deadline", "phases": [skipped]}))
+    assert not clean_batch(tmp_path)
 
 
 def test_a_timed_out_batch_is_not_critiqued(world):
@@ -892,7 +914,7 @@ def test_the_critique_sees_earlier_rejections_on_its_environments(world):
 
     gen._run_stage = stage
     asyncio.run(gen._critique(context, world.folder, {}, {"Orders": {"source": BEFORE, "sketch": SKETCH}},
-                              COMPLEXITY_ACTIONS))
+                              COMPLEXITY_ACTIONS, "complexity"))
     assert prompts[-1]["earlier_rejections"] == {"Orders": ["decompose: KeyError: 'shipment'"]}
     gen.context_manager.close_session(context.id)
 

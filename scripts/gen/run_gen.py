@@ -1,5 +1,6 @@
 """Generate n flat task folders from a rolling pool of batches; EnvGen evolution may update envs/ after each lifecycle."""
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -28,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 # n batches make n direct task folders, each one scenario with its own phase ladder.
 NUM_BATCHES = 1
-# Batches generating at once (a rolling pool); evolution runs once per finished lifecycle, one at a time.
+# Batches generating at once (a rolling pool); evolution runs once per finished lifecycle, one at a time per env.
 BATCHES_PER_ROUND = 3
 CONFIG_FOLDER = Path(__file__).resolve().parents[2] / "configs" / "gen"
 
@@ -178,9 +179,11 @@ async def _generate(index: int, evo_config: EnvGenConfig) -> tuple[Path | None, 
             if soft := _batch_timeout("GEN_BATCH_SOFT_TIMEOUT"):
                 BATCH_SOFT_DEADLINE.set(time.monotonic() + soft)
             try:
-                async with asyncio.timeout(_batch_timeout()):
+                async with asyncio.timeout(_batch_timeout()) as limit:
                     await gen.gen()
             except TimeoutError:
+                if not limit.expired():
+                    raise # Not the batch limit: an ordinary generation failure
                 # ScenGen already finalized the committed phases; they still count
                 timed_out = True
                 logger.warning("Batch %d hit GEN_BATCH_TIMEOUT; keeping its committed phases", index)
@@ -233,25 +236,25 @@ async def _evolve(index: int, folder: Path, evo_config: EnvGenConfig) -> Excepti
 
 
 async def run_scengen() -> None:
-    """A rolling pool keeps GEN_BATCHES_PER_ROUND batches generating; finished lifecycles evolve one at a time outside it."""
+    """A rolling pool keeps GEN_BATCHES_PER_ROUND batches generating; finished lifecycles evolve outside it."""
     batches, pool = _batch_counts()
     evo_config = Gen.load_config(EnvGenConfig, CONFIG_FOLDER / "env_gen.yaml",
         **_shared_overrides(), **_enabled_override())
     # A previous process may have stopped mid-publication; restore before any library load.
     recover_pending_publication(evo_config.environment_config_path, tool_folder=evo_config.tool_folder)
     # Each batch freezes the envs it loaded, so a publication never changes a running lifecycle
-    slots, evolving = asyncio.Semaphore(pool), asyncio.Lock()
+    slots, env_locks = asyncio.Semaphore(pool), {}
+    shared = set(json.loads(Path(evo_config.environment_config_path).read_text(encoding="utf-8")))
     # Set by an interrupt or an unreachable provider: running batches finish, no new one starts
     halted, provider_down = asyncio.Event(), asyncio.Event()
 
     async def generate_and_evolve(index: int) -> Exception | None:
         LOG_BATCH.set(f"b{index:04d}")
         async with slots:
-            if halted.is_set():
-                return None
-            if not await _provider_ready():
+            if not halted.is_set() and not await _provider_ready():
                 provider_down.set()
                 halted.set()
+            if halted.is_set():
                 return None
             try:
                 folder, generation_error = await _generate(index, evo_config)
@@ -260,9 +263,13 @@ async def run_scengen() -> None:
                 raise
         if folder is None:
             return generation_error
-        async with evolving:
+        # Lifecycles on other envs evolve meanwhile; one env's critiques and edits stay one at a time
+        async with contextlib.AsyncExitStack() as held:
+            for env in sorted(path.stem for path in (folder / "envs").glob("*.py") if path.stem in shared):
+                await held.enter_async_context(env_locks.setdefault(env, asyncio.Lock()))
             evolution_error = await _evolve(index, folder, evo_config)
-        return generation_error or evolution_error
+        # An evolution failure is a run failure even behind a batch without a valid task
+        return evolution_error or generation_error
 
     results = await asyncio.gather(*(generate_and_evolve(index) for index in range(batches)), return_exceptions=True)
     # Interrupts let the other batches record their own outcome, then stop the run.

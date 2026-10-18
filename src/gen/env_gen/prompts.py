@@ -650,16 +650,19 @@ calls that solved it. Decide whether one read tool hands over too much at once, 
 follow a reference to a related record. Decompose when embedded data from a related record carried a
 saved task's decision and the real system (or, for designed APIs, a coherent design) exposes that
 record through its own lookup; otherwise unchanged. When the evidence also lists env tool refusals
-and the actions allow repair or extend, you may instead repair or extend if a refusal shows wrong
-behavior or a step the real system supports that no tool performs; refusing invalid input is no defect.
+or exceptions, and the actions allow repair or extend, you may instead repair or extend when one shows
+a defect those actions name below (an exception, a refusal that does not name the valid values, a step
+the real system supports that no tool performs); refusing invalid input while naming the valid values
+is no defect.
 
 earlier_rejections, when present, lists the newest rejected attempts on these environments with
 the validation reason: never resend a rejected change; fix its cause or choose unchanged.
 
 Actions:
 - repair: behavior is wrong. An exception raised inside environment code on a schema-valid state or
-  input, a closed constant table or vocabulary missing values tasks need, a value computed wrongly
-  (such as an amount that is always 0), or an error message that does not name the valid values.
+  input, a closed constant table or vocabulary missing values tasks need (add the values the real
+  system commonly uses, not only those one task used), a value computed wrongly (such as an amount
+  that is always 0), or an error message that does not name the valid values.
   Tools, parameters and the state schema stay unchanged.
 - clarify: documentation misleads callers (wrong units, formats, defaults, valid values).
   Change docstrings only; imports, annotations, schemas and executable behavior stay unchanged.

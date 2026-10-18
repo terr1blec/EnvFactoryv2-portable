@@ -97,10 +97,11 @@ def saved_world(folder: Path) -> dict:
 
 
 def clean_batch(folder: Path) -> bool:
-    """Completed with every phase's grader qualified."""
+    """Completed with every phase's grader qualified; phases the batch's soft deadline skipped do not count."""
     status = json.loads((folder / "status.json").read_text()) if (folder / "status.json").is_file() else {}
-    return status.get("outcome") == "completed" and all(
-        phase.get("qualified") is True for phase in status.get("phases") or [])
+    phases = [phase for phase in status.get("phases") or [] if phase.get("skip_code") != "batch_deadline"]
+    deadline = status.get("reason_code") == "batch_deadline" and bool(phases)
+    return (status.get("outcome") == "completed" or deadline) and all(phase.get("qualified") is True for phase in phases)
 
 
 def earlier_rejections(folder: Path, environments, limit: int = 3) -> dict[str, list[str]]:
@@ -208,7 +209,7 @@ class EnvEvolution:
 
     @retry("critique_agent")
     async def _critique(self, context: EvolveContext, folder: Path, packet: dict, environments: dict,
-                        actions: tuple[str, ...], mode: str | None = None) -> EvolutionDecision:
+                        actions: tuple[str, ...], mode: str) -> EvolutionDecision:
         # Every env keeps its tool index; cited envs share the source budget for the code they reach.
         text = json.dumps(packet, ensure_ascii=False)
         cited = {env: len(cited_tools(env, value["source"], text)) for env, value in environments.items()}
@@ -219,7 +220,6 @@ class EnvEvolution:
             descriptions[env] = environment_context(env, environments[env]["source"], environments[env]["sketch"],
                                                     text, share)
             remaining = max(0, remaining - len(json.dumps(descriptions[env], ensure_ascii=False)))
-        mode = mode or ("complexity" if actions == COMPLEXITY_ACTIONS else "defects")
         rejections = earlier_rejections(folder, set(descriptions))
         output = await self._run_stage(self.critique_agent, id=context.id, sub_id="EnvCritiqueAgent",
                                        context=context, tags=("decision",), bare_json_tag="decision",
@@ -359,7 +359,7 @@ class EnvEvolution:
             clean = clean_batch(folder)
             # A clean batch's references may have worked around a tool refusal, so it can show a defect too
             refusals = tool_refusals(folder) if clean else {}
-            allowed = COMPLEXITY_ACTIONS + (("repair", "extend") if refusals else ()) if clean else DEFECT_ACTIONS
+            allowed = (COMPLEXITY_ACTIONS + (("repair", "extend") if refusals else ())) if clean else DEFECT_ACTIONS
             actions = tuple(action for action in allowed if action in self.config.evolve_actions)
             timed_out = read_run_metadata(folder).get("generation_outcome") == "timeout"
             environments, entries, baseline_metadata = self._frozen_environments(folder)
@@ -378,10 +378,11 @@ class EnvEvolution:
             else:
                 budget = self.config.max_evidence_chars
                 if clean:
-                    reserve = budget // 6 if refusals else 0
+                    listed = {path: "Env tool refusals and exceptions Propose met building these references:\n" + lines
+                              for path, lines in refusals.items()}
+                    reserve = min(budget // 6, sum(map(len, listed.values())))
                     packet = reference_evidence(folder, budget - reserve)
-                    for path, lines in refusals.items():
-                        packet[path] = ("Env tool refusals while Propose built these references:\n" + lines)[:reserve // len(refusals)]
+                    packet.update((path, text[:reserve // len(listed)]) for path, text in listed.items())
                 else:
                     packet = build_evidence(folder, budget)
                 text = json.dumps(packet, ensure_ascii=False)

@@ -125,9 +125,6 @@ for _handler in logging.getLogger().handlers:
     _handler.addFilter(_BatchFilter())
 
 
-PROGRESS_INTERVAL = 30.0
-
-
 class GenLogger:
     def __init__(self, log_folder: str | Path, stage: str = ""):
         self.log_folder = Path(log_folder)
@@ -135,7 +132,6 @@ class GenLogger:
         # Lifecycle id -> its task's `logs/` folder; shared by the stages of one pipeline
         self.task_logs: Dict[str, Path] = {}
         self.logs: Dict[str, Dict[str, list]] = {}
-        self._progress_saved: Dict[Path, float] = {}
         self._usage_pending: Dict[Tuple[str, str], dict] = {}
         self._log_pending: Dict[Tuple[str, str], dict] = {}
         # Reconciliation: what the provider billed (per model) vs what runs kept
@@ -223,11 +219,6 @@ class GenLogger:
         if id not in self.logs:
             return
         path = self.folder(id) / "in_progress" / f"{id}.json"
-        # Each snapshot re-serializes the whole lifecycle log, so one path is rewritten at most every 30s
-        now = time.monotonic()
-        if now - self._progress_saved.get(path, -PROGRESS_INTERVAL) < PROGRESS_INTERVAL:
-            return
-        self._progress_saved[path] = now
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             # Replace a complete snapshot so readers never see half-written JSON.

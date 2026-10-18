@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from src.utils.parser import truncate
+from src.utils.tool_result import is_tool_crash, is_tool_error
 
 
 _MAX_FILE_BYTES = 32 * 1024 * 1024
@@ -339,8 +340,31 @@ _INVOKE = re.compile(r'invoke name="([\w.-]+)"')
 _RESULT = re.compile(r"<tool_result>(.*?)</tool_result>", re.S)
 
 
+def _refusal(result: str) -> tuple[str, str] | None:
+    """(code, message) of an env tool's refusal or crash; None for a success, a malformed call or a host notice."""
+    if not is_tool_error(result) or result.startswith("["):
+        return None
+    if result.startswith("Error calling "):
+        # A malformed call is Propose's mistake; an exception raised inside the env code is not
+        return ("exception", result.partition(": ")[2]) if is_tool_crash(result) else None
+    try:
+        body = {str(key).lower(): value for key, value in json.loads(result).items()}
+    except (ValueError, AttributeError):
+        return None
+    if isinstance(body.get("error"), str):
+        return "error", body["error"]
+    errors = body.get("errors")
+    # The error object: {"error": {...}}, the first of {"errors": [...]}, or the body ({"success": false, ...})
+    detail = (body["error"] if isinstance(body.get("error"), dict) else errors[0]
+              if isinstance(errors, list) and errors and isinstance(errors[0], dict) else body)
+    detail = {str(key).lower(): value for key, value in detail.items()}
+    code = next((str(detail[key]) for key in ("code", "errorcode", "error_code", "errortype", "error_type", "type", "status")
+                 if detail.get(key) not in (None, "")), "error")
+    return code, next((str(detail[key]) for key in ("message", "error_message", "detail", "title") if detail.get(key)), "")
+
+
 def tool_refusals(folder: Path, limit: int = 12) -> dict[str, str]:
-    """Per QueryGen log, the error codes env tools returned to Propose, most frequent first."""
+    """Per QueryGen log, the refusals and crashes env tools returned to Propose, most frequent first."""
     packet = {}
     for path in sorted(Path(folder).glob("logs/QueryGen/*.json")):
         trace, diagnostic = _read(path)
@@ -356,14 +380,10 @@ def tool_refusals(folder: Path, limit: int = 12) -> dict[str, str]:
                         continue
                     # Results follow their calls in order
                     for name, result in zip(calls, _RESULT.findall(_text(message.get("user", "")))):
-                        try:
-                            error = json.loads(result).get("error")
-                        except (ValueError, AttributeError):
-                            continue
-                        if isinstance(error, dict) and isinstance(error.get("code"), str):
-                            key = (name, error["code"])
+                        if refusal := _refusal(result.strip()):
+                            key = (name, refusal[0])
                             counts[key] = counts.get(key, 0) + 1
-                            messages.setdefault(key, _excerpt(error.get("message", ""), 200))
+                            messages.setdefault(key, _excerpt(refusal[1], 200))
                     calls = []
         if counts:
             packet[str(path.relative_to(folder))] = "\n".join(

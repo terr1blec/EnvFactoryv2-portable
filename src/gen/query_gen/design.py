@@ -6,6 +6,7 @@ import json
 from typing import TYPE_CHECKING, Optional, Sequence, Tuple
 
 from src.gen.task_contract import (
+    MAX_PRESERVATION_CHECKS,
     TaskSpec,
     json_payload,
     parse_task_spec,
@@ -220,7 +221,10 @@ def _child_spec(output_json: dict, parent: TaskSpec) -> Tuple[TaskSpec, dict]:
         raise ModelOutputValidationError(
             '<operator> must be {"name": "depth" or "breadth", "check_ids": [check ids]}.'
         )
-    spec = parse_task_spec(last_payload(output_json["spec"]), authoring=True)
+    # The noop judge may relabel idle subgoals past the cap; a child keeps every parent check as it is
+    preserved = sum(check.evidence_kind == "preservation" for check in parent.checks)
+    spec = parse_task_spec(last_payload(output_json["spec"]), authoring=True,
+                           max_preservation=max(MAX_PRESERVATION_CHECKS, preserved))
     before = {check.id: check for check in parent.checks}
     after = {check.id: check for check in spec.checks}
     named = set(operator["check_ids"])

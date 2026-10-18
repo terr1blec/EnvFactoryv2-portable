@@ -66,6 +66,13 @@ def load_module_from_path(server_name: str, path: str):
         raise
     return module
 
+
+def release_module(module) -> None:
+    """Drop a loaded env module from sys.modules; each load has a unique name, so nothing else shares it."""
+    name = getattr(module, "__name__", None)
+    if name and sys.modules.get(name) is module:
+        del sys.modules[name]
+
 def _where(error: Exception, path: str) -> str:
     """The innermost line of the generated file on an exception's traceback."""
     frames = [f for f in traceback.extract_tb(error.__traceback__) if f.filename == str(path)]
@@ -296,6 +303,14 @@ def validate_env_file(
         module = load_module_from_path(server_name, path)
     except Exception as e:
         raise ToolValidationError([f"Importing the module raised {type(e).__name__}: {e}{_where(e, path)}"]) from e
+    try:
+        return _validate_module(module, path, check_determinism=check_determinism, max_tools=max_tools)
+    except BaseException:
+        release_module(module) # A rejected file's module must not outlive its check
+        raise
+
+
+def _validate_module(module, path: str, *, check_determinism: bool, max_tools: Optional[int]) -> ToolValidationResult:
     tool_class, database_schema = _require_attrs(module)
 
     # Check consistency

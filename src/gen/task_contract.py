@@ -127,7 +127,7 @@ def _snake_id(value, label: str) -> str:
     return value
 
 
-def parse_task_spec(value, *, authoring: bool = False) -> TaskSpec:
+def parse_task_spec(value, *, authoring: bool = False, max_preservation: int = MAX_PRESERVATION_CHECKS) -> TaskSpec:
     """Validate the one Design artifact; Propose cannot amend it. Size bounds apply when authoring."""
     raw = json_payload(value)
     allowed_spec = _SPEC_FIELDS if authoring else _SPEC_FIELDS | _LEGACY_SPEC_FIELDS
@@ -185,9 +185,9 @@ def parse_task_spec(value, *, authoring: bool = False) -> TaskSpec:
         seen.add(check_id)
     if not any(check.kind == "subgoal" for check in checks):
         raise ModelOutputValidationError("Design needs at least one state check.")
-    if authoring and sum(check.evidence_kind == "preservation" for check in checks) > MAX_PRESERVATION_CHECKS:
+    if authoring and sum(check.evidence_kind == "preservation" for check in checks) > max_preservation:
         raise ModelOutputValidationError(
-            f"Design allows at most {MAX_PRESERVATION_CHECKS} preservation checks: keep the prohibitions the "
+            f"Design allows at most {max_preservation} preservation checks: keep the prohibitions the "
             "request tempts a solver to break and spend the rest on state outcomes."
         )
     return TaskSpec(

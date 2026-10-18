@@ -407,3 +407,63 @@ async def test_an_unreachable_provider_starts_no_batch(runner, monkeypatch):
     with pytest.raises(RuntimeError, match="Provider unreachable"):
         await run_gen.run_scengen()
     assert not runner.created
+
+
+@pytest.mark.asyncio
+async def test_a_run_where_no_batch_yields_fails(runner, monkeypatch):
+    monkeypatch.setattr(run_gen, "NUM_BATCHES", 2)
+    original_init = runner.fake_scengen.__init__
+
+    def init(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        self.last_batch_summary = {**self.last_batch_summary, "valid_tasks": 0, "qualified_graders": 0}
+
+    monkeypatch.setattr(runner.fake_scengen, "__init__", init)
+    with pytest.raises(RuntimeError, match="2/2 batch"):
+        await run_gen.run_scengen()
+
+
+@pytest.mark.asyncio
+async def test_a_timeout_error_inside_a_batch_is_a_failure_not_the_batch_limit(runner, monkeypatch):
+    monkeypatch.setattr(run_gen, "NUM_BATCHES", 1)
+
+    async def raise_timeout(self):
+        raise TimeoutError("a request timed out")
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", raise_timeout)
+    with pytest.raises(RuntimeError, match="failed generation"):
+        await run_gen.run_scengen()
+    assert read(runner.created[0].folder / "run.json")["generation_outcome"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_lifecycles_on_one_env_evolve_one_at_a_time_and_others_meanwhile(runner, monkeypatch):
+    monkeypatch.setattr(run_gen, "NUM_BATCHES", 3)
+    monkeypatch.setattr(run_gen, "BATCHES_PER_ROUND", 3)
+    monkeypatch.setenv("ENV_EVO_ENABLED", "true")
+    (runner.root / "registry.json").write_text(json.dumps({"Example": {}, "Other": {}}))
+    original = runner.fake_scengen.gen
+
+    async def third_on_other(self):
+        await original(self)
+        if self.folder.name.endswith("_0002"):
+            (self.folder / "envs" / "Example.py").rename(self.folder / "envs" / "Other.py")
+    active, seen = set(), []
+
+    class FakeEvo:
+        def __init__(self, _config):
+            pass
+
+        async def evolve(self, folder):
+            active.add(folder.name)
+            seen.append(set(active))
+            await asyncio.sleep(0.05)
+            active.discard(folder.name)
+            return Result("unchanged", [], "No defect.")
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", third_on_other)
+    monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=FakeEvo))
+    await run_gen.run_scengen()
+    first, second, third = sorted(gen.folder.name for gen in runner.created)
+    assert not any({first, second} <= running for running in seen)
+    assert any(third in running and len(running) == 2 for running in seen)

@@ -1491,6 +1491,12 @@ def test_provider_failure_is_not_a_case_or_grader_defect():
     wrapped.__cause__ = provider
     assert provider_failure_kind(wrapped) == "balance"
     assert not provider_failure_kind(IndexError("no such group"))
+    # A cancellation that lands in a retry's backoff sleep carries the provider error as its context
+    cancelled = asyncio.CancelledError()
+    cancelled.__context__ = provider
+    assert provider_failure_kind(cancelled) == ""
+    with pytest.raises(asyncio.CancelledError):
+        execute_stage._raise_unless_unverified(cancelled)
 
 
 @pytest.mark.parametrize("previously_matching", [True, False])

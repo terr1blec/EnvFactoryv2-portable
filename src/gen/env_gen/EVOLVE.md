@@ -9,7 +9,8 @@ batch, and commits it through the same library transaction.
 EnvGen.for_evolution(config).evolve(batch_folder)
   failing batch  -> critique (defects mode)    -> repair | clarify | extend | request | unchanged
   qualified batch -> critique (complexity mode) -> decompose | unchanged, or repair | extend when
-                     its Propose sessions met env tool refusals (`tool_refusals`, added to the evidence)
+                     its Propose sessions met env tool refusals or exceptions (`tool_refusals`, added
+                     to the evidence); phases the soft deadline skipped do not count against a batch
   timed-out batch -> unchanged: unfinished work is no environment evidence
   edit           -> EnvGen.revise (private runtime, frozen interface) -> validate -> library.commit
 ```
@@ -18,7 +19,7 @@ EnvGen.for_evolution(config).evolve(batch_folder)
 |---|---|
 | `evolve.py` | Decision contract, critique, revise-and-validate, publication (`EnvEvolution` mixin on `EnvGen`) |
 | `library.py` | `commit` and `recover_pending_publication`: one flock + receipt transaction for admissions and revisions |
-| `evidence.py` | Failure evidence (`build_evidence`), reference trajectories (`reference_evidence`), env tool refusals Propose met (`tool_refusals`), the critique's code view |
+| `evidence.py` | Failure evidence (`build_evidence`), reference trajectories (`reference_evidence`), env tool refusals and exceptions Propose met (`tool_refusals`), the critique's code view |
 | `validation.py` | Interface, runtime checks, fail/pass witness, decompose chain, saved-reference replay |
 
 ## Storage
@@ -145,7 +146,8 @@ reference's replay. So were new business rules: they change outcomes of old traj
 - **References.** Every saved valid reference must replay. A checker crash rejects the edit.
 - **Publication.** A commit holds an exclusive `flock` on `envs/` and writes a receipt holding every
   replaced file's previous bytes. A receipt left by a crash is restored by the next commit (under the
-  lock it can only be a dead committer's) or the next run_gen round.
+  lock it can only be a dead committer's) or the next run_gen start. In run_gen, lifecycles on other
+  environments evolve concurrently; those sharing an environment evolve one at a time, in finish order.
 - **Stale check.** It covers only the edited environment (registry entry, source, sketch, judge
   record). A stale edit is `rejected`.
 - **History.** A publication keeps the original Judge admission and appends to `revisions` in

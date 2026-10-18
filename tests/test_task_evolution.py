@@ -273,6 +273,13 @@ def test_child_spec_keeps_the_parent_and_changes_only_what_its_operator_names():
     ):
         with pytest.raises(ModelOutputValidationError, match=message):
             design_stage._child_spec(answer, parent)
+    # gen452_0026: relabeled idle subgoals left the parent with 3 preservation checks; its child keeps them
+    held = [_check(f"keep{i}", "Leave paid lines alone", "preservation") for i in range(3)]
+    relabeled = parse_task_spec({"goal": "Settle the order", "rationale": "r", "levers": _LEVERS,
+                                 "checks": [_check("refund"), *held]})
+    assert design_stage._child_spec(_answer(DEPTH, _check("refund"), *held, _check("notify", "Credit")), relabeled)
+    with pytest.raises(ModelOutputValidationError, match="at most 3 preservation"):
+        design_stage._child_spec(_answer(DEPTH, _check("refund"), *held, _check("n", "x", "preservation")), relabeled)
 
 
 def _construct_gen(context):

@@ -140,7 +140,7 @@ def test_critique_uses_context_and_retries_invalid_output(fixture):
         return {"decision": {"action": "unchanged", "reason": "No environment defect"}}
     gen._run_stage = stage
     result = asyncio.run(gen._critique(context, fixture.folder, {}, {
-        "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS))
+        "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS, "defects"))
     assert result.action == "unchanged" and len(calls) == 2
     gen.context_manager.close_session(context.id)
 
@@ -248,7 +248,7 @@ def test_malformed_decision_fields_use_output_retries(fixture, field, value):
 
     gen._run_stage = stage
     result = asyncio.run(gen._critique(context, fixture.folder, {}, {
-        "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS))
+        "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS, "defects"))
     assert result.action == "unchanged" and len(calls) == 2
     gen.context_manager.close_session(context.id)
 
@@ -596,7 +596,7 @@ def test_an_invalid_witness_opening_is_returned_to_the_critic(fixture):
 
     gen._run_stage = stage
     result = asyncio.run(gen._critique(context, fixture.folder, {}, {
-        "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS))
+        "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS, "defects"))
     assert result.action == "repair" and len(prompts) == 2
     gen.context_manager.close_session(context.id)
 

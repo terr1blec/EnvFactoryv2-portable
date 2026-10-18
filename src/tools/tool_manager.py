@@ -10,7 +10,6 @@ import logging
 import os
 import re
 import signal
-import sys
 import threading
 from functools import lru_cache
 from pathlib import Path
@@ -19,7 +18,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel
 
 from .tool_schema import OpenAIFunctionToolSchema
-from .tool_validation import validate_env_file
+from .tool_validation import release_module, validate_env_file
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
@@ -192,7 +191,7 @@ class ToolManager:
         for full_name in stale_schemas:
             self._tool_schemas.pop(full_name, None)
 
-        _release_module(self._servers.pop(server_name, None))
+        release_module((self._servers.pop(server_name, None) or {}).get("module"))
         return True
 
     # ------------------------------------------------------------------
@@ -556,15 +555,7 @@ class ToolManager:
         """Shutdown the tool manager; its env modules leave sys.modules so a long run does not accumulate them."""
         self.close_all_clients()
         for server in getattr(self, "_servers", {}).values():
-            _release_module(server)
-
-
-def _release_module(server: Optional[dict]) -> None:
-    """Drop a loaded env module from sys.modules; each load has a unique name, so no other manager shares it."""
-    module = (server or {}).get("module")
-    name = getattr(module, "__name__", None)
-    if name and sys.modules.get(name) is module:
-        del sys.modules[name]
+            release_module(server.get("module"))
 
     def __del__(self):
         self.shutdown()

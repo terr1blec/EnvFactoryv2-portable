@@ -22,6 +22,8 @@ def provider_failure_kind(error: BaseException) -> str:
     import litellm
     from openai import APIError, APIConnectionError
 
+    if not isinstance(error, Exception):
+        return "" # A cancellation is never a provider failure, even one raised during a retry's backoff
     seen = set()
     while error is not None and id(error) not in seen:
         seen.add(id(error))

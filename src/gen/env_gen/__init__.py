@@ -33,8 +33,8 @@ from src.gen.env_gen.instructions import (
     get_agent_judge_instructions,
 )
 from src.gen.env_gen.checks import contract_drift, declared_writers, probe_judge_calls, public_contract, run_checks
-from src.gen.env_gen.evolve import ACTIONS, MODES, EnvEvolution, EvolutionDecision, EvolutionResult
-from src.gen.env_gen.library import commit, pending_receipt, recover_pending_publication
+from src.gen.env_gen.evolve import ACTIONS, MODES, EnvEvolution
+from src.gen.env_gen.library import commit, recover_pending_publication
 from src.gen.env_gen.validation import out_of_scope
 from src.gen.env_gen.state import (
     JudgeEvidenceError, Verdict,
@@ -42,7 +42,7 @@ from src.gen.env_gen.state import (
     validate_judge_output, verdict_artifact,
 )
 from src.tools.tool_manager import ToolManager
-from src.tools.tool_validation import ToolValidationError, validate_env_file
+from src.tools.tool_validation import ToolValidationError, release_module, validate_env_file
 from src.tools.world_author import validate_authoring_compatibility
 from src.utils.mapping import AVAILABLE_DOMAINS
 from src.utils.provenance import run_id, utc_now
@@ -702,11 +702,13 @@ class EnvGen(EnvEvolution, Gen):
         # Rejudge's carried evidence must be compared against that exact revision.
         context.code = candidate_code
         try:
-            validate_env_file(
+            checked = validate_env_file(
                 env_name,
                 str(code_path),
                 max_tools=int(self.config.max_tools * 1.2),
             )
+            # Only the check: register_server below loads its own copy
+            release_module(getattr(checked, "module", None))
         except (ToolValidationError, SyntaxError) as exc:
             raise ModelOutputValidationError(str(exc)) from exc
 
