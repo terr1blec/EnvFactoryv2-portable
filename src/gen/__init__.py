@@ -1,8 +1,11 @@
 import asyncio
+import contextvars
 import json
 import logging
 import os
+import random
 import re
+import time
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from copy import deepcopy
@@ -52,6 +55,8 @@ def runtime_overrides() -> dict:
         overrides["effort_cap"] = effort
     if concurrency := os.getenv("GEN_MAX_CONCURRENT_REQUESTS"):
         overrides["max_concurrent_requests"] = int(concurrency)
+    if retries := os.getenv("GEN_CONNECTION_MAX_RETRIES"):
+        overrides["connection_max_retries"] = int(retries)
     # Seconds: total cap per request (raised to max_tokens / 15) and longest silence between streamed chunks
     for env, name in (("GEN_REQUEST_TIMEOUT", "request_timeout"), ("GEN_IDLE_TIMEOUT", "idle_timeout")):
         if (value := os.getenv(env)) is not None:
@@ -95,9 +100,32 @@ LOGGING_LEVEL = os.getenv("LOGGING_LEVEL", "INFO").upper()
 logging.getLogger("LiteLLM").setLevel(logging.WARNING)
 logging.basicConfig(
     level=getattr(logging, LOGGING_LEVEL, logging.INFO),
-    format="%(asctime)s | %(levelname)s | %(message)s",
+    format="%(asctime)s | %(levelname)s | %(batch)s%(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
 )
+# The batch a console line belongs to; run_gen sets it in each batch's task
+LOG_BATCH: contextvars.ContextVar[str] = contextvars.ContextVar("log_batch", default="")
+# time.monotonic() after which a batch starts no new phase or task evolution; run_gen sets it per batch
+BATCH_SOFT_DEADLINE: contextvars.ContextVar[Optional[float]] = contextvars.ContextVar("batch_soft_deadline", default=None)
+
+
+def past_soft_deadline() -> bool:
+    deadline = BATCH_SOFT_DEADLINE.get()
+    return deadline is not None and time.monotonic() > deadline
+
+
+class _BatchFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        batch = LOG_BATCH.get()
+        record.batch = f"{batch} | " if batch else ""
+        return True
+
+
+for _handler in logging.getLogger().handlers:
+    _handler.addFilter(_BatchFilter())
+
+
+PROGRESS_INTERVAL = 30.0
 
 
 class GenLogger:
@@ -107,6 +135,7 @@ class GenLogger:
         # Lifecycle id -> its task's `logs/` folder; shared by the stages of one pipeline
         self.task_logs: Dict[str, Path] = {}
         self.logs: Dict[str, Dict[str, list]] = {}
+        self._progress_saved: Dict[Path, float] = {}
         self._usage_pending: Dict[Tuple[str, str], dict] = {}
         self._log_pending: Dict[Tuple[str, str], dict] = {}
         # Reconciliation: what the provider billed (per model) vs what runs kept
@@ -194,6 +223,11 @@ class GenLogger:
         if id not in self.logs:
             return
         path = self.folder(id) / "in_progress" / f"{id}.json"
+        # Each snapshot re-serializes the whole lifecycle log, so one path is rewritten at most every 30s
+        now = time.monotonic()
+        if now - self._progress_saved.get(path, -PROGRESS_INTERVAL) < PROGRESS_INTERVAL:
+            return
+        self._progress_saved[path] = now
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             # Replace a complete snapshot so readers never see half-written JSON.
@@ -384,7 +418,7 @@ class GenConfig:
     request_timeout: float = 900.0  # Total cap per request, floor of max_tokens / 15
     idle_timeout: float = 300.0  # Longest silence between streamed chunks
     connection_retry_delay: float = 10.0
-    connection_max_retries: int = 5
+    connection_max_retries: int = 5  # GEN_CONNECTION_MAX_RETRIES=8 waits ~20 min, enough for a server restart
     max_concurrent_requests: int = 4
     max_agent_turns: int = 15
     reasoning_effort: str = "high" # Default for agents absent from agent_settings; "none" disables thinking
@@ -663,7 +697,8 @@ class Gen(ABC):
                 if resume:
                     kwargs["input"] = [] # Resume generation from session and set input to empty
 
-                delay = self.config.connection_retry_delay * 2 ** attempt
+                # Jitter spreads the retries of concurrent batches after a shared outage
+                delay = min(self.config.connection_retry_delay * 2 ** attempt, 300.0) * random.uniform(0.5, 1.5)
                 self.logger.logger.warning(
                     "🔌 %s: %r; %s in %.0fs",
                     agent.name, e, "resuming from the session" if resume else "retrying the same request", delay,
@@ -926,7 +961,9 @@ class Gen(ABC):
         from src.gen.lifecycle.runtime import replay_author_calls
         if replay_author_calls(self.tool_manager, state, calls, mode=mode, envs=envs) != author.state:
             raise ValueError("World authoring replay diverged")
-        return str(output_json.get("summary") or "").strip(), author.state, calls
+        # A reply without <summary> still describes what it realized
+        summary = str(output_json.get("summary") or "").strip() or str(output.final_output or "").strip()[:4000]
+        return summary, author.state, calls
 
     async def dump_log(self, id: str, *tags: str) -> str:
         """Dump one run's agent logs to `{timestamp}_{tags}.json`, plus `_id{id[:8]}` outside a task folder."""

@@ -28,6 +28,8 @@ CHECK_KINDS = ("subgoal", "constraint")
 EVIDENCE_KINDS = ("state", "report", "preservation") # "report" loads legacy packets only
 AUTHORED_EVIDENCE_KINDS = ("state", "preservation") # Graders read tool use and state, never the reply
 MAX_CHECKS = 6 # Authoring bound; raised from 5 on Oct 16 for difficulty (early it1 six-check specs qualified 2/7)
+# A prohibition a do-nothing attempt satisfies rewards no work; Oct 17 easy specs had 3 of 4
+MAX_PRESERVATION_CHECKS = 2
 MIN_LEVERS = 2
 MAX_LEVERS = 4
 # Design's difficulty rubric: request levers shape the wording, world levers bind to real records
@@ -183,6 +185,11 @@ def parse_task_spec(value, *, authoring: bool = False) -> TaskSpec:
         seen.add(check_id)
     if not any(check.kind == "subgoal" for check in checks):
         raise ModelOutputValidationError("Design needs at least one state check.")
+    if authoring and sum(check.evidence_kind == "preservation" for check in checks) > MAX_PRESERVATION_CHECKS:
+        raise ModelOutputValidationError(
+            f"Design allows at most {MAX_PRESERVATION_CHECKS} preservation checks: keep the prohibitions the "
+            "request tempts a solver to break and spend the rest on state outcomes."
+        )
     return TaskSpec(
         goal=goal, rationale=_text(raw["rationale"], "rationale"), levers=levers,
         checks=checks, required_evidence=list(raw.get("required_evidence") or []),

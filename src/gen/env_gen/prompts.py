@@ -641,14 +641,20 @@ mode and the actions you may choose; choose at most one edit.
 Mode "defects" (some phase failed): identify at most one concrete environment defect. Distinguish
 provider failures, invalid task construction, grader defects and solver mistakes from environment
 defects. Low solver success, longer traces and a new ecosystem member alone do not justify an edit.
-Never hide errors, add task-specific answers or remove valid shortcuts; real API reproductions keep
-the intended API's behavior.
+A wrong value the seeded state already holds (a zero limit, an unknown code) is a Seed defect, not
+an environment defect. Never hide errors, add task-specific answers or remove valid shortcuts; real
+API reproductions keep the intended API's behavior.
 
 Mode "complexity" (every phase qualified): the evidence is each phase's request and the reference
 calls that solved it. Decide whether one read tool hands over too much at once, so tasks never need to
 follow a reference to a related record. Decompose when embedded data from a related record carried a
 saved task's decision and the real system (or, for designed APIs, a coherent design) exposes that
-record through its own lookup; otherwise unchanged.
+record through its own lookup; otherwise unchanged. When the evidence also lists env tool refusals
+and the actions allow repair or extend, you may instead repair or extend if a refusal shows wrong
+behavior or a step the real system supports that no tool performs; refusing invalid input is no defect.
+
+earlier_rejections, when present, lists the newest rejected attempts on these environments with
+the validation reason: never resend a rejected change; fix its cause or choose unchanged.
 
 Actions:
 - repair: behavior is wrong. An exception raised inside environment code on a schema-valid state or

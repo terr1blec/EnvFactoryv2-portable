@@ -8,7 +8,9 @@ batch, and commits it through the same library transaction.
 ```text
 EnvGen.for_evolution(config).evolve(batch_folder)
   failing batch  -> critique (defects mode)    -> repair | clarify | extend | request | unchanged
-  qualified batch -> critique (complexity mode) -> decompose | unchanged
+  qualified batch -> critique (complexity mode) -> decompose | unchanged, or repair | extend when
+                     its Propose sessions met env tool refusals (`tool_refusals`, added to the evidence)
+  timed-out batch -> unchanged: unfinished work is no environment evidence
   edit           -> EnvGen.revise (private runtime, frozen interface) -> validate -> library.commit
 ```
 
@@ -16,7 +18,7 @@ EnvGen.for_evolution(config).evolve(batch_folder)
 |---|---|
 | `evolve.py` | Decision contract, critique, revise-and-validate, publication (`EnvEvolution` mixin on `EnvGen`) |
 | `library.py` | `commit` and `recover_pending_publication`: one flock + receipt transaction for admissions and revisions |
-| `evidence.py` | Failure evidence (`build_evidence`), reference trajectories (`reference_evidence`), the critique's code view |
+| `evidence.py` | Failure evidence (`build_evidence`), reference trajectories (`reference_evidence`), env tool refusals Propose met (`tool_refusals`), the critique's code view |
 | `validation.py` | Interface, runtime checks, fail/pass witness, decompose chain, saved-reference replay |
 
 ## Storage
@@ -147,4 +149,6 @@ reference's replay. So were new business rules: they change outcomes of old traj
 - **Stale check.** It covers only the edited environment (registry entry, source, sketch, judge
   record). A stale edit is `rejected`.
 - **History.** A publication keeps the original Judge admission and appends to `revisions` in
-  `envs/judges/<env>.json`.
+  `envs/judges/<env>.json`. Rejections stay in their batch (`run.json` `evolution`, `logs/EnvEvo/decision.json`);
+  the critique sees the newest three on its environments (`earlier_rejections`) and the revise agent
+  those on the environment it edits, so a rejected change is not resent.

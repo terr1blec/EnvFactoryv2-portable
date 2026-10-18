@@ -4,6 +4,7 @@ from src.gen.task_contract import (
     DIFFICULTY_LEVERS,
     MAX_CHECKS,
     MAX_LEVERS,
+    MAX_PRESERVATION_CHECKS,
     MIN_LEVERS,
     OUTCOME_CONTRACT,
     REQUEST_LEVERS,
@@ -49,7 +50,8 @@ Do not reject for outcomes, ordering, phase scope, call feasibility, difficulty,
 # Unchecked asks
 - List each deliverable the request asks for that no check grades: an action, or a report,
   rundown or count the user wants back (graders never read the reply). Quote the request exactly.
-- A courtesy such as "let me know" and context the work depends on are not deliverables.
+- A courtesy such as "let me know", the manner of a graded deliverable (plain language, a channel,
+  a tone) and context the work depends on are not deliverables.
 
 # Output
 Return <review>{"checks": [{"check_id": str, "verdict": "ok" | "propose" | "design", "problem": str}],
@@ -156,7 +158,8 @@ handled the same way is breadth, not difficulty.
   do not merge distinct outcomes to stay small or split one outcome to look larger.
 - evidence_kind is state (a state change the solver makes) or preservation (a prohibition or
   ordering the solver must respect; it zeroes the reward when violated). At least one check is
-  state. The final reply is never graded.
+  state and at most """ + str(MAX_PRESERVATION_CHECKS) + """ are preservation: a prohibition earns its
+  place only when the request tempts a solver to break it. The final reply is never graded.
 - Every check is decided by structured values: ids, links, statuses, enums, flags, numbers,
   amounts and dates in the final state, or which calls succeeded. Never by free text the solver
   writes (reply, note or message body, description). A derived fact the user needs, such as a

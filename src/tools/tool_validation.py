@@ -59,7 +59,11 @@ def load_module_from_path(server_name: str, path: str):
         raise ImportError(f"Cannot load module from {path}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(spec.name, None)
+        raise
     return module
 
 def _where(error: Exception, path: str) -> str:

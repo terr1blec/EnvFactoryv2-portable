@@ -13,7 +13,7 @@ from uuid import uuid4
 from dotenv import load_dotenv
 from agents import Agent, set_tracing_disabled
 
-from src.gen import Gen, GenConfig, WorldBlocked
+from src.gen import Gen, GenConfig, WorldBlocked, past_soft_deadline
 from src.gen.task_contract import TaskSpec
 from src.gen.grade_gen import GradeGen, GradeGenConfig
 from src.gen.grade_gen.prompts import CONTRAST_AGENT_PROMPT
@@ -338,9 +338,21 @@ class QueryGen(Gen):
         """Run Design -> Propose -> reference -> Review and two Judges with repair, evolve, then grade and commit."""
         task = await self.construct_task(context)
         if task is not None:
-            if self.config.max_task_evolve:
+            parent = task
+            if self.config.max_task_evolve and past_soft_deadline():
+                # Past the batch's soft deadline the judged parent is graded as it is
+                task.construction.setdefault("evolution", {"role": "parent"})["outcome"] = "skipped_soft_deadline"
+                self.logger.logger.info("⏭️ Soft deadline: grading candidate %d without evolution", task.candidate_index)
+            elif self.config.max_task_evolve:
                 task = await evolve.evolve(self, context, task)
             await self._grade_for_commit(context, task)
+            if task is not parent and task.grade_trustworthy is not True and task.grade_status != "infra_error":
+                # An evolved child GradeGen could not qualify falls back to its judged parent
+                parent.construction.setdefault("evolution", {})["outcome"] = "child_not_qualified"
+                self.logger.logger.info("🧬 Evolve | child %d not qualified; grading parent %d",
+                                        task.candidate_index, parent.candidate_index)
+                task = context.current_turn.best_task = parent
+                await self._grade_for_commit(context, task)
             await self._commit_turn(context, len(context.turns))
         return task
 
@@ -1038,12 +1050,22 @@ class QueryGen(Gen):
                     )
                 self._validate_checkpoint_replay(context.current_scenario)
                 while context.current_scenario.pending_phases:
+                    if past_soft_deadline():
+                        blocked = context.current_scenario.block_pending(
+                            "ladder_blocked:batch_deadline: the batch's soft deadline passed")
+                        self.logger.logger.info("⏭️ Soft deadline: no new phase from %s", blocked.id)
+                        break
                     self.logger.logger.info(
                         "🔄 Phase %s | TaskSpec construction",
                         context.current_scenario.pending_phases[0].id,
                     )
                     await self.construct(context)
-        except (Exception, KeyboardInterrupt, asyncio.CancelledError) as exc:
+        except asyncio.CancelledError as exc:
+            # A batch time limit or an interrupt, not a pipeline defect: no traceback
+            context.error = f"CancelledError: {exc}".rstrip(": ")
+            self.logger.logger.warning("⏹️ Pipeline cancelled, saving artifacts and logs.")
+            interrupted = exc
+        except (Exception, KeyboardInterrupt) as exc:
             context.error = traceback.format_exc()
             self.logger.logger.exception("❌ Pipeline aborted by %s, saving artifacts and logs.", type(exc).__name__)
             interrupted = None if isinstance(exc, Exception) else exc

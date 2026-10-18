@@ -179,14 +179,17 @@ def test_batch_provenance_is_local_and_does_not_bleed_between_destinations(tmp_p
 def test_resume_keeps_original_provenance_and_clears_stale_outcome(tmp_path, monkeypatch):
     from src.utils import provenance
     monkeypatch.setattr(provenance, "_RECORDS", {})
-    monkeypatch.setattr(provenance, "run_record", lambda: {"run_id": "first", "started_at": "T1", "commit": "abc"})
+    monkeypatch.setattr(provenance, "run_record", lambda: {"run_id": "first", "started_at": "T0", "commit": "abc"})
+    monkeypatch.setattr(provenance, "utc_now", lambda: "T1")
     path = tmp_path / "run.json"
     with pytest.raises(RuntimeError):
         with provenance.recorded("scengen", record_path=path):
             raise RuntimeError("boom")
     merge_run_metadata(tmp_path, evolution={"outcome": "unchanged"})
     monkeypatch.setattr(provenance, "_RECORDS", {})
-    monkeypatch.setattr(provenance, "run_record", lambda: {"run_id": "second", "started_at": "T2", "commit": "def"})
+    monkeypatch.setattr(provenance, "run_record", lambda: {"run_id": "second", "started_at": "T0", "commit": "def"})
+    monkeypatch.setattr(provenance, "utc_now", lambda: "T2")
+    # A record starts when it is first saved, not when its process started
     with provenance.recorded("querygen", record_path=path):
         running = json.loads(path.read_text())
         assert running["started_at"] == "T2" and not {"finished_at", "outcome", "error_type"} & set(running)
@@ -194,3 +197,4 @@ def test_resume_keeps_original_provenance_and_clears_stale_outcome(tmp_path, mon
     assert done["outcome"] == "completed" and done["evolution"]["outcome"] == "unchanged"
     [first] = done["attempts"]
     assert (first["run_id"], first["commit"], first["outcome"], first["error_type"]) == ("first", "abc", "failed", "RuntimeError")
+    assert first["started_at"] == "T1" and done["started_at"] == "T2"

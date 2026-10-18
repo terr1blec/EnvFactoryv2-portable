@@ -1,10 +1,12 @@
-"""Generate n flat task folders in concurrent rounds; EnvGen evolution may update envs/ after each lifecycle."""
+"""Generate n flat task folders from a rolling pool of batches; EnvGen evolution may update envs/ after each lifecycle."""
 import asyncio
 import json
 import logging
 import os
 import signal
 import sys
+import time
+import urllib.request
 from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
@@ -14,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 from src.data.task_bundle import save_status
 from src.utils.run_metadata import merge_run_metadata
-from src.gen import Gen
+from src.gen import BATCH_SOFT_DEADLINE, LOG_BATCH, Gen
 from src.gen.env_gen import EnvGen, EnvGenConfig, recover_pending_publication
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
@@ -26,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 # n batches make n direct task folders, each one scenario with its own phase ladder.
 NUM_BATCHES = 1
-# Batches in a round run concurrently; evolution runs once per finished lifecycle, one at a time.
+# Batches generating at once (a rolling pool); evolution runs once per finished lifecycle, one at a time.
 BATCHES_PER_ROUND = 3
 CONFIG_FOLDER = Path(__file__).resolve().parents[2] / "configs" / "gen"
 
@@ -34,6 +36,12 @@ CONFIG_FOLDER = Path(__file__).resolve().parents[2] / "configs" / "gen"
 CKPT_PATHS = []
 MAX_CONCURRENT_QUERYGEN_RUNS = 1
 _INTERRUPTS = (KeyboardInterrupt, SystemExit, asyncio.CancelledError)
+# Longest wait for an unreachable provider before no more batches are started
+PROVIDER_WAIT_SECONDS = 1800
+
+
+class NoYield(RuntimeError):
+    """A batch that ran to its end without a valid task: a yield outcome, not a run failure."""
 
 
 def _enabled_override() -> dict:
@@ -51,6 +59,34 @@ def _batch_counts() -> tuple[int, int]:
     if batches < 1 or per_round < 1:
         raise ValueError("GEN_NUM_BATCHES and GEN_BATCHES_PER_ROUND must be positive.")
     return batches, per_round
+
+
+def _batch_timeout(name: str = "GEN_BATCH_TIMEOUT") -> float | None:
+    """Seconds of generation per batch; unset or 0 disables it.
+
+    GEN_BATCH_SOFT_TIMEOUT stops new phases and task evolution; GEN_BATCH_TIMEOUT cancels the batch.
+    """
+    seconds = float(os.getenv(name) or 0)
+    return seconds if seconds > 0 else None
+
+
+async def _provider_ready() -> bool:
+    """Poll GEN_HEALTH_URL (when set) until it answers, so no batch starts against a dead server."""
+    url = os.getenv("GEN_HEALTH_URL")
+    if not url:
+        return True
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + PROVIDER_WAIT_SECONDS
+    while True:
+        try:
+            await asyncio.to_thread(lambda: urllib.request.urlopen(url, timeout=10).close())
+            return True
+        except Exception as exc:
+            if loop.time() > deadline:
+                logger.error("Provider health check %s still failing after %ds: %s", url, PROVIDER_WAIT_SECONDS, exc)
+                return False
+            logger.warning("Provider health check %s failed (%s); waiting before the next batch", url, exc)
+            await asyncio.sleep(30)
 
 
 def _run_prefix() -> str:
@@ -138,14 +174,29 @@ async def _generate(index: int, evo_config: EnvGenConfig) -> tuple[Path | None, 
             record["seed"] = scen_config.seed
             gen = ScenGen(scen_config, query_gen_config=query_config,
                 grade_gen_config=grade_config, batch_folder=folder)
-            await gen.gen()
-            summary = gen.last_batch_summary
+            timed_out = False
+            if soft := _batch_timeout("GEN_BATCH_SOFT_TIMEOUT"):
+                BATCH_SOFT_DEADLINE.set(time.monotonic() + soft)
+            try:
+                async with asyncio.timeout(_batch_timeout()):
+                    await gen.gen()
+            except TimeoutError:
+                # ScenGen already finalized the committed phases; they still count
+                timed_out = True
+                logger.warning("Batch %d hit GEN_BATCH_TIMEOUT; keeping its committed phases", index)
+            summary = getattr(gen, "last_batch_summary", None) or {}
             for key in ("lifecycles_completed", "valid_tasks", "qualified_graders"):
                 record[key] = summary.get(key, 0)
             record["generation_outcome"] = "completed" if record["valid_tasks"] else "failed"
+            if timed_out:
+                record["generation_outcome"] = "timeout"
+                save_status(folder, stage="done", outcome="partial" if record["valid_tasks"] else "failed",
+                            reason_code="batch_timeout", error=f"TimeoutError: over {_batch_timeout():.0f}s")
             if not record["valid_tasks"]:
-                generation_error = RuntimeError("batch produced no valid tasks")
-                _save_failure_status(folder, "no_valid_tasks", generation_error)
+                generation_error = NoYield("batch timed out without a valid task" if timed_out
+                                           else "batch produced no valid tasks")
+                if not timed_out:
+                    _save_failure_status(folder, "no_valid_tasks", generation_error)
             logger.info("Batch %d ended | valid tasks %d | qualified graders %d", index,
                         record["valid_tasks"], record["qualified_graders"])
         except _INTERRUPTS as exc:
@@ -182,33 +233,51 @@ async def _evolve(index: int, folder: Path, evo_config: EnvGenConfig) -> Excepti
 
 
 async def run_scengen() -> None:
-    """Each round generates its batches concurrently; each finished lifecycle is evolved right away."""
-    batches, per_round = _batch_counts()
+    """A rolling pool keeps GEN_BATCHES_PER_ROUND batches generating; finished lifecycles evolve one at a time outside it."""
+    batches, pool = _batch_counts()
     evo_config = Gen.load_config(EnvGenConfig, CONFIG_FOLDER / "env_gen.yaml",
         **_shared_overrides(), **_enabled_override())
-    failures = []
-    for start in range(0, batches, per_round):
-        # A previous process may have stopped mid-publication; restore before any library load.
-        recover_pending_publication(evo_config.environment_config_path, tool_folder=evo_config.tool_folder)
-        indices = range(start, min(start + per_round, batches))
-        # Each batch freezes the envs it loaded, so a publication never changes a running lifecycle
-        evolving = asyncio.Lock()
+    # A previous process may have stopped mid-publication; restore before any library load.
+    recover_pending_publication(evo_config.environment_config_path, tool_folder=evo_config.tool_folder)
+    # Each batch freezes the envs it loaded, so a publication never changes a running lifecycle
+    slots, evolving = asyncio.Semaphore(pool), asyncio.Lock()
+    # Set by an interrupt or an unreachable provider: running batches finish, no new one starts
+    halted, provider_down = asyncio.Event(), asyncio.Event()
 
-        async def generate_and_evolve(index: int) -> Exception | None:
-            folder, generation_error = await _generate(index, evo_config)
-            if folder is None:
-                return generation_error
-            async with evolving:
-                evolution_error = await _evolve(index, folder, evo_config)
-            return generation_error or evolution_error
+    async def generate_and_evolve(index: int) -> Exception | None:
+        LOG_BATCH.set(f"b{index:04d}")
+        async with slots:
+            if halted.is_set():
+                return None
+            if not await _provider_ready():
+                provider_down.set()
+                halted.set()
+                return None
+            try:
+                folder, generation_error = await _generate(index, evo_config)
+            except _INTERRUPTS:
+                halted.set()
+                raise
+        if folder is None:
+            return generation_error
+        async with evolving:
+            evolution_error = await _evolve(index, folder, evo_config)
+        return generation_error or evolution_error
 
-        results = await asyncio.gather(*(generate_and_evolve(index) for index in indices), return_exceptions=True)
-        # Interrupts let the round's other batches record their own outcome, then stop the run.
-        if interrupt := next((item for item in results if isinstance(item, _INTERRUPTS)), None):
-            raise interrupt
-        failures += [(index, error) for index, error in zip(indices, results) if error]
-    if failures:
-        raise RuntimeError(f"{len(failures)}/{batches} batch(es) failed generation or evolution.") from failures[-1][1]
+    results = await asyncio.gather(*(generate_and_evolve(index) for index in range(batches)), return_exceptions=True)
+    # Interrupts let the other batches record their own outcome, then stop the run.
+    if interrupt := next((item for item in results if isinstance(item, _INTERRUPTS)), None):
+        raise interrupt
+    failures = [(index, error) for index, error in enumerate(results) if error]
+    for index, error in failures:
+        logger.warning("Batch %d: %s: %s", index, type(error).__name__, error)
+    hard = [(index, error) for index, error in failures if not isinstance(error, NoYield)]
+    logger.info("Run ended | %d batches | %d without a valid task | %d failed", batches, len(failures) - len(hard), len(hard))
+    if provider_down.is_set():
+        raise RuntimeError("Provider unreachable: stopped starting batches.")
+    # A batch without a valid task is a yield outcome; a run where none yields is a failure
+    if bad := hard or (failures if len(failures) == batches else []):
+        raise RuntimeError(f"{len(bad)}/{batches} batch(es) failed generation or evolution.") from bad[-1][1]
 
 
 async def run_querygen() -> None:

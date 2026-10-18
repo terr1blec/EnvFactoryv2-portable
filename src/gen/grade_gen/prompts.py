@@ -124,6 +124,9 @@ with those labels on every executed case. A disagreement returns to the implemen
   mistake the code would pass.
 - A check listed under "Checks without a failing case" has no executed negative yet: propose a
   "fail" case for each of them first.
+- When the code tests words, substrings or keyword lists in text the solver writes (a note,
+  description, message body or recital), propose a "pass" case that writes that text in other
+  words, and when it compares request clock times exactly, one that uses an equivalent time.
 
 # Output
 <audit>{"challenges": [{"check_id": str, "expect": "fail" or "pass", "instruction": str}]}</audit>

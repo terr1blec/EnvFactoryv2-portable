@@ -20,8 +20,8 @@ from src.data.task_bundle import active_attempt
 from src.gen.evidence import last_payload
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, retry
 from src.utils.provenance import run_id, utc_now
-from src.utils.run_metadata import merge_run_metadata
-from .evidence import build_evidence, cited_tools, environment_context, reference_evidence
+from src.utils.run_metadata import merge_run_metadata, read_run_metadata
+from .evidence import build_evidence, cited_tools, environment_context, reference_evidence, tool_refusals
 from .library import atomic_bytes, commit, json_bytes, pending_receipt, recover_pending_publication, sha256_bytes
 from .validation import baseline_findings, decompose_problem, revision_scope, validate_candidate, witness_problem
 
@@ -101,6 +101,22 @@ def clean_batch(folder: Path) -> bool:
     status = json.loads((folder / "status.json").read_text()) if (folder / "status.json").is_file() else {}
     return status.get("outcome") == "completed" and all(
         phase.get("qualified") is True for phase in status.get("phases") or [])
+
+
+def earlier_rejections(folder: Path, environments, limit: int = 3) -> dict[str, list[str]]:
+    """The newest rejected evolution attempts on these environments in sibling batches, with their reasons."""
+    found = {}
+    for path in folder.parent.glob("*/logs/EnvEvo/decision.json"):
+        batch = path.parents[2]
+        try:
+            decision = json.loads(path.read_text(encoding="utf-8"))
+            result = read_run_metadata(batch).get("evolution") or {}
+        except (OSError, ValueError, AttributeError):
+            continue
+        env = decision.get("environment") if isinstance(decision, dict) else None
+        if batch != folder and env in environments and result.get("outcome") == "rejected":
+            found.setdefault(env, []).append((path.stat().st_mtime, f"{decision.get('action')}: {str(result.get('reason'))[:400]}"))
+    return {env: [text for _, text in sorted(items, reverse=True)[:limit]] for env, items in found.items()}
 
 
 def _validation_summary(report: dict) -> dict:
@@ -192,7 +208,7 @@ class EnvEvolution:
 
     @retry("critique_agent")
     async def _critique(self, context: EvolveContext, folder: Path, packet: dict, environments: dict,
-                        actions: tuple[str, ...]) -> EvolutionDecision:
+                        actions: tuple[str, ...], mode: str | None = None) -> EvolutionDecision:
         # Every env keeps its tool index; cited envs share the source budget for the code they reach.
         text = json.dumps(packet, ensure_ascii=False)
         cited = {env: len(cited_tools(env, value["source"], text)) for env, value in environments.items()}
@@ -203,11 +219,13 @@ class EnvEvolution:
             descriptions[env] = environment_context(env, environments[env]["source"], environments[env]["sketch"],
                                                     text, share)
             remaining = max(0, remaining - len(json.dumps(descriptions[env], ensure_ascii=False)))
-        mode = "complexity" if actions == COMPLEXITY_ACTIONS else "defects"
+        mode = mode or ("complexity" if actions == COMPLEXITY_ACTIONS else "defects")
+        rejections = earlier_rejections(folder, set(descriptions))
         output = await self._run_stage(self.critique_agent, id=context.id, sub_id="EnvCritiqueAgent",
                                        context=context, tags=("decision",), bare_json_tag="decision",
                                        build_prompt=lambda: json.dumps({"mode": mode, "actions": [*actions, "unchanged"],
-                                                                      "evidence": packet, "environments": descriptions},
+                                                                      "evidence": packet, "environments": descriptions,
+                                                                      **({"earlier_rejections": rejections} if rejections else {})},
                                                                      ensure_ascii=False))
         decision = parse_decision(last_payload(output["decision"]), folder, set(descriptions), actions)
         if decision.regression and decision.regression.get("initial_state") == "saved":
@@ -294,6 +312,9 @@ class EnvEvolution:
         if not isinstance(guidelines, list) or not all(isinstance(item, str) for item in guidelines):
             guidelines = []
         feedback = SCOPES[decision.action] + "\n" + json.dumps(asdict(decision), ensure_ascii=False)
+        if rejected := earlier_rejections(folder, {env}).get(env):
+            feedback += "\nEarlier revisions of this environment were rejected; avoid their causes:\n" + "\n".join(
+                f"- {reason}" for reason in rejected)
         with TemporaryDirectory(prefix="toolagent-envevo-") as temporary:
             staging = Path(temporary)
             accepted = await asyncio.to_thread(baseline_findings, folder, env, before, sketch, staging)
@@ -336,14 +357,19 @@ class EnvEvolution:
             if active_attempt(folder):
                 raise ValueError("Cannot evolve from an active or interrupted generation attempt")
             clean = clean_batch(folder)
-            actions = tuple(action for action in (COMPLEXITY_ACTIONS if clean else DEFECT_ACTIONS)
-                            if action in self.config.evolve_actions)
+            # A clean batch's references may have worked around a tool refusal, so it can show a defect too
+            refusals = tool_refusals(folder) if clean else {}
+            allowed = COMPLEXITY_ACTIONS + (("repair", "extend") if refusals else ()) if clean else DEFECT_ACTIONS
+            actions = tuple(action for action in allowed if action in self.config.evolve_actions)
+            timed_out = read_run_metadata(folder).get("generation_outcome") == "timeout"
             environments, entries, baseline_metadata = self._frozen_environments(folder)
             # One decomposition per environment per run; the next run's tasks show whether it deepened them
             done = [env for env in environments if clean and self._decomposed_this_run(env)]
             for env in done:
                 environments.pop(env)
-            if not environments:
+            if timed_out:
+                result = EvolutionResult("unchanged", "The batch hit its time limit; unfinished work is no environment evidence.")
+            elif not environments:
                 result = EvolutionResult("unchanged", f"Already decomposed in this run: {', '.join(done)}." if done else
                                          "No current shared environment has a matching frozen source/sketch.")
             elif not actions:
@@ -351,7 +377,13 @@ class EnvEvolution:
                                          if clean else "No evolution action is enabled for this batch.")
             else:
                 budget = self.config.max_evidence_chars
-                packet = reference_evidence(folder, budget) if clean else build_evidence(folder, budget)
+                if clean:
+                    reserve = budget // 6 if refusals else 0
+                    packet = reference_evidence(folder, budget - reserve)
+                    for path, lines in refusals.items():
+                        packet[path] = ("Env tool refusals while Propose built these references:\n" + lines)[:reserve // len(refusals)]
+                else:
+                    packet = build_evidence(folder, budget)
                 text = json.dumps(packet, ensure_ascii=False)
                 # Envs published since this batch ran are excluded; evidence about only them has nothing left to edit
                 stale = [path.stem for path in (folder / "envs").glob("*.py") if path.stem not in environments
@@ -363,7 +395,8 @@ class EnvEvolution:
                     result = EvolutionResult("unchanged", f"The evidence cites only {', '.join(stale)}, changed since this batch ran.")
                 else:
                     try:
-                        decision = await self._critique(EvolveContext(id=folder.name), folder, packet, environments, actions)
+                        decision = await self._critique(EvolveContext(id=folder.name), folder, packet, environments, actions,
+                                                        "complexity" if clean else "defects")
                         atomic_bytes(logs / "decision.json", json_bytes(asdict(decision)))
                     except ModelOutputError as exc: # No valid decision is no edit, not an infrastructure failure
                         result = EvolutionResult("rejected", f"The critique produced no valid decision: {exc}"[:500])

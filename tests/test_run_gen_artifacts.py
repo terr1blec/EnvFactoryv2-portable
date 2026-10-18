@@ -4,6 +4,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -75,8 +76,8 @@ async def test_ten_batches_are_flat_fresh_and_local_even_when_evolution_disabled
     await run_gen.run_scengen()
     folders = sorted((runner.root / "task").iterdir())
     assert len(folders) == len(runner.created) == 10
-    # Recovery runs once per round of three, before that round loads the library.
-    assert len(runner.recovered) == 4
+    # Recovery runs once, before the pool loads the library.
+    assert len(runner.recovered) == 1
     assert len({id(gen) for gen in runner.created}) == 10
     assert [gen.config.seed for gen in runner.created] == list(range(30, 40))
     for folder, gen in zip(folders, runner.created):
@@ -231,14 +232,16 @@ async def test_failed_recovery_blocks_generation_and_critique(runner, monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_cancellation_finishes_its_round_and_starts_no_other(runner, monkeypatch):
+async def test_cancellation_lets_running_batches_finish_and_starts_no_other(runner, monkeypatch):
     monkeypatch.setattr(run_gen, "NUM_BATCHES", 4)
     monkeypatch.setattr(run_gen, "BATCHES_PER_ROUND", 2)
     original = runner.fake_scengen.gen
 
     async def cancel_first(self):
         if self is runner.created[0]:
+            await asyncio.sleep(0.01) # The pool's second batch is still running
             raise asyncio.CancelledError()
+        await asyncio.sleep(0.05)
         await original(self)
 
     monkeypatch.setattr(runner.fake_scengen, "gen", cancel_first)
@@ -255,7 +258,7 @@ async def test_cancellation_finishes_its_round_and_starts_no_other(runner, monke
 
 
 @pytest.mark.asyncio
-async def test_batches_in_a_round_overlap(runner, monkeypatch):
+async def test_batch_pool_refills_as_batches_finish(runner, monkeypatch):
     monkeypatch.setattr(run_gen, "NUM_BATCHES", 5)
     monkeypatch.setattr(run_gen, "BATCHES_PER_ROUND", 3)
     original = runner.fake_scengen.gen
@@ -270,7 +273,8 @@ async def test_batches_in_a_round_overlap(runner, monkeypatch):
 
     monkeypatch.setattr(runner.fake_scengen, "gen", slow)
     await run_gen.run_scengen()
-    assert peaks == [1, 2, 3, 1, 2]
+    # A finished batch's slot is refilled at once instead of waiting for a round
+    assert peaks[:3] == [1, 2, 3] and peaks[3] >= 2 and max(peaks) == 3 and len(peaks) == 5
     assert len(list((runner.root / "task").iterdir())) == 5
 
 
@@ -359,3 +363,47 @@ async def test_each_lifecycle_is_evolved_as_soon_as_it_finishes(runner, monkeypa
     await run_gen.run_scengen()
     first, second = (gen.folder.name for gen in runner.created)
     assert order == [("generated", second), ("evolved", second), ("generated", first), ("evolved", first)]
+
+
+@pytest.mark.asyncio
+async def test_a_timed_out_batch_keeps_its_committed_phases_and_the_run_continues(runner, monkeypatch):
+    monkeypatch.setattr(run_gen, "NUM_BATCHES", 2)
+    monkeypatch.setenv("GEN_BATCH_TIMEOUT", "0.05")
+    original = runner.fake_scengen.gen
+
+    async def slow_first(self):
+        await original(self)
+        if self is runner.created[0]:
+            await asyncio.sleep(5)
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", slow_first)
+    await run_gen.run_scengen()
+    first, second = (gen.folder for gen in runner.created)
+    assert read(first / "run.json")["generation_outcome"] == "timeout"
+    assert (read(first / "status.json")["outcome"], read(first / "status.json")["reason_code"]) == (
+        "partial", "batch_timeout")
+    assert read(second / "run.json")["generation_outcome"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_a_batch_without_valid_tasks_fails_the_run_only_when_no_batch_yields(runner, monkeypatch):
+    monkeypatch.setattr(run_gen, "NUM_BATCHES", 2)
+    original_init = runner.fake_scengen.__init__
+
+    def init(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        if len(runner.created) == 1:
+            self.last_batch_summary = {**self.last_batch_summary, "valid_tasks": 0, "qualified_graders": 0}
+
+    monkeypatch.setattr(runner.fake_scengen, "__init__", init)
+    await run_gen.run_scengen()
+    assert read(runner.created[0].folder / "status.json")["reason_code"] == "no_valid_tasks"
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_provider_starts_no_batch(runner, monkeypatch):
+    monkeypatch.setattr(run_gen, "NUM_BATCHES", 2)
+    monkeypatch.setattr(run_gen, "_provider_ready", AsyncMock(return_value=False))
+    with pytest.raises(RuntimeError, match="Provider unreachable"):
+        await run_gen.run_scengen()
+    assert not runner.created

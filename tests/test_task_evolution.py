@@ -193,10 +193,10 @@ def test_an_evolved_child_is_the_next_rounds_parent_and_a_kept_parent_ends_the_r
 @pytest.mark.parametrize("labels, failed", [
     # The parent's solution still meets the new check: no decision changed
     ([{"refund": True, "notify": True}], "W2"),
-    # An unchanged check fails twice: the child changed what it was told to keep
-    ([{"refund": False, "notify": False}, {"refund": False, "notify": False}], "W2"),
-    # A one-off judge disagreement is settled by the fresh rerun
-    ([{"refund": False, "notify": False}, {"refund": True, "notify": False}], ""),
+    # An unchanged check fails: the child changed what it was told to keep
+    ([{"refund": False, "notify": False}], "W2"),
+    # Only the named check fails: the child changed one decision
+    ([{"refund": True, "notify": False}], ""),
 ])
 def test_the_parent_solution_witness(monkeypatch, labels, failed):
     gen, context, parent = _setup()
@@ -210,8 +210,7 @@ def test_the_parent_solution_witness(monkeypatch, labels, failed):
     child.construction["evolution"] = {"profile": {"calls": 3, "writes": 3, "write_values": 6}}
     witness = {}
     assert asyncio.run(evolve_stage._witness(gen, context, parent, child, DEPTH, witness)) == failed
-    assert len(judged) == len(labels) and witness.get("W2_rerun", False) == (len(labels) == 2)
-    # A rerun judges the same execution again
+    assert len(judged) == 1 and "W2_rerun" not in witness
     assert len(executed) == 1 and witness["W2"] == labels[-1]
 
 
@@ -222,6 +221,9 @@ def test_no_more_work_fails_before_any_replay_or_judge_call(monkeypatch):
     parent.construction["evolution"] = {"profile": {"calls": 5, "writes": 3, "write_values": 6}}
     child = _child()
     child.construction["evolution"] = {"profile": {"calls": 5, "writes": 3, "write_values": 6}}
+    assert asyncio.run(evolve_stage._witness(gen, context, parent, child, DEPTH, {})) == "W3"
+    # gen449_0028: one extra read and the same writes is no harder task
+    child.construction["evolution"] = {"profile": {"calls": 6, "writes": 3, "write_values": 6}}
     assert asyncio.run(evolve_stage._witness(gen, context, parent, child, DEPTH, {})) == "W3"
 
 
@@ -375,10 +377,69 @@ def test_evolve_design_shows_the_parent_and_marks_used_complications():
 def test_construct_grades_the_evolved_task_once(monkeypatch):
     _, context, parent = _setup()
     child = _child()
+
+    async def qualify(context, task):
+        task.grade_trustworthy = True
     gen = SimpleNamespace(config=SimpleNamespace(max_task_evolve=1), construct_task=AsyncMock(return_value=parent),
-                          _grade_for_commit=AsyncMock(), _commit_turn=AsyncMock())
+                          _grade_for_commit=AsyncMock(side_effect=qualify), _commit_turn=AsyncMock())
     monkeypatch.setattr(evolve_stage, "evolve", AsyncMock(return_value=child))
     assert asyncio.run(QueryGen.construct(gen, context)) is child
     gen._grade_for_commit.assert_awaited_once_with(context, child)
     gen.config.max_task_evolve = 0
     assert asyncio.run(QueryGen.construct(gen, context)) is parent
+
+
+def test_an_unqualified_child_falls_back_to_its_judged_parent(monkeypatch):
+    _, context, parent = _setup()
+    child = _child()
+    context.current_turn.best_task = child
+
+    async def grade(context, task):
+        task.grade_trustworthy = task is parent
+        task.grade_status = "successful" if task is parent else "failed"
+    gen = SimpleNamespace(config=SimpleNamespace(max_task_evolve=1), construct_task=AsyncMock(return_value=parent),
+                          _grade_for_commit=AsyncMock(side_effect=grade), _commit_turn=AsyncMock(),
+                          logger=SimpleNamespace(logger=logging.getLogger("evolve-test")))
+    monkeypatch.setattr(evolve_stage, "evolve", AsyncMock(return_value=child))
+    assert asyncio.run(QueryGen.construct(gen, context)) is parent
+    assert context.current_turn.best_task is parent
+    assert parent.construction["evolution"]["outcome"] == "child_not_qualified"
+    assert [call.args[1] for call in gen._grade_for_commit.await_args_list] == [child, parent]
+
+    # A provider failure grading the child is not the child's fault: no regrade
+    async def outage(context, task):
+        task.grade_trustworthy, task.grade_status = False, "infra_error"
+    gen._grade_for_commit = AsyncMock(side_effect=outage)
+    assert asyncio.run(QueryGen.construct(gen, context)) is child
+    gen._grade_for_commit.assert_awaited_once()
+
+
+def test_authored_specs_allow_at_most_two_preservation_checks():
+    preserve = lambda name: {**_check(name), "evidence_kind": "preservation"}
+    raw = {"goal": "g", "rationale": "r", "levers": _LEVERS,
+           "checks": [_check("refund"), preserve("keep_a"), preserve("keep_b"), preserve("keep_c")]}
+    with pytest.raises(ModelOutputValidationError, match="at most 2 preservation"):
+        parse_task_spec(raw, authoring=True)
+    # Stored specs are not re-bounded
+    assert len(parse_task_spec(raw).checks) == 4
+
+
+def test_past_the_soft_deadline_the_parent_is_graded_without_evolving(monkeypatch):
+    import time
+    from src.gen import BATCH_SOFT_DEADLINE
+
+    _, context, parent = _setup()
+    gen = SimpleNamespace(config=SimpleNamespace(max_task_evolve=1), construct_task=AsyncMock(return_value=parent),
+                          _grade_for_commit=AsyncMock(), _commit_turn=AsyncMock(),
+                          logger=SimpleNamespace(logger=logging.getLogger("evolve-test")))
+    evolve_mock = AsyncMock()
+    monkeypatch.setattr(evolve_stage, "evolve", evolve_mock)
+    token = BATCH_SOFT_DEADLINE.set(time.monotonic() - 1)
+    try:
+        assert asyncio.run(QueryGen.construct(gen, context)) is parent
+    finally:
+        BATCH_SOFT_DEADLINE.reset(token)
+    evolve_mock.assert_not_awaited()
+    gen._grade_for_commit.assert_awaited_once_with(context, parent)
+    # The skip is recorded, so a skipped phase is not mistaken for one evolution never gated
+    assert parent.construction["evolution"]["outcome"] == "skipped_soft_deadline"

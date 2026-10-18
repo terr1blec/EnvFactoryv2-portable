@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import signal
+import sys
 import threading
 from functools import lru_cache
 from pathlib import Path
@@ -30,6 +31,9 @@ AUTHOR_ENV = "Author"
 
 def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 15] + " ...(truncated)"
+
+
+_ALIAS_BASES = {"Literal", "Optional", "Union", "Annotated", "List", "Dict", "Tuple", "Set", "list", "dict", "tuple", "set", "frozenset"}
 
 
 TOOL_CALL_TIMEOUT = 20.0 # Seconds; a generated tool that loops would otherwise freeze the event loop
@@ -188,7 +192,7 @@ class ToolManager:
         for full_name in stale_schemas:
             self._tool_schemas.pop(full_name, None)
 
-        self._servers.pop(server_name, None)
+        _release_module(self._servers.pop(server_name, None))
         return True
 
     # ------------------------------------------------------------------
@@ -251,6 +255,8 @@ class ToolManager:
         for server_name in servers:
             database_schema = self._servers[server_name]["database_schema"]
             body = "\n\n".join(inspect.getsource(model) for model in database_schema)
+            if aliases := self._type_aliases(server_name, body):
+                body = "# Value domains the models name (module type aliases)\n" + aliases + "\n\n" + body
             domains = self._value_domains(server_name)
             if domains:
                 body += (
@@ -328,6 +334,33 @@ class ToolManager:
                 if len(shown) < len(entries):
                     lines.append(f"/{field}/{group}|... (+{len(entries) - len(shown)} more rows of the same shape)")
         return _clip("\n".join(lines), max_chars)
+
+    def _type_aliases(self, server_name: str, body: str, max_chars: int = 8000) -> str:
+        """Module-level type aliases (`Code = Literal[...]`) the model source names, which getsource omits."""
+        try:
+            source = self._servers[server_name]["source_code"].decode("utf-8")
+            tree = ast.parse(source)
+        except (KeyError, SyntaxError, UnicodeDecodeError):
+            return ""
+
+        def typed(value) -> bool:
+            if isinstance(value, ast.BinOp):
+                return isinstance(value.op, ast.BitOr)
+            base = value.value if isinstance(value, ast.Subscript) else None
+            return getattr(base, "id", getattr(base, "attr", None)) in _ALIAS_BASES
+
+        aliases = {}
+        for node in tree.body:
+            target = node.targets[0] if isinstance(node, ast.Assign) and len(node.targets) == 1 else getattr(node, "target", None)
+            if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(target, ast.Name) and node.value is not None and typed(node.value):
+                aliases[target.id] = node
+        named, pending = set(), set(re.findall(r"\b[A-Za-z_]\w*\b", body)) & set(aliases)
+        while pending: # An alias may name other aliases
+            name = pending.pop()
+            named.add(name)
+            pending |= {item.id for item in ast.walk(aliases[name].value) if isinstance(item, ast.Name)} & set(aliases) - named
+        pieces = [ast.get_source_segment(source, node) or "" for name, node in aliases.items() if name in named]
+        return _clip("\n".join(piece for piece in pieces if piece), max_chars)
 
     def _value_domains(self, server_name: str, max_chars: int = 2000) -> str:
         """Render a server module's ALL-CAPS string collections as reference constants."""
@@ -520,8 +553,18 @@ class ToolManager:
             self.close_client(client_id)
 
     def shutdown(self) -> None:
-        """Shutdown the tool manager."""
+        """Shutdown the tool manager; its env modules leave sys.modules so a long run does not accumulate them."""
         self.close_all_clients()
+        for server in getattr(self, "_servers", {}).values():
+            _release_module(server)
+
+
+def _release_module(server: Optional[dict]) -> None:
+    """Drop a loaded env module from sys.modules; each load has a unique name, so no other manager shares it."""
+    module = (server or {}).get("module")
+    name = getattr(module, "__name__", None)
+    if name and sys.modules.get(name) is module:
+        del sys.modules[name]
 
     def __del__(self):
         self.shutdown()

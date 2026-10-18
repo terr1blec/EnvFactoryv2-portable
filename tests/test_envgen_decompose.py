@@ -291,8 +291,8 @@ def test_clean_batch_is_critiqued_in_complexity_mode_with_only_decompose(world):
     gen = _bare(world.config)
     seen = {}
 
-    async def critique(context, folder, packet, environments, actions):
-        seen.update(actions=actions, packet=packet, environments=set(environments))
+    async def critique(context, folder, packet, environments, actions, mode):
+        seen.update(actions=actions, packet=packet, environments=set(environments), mode=mode)
         return EvolutionDecision("unchanged", reason="Nothing is shortcut")
 
     gen._critique = critique
@@ -328,8 +328,8 @@ def test_the_critique_prompt_carries_the_mode_and_actions(world):
 def test_a_clean_batch_decompose_validates_end_to_end_in_dry_run(referenced):
     gen = _bare(referenced.config)
 
-    async def critique(context, folder, packet, environments, actions):
-        assert actions == ("decompose",)
+    async def critique(context, folder, packet, environments, actions, mode):
+        assert actions == ("decompose",) and mode == "complexity"
         return parse_decision(json.loads(json.dumps(referenced.decision.__dict__)), folder, set(environments), actions)
 
     revised = {}
@@ -842,3 +842,64 @@ def test_decompose_may_not_add_a_write_tool(world):
     changed = AFTER.replace("def get_shipment", "def set_shipment")
     report = _validate(world, candidate=replace(world.candidate, source=changed.encode()))
     assert not report["passed"] and "may add read tools only" in report["reason"]
+
+
+def test_a_clean_batch_with_a_tool_refusal_may_also_be_repaired(world):
+    logs = world.folder / "logs" / "QueryGen"
+    logs.mkdir(parents=True)
+    refusal = '<tool_result>{"error": {"code": "order_locked", "message": "Order is locked."}}</tool_result>'
+    (logs / "trace.json").write_text(json.dumps({"ProposeAgent:0:0": [{"messages": [
+        {"assistant": '<invoke name="orders_add_note">'}, {"user": refusal},
+        {"assistant": '<invoke name="orders_add_note">'}, {"user": refusal}]}],
+        "ContrastAgent:0:0": [{"messages": [{"assistant": '<invoke name="orders_get_order">'}, {"user": refusal}]}]}))
+    gen = _bare(world.config)
+    seen = {}
+
+    async def critique(context, folder, packet, environments, actions, mode):
+        seen.update(actions=actions, packet=packet, mode=mode)
+        return EvolutionDecision("unchanged", reason="The refusal is intended")
+
+    gen._critique = critique
+    assert asyncio.run(gen.evolve(world.folder)).outcome == "unchanged"
+    assert seen["actions"] == ("decompose", "repair", "extend") and seen["mode"] == "complexity"
+    # Only Propose's refusals count; a Contrast near-miss provokes them on purpose
+    assert "orders_add_note -> order_locked x2: Order is locked." in seen["packet"]["logs/QueryGen/trace.json"]
+    assert "orders_get_order" not in seen["packet"]["logs/QueryGen/trace.json"]
+
+
+def test_a_timed_out_batch_is_not_critiqued(world):
+    from src.utils.run_metadata import merge_run_metadata
+    merge_run_metadata(world.folder, generation_outcome="timeout")
+    gen = _bare(world.config)
+    gen._critique = lambda *_args: pytest.fail("a timed-out batch was critiqued")
+    result = asyncio.run(gen.evolve(world.folder))
+    assert result.outcome == "unchanged" and "time limit" in result.reason
+
+
+def test_the_critique_sees_earlier_rejections_on_its_environments(world):
+    other = world.folder.parent / "earlier_batch"
+    (other / "logs" / "EnvEvo").mkdir(parents=True)
+    (other / "logs" / "EnvEvo" / "decision.json").write_text(json.dumps({"action": "decompose", "environment": "Orders"}))
+    (other / "run.json").write_text(json.dumps({"evolution": {"outcome": "rejected", "reason": "KeyError: 'shipment'"}}))
+    gen = _bare(world.config)
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    context = EvolveContext(id=world.folder.name)
+    prompts = []
+
+    async def stage(*_args, **kwargs):
+        prompts.append(json.loads(kwargs["build_prompt"]()))
+        return {"decision": {"action": "unchanged", "reason": "Fine"}}
+
+    gen._run_stage = stage
+    asyncio.run(gen._critique(context, world.folder, {}, {"Orders": {"source": BEFORE, "sketch": SKETCH}},
+                              COMPLEXITY_ACTIONS))
+    assert prompts[-1]["earlier_rejections"] == {"Orders": ["decompose: KeyError: 'shipment'"]}
+    gen.context_manager.close_session(context.id)
+
+
+def test_a_records_pointer_the_edit_removed_is_named_in_the_rejection():
+    from src.gen.env_gen.validation import _recover
+    projection = {"records": "/monitoring", "id": "monitoring_id", "fields": {"plan_id": "/plan_id"}}
+    with pytest.raises(ValueError, match='records pointer "/monitoring" must name a container'):
+        _recover(None, "Orders", {}, "orders_get_grant", {}, {"monitoring": {"plan_id": "p1"}},
+                 {"monitoring_id": "m1"}, projection, "orders_get_monitoring", "/monitoring_id", [], {})

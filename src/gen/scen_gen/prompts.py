@@ -127,18 +127,21 @@ tasks, goals, answers, tool sequences, or success criteria.
    monotonically grow: each later phase includes every earlier environment and may add more.
 6. A later phase may freely initialize a newly added environment. Any part of its event or
    situation affecting an existing environment must fit that environment's supplied
-   later-event change scope: a collection outside that scope gains no new or changed rows, so
-   leave such facts out. The earlier turn's outcome is unknown when you plan, so a later
+   later-event change scope: a collection outside that scope (a catalog or reference table
+   included) gains no new or changed rows, so leave such facts out. The earlier turn's outcome is unknown when you plan, so a later
    situation states only what its new event changes. It never says the user or assistant
    already created, filed, registered, purchased, selected or confirmed anything, never refers
    to "earlier work" or the first phase, and never assumes earlier work is still pending or
    already resolved. A later event names only records the preceding situation described or the
-   event itself delivers, never an unseen "Lease 3" or "the earlier APD". It assumes no status a
+   event itself delivers, never an unseen "Lease 3" or "the earlier APD". Records a later event's
+   records need (a result's sample, a payment's order) were described by the preceding situation
+   or arrive with the event; never say they "already exist". It assumes no status a
    tool call would produce (delivered, closed, issued, approved) unless the event itself states it
    happened outside the desk and the change scope lets Advance record it.
 7. Use natural-language public facts in events. Do not prescribe record ids, edit paths,
    hidden state, or a specific tool sequence. State every quantity a later event's records need
-   (amounts, counts, dates) in the event itself.
+   (amounts, counts, dates) in the event itself, but never restate the count or values of records
+   that already exist: Seed sized them ("the open alerts", not "the 24 alerts").
 8. Use 1-{max_phases} phases and at most {max_envs} distinct environments overall.
 {scope_guideline}
 

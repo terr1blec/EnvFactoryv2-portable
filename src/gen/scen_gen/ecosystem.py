@@ -144,6 +144,22 @@ def read_target_counts(task_root: str | Path) -> dict[str, int]:
     return counts
 
 
+def read_prior_storylines(task_root: str | Path, target: str, exclude: Path, limit: int = 8) -> list[str]:
+    """The newest other plans opening on `target`: persona and first event, so a new plan can differ."""
+    plans = []
+    for path in Path(task_root).glob("*/plan.json"):
+        if path.parent == exclude:
+            continue
+        try:
+            plan = json.loads(path.read_text(encoding="utf-8"))
+            if target in plan["phases"][0]["envs"]:
+                plans.append((path.stat().st_mtime, str(plan["persona"]), str(plan["phases"][0]["event"])))
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            continue
+    return [f"{' '.join(persona.split())[:160]} | {' '.join(event.split())[:240]}"
+            for _, persona, event in sorted(plans, reverse=True)[:limit]]
+
+
 def least_scheduled(names: list[str], counts: dict[str, int], rng) -> str:
     minimum = min(counts.get(name, 0) for name in names)
     return rng.choice(sorted(name for name in names if counts.get(name, 0) == minimum))

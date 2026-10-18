@@ -272,3 +272,20 @@ async def test_flat_batch_records_setup_failure_before_model_work(tmp_path):
     record = json.loads((gen.batch_folder / "run.json").read_text())
     assert record["chains"] == [] and "bad registry" in record["error"]
     assert json.loads((gen.batch_folder / "status.json").read_text())["outcome"] == "failed"
+
+
+def test_prior_storylines_list_newest_other_plans_on_the_target(tmp_path):
+    import os
+    from src.gen.scen_gen.ecosystem import read_prior_storylines
+    for index, (env, event) in enumerate([("A", "first"), ("B", "other env"), ("A", "second"), ("A", "self")]):
+        folder = tmp_path / f"batch_{index}"
+        folder.mkdir()
+        plan = {"persona": f"Persona {index}  is\nan operator", "scenario": "s",
+                "phases": [{"event": event, "envs": [env]}]}
+        (folder / "plan.json").write_text(json.dumps(plan))
+        os.utime(folder / "plan.json", (index, index))
+    (tmp_path / "batch_broken").mkdir()
+    (tmp_path / "batch_broken" / "plan.json").write_text("{")
+    lines = read_prior_storylines(tmp_path, "A", tmp_path / "batch_3")
+    assert lines == ["Persona 2 is an operator | second", "Persona 0 is an operator | first"]
+    assert read_prior_storylines(tmp_path, "A", tmp_path / "batch_3", limit=1) == lines[:1]

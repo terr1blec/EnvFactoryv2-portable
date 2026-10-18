@@ -376,9 +376,16 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
         for check_id in targets:
             if check_id not in edits["near_misses"]:
                 failures[check_id] = edits["rejected"].get(check_id, "no edit was written for this check")
-        jobs = [near_miss(check_id, edits["near_misses"][check_id])
+        jobs = [asyncio.ensure_future(near_miss(check_id, edits["near_misses"][check_id]))
                 for check_id in targets if check_id in edits["near_misses"]]
-        return [case for case in await asyncio.gather(*jobs) if case]
+        try:
+            return [case for case in await asyncio.gather(*jobs) if case]
+        except BaseException:
+            # One failed near-miss must not leave its siblings running after the task moved on
+            for job in jobs:
+                job.cancel()
+            await asyncio.gather(*jobs, return_exceptions=True)
+            raise
 
     rollout = asyncio.ensure_future(alternative())
     failures: dict = {}

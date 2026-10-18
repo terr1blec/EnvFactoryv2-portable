@@ -54,7 +54,6 @@ def run_record() -> dict:
         "argv": list(sys.argv),
         "commit": _git("rev-parse", "HEAD"), # None outside a git checkout
         "dirty_files": (_git("diff", "--name-only", "HEAD") or "").splitlines(),
-        "untracked_files": (_git("ls-files", "--others", "--exclude-standard") or "").splitlines(),
         "diff_sha256": hashlib.sha256(diff.encode()).hexdigest() if diff else "",
         "env": {
             key: value for key, value in sorted(os.environ.items())
@@ -75,7 +74,8 @@ def save_run_record(stage: str, folder: Path | str = RUN_FOLDER, *, record_path:
         raise ValueError("Batch provenance record_path must name run.json.")
     key = (str(path.resolve()), stage)
     fresh = key not in _RECORDS
-    record = _RECORDS[key] = {**_RECORDS.get(key, {}), **run_record(), "stage": stage, **extra}
+    # A record starts when first saved: a pool's later batches do not inherit the process start
+    record = _RECORDS[key] = {**run_record(), **_RECORDS.get(key, {"started_at": utc_now()}), "stage": stage, **extra}
     if record_path is None:
         atomic_write(path, record, default=str)
         return path

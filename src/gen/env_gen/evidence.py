@@ -335,6 +335,43 @@ def _call_rows(trajectory) -> list[str]:
     return rows
 
 
+_INVOKE = re.compile(r'invoke name="([\w.-]+)"')
+_RESULT = re.compile(r"<tool_result>(.*?)</tool_result>", re.S)
+
+
+def tool_refusals(folder: Path, limit: int = 12) -> dict[str, str]:
+    """Per QueryGen log, the error codes env tools returned to Propose, most frequent first."""
+    packet = {}
+    for path in sorted(Path(folder).glob("logs/QueryGen/*.json")):
+        trace, diagnostic = _read(path)
+        counts, messages = {}, {}
+        for agent, turns in trace.items() if isinstance(trace, dict) and not diagnostic else ():
+            for turn in turns if agent.startswith("ProposeAgent") and isinstance(turns, list) else ():
+                calls = []
+                for message in (turn.get("messages") or []) if isinstance(turn, dict) else ():
+                    if not isinstance(message, dict):
+                        continue
+                    if "assistant" in message:
+                        calls = _INVOKE.findall(_text(message["assistant"]))
+                        continue
+                    # Results follow their calls in order
+                    for name, result in zip(calls, _RESULT.findall(_text(message.get("user", "")))):
+                        try:
+                            error = json.loads(result).get("error")
+                        except (ValueError, AttributeError):
+                            continue
+                        if isinstance(error, dict) and isinstance(error.get("code"), str):
+                            key = (name, error["code"])
+                            counts[key] = counts.get(key, 0) + 1
+                            messages.setdefault(key, _excerpt(error.get("message", ""), 200))
+                    calls = []
+        if counts:
+            packet[str(path.relative_to(folder))] = "\n".join(
+                f"{name} -> {code} x{counts[(name, code)]}: {messages[(name, code)]}"
+                for name, code in sorted(counts, key=lambda key: -counts[key])[:limit])
+    return packet
+
+
 def reference_evidence(folder: Path, max_chars: int) -> dict[str, str]:
     """For a fully qualified batch: each phase's request and the reference calls that solved it."""
     packet = {}

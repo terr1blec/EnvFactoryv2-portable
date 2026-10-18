@@ -318,7 +318,13 @@ def _recover(manager: ToolManager, env: str, state: dict, name: str, arguments: 
              old, new, projection: dict, resolver: str, resolver_id: str, required: list, properties: dict):
     """Reconstruct the exact old result, row by row, using only the declared related-record projection."""
     restored = deepcopy(new)
-    expected, rows = read_pointer(old, projection["records"]), read_pointer(restored, projection["records"])
+    pointer = projection["records"]
+    try:
+        expected, rows = read_pointer(old, pointer), read_pointer(restored, pointer)
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        # Usually the edit removed the container instead of replacing fields inside it with the id
+        raise ValueError(f"{name} records pointer {json.dumps(pointer)} must name a container both the original and the "
+                         f"edited result keep, whose objects gain the id field: missing {exc}") from exc
     if isinstance(expected, dict) and isinstance(rows, dict):
         expected, rows = [expected], [rows]
     if (not isinstance(expected, list) or not isinstance(rows, list) or len(expected) != len(rows)
@@ -350,7 +356,11 @@ def _recover(manager: ToolManager, env: str, state: dict, name: str, arguments: 
                 if is_tool_error(raw):
                     raise ValueError(f"{resolver} does not reach the record {key} returned by {name}")
                 result = _decode(raw)
-                if json.dumps(read_pointer(result, resolver_id)) != key:
+                try:
+                    identity_value = read_pointer(result, resolver_id)
+                except (KeyError, IndexError, TypeError, ValueError) as exc:
+                    raise ValueError(f"{resolver} result has no resolver_id {json.dumps(resolver_id)} for {key}") from exc
+                if json.dumps(identity_value) != key:
                     raise ValueError(f"{resolver} returned the wrong record identity for {key}")
                 resolved[key] = result
             records.append(resolved[key])

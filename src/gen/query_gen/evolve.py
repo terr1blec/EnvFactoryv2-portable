@@ -18,8 +18,9 @@ if TYPE_CHECKING:
 async def _witness(gen, context: QueryGenContext, parent: Task, child: Task, operator: dict, witness: dict) -> str:
     """The first failed witness (W3 more work, then W2 the parent's own solution), else empty."""
     before, after = parent.construction["evolution"]["profile"], child.construction["evolution"]["profile"]
-    # A derived value rewrites an existing write: more reads, not more writes
-    witness["W3"] = any(after[key] > before[key] for key in ("calls", "writes", "write_values"))
+    # A derived value may rewrite an existing write after new reads (smoke446_0002); one extra read is no harder task
+    witness["W3"] = (after["writes"] > before["writes"] or after["write_values"] > before["write_values"]
+                     or after["calls"] >= before["calls"] + 2)
     if not witness["W3"]:
         return "W3"
     # W2: the parent's calls, executed under the child request, fail a named check and pass the rest
@@ -32,11 +33,8 @@ async def _witness(gen, context: QueryGenContext, parent: Task, child: Task, ope
         return "W2"
     named = set(operator["check_ids"])
     sub_id = f"{gen.backward_judge_agent.name}:{len(context.turns)}:{child.candidate_index}:parent"
+    # A rerun on disagreement rescued 0 of 3 children (gen447) and never fired in gen449-451
     await execute.judge_backward(gen, context, sub_id=sub_id, task=child, attempt=attempt)
-    if not all(passed for check_id, passed in attempt.judge.check_results.items() if check_id not in named):
-        # An unchanged check the parent's solution fails is a judge disagreement: ask once more, fresh
-        await execute.judge_backward(gen, context, sub_id=f"{sub_id}:rerun", task=child, attempt=attempt)
-        witness["W2_rerun"] = True
     labels = witness["W2"] = dict(attempt.judge.check_results)
     kept = all(passed for check_id, passed in labels.items() if check_id not in named)
     return "" if kept and any(labels.get(check_id) is False for check_id in named) else "W2"
@@ -106,5 +104,5 @@ async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
     finally:
         turn.best_task = chosen
         gen.logger.logger.info("🧬 Evolve | round %d | %s | candidate %d",
-                               record.get("round", 0) + 1, record.get("outcome"), chosen.candidate_index)
+                               record.get("round", 0) + 1, record.get("outcome", "interrupted"), chosen.candidate_index)
     return chosen

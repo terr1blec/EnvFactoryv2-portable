@@ -6,7 +6,7 @@ Review compares the request with the frozen Design and asks three questions no j
 
 The construction contracts share the same Design check IDs:
 
-- **Design:** `{goal, rationale, levers: [{lever, realization}], checks: [{id, intent, evidence_kind, mistake}]}` with 1-6 checks of kind `state` or `preservation` (the final reply is not graded; stored `report` checks load but are not gradable) and at least one state check, and 2-4 distinct levers (stored specs are not re-bounded). `kind` is derived: a preservation check is a constraint, every other check a subgoal; stored specs keep their `kind`, and a stored `depends_on` is dropped on load; a stored `required_evidence` loads but is never authored or read. This is the sole design artifact; Propose cannot edit it, but must realize every lever or reject naming it.
+- **Design:** `{goal, rationale, levers: [{lever, realization}], checks: [{id, intent, evidence_kind, mistake}]}` with 1-6 checks of kind `state` or `preservation` (the final reply is not graded; stored `report` checks load but are not gradable), at least one state check and at most two preservation checks, and 2-4 distinct levers (stored specs are not re-bounded). `kind` is derived: a preservation check is a constraint, every other check a subgoal; stored specs keep their `kind`, and a stored `depends_on` is dropped on load; a stored `required_evidence` loads but is never authored or read. This is the sole design artifact; Propose cannot edit it, but must realize every lever or reject naming it.
 - **Propose:** `{task: {request, reference_reply}, tool_calls: [{id, tool, arguments}], evidence: {check_id: {task_description?, basis?}}}` with at least one of the two. `task_description` quotes a span of `request` (whitespace and letter case ignored; `...` may join ordered spans), and every miss is reported at once; `basis` names the public source and rule of an implied obligation. Stored packets with `tool_calls_proof` still load for regrading. Tool arguments may refer to earlier results with `$from`.
 - **Review:** `{checks: [{check_id, verdict: ok|propose|design, problem}], levers: [{lever, leak}], unchecked_asks: [{quote, problem}]}`, one entry per check and lever. Leak and ask quotes must be exact request spans. The host derives acceptance and routed feedback. A leaked lever makes a task easier, not wrong: it gets a Propose repair, and once repairs run out a candidate whose only findings are leaks is accepted with `construction.lever_leaks`.
 - **Backward Judge:** `<decision>`, `<evidence>`, and `<check_results>` containing one Boolean for every Design check ID. Rejection also supplies `<owner>design or propose</owner>`.
@@ -102,12 +102,14 @@ round that keeps its parent ends evolution:
    check and rejects changes outside the named checks.
 3. `construct_task(spec=..., start_plan=...)` builds the child like a parent (same repairs, same
    leak acceptance) but with no Design call, and a failure returns `None` instead of discarding the turn.
-4. Witness, cheapest first: W3 more work (calls, writes or write values; a derived value can rewrite an
-   existing write after new reads); W2 the parent's own calls, executed once under the
-   child request, pass every unnamed check and fail a named one (Backward Judge, one fresh rerun on
-   a disagreement).
+4. Witness, cheapest first: W3 more work (more writes or write values, or at least two more calls: a
+   derived value can rewrite an existing write after new reads, but one extra read is no harder task);
+   W2 the parent's own calls, executed once under the child request, pass every unnamed check and fail
+   a named one (one Backward Judge call; a rerun on disagreement rescued 0 of 3 and was removed).
 5. The child is selected only if every witness holds; otherwise, or on any error, the parent is
-   graded. `construction.evolution` records role, profile and level; a parent its outcome,
+   graded. A selected child GradeGen cannot qualify (other than a provider failure) falls back to grading
+   the parent (`child_not_qualified`). Past the batch's soft deadline evolution is skipped and the parent
+   records `skipped_soft_deadline`. `construction.evolution` records role, profile and level; a parent its outcome,
    headroom and `child_operator`; a child its parent, round, operator and witness. Every child
    candidate is tagged, so EnvGen's evidence skips them.
 

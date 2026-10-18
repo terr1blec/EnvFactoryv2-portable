@@ -29,7 +29,7 @@ from src.gen.query_gen.query import (
     validate_event_plan,
 )
 from src.gen.scen_gen.ecosystem import (
-    covered_environments, least_scheduled, load_ecosystems, read_target_counts,
+    covered_environments, least_scheduled, load_ecosystems, read_prior_storylines, read_target_counts,
     render_ecosystem, usable_ecosystems,
 )
 from src.gen.scen_gen.prompts import (
@@ -430,6 +430,12 @@ class ScenGen(Gen):
                     "persona with the operator responsibilities for this environment, and "
                     "include it in the first phase. Select other systems only when natural."
                 )
+                if prior := read_prior_storylines(self.batch_folder.parent, target, self.batch_folder):
+                    prompt += (
+                        f"\n\nOther lifecycles already opened {target} with these personas and events. "
+                        "Build a different business thread the tools support, with a persona of a different "
+                        "name and employer:\n" + "\n".join(f"- {line}" for line in prior)
+                    )
             return prompt
 
         output_json = await self._run_stage(
