@@ -202,6 +202,7 @@ class EnvGenConfig(GenConfig):
         self.sketch_folder.mkdir(parents=True, exist_ok=True)
         self.tool_folder.mkdir(parents=True, exist_ok=True)
         self.judge_folder.mkdir(parents=True, exist_ok=True)
+        (self.tool_folder.parent / "evolution").mkdir(parents=True, exist_ok=True)
         self.environment_config_path.parent.mkdir(parents=True, exist_ok=True)
         if not self.environment_config_path.exists():
             self.environment_config_path.write_text("{}", encoding="utf-8")
