@@ -402,7 +402,8 @@ class Shop:
     assert revision_scope("Shop", source, decompose) == {"get_order", "_fmt", "_unused"}
     # evo445: an extend reused a private helper no tool called; editing dead code changes no behavior
     assert revision_scope("Shop", source, SimpleNamespace(action="extend", regression={})) == {"_unused"}
-    assert revision_scope("Shop", source, SimpleNamespace(action="repair", regression={})) is None
+    assert revision_scope("Shop", source, SimpleNamespace(action="repair", regression={
+        "scope": ["Shop.get_order"], "calls": [{"tool": "shop_get_order"}]})) == {"Shop.get_order"}
     edited = (source.replace(b'return {"id": order}', b'return {"order_id": order}').replace(b"return 1", b"return 2")
               .replace(b"return order_id", b"return str(order_id)"))
     assert out_of_scope(source, edited, {"get_order", "_fmt"}) == ["Shop._audit", "Shop._load"]
@@ -454,7 +455,7 @@ def test_revision_scope_preserves_class_import_bindings():
 
 def test_witness_problem_rejects_a_repair_witness_that_already_holds(world):
     source = BEFORE.encode()
-    shipped = {"initial_state": WORLD, "calls": [GET_ORDER],
+    shipped = {"scope": ["Orders.get_order"], "initial_state": WORLD, "calls": [GET_ORDER],
                "assertions": [{"target": "result", "call": 0, "path": "/shipment_status", "equals": "shipped"}]}
     problem = witness_problem(world.folder, "Orders", source, shipped, "repair")
     assert "must fail on the published environment" in problem and '"observed": "shipped"' in problem

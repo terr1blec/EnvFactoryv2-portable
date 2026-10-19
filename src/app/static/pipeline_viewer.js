@@ -56,16 +56,16 @@
   const current=()=>model.phases.find(item=>item.id===phase);
   const edges=()=>model.edges.filter(edge=>edge.phases.includes(phase));
   const element=id=>Array.from(document.querySelectorAll('[data-node]')).find(node=>node.dataset.node===id);
-  const visible=id=>!!element(id);
+  const visible=id=>!!element(id)&&!element(id).closest('[hidden]');
   function url() {const link=new URL(location.href);link.searchParams.set('phase',phase);link.hash=selected||'';history[playing?'replaceState':'pushState'](null,'',link.pathname+link.search+link.hash);}
   function button(id) {
-    const node=get(id),reason=id==='reviews/route'?'Design / Propose':'';
-    return `<button type="button" class="node ${node.kind} block-${node.type.toLowerCase()}" data-node="${id}" data-type="${node.type}" aria-pressed="false" style="--accent:${typeColors[node.type]}"><span class="node-label">${esc(node.label)}${reason?`<small class="repair-reason">${reason}</small>`:''}</span>${typeBadge(node.type)}</button>`;
+    const node=get(id),reason=node.hint||(id==='reviews/route'?'Design / Propose':'');
+    return `<button type="button" class="node ${node.kind} block-${node.type.toLowerCase()}" data-node="${id}" data-type="${node.type}" aria-pressed="false" style="--accent:${typeColors[node.type]}"><span class="node-label">${esc(node.label)}${reason?`<small class="repair-reason">${esc(reason)}</small>`:''}</span>${typeBadge(node.type)}</button>`;
   }
   const fill=(id,nodes)=>$(id).innerHTML=nodes.map(button).join('');
   function render(restore=null) {
     $('phase-tabs').innerHTML=model.phases.map((item,index)=>`<button type="button" role="tab" id="phase-${item.id}" data-phase="${item.id}" class="phase-tab" aria-selected="${phase===item.id}" aria-controls="diagram" tabindex="${phase===item.id?0:-1}"><span class="phase-index">0${index+1}</span><span><strong>${item.label}</strong><small>${item.caption}</small></span></button>`).join('');
-    const steps=[['World',current().setup[0]],['Task','querygen/design'],['Reviews','querygen/review'],['Difficulty','querygen/difficulty'],['Grader','gradegen/contrast'],['Final state','lifecycle/final'],...(phase==='final'?[['Evolve','envevo/critique']]:[])];
+    const steps=[['World',current().setup[0]],['Task','querygen/design'],['Reviews','querygen/review'],['Difficulty','querygen/difficulty'],['Task evolve','taskevo/redesign'],['Grader','gradegen/contrast'],['Final state','lifecycle/final'],...(phase==='final'?[['Evolve','envevo/critique']]:[])];
     $('phase-timeline').innerHTML=steps.map(([label,id],index)=>`${index?'<span class="timeline-arrow" aria-hidden="true">→</span>':''}<button type="button" class="timeline-step" data-jump="${id}"><span>${index+1}</span>${label}</button>`).join('');
     fill('planner-steps',phase==='initial'?['scengen/plan','scengen/seed']:['scengen/advance']);
     $('planner-caption').textContent=phase==='initial'?'Plan + Seed':'Advance';
@@ -80,15 +80,21 @@
     fill('review-results',['reviews/pass','reviews/route']);
     fill('difficulty-node',['querygen/difficulty']);
     fill('difficulty-bands',['difficulty/easy','difficulty/medium','difficulty/hard']);
-    fill('task-loop',['taskevo/redesign']);fill('task-milestone',['milestone/task']);
+    fill('task-loop',['taskevo/redesign','taskevo/build','taskevo/witness']);fill('task-outcomes',['taskevo/child','taskevo/parent']);fill('task-milestone',['milestone/task']);
     fill('gradegen-nodes',['gradegen/contrast','gradegen/grade','gradegen/audit','gradegen/qualify']);
-    fill('reward-milestone',['milestone/reward']);
+    fill('reward-milestone',['milestone/reward']);fill('grade-fallback',['gradegen/unqualified']);
+    $('library-note').hidden=phase!=='initial';
+    $('environment-evolution').hidden=phase!=='final';
+    fill('env-critique',['envevo/critique']);fill('env-defects',['envevo/repair','envevo/clarify','envevo/extend','envevo/request']);
+    fill('env-complexity',['envevo/decompose']);fill('env-unchanged',['envevo/unchanged']);fill('env-validation',['envevo/validate']);
+    fill('library-outcomes',['milestone/evolved','milestone/library-kept','milestone/requested']);
     fill('lifecycle-nodes',['lifecycle/commit','lifecycle/final',...current().ending]);
-    $('end-caption').textContent=phase==='final'?'LIFECYCLE COMPLETE':'CARRY STATE TO THE NEXT PHASE';
+    $('end-caption').textContent=phase==='final'?'LIFECYCLE OUTCOME · SAVED EVIDENCE FEEDS ENVGEN':'CARRY STATE TO THE NEXT PHASE';
     $('diagram').setAttribute('aria-labelledby','phase-'+phase);
     select(restore&&visible(restore)?restore:null,false);
   }
   function select(id,navigate=true) {
+    if(!model)return;
     const changed=selected!==id,wasOverview=document.querySelector('.workspace').classList.contains('overview');
     selected=id;
     const node=id?get(id):null;
@@ -102,12 +108,12 @@
     const index=current().walkthrough.indexOf(id);
     $('position').textContent=index>=0?`${String(index+1).padStart(2,'0')} / ${current().walkthrough.length}`:id?'Branch':'Explore';
     $('previous').disabled=index<=0;
-    const branchNext=node?.next||['difficulty/easy','difficulty/medium','taskevo/redesign'].includes(id);
+    const branchNext=node?.next||['difficulty/easy','difficulty/medium','difficulty/hard'].includes(id);
     $('next').disabled=(!!id&&index<0&&!branchNext)||(index===current().walkthrough.length-1&&id!=='lifecycle/next');
     document.querySelectorAll('[data-jump]').forEach(button=>button.classList.toggle('active',button.dataset.jump===id));
     if(node){
       $('selection').style.setProperty('--accent',typeColors[node.type]);
-      $('selection').innerHTML=`${typeBadge(node.type)}<h2>${esc(node.label)}</h2><section class="description role"><h3>Role</h3><p>${esc(node.role)}</p></section><section class="description io"><h3>IN</h3>${ioList(node.input)}</section><section class="description io"><h3>OUT</h3>${ioList(node.output)}</section>${node.returns?`<div class="return-options"><span>ON REJECTION</span>${node.returns.map(route=>`<button type="button" data-jump="${route.target}"><strong>↶ ${esc(get(route.target).label)}</strong><small>${esc(route.when)}</small></button>`).join('')}</div>`:''}<button type="button" class="reset-selection" data-reset>Clear selection</button>`;
+      $('selection').innerHTML=`${typeBadge(node.type)}<h2>${esc(node.label)}</h2><section class="description role"><h3>Role</h3><p>${esc(node.role)}</p></section><section class="description io"><h3>IN</h3>${ioList(node.input)}</section><section class="description io"><h3>OUT</h3>${ioList(node.output)}</section>${(node.returns||node.routes)?`<div class="return-options"><span>${esc(node.route_label||'ON REJECTION')}</span>${(node.returns||node.routes).map(route=>`<button type="button" data-jump="${route.target}"><strong>↶ ${esc(get(route.target).label)}</strong><small>${esc(route.when)}</small></button>`).join('')}</div>`:''}<button type="button" class="reset-selection" data-reset>Clear selection</button>`;
     }
     if(node&&changed)fade($('selection'),true);
     if(wasOverview!==!node)fade($('diagram'));
@@ -149,7 +155,7 @@
       }
       return path+` L ${coordinate(clean[clean.length-1])}`;
     }
-    const phaseEdges=edges();
+    const phaseEdges=edges().filter(edge=>!edge.detail||edge.source===selected||edge.target===selected);
     // Share one port per outcome, directly under the three reviewers.
     const outcomeKinds=['rejection','review_pass'];
     const rendered=phaseEdges.filter(edge=>!(outcomeKinds.includes(edge.kind)&&edge.source.startsWith('querygen/')));
@@ -159,11 +165,14 @@
     }
     const paths=rendered.map(edge=>{
       const a=positions.get(edge.source),b=positions.get(edge.target);if(!a||!b)return '';
-      let start=port(a,'bottom'),end=port(b,'top',true),points,label=null;
+      let start=port(a,'bottom'),end=port(b,'top',true),points;
       const sources=edge.sources||[edge.source];
-      const feedback=['evolution','repair','rejection','repair_owner','review_return'].includes(edge.kind);
+      const feedback=['evolution','repair','rejection','repair_owner','review_return','repeat','fallback','budget_exit','diagnostic'].includes(edge.kind);
       if(edge.kind==='planner_flow'){
         start=port(a,'right');end=port(b,'left',true);points=[start,end];
+      }else if(edge.kind==='library_input'){
+        start=port(a,'left');end=port(b,'top',true);const rail=12,above=planner.top-19;
+        points=[start,xy(rail,start.y),xy(rail,above),xy(end.x,above),end];
       }else if(edge.kind==='seed_input'){
         // Keep the environment dependency outside the task and reviewer tracks.
         start=port(a,'left');end=port(b,'top',true);
@@ -206,15 +215,33 @@
       }else if(edge.source==='reviews/pass'){
         const y=(start.y+end.y)/2;
         points=[start,xy(start.x,y),xy(end.x,y),end];
-      }else if(edge.source==='taskevo/redesign'){
-        start=port(a,'bottom');end=port(b,'right',true);
-        const rail=task.left+task.width+7,below=Math.max(a.top+a.height,positions.get('milestone/task').top+positions.get('milestone/task').height)+12;
-        points=[start,xy(start.x,below),xy(rail,below),xy(rail,end.y),end];
+      }else if(edge.kind==='repeat'){
+        start=port(a,'left');end=port(b,'left',true);
+        const rail=task.left-7;points=[start,xy(rail,start.y),xy(rail,end.y),end];
+      }else if(edge.kind==='budget_exit'||edge.source==='difficulty/hard'){
+        start=port(a,'right');end=port(b,'right',true);
+        const rail=task.left+task.width-4;points=[start,xy(rail,start.y),xy(rail,end.y),end];
+      }else if(edge.kind==='fallback'&&edge.source.startsWith('taskevo/')&&edge.source!=='taskevo/witness'){
+        start=port(a,'left');end=port(b,'left',true);
+        const rail=task.left+5;points=[start,xy(rail,start.y),xy(rail,end.y),end];
+      }else if(edge.kind==='env_action'){
+        const y=positions.get('envevo/critique').top+positions.get('envevo/critique').height+14;
+        points=[start,xy(start.x,y),xy(end.x,y),end];
+      }else if(edge.kind==='env_validate'){
+        const y=b.top-12;points=[start,xy(start.x,y),xy(end.x,y),end];
+      }else if(edge.kind==='env_request'){
+        start=port(a,'bottom');end=port(b,'right',true);const rail=width-5,y=start.y+7;
+        points=[start,xy(start.x,y),xy(rail,y),xy(rail,end.y),end];
+      }else if(edge.kind==='env_unchanged'){
+        start=port(a,'bottom');end=port(b,'top',true);const rail=width-12,y=b.top-12;
+        points=[start,xy(start.x,start.y+12),xy(rail,start.y+12),xy(rail,y),xy(end.x,y),end];
       }else if(edge.kind==='repair'){
         start=port(a,'right');end=port(b,'right',true);
         const rail=Math.max(start.x,end.x)+7;points=[start,xy(rail,start.y),xy(rail,end.y),end];
-      }else if(edge.source==='milestone/reward'){
+      }else if(edge.source==='milestone/reward'||edge.kind==='diagnostic'){
         const rail=endRow.top-14;points=[start,xy(start.x,rail),xy(end.x,rail),end];
+      }else if(edge.target==='envevo/critique'){
+        const y=endRow.top+endRow.height+12;points=[start,xy(start.x,y),xy(end.x,y),end];
       }else if((edge.source.startsWith('lifecycle/')||edge.source==='envevo/critique')&&Math.abs(a.top-b.top)<5){
         start=port(a,'right');end=port(b,'left',true);points=[start,end];
       }
@@ -223,7 +250,7 @@
       const color=active?colors[get(selected).group]:['accept','review_pass'].includes(edge.kind)?'#7ba68a':feedback?'#b98269':'#9aafc2';
       const opacity=selected?(active?1:.16):feedback ? .82 : 1;
       const marker=active?'selected':['accept','review_pass'].includes(edge.kind)?'accept':feedback?'feedback':'flow';
-      return `<g class="edge ${active?'active':''}" data-source="${edge.source}" data-sources="${sources.join(' ')}" data-target="${edge.target}"><path d="${rounded(points)}" fill="none" stroke="${color}" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" opacity="${opacity}" ${feedback?'stroke-dasharray="3 4"':''} marker-end="url(#arrow-${marker})"/>${playing&&edge.target===selected?`<path class="edge-travel" d="${rounded(points)}" pathLength="1" fill="none" stroke="${color}" stroke-width="2.4" stroke-linecap="round"/>`:''}${label?`<text x="${n(label.x)}" y="${n(label.y)}">${esc(label.text)}</text>`:''}</g>`;
+      return `<g class="edge ${active?'active':''}" data-source="${edge.source}" data-sources="${sources.join(' ')}" data-target="${edge.target}"><path d="${rounded(points)}" fill="none" stroke="${color}" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" opacity="${opacity}" ${feedback?'stroke-dasharray="3 4"':''} marker-end="url(#arrow-${marker})"/>${playing&&edge.target===selected?`<path class="edge-travel" d="${rounded(points)}" pathLength="1" fill="none" stroke="${color}" stroke-width="2.4" stroke-linecap="round"/>`:''}</g>`;
     }).join('');
     svg.innerHTML=`<defs>${[['flow','#9aafc2'],['feedback','#b98269'],['accept','#7ba68a'],['selected',selected?colors[get(selected).group]:'#597fa2']].map(([id,color])=>`<marker id="arrow-${id}" markerWidth="4.5" markerHeight="4" refX="4.3" refY="2" orient="auto"><path d="M0 0 L4.3 2 L0 4 Z" fill="${color}"/></marker>`).join('')}</defs>${paths}`;
   }
@@ -246,7 +273,7 @@
     if(!model)return;
     let id;if(delta>0&&get(selected)?.next)id=get(selected).next;
     else if(delta>0&&['difficulty/easy','difficulty/medium'].includes(selected))id='taskevo/redesign';
-    else if(delta>0&&selected==='taskevo/redesign')id='querygen/design';
+    else if(delta>0&&selected==='difficulty/hard')id='milestone/task';
     else if(delta>0&&selected==='lifecycle/next'){switchPhase(phase==='initial'?'intermediate':'final',true,'lifecycle/previous');reveal(selected,!automatic);return;}
     else{const steps=current().walkthrough,index=steps.indexOf(selected);id=steps[Math.min(steps.length-1,Math.max(0,index+delta))];}
     select(id);reveal(id,!automatic);

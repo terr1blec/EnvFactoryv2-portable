@@ -1,3 +1,4 @@
+import asyncio
 from copy import deepcopy
 from types import MethodType, SimpleNamespace
 
@@ -437,6 +438,64 @@ async def test_commit_preserves_current_turn_when_advance_is_blocked():
     assert [phase.status for phase in scenario.phases] == ["done", "skipped"]
     assert scenario.phases[1].skip_reason.startswith("ladder_blocked:advance_blocked: The Event names a fax")
     assert len(generator.prompts) == 1
+    generator._validate_checkpoint_replay(scenario)
+
+
+@pytest.mark.asyncio
+async def test_advance_timeout_preserves_the_qualified_task_before_propagating():
+    generator = _generator([])
+    scenario = _scenario()
+    attempt = _valid_attempt()
+    task = Task(covered=["submit"], reference=attempt, validity_status="valid",
+                grade_trustworthy=True, grade_status="successful")
+    context = QueryGenContext(
+        config=SimpleNamespace(), id="chain", scenarios=[scenario],
+        current_turn=Turn(start_time=scenario.start_time, init_state=deepcopy(scenario.state), best_task=task),
+    )
+    saved = []
+    generator._save_sample = lambda *_args, **_kwargs: saved.append(
+        ([phase.status for phase in scenario.phases], context.current_turn))
+
+    async def interrupted_advance(*_args, **_kwargs):
+        await asyncio.Event().wait()
+
+    generator._advance_after = interrupted_advance
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.01):
+            await generator._commit_turn(context, 0)
+
+    assert saved == [(["done", "skipped"], None)]
+    assert len(scenario.turns) == 1 and scenario.turns[0].best_task is task
+    assert task.grade_trustworthy is True
+    assert scenario.turns[0].advance is None
+    assert scenario.turns[0].final_state == scenario.turns[0].next_state == attempt.final_state
+    assert scenario.phases[1].skip_reason == "ladder_blocked:advance_interrupted: CancelledError"
+    generator._validate_checkpoint_replay(scenario)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interrupt", [KeyboardInterrupt, SystemExit])
+async def test_advance_interrupt_keeps_completed_work_and_is_not_retried(interrupt):
+    generator = _generator([])
+    scenario = _scenario()
+    task = Task(covered=["submit"], reference=_valid_attempt(), validity_status="valid")
+    context = QueryGenContext(
+        config=SimpleNamespace(), id="chain", scenarios=[scenario],
+        current_turn=Turn(start_time=scenario.start_time, init_state=deepcopy(scenario.state), best_task=task),
+    )
+    calls = []
+
+    async def interrupted_advance(*_args, **_kwargs):
+        calls.append(True)
+        raise interrupt("stopped")
+
+    generator._advance_after = interrupted_advance
+    with pytest.raises(interrupt, match="stopped"):
+        await generator._commit_turn(context, 0)
+
+    assert calls == [True]
+    assert context.current_turn is None and scenario.turns[0].best_task is task
+    assert [phase.status for phase in scenario.phases] == ["done", "skipped"]
     generator._validate_checkpoint_replay(scenario)
 
 

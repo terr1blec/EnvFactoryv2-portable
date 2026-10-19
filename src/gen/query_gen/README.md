@@ -80,8 +80,9 @@ Each check assesses its own requested outcome; one check's failure does not prop
 
 ## Task evolution
 
-Once the three judges pass, the task is solvable and GradeGen grades it; a qualified grader
-advances the lifecycle to the next phase. No solver runs during generation.
+Once the three judges pass, GradeGen grades the solvable task. QueryGen commits its reference and
+advances the lifecycle even if grading fails; only qualified graders are eligible for trusted export.
+An interrupted Advance keeps the completed task and skips the remaining phases. No solver runs during generation.
 
 **Difficulty.** `complexity.reference_profile` measures the judged reference's work (calls, write
 calls, substantive write-argument values). `difficulty_level` scores that work 0 (≤5 calls or ≤6

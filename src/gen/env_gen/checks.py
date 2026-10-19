@@ -193,7 +193,9 @@ def _invalid_values(name: str, spec: dict) -> List[Any]:
 
 
 def is_read_tool(short: str, writers: frozenset = frozenset()) -> bool:
-    return short.split("_", 1)[0] in _READ_VERBS and not short.startswith(_WRITE_PHRASES) and short not in writers
+    # The cached Plaid lookup uses the endpoint's noun-first name; sync and refresh still write.
+    return ((short == "accounts_get" or short.split("_", 1)[0] in _READ_VERBS)
+            and not short.startswith(_WRITE_PHRASES) and short not in writers)
 
 
 def declared_writers(sketch: dict) -> frozenset:

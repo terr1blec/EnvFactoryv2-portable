@@ -34,6 +34,10 @@ Do not reject for outcomes, ordering, phase scope, call feasibility, difficulty,
   the basis rests on private state, the Design or an assumption, or states a conclusion instead of
   citing its source. Propose can fix it by rewording the request or citing the source.
 - design: the intent itself contradicts the request or picks between records no public source arbitrates.
+- A check for submitting an asynchronous request does not cover a request for its completed
+  effect. Flag the uncovered completion outcome; a promise in the reference reply cannot supply it.
+- Cover the full requested set, including relevant children. One successful operation per parent
+  is insufficient when public arguments can select only a subset of the requested children.
 - A problem names the missing condition or the unsupported basis; leave it empty for ok.
 
 # Levers (one entry per Design lever, in order)
@@ -52,6 +56,10 @@ Do not reject for outcomes, ordering, phase scope, call feasibility, difficulty,
   rundown or count the user wants back (graders never read the reply). Quote the request exactly.
 - A courtesy such as "let me know", the manner of a graded deliverable (plain language, a channel,
   a tone) and context the work depends on are not deliverables.
+- A later workflow's acceptance condition is not another current deliverable. For example,
+  "payroll tomorrow requires confirmed numbers and ownership" may explain an existing ownership
+  check; it does not by itself ask to retrieve account numbers in this phase. Flag it only when
+  the request actually asks for that additional work now.
 
 # Output
 Return <review>{"checks": [{"check_id": str, "verdict": "ok" | "propose" | "design", "problem": str}],
@@ -74,6 +82,9 @@ REQUEST_RULES = """Grounding — every fact must be real:
   time naturally in the request as a user-known deadline or window boundary. Otherwise do not grade
   the current task against that hidden timestamp.
 - Ensure every requested outcome is reachable through a bounded sequence of available tool calls.
+- Keep asynchronous initiation and completion distinct. If the public tools can only queue an
+  operation, ask to start it; do not promise its completed effect or fresh results. Reject a Design
+  that requires completion when no available public action can establish it.
 - Do not use vague blanket prohibitions such as "change nothing else" or "don't book anything
   else." Name only the specific user-meaningful outcome that must be preserved.
 

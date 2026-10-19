@@ -734,7 +734,7 @@ class QueryGen(Gen):
         else:
             next_state = advance = None
 
-            async def block_ladder(exc: Exception, reason: str) -> None:
+            def block_ladder(exc: BaseException, reason: str) -> None:
                 self._persist_selected_turn(
                     context,
                     final_state=agent_state,
@@ -742,7 +742,7 @@ class QueryGen(Gen):
                     advance=None,
                     block_reason=(
                         f"ladder_blocked:{reason}: "
-                        f"{truncate(str(exc), self.config.max_tool_response_len)}"
+                        f"{truncate(str(exc) or type(exc).__name__, self.config.max_tool_response_len)}"
                     ),
                 )
 
@@ -758,11 +758,15 @@ class QueryGen(Gen):
                     )
                     break
                 except WorldBlocked as exc:
-                    await block_ladder(exc, "advance_blocked")
+                    block_ladder(exc, "advance_blocked")
                     return
+                except (asyncio.CancelledError, KeyboardInterrupt, SystemExit) as exc:
+                    # Keep the completed reference before propagating the interrupted boundary.
+                    block_ladder(exc, "advance_interrupted")
+                    raise
                 except Exception as exc:
                     if attempt:
-                        await block_ladder(exc, "advance_failed")
+                        block_ladder(exc, "advance_failed")
                         return
                     self.logger.logger.warning("⚠️ Advance failed, retrying once in a fresh session: %s", exc)
 

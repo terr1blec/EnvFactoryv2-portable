@@ -85,7 +85,7 @@ def fixture(tmp_path):
     decision = EvolutionDecision("repair", "Counter", "add increments by one too much",
         [{"path": "logs/QueryGen/tool.json", "detail": "2 became 3 against the documented increment"}],
         ["Adding 2 increases value by exactly 2"], ["Reject negative increments and preserve get"],
-        {"initial_state": {}, "calls": [{"tool": "counter_add", "arguments": {"amount": 2}}],
+        {"scope": ["Counter.add"], "initial_state": {}, "calls": [{"tool": "counter_add", "arguments": {"amount": 2}}],
          "assertions": [{"target": "result", "call": 0, "path": "/value", "equals": 2},
                         {"target": "state", "path": "/Counter/value", "equals": 2}]})
     candidate = CandidateRevision("Counter", FIXED.encode(), sketch, {"admitted": True})
@@ -672,6 +672,7 @@ def test_clarify_cannot_change_a_return_annotation(fixture):
 
 
 def test_request_records_a_new_member_without_an_edit(fixture, monkeypatch):
+    fixture.config = replace(fixture.config, evolve_actions=["request"])
     fixture.decision = replace(fixture.decision, action="request", environment="CounterAuditDesk", regression=None)
     gen = _generator(fixture, monkeypatch)
     gen.revise = lambda **_: pytest.fail("request never edits")
@@ -696,6 +697,193 @@ def test_a_single_string_behavior_is_a_one_item_list(fixture, monkeypatch):
     raw = {**json.loads(json.dumps(fixture.decision.__dict__)), "required_behavior": "Adding 2 adds exactly 2"}
     decision = parse_decision(raw, fixture.folder, {"Counter"}, DEFECT_ACTIONS)
     assert decision.required_behavior == ["Adding 2 adds exactly 2"]
+
+
+@pytest.mark.parametrize("scope", [None, [], [[]], ["Counter.add", "Counter.add"], ["missing"]])
+def test_repair_scope_requires_named_existing_defects(fixture, scope):
+    raw = {**fixture.decision.__dict__, "regression": {**fixture.decision.regression, "scope": scope}}
+    with pytest.raises(ValueError, match="scope"):
+        parse_decision(raw, fixture.folder, {"Counter"}, DEFECT_ACTIONS)
+
+
+def test_exact_repair_scope_distinguishes_global_and_class_bindings():
+    from src.gen.env_gen.validation import out_of_scope
+    baseline = b'AIRPORTS = ["JFK"]\nclass Other:\n    AIRPORTS = ["LHR"]\n'
+    candidate = baseline.replace(b'"JFK"', b'"JFK", "MAD"').replace(b'"LHR"', b'"LHR", "BOG"')
+    assert out_of_scope(baseline, candidate, {"AIRPORTS"}, exact=True) == ["Other.AIRPORTS"]
+
+
+def test_repair_witness_can_read_unchanged_definitions(fixture):
+    regression = {**fixture.decision.regression, "calls": [
+        *fixture.decision.regression["calls"], {"tool": "counter_get", "arguments": {}}]}
+    staging = fixture.tmp / "staging"
+    staging.mkdir()
+    report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(), fixture.candidate,
+                                replace(fixture.decision, regression=regression), staging, [])
+    assert report["passed"], report
+    assert report["repair_scope"] == report["changed_definitions"] == ["Counter.add"]
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_repair_can_add_a_declared_private_helper(fixture, declared):
+    fixed = FIXED.replace("self.config.value += amount", "self.config.value += self._increment(amount)").replace(
+        "TOOL_CLASS = Counter", "    def _increment(self, amount):\n        return amount\n\nTOOL_CLASS = Counter")
+    regression = {**fixture.decision.regression, "scope": ["Counter.add", *(["Counter._increment"] if declared else [])]}
+    staging = fixture.tmp / "staging"
+    staging.mkdir()
+    report = validate_candidate(fixture.folder, "Counter", SOURCE.encode(),
+                                replace(fixture.candidate, source=fixed.encode()),
+                                replace(fixture.decision, regression=regression), staging, [])
+    assert report["passed"] is declared, report
+    if not declared:
+        assert "outside regression.scope" in report["reason"]
+
+
+@pytest.mark.parametrize("extra_table", [None, "AIRLINES", "ULD_CODES", "UN_NUMBERS"])
+def test_airport_witness_cannot_publish_unrelated_catalog_changes(fixture, extra_table):
+    baseline = SOURCE.replace("class Counter:", '''AIRPORTS = ["JFK"]
+AIRLINES = ["LH"]
+ULD_CODES = ["AKE"]
+UN_NUMBERS = ["UN 1203"]
+REFERENCE_TABLES = {"airports": [{"code": code} for code in AIRPORTS]}
+
+class Counter:''').replace("TOOL_CLASS = Counter", '''    @tool
+    def get_airport(self, code: str) -> dict:
+        """Look up a supported airport.
+
+        Args:
+            code: Airport code.
+        """
+        return {"airport": code} if any(row["code"] == code for row in REFERENCE_TABLES["airports"]) else {"error": "unknown airport"}
+
+TOOL_CLASS = Counter''')
+    fixed = baseline.replace('AIRPORTS = ["JFK"]', 'AIRPORTS = ["JFK", "MAD"]')
+    if extra_table:
+        fixed = fixed.replace(f"{extra_table} = [", f'{extra_table} = ["unwitnessed", ')
+    regression = {"scope": ["AIRPORTS"], "initial_state": {},
+                  "calls": [{"tool": "counter_get_airport", "arguments": {"code": "MAD"}}],
+                  "assertions": [{"target": "result", "call": 0, "path": "/airport", "equals": "MAD"}]}
+    staging = fixture.tmp / "staging"
+    staging.mkdir()
+    report = validate_candidate(fixture.folder, "Counter", baseline.encode(),
+                                replace(fixture.candidate, source=fixed.encode()),
+                                replace(fixture.decision, regression=regression), staging, [])
+    assert report["passed"] is (extra_table is None), report
+    if extra_table:
+        assert extra_table in report["reason"]
+
+
+def test_class_catalog_repair_works_with_its_paired_public_witness(fixture):
+    baseline = SOURCE.replace("class Counter:\n", 'class Counter:\n    AIRPORTS = ["JFK"]\n').replace(
+        'return {"value": self.config.value}', 'return {"value": self.config.value, "airports": self.AIRPORTS}')
+    fixed = baseline.replace('AIRPORTS = ["JFK"]', 'AIRPORTS = ["JFK", "MAD"]')
+    regression = {"scope": ["Counter.AIRPORTS"], "initial_state": {},
+                  "calls": [{"tool": "counter_get", "arguments": {}}],
+                  "assertions": [{"target": "result", "call": 0, "path": "/airports", "equals": ["JFK", "MAD"]}]}
+    staging = fixture.tmp / "staging"
+    staging.mkdir()
+    report = validate_candidate(fixture.folder, "Counter", baseline.encode(),
+                                replace(fixture.candidate, source=fixed.encode()),
+                                replace(fixture.decision, regression=regression), staging, [])
+    assert report["passed"], report
+
+
+def test_passing_global_witness_cannot_admit_a_same_named_class_change(fixture):
+    baseline = SOURCE.replace("class Counter:", "OFFSET = 1\nclass Other:\n    OFFSET = 1\n\nclass Counter:").replace(
+        "amount + 1", "amount + OFFSET")
+    fixed = baseline.replace("OFFSET = 1", "OFFSET = 0", 1).replace("    OFFSET = 1", "    OFFSET = 9")
+    regression = {**fixture.decision.regression, "scope": ["OFFSET"]}
+    staging = fixture.tmp / "staging"
+    staging.mkdir()
+    report = validate_candidate(fixture.folder, "Counter", baseline.encode(),
+                                replace(fixture.candidate, source=fixed.encode()),
+                                replace(fixture.decision, regression=regression), staging, [])
+    assert not report["passed"] and "Other.OFFSET" in report["reason"]
+
+
+def _prior_decompose_failures(fixture, count=2, *, prior_run="current", source=SOURCE):
+    metadata = json.loads((fixture.folder / "run.json").read_text())
+    (fixture.folder / "run.json").write_text(json.dumps({**metadata, "run_id": "current"}))
+    for index in range(count):
+        batch = fixture.folder.parent / f"earlier_{index}"
+        (batch / "logs/EnvEvo").mkdir(parents=True)
+        (batch / "envs").mkdir()
+        (batch / "envs/Counter.py").write_text(source)
+        (batch / "logs/EnvEvo/decision.json").write_text(json.dumps({"action": "decompose", "environment": "Counter"}))
+        (batch / "run.json").write_text(json.dumps({"run_id": prior_run, "evolution": {
+            "outcome": "rejected", "action": "decompose", "reason": "Reconstruction differs"}}))
+
+
+def test_two_rejected_decompositions_skip_further_revision_for_this_source(fixture):
+    _prior_decompose_failures(fixture)
+    fixture.config = replace(fixture.config, evolve_actions=["decompose"])
+    (fixture.folder / "status.json").write_text('{"outcome": "completed"}')
+    gen = _bare(fixture.config)
+    gen._critique = lambda *_args: pytest.fail("exhausted decomposition was critiqued")
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "unchanged" and "rejected twice" in result.reason
+
+
+@pytest.mark.parametrize("prior_run,source", [("older", SOURCE), ("current", FIXED)])
+def test_decompose_budget_resets_for_a_new_run_or_source(fixture, prior_run, source):
+    _prior_decompose_failures(fixture, prior_run=prior_run, source=source)
+    assert evo_module.decompose_failures(fixture.folder, "Counter", SOURCE.encode()) == 0
+
+
+def test_exhausted_decomposition_does_not_block_a_repair(fixture, monkeypatch):
+    _prior_decompose_failures(fixture)
+    (fixture.folder / "status.json").write_text('{"outcome": "completed"}')
+    monkeypatch.setattr(evo_module, "tool_refusals", lambda _folder: {"logs/QueryGen/tool.json": "counter_add -> bad_value x1"})
+    gen = _generator(fixture, monkeypatch)
+    original = gen._critique
+
+    async def critique(context, folder, packet, environments, actions, mode):
+        assert actions == ("repair", "extend")
+        assert environments["Counter"]["actions"] == actions
+        return await original(context, folder, packet, environments, actions, mode)
+
+    gen._critique = critique
+    assert asyncio.run(gen.evolve(fixture.folder)).outcome == "published"
+
+
+def test_a_published_decomposition_does_not_block_a_later_repair(fixture, monkeypatch):
+    (fixture.folder / "status.json").write_text('{"outcome": "completed"}')
+    monkeypatch.setattr(evo_module, "tool_refusals", lambda _folder: {"logs/QueryGen/tool.json": "counter_add -> bad_value x1"})
+    gen = _generator(fixture, monkeypatch)
+    monkeypatch.setattr(gen, "_decomposed_this_run", lambda env: env == "Counter")
+    original = gen._critique
+
+    async def critique(context, folder, packet, environments, actions, mode):
+        assert actions == ("repair", "extend")
+        assert environments["Counter"]["actions"] == actions
+        return await original(context, folder, packet, environments, actions, mode)
+
+    gen._critique = critique
+    assert asyncio.run(gen.evolve(fixture.folder)).outcome == "published"
+
+
+def test_critique_retries_a_decomposition_unavailable_for_this_environment(fixture, monkeypatch):
+    gen = _bare(fixture.config)
+    gen.critique_agent = SimpleNamespace(name="EnvCritiqueAgent")
+    context = EvolveContext(id=fixture.folder.name)
+    prompts = []
+    raw = {**fixture.decision.__dict__, "action": "decompose", "regression": None,
+           "decompose": {"tools": {"counter_get": {"records": "", "id": "record_id", "fields": {"value": "/value"}}},
+                         "resolver": "counter_get_record", "resolver_id": "/id"}}
+
+    async def stage(*_args, **kwargs):
+        gen.context_manager.remember_prompt_contract(context.id, "EnvCritiqueAgent", "contract")
+        prompts.append(json.loads(kwargs["build_prompt"]()))
+        return {"decision": raw if len(prompts) == 1 else {"action": "unchanged", "reason": "No supported repair"}}
+
+    gen._run_stage = stage
+    monkeypatch.setattr(evo_module, "decompose_problem", lambda *_args: pytest.fail("unavailable decomposition was probed"))
+    result = asyncio.run(gen._critique(context, fixture.folder, {}, {
+        "Counter": {"source": SOURCE, "sketch": fixture.sketch, "actions": ("repair",)}},
+        ("decompose", "repair"), "complexity"))
+    assert result.action == "unchanged" and len(prompts) == 2
+    assert prompts[0]["environments"]["Counter"]["actions"] == ["repair"]
+    gen.context_manager.close_session(context.id)
 
 
 def test_a_saved_initial_state_is_the_batch_latest_world(fixture):

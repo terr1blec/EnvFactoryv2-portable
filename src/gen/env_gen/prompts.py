@@ -663,7 +663,9 @@ Actions:
   input, a closed constant table or vocabulary missing values tasks need (add the values the real
   system commonly uses, not only those one task used), a value computed wrongly (such as an amount
   that is always 0), or an error message that does not name the valid values.
-  Tools, parameters and the state schema stay unchanged.
+  Tools, parameters and the state schema stay unchanged. Name only the definitions needed for this
+  defect in regression.scope; the witness must exercise their public behavior. A missing airport
+  vocabulary does not justify editing airline, container-weight or dangerous-goods tables too.
 - clarify: documentation misleads callers (wrong units, formats, defaults, valid values).
   Change docstrings only; imports, annotations, schemas and executable behavior stay unchanged.
   Do not use clarify to change an input schema.
@@ -719,6 +721,13 @@ regression: for repair and extend only (null otherwise) {
   "assertions": [{"target": "result", "call": 0, "path": "/field", "equals": value},
                  {"target": "state", "path": "/EnvironmentName/field", "equals": value}]
 }
+For repair, regression also requires "scope": ["AIRPORTS"] or ["EnvironmentName.method"]. Use exact
+Python binding names from the supplied source, including the class name for methods. Name each
+existing definition containing the defect and any new private helper the fix needs (e.g.
+"EnvironmentName._helper"). The witness must demonstrate the corrected behavior of this defect;
+no changed or added binding outside scope is allowed. Do not include unrelated tables in one repair or broaden
+scope just to permit cleanup. Ordinary setup calls and reads of unchanged definitions are allowed.
+For extend, omit scope; its existing behavior is already frozen.
 Regression initial_state may be {} to use frozen default worlds, or "saved" for the batch's
 latest saved world (where its last phase started); prefer these to writing a state. Calls are ordinary public
 tools, never Author tools; an extend witness calls the new tool. Assertions use JSON pointers

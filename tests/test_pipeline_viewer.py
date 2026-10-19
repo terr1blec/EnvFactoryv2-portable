@@ -1,5 +1,8 @@
 """The phase workflow must preserve state handoffs and explicit difficulty routes."""
+from pathlib import Path
+
 import pytest
+import yaml
 from flask import Flask
 from src.app.pipeline_viewer import pipeline_bp
 
@@ -16,7 +19,7 @@ def test_page_and_assets_work_without_tasks(client):
     assert response.status_code==200
     page=response.get_data(as_text=True)
     assert 'Plan. Generate. Evolve.' in page
-    assert 'Workflow design' in page
+    assert 'Current pipeline · Oct 19' in page
     assert page.index('class="planner"')<page.index('class="lanes"')
     assert 'role="tablist"' in page
     assert 'task-filter' not in page
@@ -49,14 +52,14 @@ def test_initial_seeds_and_later_phases_advance_existing_state(client):
 def test_only_final_phase_ends_with_environment_evolution(client):
     model=client.get('/pipeline/api/pipeline').json
     phases={phase['id']:phase for phase in model['phases']}
-    assert phases['final']['walkthrough'][-3:]==['lifecycle/final','envevo/critique','milestone/evolved']
+    assert phases['final']['walkthrough'][-4:]==['envevo/critique','envevo/decompose','envevo/validate','milestone/evolved']
     for id in ['initial','intermediate']:
         assert 'envevo/critique' not in phases[id]['walkthrough']
         assert phases[id]['ending']==['lifecycle/next']
     assert next(edge for edge in model['edges'] if edge['target']=='envevo/critique')['phases']==['final']
 
 
-def test_three_reviews_route_easy_medium_to_evolution_and_only_hard_to_accept(client):
+def test_reviews_route_to_bounded_evolution_with_parent_fallback(client):
     model=client.get('/pipeline/api/pipeline').json
     edges={(edge['source'],edge['target']) for edge in model['edges']}
     for judge in ['review','backward','forward']:
@@ -69,8 +72,13 @@ def test_three_reviews_route_easy_medium_to_evolution_and_only_hard_to_accept(cl
         assert ('querygen/difficulty','difficulty/'+band) in edges
     for band in ['easy','medium']:
         assert ('difficulty/'+band,'taskevo/redesign') in edges
-        assert ('difficulty/'+band,'milestone/task') not in edges
-    assert ('taskevo/redesign','querygen/design') in edges
+        assert ('difficulty/'+band,'milestone/task') in edges # disabled or spent evolution budget
+    assert ('taskevo/redesign','querygen/design') not in edges
+    for source,target in [('taskevo/redesign','taskevo/build'),('taskevo/build','taskevo/witness'),
+                          ('taskevo/witness','taskevo/child'),('taskevo/witness','taskevo/parent'),
+                          ('taskevo/child','querygen/difficulty'),('taskevo/child','milestone/task'),
+                          ('taskevo/parent','milestone/task')]:
+        assert (source,target) in edges
     assert ('difficulty/hard','milestone/task') in edges
     assert ('milestone/task','gradegen/contrast') in edges
 
@@ -124,3 +132,56 @@ def test_review_outcomes_are_inline_in_querygen_not_in_world_column(client):
     assert task.index('id="querygen-reviews"')<task.index('id="review-results"')<task.index('id="difficulty-node"')
     world=page.split('<section class="lane environment">',1)[1].split('</section>',1)[0]
     assert 'review-results' not in world
+
+
+def test_walkthrough_transitions_exist_in_the_current_graph(client):
+    model=client.get('/pipeline/api/pipeline').json
+    for phase in model['phases']:
+        edges={(e['source'],e['target']) for e in model['edges'] if phase['id'] in e['phases']}
+        # The reviews are parallel siblings; the walkthrough visits each for explanation.
+        reviews={'querygen/review','querygen/backward','querygen/forward'}
+        for a,b in zip(phase['walkthrough'],phase['walkthrough'][1:]):
+            assert (a,b) in edges or a in reviews and b in reviews, (phase['id'],a,b)
+
+
+def test_environment_evolution_reuses_envgen_and_preserves_all_outcomes(client):
+    model=client.get('/pipeline/api/pipeline').json
+    edges={(e['source'],e['target']) for e in model['edges']}
+    for action in ['repair','clarify','extend','request','decompose','unchanged']:
+        assert ('envevo/critique','envevo/'+action) in edges
+    for action in ['repair','clarify','extend','decompose']:
+        assert ('envevo/'+action,'envevo/validate') in edges
+    assert ('envevo/request','milestone/requested') in edges
+    assert ('envevo/validate','milestone/evolved') in edges
+    assert ('envevo/validate','milestone/library-kept') in edges
+    nodes={n['id']:n for n in model['nodes']}
+    validation=' '.join(x['value'] for x in nodes['envevo/validate']['input'])
+    assert 'exact' in validation and 'Reads must not mutate state' in validation
+    assert nodes['envevo/validate']['type']=='Host'
+
+
+def test_unqualified_grade_keeps_a_diagnostic_commit_route(client):
+    model=client.get('/pipeline/api/pipeline').json
+    edges={(e['source'],e['target']) for e in model['edges']}
+    assert ('gradegen/qualify','gradegen/unqualified') in edges
+    assert ('gradegen/unqualified','lifecycle/commit') in edges
+    assert ('gradegen/qualify','gradegen/grade') in edges
+
+
+def test_node_navigation_targets_exist_and_no_solver_is_a_stage(client):
+    model=client.get('/pipeline/api/pipeline').json
+    ids={n['id'] for n in model['nodes']}
+    assert not any('solver' in id for id in ids)
+    for n in model['nodes']:
+        if 'next' in n: assert n['next'] in ids
+        for route in n.get('returns',[])+n.get('routes',[]): assert route['target'] in ids
+
+
+def test_offline_evolution_actions_are_distinct_from_production_defaults(client):
+    model=client.get('/pipeline/api/pipeline').json
+    nodes={node['id']:node for node in model['nodes']}
+    config_path=Path(__file__).resolve().parents[1]/'configs/gen/env_gen.yaml'
+    production=set(yaml.safe_load(config_path.read_text())['evolve_actions'])
+    for action in {'repair','clarify','extend','request','decompose'}:
+        hint=nodes['envevo/'+action].get('hint','')
+        assert ('Offline opt-in' in hint)==(action not in production)

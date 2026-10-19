@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.gen.env_gen.validation import baseline_findings, validate_candidate
+from src.gen.env_gen.validation import baseline_findings, changed_definitions, validate_candidate
 from src.gen.env_gen import CandidateRevision
 
 
@@ -62,6 +62,7 @@ def _validate(tmp_path, baseline, revised, *, initial=None, expected=2, argument
         "name": "Counter", "tools": [{"name": "add", "behavior": "increments value"}],
     }, {"admitted": True})
     decision = SimpleNamespace(action="repair", regression={
+        "scope": sorted(set(changed_definitions(baseline.encode(), revised.encode())) | {"Counter.add"}),
         "initial_state": initial or {},
         "calls": [{"tool": "counter_add", "arguments": arguments if arguments is not None else {"amount": 2}}],
         "assertions": [{"target": "result", "call": 0, "path": "/value", "equals": expected}],

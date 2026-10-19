@@ -33,10 +33,13 @@ MODES = ("publish", "dry_run", "critique_only")
 DEFECT_ACTIONS = ("repair", "clarify", "extend", "request")
 COMPLEXITY_ACTIONS = ("decompose",)
 ACTIONS = DEFECT_ACTIONS + COMPLEXITY_ACTIONS
+PRODUCTION_ACTIONS = ("repair", "extend", "decompose")
+MAX_DECOMPOSE_FAILURES = 2 # Per run and frozen source; repair evidence remains eligible
 # Actions whose candidate is validated by a fail-before/pass-after witness; decompose derives its own from references
 WITNESSED = ("repair", "extend")
 SCOPES = {
-    "repair": "Fix the defect inside the existing tools; keep every tool, parameter and the state schema.",
+    "repair": "Change only definitions named by regression.scope; declare new private helpers there too. "
+              "Change no other tables or helpers. Keep every tool, parameter and the state schema.",
     "clarify": "Edit docstrings only; keep imports, annotations, schemas and executable behavior unchanged.",
     "extend": "Add the read or write tools the decision requires; keep every existing tool, parameter and the state "
               "schema. A new write tool changes only existing state fields and enforces the same rules, validations "
@@ -120,6 +123,28 @@ def earlier_rejections(folder: Path, environments, limit: int = 3) -> dict[str, 
     return {env: [text for _, text in sorted(items, reverse=True)[:limit]] for env, items in found.items()}
 
 
+def decompose_failures(folder: Path, env: str, source: bytes) -> int:
+    """Rejected decompositions of this source in this run, from the existing batch records."""
+    current_run = read_run_metadata(folder).get("run_id") or run_id()
+    failures = 0
+    for path in folder.parent.glob("*/run.json"):
+        batch = path.parent
+        if batch == folder:
+            continue
+        try:
+            metadata = read_run_metadata(batch)
+            result = metadata.get("evolution") or {}
+            if (metadata.get("run_id") != current_run or result.get("outcome") != "rejected"
+                    or result.get("action") != "decompose"):
+                continue
+            decision = json.loads((batch / "logs/EnvEvo/decision.json").read_text())
+            if decision.get("environment") == env and (batch / "envs" / f"{env}.py").read_bytes() == source:
+                failures += 1
+        except (OSError, ValueError, AttributeError):
+            continue
+    return failures
+
+
 def _validation_summary(report: dict) -> dict:
     """Keep execution evidence in the task log, rather than copy it into metadata."""
     return {**{key: report[key] for key in ("passed", "checks", "reference_replays", "reason") if key in report},
@@ -179,6 +204,11 @@ def parse_decision(raw, folder: Path, environments: set[str], actions: tuple[str
             raise ModelOutputValidationError("Evidence must reference existing original batch artifacts")
     if decision.action in WITNESSED and not isinstance(decision.regression, dict):
         raise ModelOutputValidationError("Repair and extend require a declarative regression witness")
+    if decision.action == "repair":
+        try:
+            revision_scope(decision.environment, (folder / "envs" / f"{decision.environment}.py").read_bytes(), decision)
+        except (OSError, ValueError) as exc:
+            raise ModelOutputValidationError(str(exc)) from exc
     if decision.action == "decompose":
         spec = decision.decompose
         # Validation re-runs the references' own calls, so the critique writes no witness
@@ -219,6 +249,7 @@ class EnvEvolution:
             share = remaining // max(1, sum(cited[name] > 0 for name in order[position:]))
             descriptions[env] = environment_context(env, environments[env]["source"], environments[env]["sketch"],
                                                     text, share)
+            descriptions[env]["actions"] = list(environments[env].get("actions", actions))
             remaining = max(0, remaining - len(json.dumps(descriptions[env], ensure_ascii=False)))
         rejections = earlier_rejections(folder, set(descriptions))
         output = await self._run_stage(self.critique_agent, id=context.id, sub_id="EnvCritiqueAgent",
@@ -228,6 +259,10 @@ class EnvEvolution:
                                                                       **({"earlier_rejections": rejections} if rejections else {})},
                                                                      ensure_ascii=False))
         decision = parse_decision(last_payload(output["decision"]), folder, set(descriptions), actions)
+        available = environments.get(decision.environment, {}).get("actions", actions)
+        if decision.action != "unchanged" and decision.action not in available:
+            raise ModelOutputValidationError(f"{decision.action} is unavailable for {decision.environment}; "
+                                             f"choose one of its allowed actions: {[*available, 'unchanged']}")
         if decision.regression and decision.regression.get("initial_state") == "saved":
             decision.regression["initial_state"] = saved_world(folder)
         source = (folder / "envs" / f"{decision.environment}.py").read_bytes() if decision.environment in environments else b""
@@ -323,7 +358,7 @@ class EnvEvolution:
                                           research_report=research.read_text() if research.is_file() else "",
                                           guidelines=guidelines, accepted_findings=accepted,
                                           additive=decision.action in ("extend", "decompose"),
-                                          scope=revision_scope(env, before, decision))
+                                          scope=revision_scope(env, before, decision), scope_exact=decision.action == "repair")
             validation = await asyncio.to_thread(validate_candidate, folder, env, before, candidate, decision,
                                                  staging, accepted)
         atomic_bytes(logs / "validation.json", json_bytes(validation))
@@ -363,17 +398,26 @@ class EnvEvolution:
             actions = tuple(action for action in allowed if action in self.config.evolve_actions)
             timed_out = read_run_metadata(folder).get("generation_outcome") == "timeout"
             environments, entries, baseline_metadata = self._frozen_environments(folder)
-            # One decomposition per environment per run; the next run's tasks show whether it deepened them
+            # One decomposition per environment per run; later failure evidence may still justify a repair.
             done = [env for env in environments if clean and self._decomposed_this_run(env)]
-            for env in done:
-                environments.pop(env)
+            exhausted = []
+            if "decompose" in actions and not timed_out:
+                for env, details in environments.items():
+                    if publish and env not in done:
+                        source = details["source"].encode() if isinstance(details["source"], str) else details["source"]
+                        if decompose_failures(folder, env, source) >= MAX_DECOMPOSE_FAILURES:
+                            exhausted.append(env)
+                    details["actions"] = tuple(action for action in actions
+                                               if action != "decompose" or (env not in done and env not in exhausted))
+                actions = tuple(action for action in actions if any(action in details["actions"] for details in environments.values()))
             if timed_out:
                 result = EvolutionResult("unchanged", "The batch hit its time limit; unfinished work is no environment evidence.")
             elif not environments:
-                result = EvolutionResult("unchanged", f"Already decomposed in this run: {', '.join(done)}." if done else
-                                         "No current shared environment has a matching frozen source/sketch.")
+                result = EvolutionResult("unchanged", "No current shared environment has a matching frozen source/sketch.")
             elif not actions:
-                result = EvolutionResult("unchanged", "The batch completed with every grader qualified; no failure evidence to diagnose."
+                result = EvolutionResult("unchanged", f"Already decomposed in this run: {', '.join(done)}."
+                                         if done else f"Decomposition rejected twice for this source in this run: {', '.join(exhausted)}."
+                                         if exhausted else "The batch completed with every grader qualified; no failure evidence to diagnose."
                                          if clean else "No evolution action is enabled for this batch.")
             else:
                 budget = self.config.max_evidence_chars
@@ -438,5 +482,5 @@ class EnvEvolution:
         return result
 
 
-__all__ = ["ACTIONS", "COMPLEXITY_ACTIONS", "DEFECT_ACTIONS", "EnvEvolution", "EvolutionDecision", "EvolutionResult",
+__all__ = ["ACTIONS", "COMPLEXITY_ACTIONS", "DEFECT_ACTIONS", "PRODUCTION_ACTIONS", "EnvEvolution", "EvolutionDecision", "EvolutionResult",
            "MODES", "clean_batch", "parse_decision", "saved_world"]

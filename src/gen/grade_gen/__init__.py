@@ -156,7 +156,24 @@ class GradeGen(Gen):
             self.grade_agent, id=context.id, sub_id=sub_id, context=context,
             tags=(GRADE_FUNCTION_TAG,), build_prompt=build_prompt, bare_code_tag=GRADE_FUNCTION_TAG,
         )
-        implementation = unwrap_payload(output_json[GRADE_FUNCTION_TAG])
+        payload = output_json[GRADE_FUNCTION_TAG]
+        if isinstance(payload, list) and payload:
+            # Both Python and the unsupported JSON packet are complete outputs. An earlier
+            # parsed diagnostic must not override a later corrected Python module.
+            payload = payload[-1]
+        implementation = unwrap_payload(payload)
+        diagnostic = payload if isinstance(payload, dict) else None
+        if diagnostic is None and implementation.startswith("{"):
+            try:
+                diagnostic = json.loads(implementation)
+            except json.JSONDecodeError:
+                pass
+        if isinstance(diagnostic, dict) and "unsupported_contract" in diagnostic:
+            reason = diagnostic["unsupported_contract"]
+            assert set(diagnostic) == {"unsupported_contract"} and isinstance(reason, str) and reason.strip(), (
+                "An unsupported contract needs exactly one nonempty unsupported_contract explanation."
+            )
+            raise ValueError(f"Unsupported grade contract: {reason.strip()}")
         try:
             code = bind_grade_spec(context.grade_spec, implementation)
             grade_fcn = compile_grade_fcn(code, execution_timeout=10.0)

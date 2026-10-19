@@ -78,8 +78,26 @@ def changed_definitions(baseline: bytes, candidate: bytes) -> list[str]:
     return sorted(name for name, body in before.items() if after.get(name, body) != body or name not in after)
 
 
+def repair_scope(env: str, baseline: bytes, regression: dict) -> set[str]:
+    """Exact declared defect bindings and optional new private helpers; paired witnesses validate behavior."""
+    scope = regression.get("scope")
+    if (not isinstance(scope, list) or not scope
+            or not all(isinstance(name, str) and re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?", name)
+                       for name in scope) or len(scope) != len(set(scope))):
+        raise ValueError("Repair regression.scope must list distinct definitions, e.g. ['AIRPORTS'] or ['Desk.tool']")
+    definitions = _definitions(baseline)
+    existing = set(scope) & definitions.keys()
+    if not existing:
+        raise ValueError("Repair scope must name an existing definition with the defect")
+    if unsupported := sorted(name for name in set(scope) - definitions.keys() if not name.rsplit(".", 1)[-1].startswith("_")):
+        raise ValueError(f"New repair definitions must be private helpers: {', '.join(unsupported)}")
+    return set(scope)
+
+
 def revision_scope(env: str, baseline: bytes, decision) -> set | None:
     """Existing definitions an extend or decompose may change: dead methods, plus what only the decomposed tool reaches."""
+    if decision.action == "repair":
+        return repair_scope(env, baseline, decision.regression)
     if decision.action not in ("extend", "decompose"):
         return None
     tree, tools, methods = tool_methods(env, baseline.decode("utf-8"))
@@ -100,9 +118,13 @@ def revision_scope(env: str, baseline: bytes, decision) -> set | None:
     return dead | set().union(*(reached[tool] for tool in targets if tool in reached)) - shared
 
 
-def out_of_scope(baseline: bytes, candidate: bytes, scope: set) -> list[str]:
-    """Changed existing definitions outside ``scope``; new definitions are always allowed."""
-    return [name for name in changed_definitions(baseline, candidate) if name.rsplit(".", 1)[-1] not in scope]
+def out_of_scope(baseline: bytes, candidate: bytes, scope: set, *, exact: bool = False) -> list[str]:
+    """Repair scopes name exact changed/added bindings; additive scopes retain their method-name convention."""
+    changed = changed_definitions(baseline, candidate)
+    if exact:
+        added = _definitions(candidate).keys() - _definitions(baseline).keys()
+        return sorted((set(changed) | added) - scope)
+    return [name for name in changed if name not in scope and name.rsplit(".", 1)[-1] not in scope]
 
 
 def _manager(folder: Path, target: str, target_path: Path, staging: Path, label: str) -> ToolManager:
@@ -157,6 +179,11 @@ def regression_opening(manager: ToolManager, regression: dict) -> dict:
 
 def witness_problem(folder: Path, env: str, baseline: bytes, regression: dict, action: str) -> str:
     """Feedback when the witness cannot hold on the published source, or "" (checked before any revision)."""
+    if action == "repair":
+        try:
+            repair_scope(env, baseline, regression)
+        except ValueError as exc:
+            return str(exc)
     with TemporaryDirectory(prefix="toolagent-witness-") as temporary:
         staging = Path(temporary)
         path = staging / "baseline.py"
@@ -539,11 +566,20 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
         if targets and (not targets <= set(old["tools"]) or not all(
                 is_read_tool(name.split("_", 1)[-1], writers) for name in [*targets, *added])):
             raise ValueError("Decompose changes existing read tools and may add read tools only")
-        if (scope := revision_scope(env, baseline, decision)) is not None and (
-                outside := out_of_scope(baseline, candidate.source, scope)):
-            raise ValueError(f"{decision.action} changed existing behavior it may not touch: {', '.join(outside[:5])}")
         if before.authoring_policy(env) != after.authoring_policy(env):
             raise ValueError("Repair changes state authoring permissions")
+        if (scope := revision_scope(env, baseline, decision)) is not None and (
+                outside := out_of_scope(baseline, candidate.source, scope, exact=decision.action == "repair")):
+            if decision.action == "repair":
+                raise ValueError(f"Repair changed definitions outside regression.scope: {', '.join(outside[:5])}")
+            raise ValueError(f"{decision.action} changed existing behavior it may not touch: {', '.join(outside[:5])}")
+        if decision.action == "repair":
+            candidate_definitions = _definitions(candidate.source)
+            added_definitions = sorted(candidate_definitions.keys() - _definitions(baseline).keys())
+            if missing := sorted(scope - candidate_definitions.keys()):
+                raise ValueError(f"Repair scope names missing candidate definitions: {', '.join(missing[:5])}")
+            report["repair_scope"] = sorted(scope)
+            report["changed_definitions"] = sorted(set(changed_definitions(baseline, candidate.source)) | set(added_definitions))
         report["checks"]["interface"] = "passed"
         validate_authoring_compatibility(after, env)
         # Only findings the baseline did not already have block the edit.

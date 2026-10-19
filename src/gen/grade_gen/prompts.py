@@ -50,6 +50,11 @@ the standard library: no network, files, hidden trial labels or execution of too
   never only the first match), so a different violation of the same intent also fails. Test only
   that intent: do not fold another check's success condition into it, and do not propagate one
   check's failure into another.
+- Expand the requested scope through parent-child relationships. A successful operation on each
+  parent does not cover all its requested children when an argument selects only a subset. Compare
+  the union of affected child ids with the required set, allowing equivalent split or batched calls.
+- Distinguish a queued asynchronous request from its completed effect. A request record alone
+  proves initiation; require completion evidence when the frozen obligation asks for the result.
 - Agreement means equality with the authoritative source: compare sets as sets (a superset or an
   extra value fails), dates with day(), and field values to their supported values. A nonempty
   field, a matching subset or the absence of known bad values is not agreement. Missing decisive
@@ -72,6 +77,11 @@ the standard library: no network, files, hidden trial labels or execution of too
   substrings or patterns in free text the solver wrote (note and message bodies, descriptions,
   comments, summaries); regular expressions are rejected. A stored note or message is graded by
   its structured fields (subject, recipient, linked record, type), never by its wording.
+  If those structured fields cannot establish a frozen obligation, report an unsupported contract.
+  For example, a collateral description containing "membership interests" does not establish
+  coverage: it may explicitly exclude those interests. Do not replace missing evidence with a
+  keyword list, an invented numeric proxy or a weaker condition; do not drop the obligation.
+  This does not forbid normalizing an authoritative name or reading immutable opening records.
 - state checks inspect the final state (delta shows what changed) on the correct object. Tool
   results may supply a value the final state does not hold.
 - preservation checks pass unless a guarded change or a prohibited successful action happened
@@ -86,6 +96,10 @@ the standard library: no network, files, hidden trial labels or execution of too
 
 # Output
 Return a complete Python module inside <grade>...</grade>.
+Only when a frozen obligation cannot be decided from available structured public evidence, return
+<grade>{"unsupported_contract": "Name the obligation and the missing structured evidence."}</grade>
+instead of code. This records an unqualified task; it does not accept or change the contract.
+Do not use this exit for a syntax error, a repairable implementation defect or an inconvenient case.
 """
 
 
@@ -124,9 +138,20 @@ with those labels on every executed case. A disagreement returns to the implemen
   mistake the code would pass.
 - A check listed under "Checks without a failing case" has no executed negative yet: propose a
   "fail" case for each of them first.
-- When the code tests words, substrings or keyword lists in text the solver writes (a note,
-  description, message body or recital), propose a "pass" case that writes that text in other
-  words, and when it compares request clock times exactly, one that uses an equivalent time.
+- When a check covers multiple objects or their children and the code accepts any successful
+  operation per parent, prefer a partial-coverage negative: act on a nonempty strict subset of the
+  required children at each parent, leaving the others undone. Omit part of the requested work
+  through valid public arguments, rather than only skipping the entire operation. A positive
+  variation may cover the full set through several calls instead of one batch.
+- When the code tests words, substrings or keyword lists in a field the solver writes (a note,
+  description, message body or recital), use two cases for that same field and check before other
+  optional variations: a "fail" case that keeps the matched words but explicitly negates, excludes
+  or corrects the claimed outcome, and a "pass" case expressing the full correct outcome in other
+  words without those matched phrases. Give concrete replacement field values and tool actions;
+  changing the final reply, a search name or another field does not exercise this predicate.
+  Keep the rest of the work correct and let the Judge label what the stored record actually means.
+  An earlier or excluded claim is not the operative outcome merely because its words are present.
+- When the code compares request clock times exactly, propose a case using an equivalent time.
 
 # Output
 <audit>{"challenges": [{"check_id": str, "expect": "fail" or "pass", "instruction": str}]}</audit>
@@ -168,6 +193,8 @@ Return a complete revised Python module in <grade>. Change only what the feedbac
 requires, preserve every other check's task semantics, and do not change the
 outcome contract. Define evaluate and your own helpers only; the host injects CONSTRAINTS,
 SUBGOALS and the host helpers.
+If the frozen obligation requires unavailable structured evidence, use the unsupported_contract
+exit instead of inventing a text predicate or weakening that obligation.
 """
 
 

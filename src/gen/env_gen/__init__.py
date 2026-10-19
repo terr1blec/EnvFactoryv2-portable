@@ -33,7 +33,7 @@ from src.gen.env_gen.instructions import (
     get_agent_judge_instructions,
 )
 from src.gen.env_gen.checks import contract_drift, declared_writers, probe_judge_calls, public_contract, run_checks
-from src.gen.env_gen.evolve import ACTIONS, MODES, EnvEvolution
+from src.gen.env_gen.evolve import ACTIONS, MODES, PRODUCTION_ACTIONS, EnvEvolution
 from src.gen.env_gen.library import commit, recover_pending_publication
 from src.gen.env_gen.validation import out_of_scope
 from src.gen.env_gen.state import (
@@ -167,7 +167,7 @@ class EnvGenConfig(GenConfig):
 
     # Evolution: revise shared envs from saved batches (run_gen calls it after each lifecycle)
     evolve: bool = False
-    evolve_actions: List[str] = field(default_factory=lambda: list(ACTIONS))
+    evolve_actions: List[str] = field(default_factory=lambda: list(PRODUCTION_ACTIONS))
     # publish edits the shared library; dry_run validates without publishing; critique_only stops at the decision.
     evolve_mode: str = "publish"
     critique_model: str = "deepseek"
@@ -245,6 +245,7 @@ class EnvGenContext:
     frozen_contract: Optional[dict] = None # A revision's public interface, which every candidate keeps
     additive: bool = False # A revision may add tools to its frozen interface
     scope: Optional[set] = None # Existing definitions a revision may change; None allows any
+    scope_exact: bool = False # Repairs name exact changed/added bindings, including class qualification
     baseline_code: str = "" # The source a revision started from
 
     # Judge
@@ -737,8 +738,11 @@ class EnvGen(EnvEvolution, Gen):
         drift = [] if context.frozen_contract is None else contract_drift(
             context.frozen_contract, public_contract(self.tool_manager, env_name), additive=context.additive)
         if context.scope is not None and (outside := out_of_scope(
-                context.baseline_code.encode("utf-8"), context.code.encode("utf-8"), context.scope)):
-            drift.append(f"This revision may only add new definitions{' or change ' + ', '.join(sorted(context.scope)) if context.scope else ''}; "
+                context.baseline_code.encode("utf-8"), context.code.encode("utf-8"), context.scope,
+                exact=context.scope_exact)):
+            allowed = ("change or add " + ", ".join(sorted(context.scope)) if context.scope_exact else
+                       "add new definitions" + (" or change " + ", ".join(sorted(context.scope)) if context.scope else ""))
+            drift.append(f"This revision may only {allowed}; "
                          f"restore the original behavior of: {', '.join(outside[:8])}")
         findings += drift
         repeated, context.check_findings = findings == context.check_findings, findings
@@ -869,7 +873,7 @@ class EnvGen(EnvEvolution, Gen):
         self, *, env_name: str, source: bytes, sketch: dict, feedback: str,
         staging_folder: Path, research_report: str = "",
         guidelines: Optional[List[str]] = None, accepted_findings: Optional[List[str]] = None,
-        additive: bool = False, scope: Optional[set] = None,
+        additive: bool = False, scope: Optional[set] = None, scope_exact: bool = False,
     ) -> CandidateRevision:
         """Revise existing source with the CodeAgent and deterministic checks, publishing nothing.
 
@@ -911,7 +915,7 @@ class EnvGen(EnvEvolution, Gen):
             research_report=research_report, sketch=deepcopy(sketch),
             guidelines=guidelines, code=original_code, code_prev=original_code,
             strict_checks=True, accepted_findings=list(accepted_findings or []), additive=additive,
-            scope=scope, baseline_code=original_code,
+            scope=scope, scope_exact=scope_exact, baseline_code=original_code,
             state=EnvGenState.Coding,
         )
         error = None

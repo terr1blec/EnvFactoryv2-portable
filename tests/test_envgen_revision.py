@@ -118,6 +118,21 @@ def test_admitted_revision_is_returned_without_publishing_and_cleans_private_run
     assert json.loads(logs[0].read_text())["CodeAgent"] == [{"revision": True}]
 
 
+def test_exact_repair_preflight_rejects_a_same_named_class_binding(generator, tmp_path):
+    baseline = b'AIRPORTS = ["JFK"]\nclass Other:\n    AIRPORTS = ["LHR"]\n'
+    candidate = baseline.replace(b'"JFK"', b'"JFK", "MAD"').replace(b'"LHR"', b'"LHR", "BOG"')
+
+    edits = iter(range(3))
+
+    async def stage(_agent, *, context, **_kwargs):
+        context.code_path.write_bytes(candidate + f"# candidate {next(edits)}\n".encode())
+
+    generator._run_stage = stage
+    result = revise(generator, tmp_path, source=baseline, scope={"AIRPORTS"}, scope_exact=True)
+    assert result.admission["admitted"] is False
+    assert "Other.AIRPORTS" in result.admission["reason"]
+
+
 def test_revision_factory_loads_only_critique_and_code_agents_without_a_tool_manager(generator, monkeypatch):
     loaded = []
     generator.config.research_model = "research"
