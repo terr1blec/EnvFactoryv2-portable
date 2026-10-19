@@ -1,9 +1,9 @@
 # Training evaluation
 
 Slime calls `src.eval.eval_rollout.eval_rollout` before training and at the
-launcher's evaluation interval. Training rows still load their own frozen tool
-environments. Evaluation builds an independent benchmark dataset and tool manager;
-it never selects environments from the training dataset or shared registry.
+launcher's evaluation interval. Evaluation builds an independent benchmark
+dataset and tool manager; it does not depend on the training environment registry
+or the format used to save training-task environments.
 
 ## AutomationBench
 

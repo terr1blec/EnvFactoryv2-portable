@@ -1,4 +1,4 @@
-"""CPU contracts for frozen-tool rollouts; Slime's GPU/router dependencies are stubbed."""
+"""CPU contracts for benchmark rollouts; Slime's GPU/router dependencies are stubbed."""
 
 import asyncio
 import copy
@@ -30,6 +30,7 @@ class Sample:
         self.session_id = None
         self.status = self.Status.PENDING
         self.tokens = []
+        self.response_length = 0
         self.non_generation_time = 0
         self.remove_sample = False
 
@@ -58,28 +59,6 @@ class Tokenizer:
         return "".join(chr(i) for i in ids)
 
 
-class Manager:
-    def __init__(self):
-        self.clients = {}
-
-    def filter_tools(self, envs):
-        assert envs == ["Test"]
-        return [{"type": "function", "function": {"name": "test_add"}}]
-
-    def resolve_server(self, name):
-        return "Test"
-
-    def get_or_create_client(self, cid, state):
-        self.clients[cid] = copy.deepcopy(state)
-
-    def call_tool(self, cid, name, arguments):
-        self.clients[cid]["value"] += arguments["amount"]
-        return "added"
-
-    def close_client(self, cid):
-        return self.clients.pop(cid)
-
-
 @pytest.fixture
 def adapter(monkeypatch):
     modules = {}
@@ -105,11 +84,6 @@ def adapter(monkeypatch):
         module._BLOCKING_EXECUTOR.shutdown(wait=True)
 
 
-def row():
-    return {"envs": {"Test": {"path": "tasks/batch/envs/Test.py", "sha256": "a" * 64}},
-            "initial_state": {"Test": {"value": 0}}}
-
-
 def args(in_thread=True):
     return SimpleNamespace(partial_rollout=False, tool_manager_in_thread=in_thread, tool_max_workers=2,
                            environment_config_path="must-not-be-used.json", rollout_max_context_len=4096,
@@ -117,74 +91,49 @@ def args(in_thread=True):
                            sglang_router_ip="unused", sglang_router_port=1)
 
 
-@pytest.mark.parametrize("in_thread", [False, True])
-def test_snapshot_mapping_loads_once_and_rollout_preserves_state_and_action_masks(adapter, monkeypatch, in_thread):
-    manager = Manager()
+def test_training_keeps_loading_its_environment_config(adapter, monkeypatch):
     loaded = []
-    main_thread = threading.get_ident()
-
-    def load(envs):
-        loaded.append((copy.deepcopy(envs), threading.get_ident()))
-        return manager
-
-    outputs = iter(["add", "done"])
+    manager = SimpleNamespace(filter_tools=lambda envs: [])
+    monkeypatch.setattr(adapter, "resolve_data_path", lambda path: "/dataset/" + path)
+    monkeypatch.setattr(adapter, "get_tool_manager", lambda path: loaded.append(path) or manager)
+    parser = SimpleNamespace(extract_tool_calls=lambda *unused: [], is_tool_call_attempt=lambda text: False,
+                             tool_response_start_token="<tool_response>")
+    monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
 
     async def post(*unused, **kwargs):
-        text = next(outputs)
-        return {"text": text, "meta_info": {"finish_reason": {"type": "stop"},
-                "output_token_logprobs": [(-0.1, ord(c), None) for c in text]}}
+        return {"text": "done", "meta_info": {"finish_reason": {"type": "stop"},
+                "output_token_logprobs": [(-0.1, ord(c), None) for c in "done"]}}
 
-    parser = SimpleNamespace(tool_call_end_token="add", tool_response_start_token="<tool_response>",
-                             is_tool_call_attempt=lambda text: False,
-                             extract_tool_calls=lambda text, tools: [SimpleNamespace(name="test_add", arguments='{"amount":1}')] if text == "add" else [])
-    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", load)
     monkeypatch.setattr(adapter, "post", post)
-    monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
-    metadata = row()
-    original = copy.deepcopy(metadata)
-    sample = Sample(metadata)
-    result = asyncio.run(adapter.generate(args(in_thread), sample, {}))
+    sample = Sample({"envs": [], "environment_config_path": "sample-config.json"})
+    result = asyncio.run(adapter.generate(args(False), sample, {}))
     assert result.status == Sample.Status.COMPLETED
-    assert loaded[0][0] == original["envs"]
-    assert (loaded[0][1] != main_thread) == in_thread
-    assert len(loaded) == 1
-    assert result.metadata["rollout_state"] == {"Test": {"value": 1}}
-    assert result.metadata["initial_state"] == original["initial_state"]
-    assert result.metadata["tool_calls"] == [[{"name": "test_add", "arguments": '{"amount":1}'}], []]
-    assert sum(result.loss_mask) == len("adddone")
-    assert 0 in result.loss_mask  # Tool observations are excluded from the training loss.
-    assert not manager.clients
+    assert loaded == ["/dataset/sample-config.json"]
 
 
-@pytest.mark.parametrize("envs", [None, [], ["Test"], {}])
-def test_training_rejects_legacy_or_missing_envs_without_config_fallback(adapter, monkeypatch, envs):
-    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: pytest.fail("Invalid row reached tool loading"))
-    metadata = row()
-    metadata["envs"] = envs
-    metadata["environment_config_path"] = "legacy-config.json"
-    with pytest.raises(AssertionError, match="metadata.envs"):
-        asyncio.run(adapter.generate(args(), Sample(metadata), {}))
+def test_training_keeps_self_refine_routing_and_reference_messages(adapter, monkeypatch):
+    reference = [{"role": "assistant", "content": "Earlier attempt"}]
+    original = copy.deepcopy(reference)
+    sample = Sample({"refine_reference": reference})
+    sample.group_index = 7
+    settings = args(False)
+    settings.enable_refine = True
+    seen = []
 
+    async def generate(settings, value, params, evaluation, eval_manager=None):
+        seen.append((evaluation, eval_manager))
+        return value
 
-def test_missing_initial_state_fails_before_snapshot_loading(adapter, monkeypatch):
-    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: pytest.fail("Invalid state reached tool loading"))
-    metadata = row()
-    metadata["initial_state"] = {}
-    with pytest.raises(AssertionError, match="missing states"):
-        asyncio.run(adapter.generate(args(), Sample(metadata), {}))
-
-
-def test_snapshot_verification_failure_is_masked_from_training(adapter, monkeypatch):
-    def rejected(envs):
-        raise ValueError("snapshot hash mismatch")
-
-    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", rejected)
-    sample = asyncio.run(adapter.generate(args(), Sample(row()), {}))
-    assert sample.status == Sample.Status.FAILED
-    assert sample.remove_sample
-    assert sample.loss_mask == [0]
-    assert sample.reward["score"] == 0
-    assert "snapshot hash mismatch" in sample.metadata["failure_reason"]
+    monkeypatch.setattr(adapter, "_generate", generate)
+    result = asyncio.run(adapter.generate(settings, sample, {}))
+    assert result is sample
+    assert seen == [(False, None)]
+    assert sample.prompt[0] == {"role": "system", "content": adapter.REFINE_SYSTEM_NOTE.strip()}
+    assert sample.prompt[-2] == original[0]
+    assert sample.prompt[-1] == {"role": "user", "content": adapter.REFINE_USER_INSTRUCTION}
+    assert sample.metadata["routing_key"] == "refine-7"
+    assert "refine_reference" not in sample.metadata
+    assert reference == original
 
 
 def test_eval_keeps_its_own_manager_and_environment_names(adapter, monkeypatch):
@@ -194,7 +143,7 @@ def test_eval_keeps_its_own_manager_and_environment_names(adapter, monkeypatch):
     manager = SimpleNamespace(tool_schemas=[], tools=set(), take_user_turn=lambda metadata: None,
                               close_all=lambda: closed.append(True) or {"BFCL": {"value": 2}})
     monkeypatch.setattr(backend, "create_eval_manager", lambda args, metadata: manager)
-    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: pytest.fail("Eval loaded training tools"))
+    monkeypatch.setattr(adapter, "get_tool_manager", lambda envs: pytest.fail("Eval loaded training tools"))
     parser = SimpleNamespace(extract_tool_calls=lambda text, tools: [], is_tool_call_attempt=lambda text: False,
                              tool_response_start_token="<tool_response>")
     monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)

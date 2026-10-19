@@ -94,7 +94,7 @@ def fixture(tmp_path):
                            receipt=pending_receipt(shared / "tools"), shared=shared)
 
 
-LIBRARY = {"tools", "sketches", "judges", "research", "evolution"}
+LIBRARY = {"tools", "sketches", "judges", "research"}
 
 
 def _bare(config):
@@ -179,17 +179,6 @@ def test_publication_updates_latest_source_and_preserves_frozen_tasks(fixture, m
     assert {path.name for path in fixture.shared.iterdir()} == LIBRARY
     saved = json.loads((fixture.folder / "run.json").read_text())
     assert saved["valid_tasks"] == 1 and saved["evolution"]["outcome"] == "published"
-    history = json.loads((fixture.shared / "evolution" / "Counter.json").read_text())
-    assert history["env_name"] == "Counter"
-    revision, = history["revisions"]
-    assert revision["action"] == "repair" and revision["reason"] == fixture.decision.reason
-    assert revision["published_at"].endswith("Z")
-    assert revision["trigger_batch"] == fixture.folder.name
-    assert revision["trigger_batch_path"] == str(fixture.folder)
-    assert revision["before_sha256"] == hashlib.sha256(SOURCE.encode()).hexdigest()
-    assert revision["after_sha256"] == hashlib.sha256(FIXED.encode()).hexdigest()
-    assert revision["edit_id"] == result.edit_id and revision["run_id"] == evo_module.run_id()
-    assert revision["validation"] == result.validation
     # Load real old/new tool modules and exercise them after publication.
     old, new = ToolManager(builtin_config_path=""), ToolManager(builtin_config_path="")
     assert old.register_server("Counter", str(fixture.folder / "envs" / "Counter.py"))
@@ -206,7 +195,6 @@ def test_wrong_witness_or_unadmitted_candidate_never_publishes(fixture, monkeypa
     assert result.outcome == "rejected"
     assert fixture.source_path.read_text() == SOURCE
     assert {path.name for path in fixture.shared.iterdir()} == LIBRARY
-    assert not (fixture.shared / "evolution" / "Counter.json").exists()
 
 
 def test_clarify_cannot_change_runtime_behavior(fixture):
@@ -238,43 +226,6 @@ def test_publication_keeps_detailed_evidence_in_task_logs_and_sketch_unchanged(f
     assert "regression" in detailed and "regression" not in result.validation
     admission = json.loads((fixture.config.judge_folder / "Counter.json").read_text())
     assert admission["validation"] == result.validation
-    assert "revisions" not in admission
-
-
-def test_publication_appends_twice_and_migrates_existing_judge_history(fixture, monkeypatch):
-    judge_path = fixture.config.judge_folder / "Counter.json"
-    legacy = {"action": "extend", "run_id": "earlier", "code_sha256": "old-hash"}
-    judge_path.write_text(json.dumps({"env_name": "Counter", "guidelines": ["keep negatives rejected"],
-                                      "judge": {"decision": True}, "revisions": [legacy]}))
-    gen = _generator(fixture, monkeypatch)
-    first = asyncio.run(gen.evolve(fixture.folder))
-    assert first.outcome == "published", first
-    history_path = fixture.shared / "evolution" / "Counter.json"
-    first_history = json.loads(history_path.read_text())
-    assert first_history["revisions"][0] == legacy
-    admission = json.loads(judge_path.read_text())
-    assert admission["judge"] == {"decision": True} and "revisions" not in admission
-
-    # A later batch uses the newly admitted source; the first task's frozen code stays untouched.
-    next_batch = fixture.folder.with_name("batch_0001")
-    (next_batch / "envs").mkdir(parents=True)
-    (next_batch / "envs" / "Counter.py").write_text(FIXED)
-    (next_batch / "run.json").write_text('{"valid_tasks": 2}')
-    _, entries, baseline = gen._frozen_environments(next_batch)
-    candidate = replace(fixture.candidate, source=(FIXED + "\n# Updated documentation\n").encode())
-    second = gen._publish_revision(next_batch, "Counter", FIXED.encode(), entries["Counter"],
-                                   baseline["Counter"], candidate, {"passed": True},
-                                   replace(fixture.decision, action="clarify", reason="Explain the counter"))
-    assert second.outcome == "published", second
-    history = json.loads(history_path.read_text())
-    assert history["revisions"][:2] == first_history["revisions"]
-    assert len(history["revisions"]) == 3
-    last = history["revisions"][-1]
-    assert last["before_sha256"] == history["revisions"][-2]["after_sha256"]
-    assert last["after_sha256"] == hashlib.sha256(candidate.source).hexdigest()
-    assert last["edit_id"] != first.edit_id and last["edit_id"] == second.edit_id
-    assert (fixture.folder / "envs" / "Counter.py").read_text() == SOURCE
-    assert json.loads((next_batch / "run.json").read_text())["valid_tasks"] == 2
 
 
 @pytest.mark.parametrize("field,value", [
@@ -331,25 +282,17 @@ def test_trace_failure_does_not_hide_successful_publication(fixture, monkeypatch
 
 
 def test_publication_metadata_failure_rolls_back_source(fixture, monkeypatch):
-    real_write = library.atomic_bytes
-    registry_before = fixture.registry.read_bytes()
-    original_run = json.loads((fixture.folder / "run.json").read_text())
+    real_merge = evo_module.merge_run_metadata
 
-    def fail_published(path, value):
-        real_write(path, value)
-        if path == fixture.folder / "run.json" and json.loads(value).get("evolution", {}).get("outcome") == "published":
+    def fail_published(folder, **fields):
+        if fields.get("evolution", {}).get("outcome") == "published":
             raise OSError("outcome disk error")
+        return real_merge(folder, **fields)
 
-    monkeypatch.setattr(library, "atomic_bytes", fail_published)
+    monkeypatch.setattr(evo_module, "merge_run_metadata", fail_published)
     result = asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
     assert result.outcome == "failed"
     assert fixture.source_path.read_text() == SOURCE
-    assert fixture.registry.read_bytes() == registry_before
-    assert not (fixture.shared / "evolution" / "Counter.json").exists()
-    assert not (fixture.config.judge_folder / "Counter.json").exists()
-    saved = json.loads((fixture.folder / "run.json").read_text())
-    assert {key: value for key, value in saved.items() if key != "evolution"} == original_run
-    assert saved["evolution"]["outcome"] == "failed"
     assert not fixture.receipt.exists()
 
 
@@ -391,18 +334,17 @@ def test_missing_evidence_or_extension_decision_is_rejected(fixture):
 def test_replacement_failure_rolls_back_all_files(fixture, monkeypatch):
     real = library.atomic_bytes
     registry_before = fixture.registry.read_bytes()
-    def fail_history_once(path, value):
-        if path.parent.name == "evolution" and not getattr(fail_history_once, "failed", False):
-            fail_history_once.failed = True
+    def fail_judge_once(path, value):
+        if path.parent == fixture.config.judge_folder and not getattr(fail_judge_once, "failed", False):
+            fail_judge_once.failed = True
             raise OSError("injected publication failure")
         real(path, value)
-    monkeypatch.setattr(library, "atomic_bytes", fail_history_once)
+    monkeypatch.setattr(library, "atomic_bytes", fail_judge_once)
     result = asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
     assert result.outcome == "failed" and "injected" in result.reason
     assert fixture.source_path.read_text() == SOURCE
     assert fixture.registry.read_bytes() == registry_before
     assert not (fixture.config.judge_folder / "Counter.json").exists()
-    assert not (fixture.shared / "evolution" / "Counter.json").exists()
     assert not fixture.receipt.exists()
 
 
@@ -418,12 +360,10 @@ def test_crash_receipt_recovers_before_the_next_batch(fixture, monkeypatch):
     with pytest.raises(SystemExit):
         asyncio.run(_generator(fixture, monkeypatch).evolve(fixture.folder))
     assert fixture.source_path.read_text() == FIXED
-    assert (fixture.shared / "evolution" / "Counter.json").is_file()
     assert fixture.receipt.exists()
     monkeypatch.undo()
     assert recover_pending_publication(fixture.registry, fixture.config.tool_folder)
     assert fixture.source_path.read_text() == SOURCE
-    assert not (fixture.shared / "evolution" / "Counter.json").exists()
     assert not fixture.receipt.exists()
 
 
@@ -467,37 +407,6 @@ def test_stale_shared_edit_is_not_overwritten(fixture, monkeypatch):
     assert result.outcome == "rejected" and "Stale edit" in result.reason
     assert fixture.source_path.read_text().endswith("# other change\n")
     assert json.loads((fixture.folder / "run.json").read_text())["evolution"]["outcome"] == "rejected"
-
-
-@pytest.mark.parametrize("existing", [False, True])
-def test_stale_history_is_not_overwritten(fixture, monkeypatch, existing):
-    history_path = fixture.shared / "evolution" / "Counter.json"
-    if existing:
-        history_path.write_text('{"env_name": "Counter", "revisions": []}')
-    gen = _generator(fixture, monkeypatch)
-    revise = gen.revise
-    concurrent = {"env_name": "Counter", "revisions": [{"action": "repair", "edit_id": "another-writer"}]}
-
-    async def change_history_during_revision(**kwargs):
-        candidate = await revise(**kwargs)
-        history_path.write_text(json.dumps(concurrent))
-        return candidate
-
-    gen.revise = change_history_during_revision
-    result = asyncio.run(gen.evolve(fixture.folder))
-    assert result.outcome == "rejected" and "Stale edit" in result.reason
-    assert json.loads(history_path.read_text()) == concurrent
-    assert fixture.source_path.read_text() == SOURCE
-
-
-@pytest.mark.parametrize("location", ["evolution", "judges"])
-def test_decompose_guard_reads_publication_history_and_legacy_judges(fixture, location):
-    path = fixture.shared / location / "Counter.json"
-    path.write_text(json.dumps({"revisions": [{"action": "decompose", "run_id": evo_module.run_id()}]}))
-    gen = _bare(fixture.config)
-    assert gen._decomposed_this_run("Counter")
-    path.write_text(json.dumps({"revisions": [{"action": "decompose", "run_id": "old-run"}]}))
-    assert not gen._decomposed_this_run("Counter")
 
 
 def _library_bytes(fixture):

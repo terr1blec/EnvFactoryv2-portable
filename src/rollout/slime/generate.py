@@ -18,7 +18,8 @@ from slime.utils.http_utils import post
 from slime.observability.trace_utils import build_sglang_meta_trace_attrs, trace_span
 from slime.utils.types import Sample
 
-from src.tools.tool_manager import get_snapshot_tool_manager
+from src.tools.tool_manager import get_tool_manager
+from src.utils.data_root import resolve_data_path
 from src.tools.tool_parser import get_tool_parser
 from src.utils.parser import to_JSON
 
@@ -42,6 +43,18 @@ _BLOCKING_EXECUTOR: ThreadPoolExecutor | None = None
 
 _TEMPLATE_PREFIX: str | None = None
 _TURN_SEPARATOR: str = ""
+
+REFINE_SYSTEM_NOTE = (
+    "\n\n# Reference Attempt\n"
+    "A previous attempt at the upcoming task follows as a reference. It may or may not be "
+    "correct -- verify it against the environment instead of trusting it."
+)
+
+REFINE_USER_INSTRUCTION = (
+    "The conversation above is a previous attempt at this task, shown as a reference. The "
+    "environment has been reset -- none of its actions have taken effect. Now please solve "
+    "the task from scratch: reuse what is right, and fix what is wrong."
+)
 
 
 def _cfg(args, name: str, default: Any = None) -> Any:
@@ -83,7 +96,7 @@ async def _offload(in_thread: bool, max_workers: int, fn, *fn_args):
 
 def _truncate(text: str | None, max_length: int, side: str) -> str | None:
     """Truncate text based on max length and side."""
-    if not text or max_length <= 0 or len(text) <= max_length:
+    if not text or len(text) <= max_length:
         return text
     if side == "left":
         return "(truncated)..." + text[-max_length:]
@@ -223,7 +236,7 @@ def _mark_failed(sample: Sample, reason: str) -> Sample:
     sample.status = Sample.Status.FAILED
     sample.remove_sample = True
     sample.reward = dict(DEFAULT_REWARD)
-    if getattr(sample, "response_length", 0) == 0:
+    if sample.response_length == 0:
         # A zero-length response breaks the length bookkeeping; emit a masked placeholder.
         sample.tokens = [0, 0]
         sample.response = ""
@@ -269,6 +282,18 @@ def call_tools(
     return results
 
 
+def build_refine_messages(original_messages: list[dict], reference_messages: list[dict]) -> list[dict]:
+    """Build self-refine messages."""
+    messages = copy.deepcopy(list(original_messages))
+    if messages and messages[0].get("role") == "system":
+        messages[0]["content"] = (messages[0].get("content") or "") + REFINE_SYSTEM_NOTE
+    else:
+        messages.insert(0, {"role": "system", "content": REFINE_SYSTEM_NOTE.strip()})
+    messages.extend(copy.deepcopy(reference_messages))
+    messages.append({"role": "user", "content": REFINE_USER_INSTRUCTION})
+    return messages
+
+
 async def generate(args, sample: Sample, sampling_params: dict, evaluation: bool = False) -> Sample:
     """Run one multi-turn tool-agent rollout and return the trainable sample."""
     eval_manager = None
@@ -288,7 +313,9 @@ async def generate(args, sample: Sample, sampling_params: dict, evaluation: bool
                 int(_cfg(args, "tool_max_workers", DEFAULT_TOOL_MAX_WORKERS)),
                 initialize_eval_manager,
             )
-        return await _generate(args, sample, sampling_params, evaluation, eval_manager)
+        if not _cfg(args, "enable_refine", False) or evaluation:
+            return await _generate(args, sample, sampling_params, evaluation, eval_manager)
+        return await _refine(args, sample, sampling_params, evaluation)
     except (AssertionError, NotImplementedError):
         raise
     except Exception as e:
@@ -309,6 +336,24 @@ async def generate(args, sample: Sample, sampling_params: dict, evaluation: bool
                 _mark_failed(sample, sample.metadata["eval_error"])
 
 
+async def _refine(args, sample: Sample, sampling_params: dict, evaluation: bool) -> Sample:
+    """The router for generation and self-refinement rollout."""
+    metadata = to_JSON(sample.metadata, force_return_dict=True)
+    sample.metadata = metadata
+
+    # No previous reference messages, run the normal rollout.
+    reference_messages = metadata.pop("refine_reference", None)
+    if not reference_messages:
+        return await _generate(args, sample, sampling_params, evaluation)
+
+    # Refine based on reference messages.
+    messages = to_JSON(sample.prompt)
+    messages = list(messages) if isinstance(messages, list) else [{"role": "user", "content": sample.prompt}]
+    sample.prompt = build_refine_messages(messages, reference_messages)
+    metadata["routing_key"] = f"refine-{sample.group_index}"
+    return await _generate(args, sample, sampling_params, evaluation)
+
+
 async def _generate(args, sample: Sample, sampling_params: dict, evaluation: bool, eval_manager=None) -> Sample:
     assert not args.partial_rollout, "Partial rollout cannot resume a stateful tool environment."
     assert not _cfg(args, "use_rollout_routing_replay", False), (
@@ -326,28 +371,27 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     # Validate the sample and normalise every field the rollout reads
     metadata = to_JSON(sample.metadata, force_return_dict=True)
     sample.metadata = metadata
-    tool_manager_in_thread = bool(_cfg(args, "tool_manager_in_thread", DEFAULT_TOOL_MANAGER_IN_THREAD))
-    tool_max_workers = int(_cfg(args, "tool_max_workers", DEFAULT_TOOL_MAX_WORKERS))
-
-    # Training rows declare exactly the frozen environments exposed to this task.
-    initial_state = copy.deepcopy(to_JSON(metadata.get("initial_state"), force_return_dict=True))
-    envs = (metadata.get("envs") or []) if evaluation else metadata.get("envs")
-    if not evaluation:
-        assert isinstance(envs, dict) and envs, (
-            f"Sample {sample.index} requires metadata.envs mapping environment names to frozen path/sha256 snapshots; re-export the dataset."
-        )
-        missing_state = [env for env in envs if env not in initial_state]
-        assert not missing_state, f"The initial_state is missing states for envs: {missing_state}."
-
     # Get eval manager or tool manager
     tool_manager = None
     if evaluation:
         assert eval_manager is not None, "Evaluation requires an environment manager."
     else:
-        tool_manager = await _offload(
-            tool_manager_in_thread, tool_max_workers, get_snapshot_tool_manager, envs,
+        environment_config_path = (
+            metadata.get("environment_config_path")
+            or _cfg(args, "environment_config_path")
         )
-        envs = list(envs)
+        assert environment_config_path, "The `environment_config_path` must be set for tool-agent rollout."
+        tool_manager = get_tool_manager(resolve_data_path(environment_config_path))
+
+    # Validate the envs and states
+    initial_state = copy.deepcopy(to_JSON(metadata.get("initial_state"), force_return_dict=True))
+    envs = to_JSON(metadata.get("envs", []))
+    if evaluation:
+        envs = envs or []
+    else:
+        assert isinstance(envs, list), f"❌ The envs of sample {sample.index} must be a list, got {type(envs).__name__}."
+        missing_state = [env for env in envs if env not in initial_state]
+        assert not missing_state, f"❌ The initial_state is missing states for envs: {missing_state}."
 
     # Validate the messages; copy so the rollout's turn appends never mutate the sample's prompt.
     parsed_prompt = to_JSON(sample.prompt)
@@ -386,9 +430,11 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     if evaluation:
         max_turns = int(_cfg(args, "eval_max_interaction_turns", max_turns))
         max_tool_response_length = int(_cfg(args, "eval_max_tool_response_length", max_tool_response_length))
-    if max_turns < 1 or max_tool_response_length < 0:
-        raise ValueError("Interaction turns must be positive and tool response limit nonnegative (0 means unlimited).")
+        if max_turns < 1 or max_tool_response_length < 0:
+            raise ValueError("Interaction turns must be positive and tool response limit nonnegative (0 means unlimited).")
     truncate_side = _cfg(args, "truncate_side", DEFAULT_TRUNCATE_SIDE)
+    tool_manager_in_thread = bool(_cfg(args, "tool_manager_in_thread", DEFAULT_TOOL_MANAGER_IN_THREAD))
+    tool_max_workers = int(_cfg(args, "tool_max_workers", DEFAULT_TOOL_MAX_WORKERS))
     stop_on_malformed_tool_calls = bool(_cfg(args, "stop_on_malformed_tool_calls", DEFAULT_STOP_ON_MALFORMED_TOOL_CALLS))
 
     # Set up context and response length based on rollout or eval
@@ -570,7 +616,9 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                     )
                 sample.non_generation_time += time.perf_counter() - tool_call_start
                 all_tool_calls[-1] = attempted_tool_calls[-1]
-            results = [_truncate(r, max_tool_response_length, truncate_side) or "" for r in results]
+            if not (evaluation and max_tool_response_length == 0):
+                results = [_truncate(r, max_tool_response_length, truncate_side) for r in results]
+            results = [r or "" for r in results]
 
             # Render, commit, and append the observation as non-trainable: the model did not write it.
             tool_messages = [{"role": "tool", "content": result} for result in results]

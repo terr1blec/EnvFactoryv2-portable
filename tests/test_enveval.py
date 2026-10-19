@@ -1,7 +1,6 @@
 """EnvEval boundary regressions: isolation, public inputs, budgets, resume and denominators."""
 import asyncio
 import copy
-import hashlib
 import json
 import io
 import tempfile
@@ -868,32 +867,6 @@ class EnvEvalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(selected['source']['dataset_id'], 42)
         self.assertNotIn('PRIVATE', json.dumps({k: v for k, v in selected.items() if k != 'private'}))
         self.assertEqual(selected['private']['label'], row['label'])
-
-    def test_rl_direct_snapshot_paths_freeze_without_registry(self):
-        from Evalsystem.core.tasks import freeze_tasks, make_manager
-
-        source = ROOT / 'envs/tools/Clock.py'
-        binding = {'path': str(source), 'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}
-        row = {'prompt': [{'role': 'user', 'content': 'What is the current time?'}],
-               'metadata': {'envs': {'Clock': binding}, 'initial_state': {'Clock': {}}}}
-        path = self.directory / 'snapshots.jsonl'
-        path.write_text(json.dumps(row) + '\n')
-        selected = load_tasks([{'rl_jsonl': str(path), 'environment_config': 'must-not-be-used.json'}])
-        self.assertEqual(selected[0]['envs'], ['Clock'])
-        run_dir = self.directory / 'frozen'
-        frozen = freeze_tasks(selected, run_dir)
-        self.assertEqual(frozen[0]['registry']['Clock']['sha256'], binding['sha256'])
-        manager = make_manager(frozen[0], run_dir)
-        try:
-            self.assertEqual(manager.servers, ['Clock'])
-            self.assertTrue(manager.tool_schemas)
-        finally:
-            manager.shutdown()
-
-        row['metadata']['envs']['Clock']['sha256'] = '0' * 64
-        path.write_text(json.dumps(row) + '\n')
-        with self.assertRaisesRegex(ValueError, 'hash mismatch'):
-            freeze_tasks(load_tasks([{'rl_jsonl': str(path)}]), self.directory / 'bad')
 
     def test_verl_json_strings_and_row_selection(self):
         row = {'prompt': json.dumps(task()['messages']), 'envs': '["Test"]',

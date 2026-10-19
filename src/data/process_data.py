@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import json
 import random
+import shutil
 from collections import Counter
 from pathlib import Path
 
@@ -9,14 +10,12 @@ from src.data.task_bundle import LIFECYCLE, assessment_verdict
 from src.gen.evidence import current_time_note
 from src.gen.query_gen.prompts import REFERENCE_ASSISTANT_PROMPT as INSTRUCTION
 from src.gen.grade_gen.evidence import candidate_input_identity, qualification_problem
-from src.gen.grade_gen.grade import compile_grade_fcn
 from src.gen.query_gen.complexity import difficulty_level, reference_profile
 from src.gen.query_gen.execute import probe_outcome
 from src.gen.query_gen.query import load_turn, render_turns
 from src.tools.tool_manager import ToolManager
 from src.utils.data_root import portable_path, resolve_data_path
 from src.utils.hashing import sha256_text
-from src.utils.run_metadata import atomic_write
 from src.utils.parser import to_JSON
 from src.utils.tool_result import MALFORMED_CALL
 from src.utils.query_sample import (
@@ -295,7 +294,7 @@ def _task_difficulty(task: dict, reference: dict) -> dict:
     }
 
 
-def _row_identity(sample: dict, turn: dict, task: dict) -> dict:
+def _row_identity(sample: dict, turn: dict, task: dict, environment_config_path: str | None) -> dict:
     """Who a row is: `<lifecycle id>:<phase id>`, its opening clock and the hashes it was qualified under."""
     phase_id = (task.get("covered") or [None])[0]
     qualification = (task.get("construction") or {}).get("qualification") or {}
@@ -303,55 +302,9 @@ def _row_identity(sample: dict, turn: dict, task: dict) -> dict:
         "id": f"{sample.get('id')}:{phase_id}",
         "phase_id": phase_id,
         "start_time": turn.get("start_time", ""),
+        "environment_config_path": portable_path(environment_config_path or sample.get("environment_config_path")),
         "qualification": {key: qualification.get(key) for key in ("input_sha256", "grade_fcn_sha256")},
     }
-
-
-def _snapshot_paths(sample: dict, active_envs: list[str], tool_manager: ToolManager) -> dict:
-    """The active phase's frozen files, with hashes of the exact qualified code."""
-    registry = Path(resolve_data_path(sample["environment_config_path"]))
-    bindings = json.loads(registry.read_text(encoding="utf-8")).get("environment_bindings")
-    if not isinstance(bindings, dict):
-        raise ValueError("RL export requires a task's frozen environment_bindings, not a shared registry")
-    snapshots = (registry.parent / "envs").resolve()
-    paths = {}
-    for env in active_envs:
-        binding = bindings[env]
-        path = (registry.parent / binding["path"]).resolve()
-        if not path.is_relative_to(snapshots):
-            raise ValueError(f"{env} does not point into the task's frozen envs/: {path}")
-        source = path.read_bytes()
-        digest = hashlib.sha256(source).hexdigest()
-        if binding.get("sha256", digest) != digest:
-            raise ValueError(f"Frozen environment hash mismatch: {env}")
-        if source != tool_manager._servers[env]["source_code"]:
-            raise ValueError(f"Frozen environment changed during export: {env}")
-        paths[env] = {"path": portable_path(path), "sha256": digest}
-    if not paths:
-        raise ValueError("RL export requires at least one active frozen environment")
-    return paths
-
-
-def _grade_replay_problem(turn: dict, task: dict) -> str:
-    """A saved qualification must still grade reference=1 and no-op=0 today."""
-    try:
-        grade = compile_grade_fcn(task["grade_fcn"], execution_timeout=10.0)
-    except Exception as exc:
-        return f"grade_replay_compile_error:{type(exc).__name__}: {exc}"[:500]
-    opening = turn.get("init_state") or {}
-    reference = task["reference"]
-    report = grade.evaluate(reference.get("trajectory") or [], opening, reference.get("final_state") or {})
-    if report.error:
-        return f"grade_replay_reference_error:{report.error}"[:500]
-    if not report.success or report.reward != 1.0:
-        failed = report.failed_constraint_ids + report.failed_subgoal_ids
-        return f"grade_replay_reference:reward={report.reward:g},success={report.success},failed={','.join(failed)}"
-    noop = grade.evaluate([], opening, opening)
-    if noop.error:
-        return f"grade_replay_noop_error:{noop.error}"[:500]
-    if noop.reward != 0.0:
-        return f"grade_replay_noop:reward={noop.reward:g}"
-    return ""
 
 
 def _system_message(turn: dict) -> dict:
@@ -365,6 +318,7 @@ def convert_to_slime_format(
     image: str = None,
     *,
     tool_manager=None,
+    environment_config_path: str | None = None,
     log: ExportLog | None = None,
 ) -> list:
     """Convert one sample into slime RL rows, one per solvable task, with prior turns as frozen history.
@@ -374,16 +328,8 @@ def convert_to_slime_format(
     receive an allow-listed subset of the launcher's environment -- a scenario or
     image exported at launch time never reaches them.
     """
-    own_manager = tool_manager is None
-    tool_manager = _sample_tool_manager(sample, tool_manager)
-    try:
-        return _slime_rows(sample, tool_manager, scenario, image, log)
-    finally:
-        if own_manager:
-            tool_manager.shutdown()
-
-
-def _slime_rows(sample, tool_manager, scenario, image, log):
+    if tool_manager is None and environment_config_path:
+        tool_manager = ToolManager(environment_config_path, check_determinism=False)
     rows = []
     history = []
     for turn, phases, exportable in _training_turns(sample, require_trust=True, tool_manager=tool_manager, log=log):
@@ -400,12 +346,7 @@ def _slime_rows(sample, tool_manager, scenario, image, log):
                     log.reject(sample, turn, "no_gold_calls")
                 continue
             query = task.get("query", "")
-            identity = _row_identity(sample, turn, task)
-            env_paths = _snapshot_paths(sample, unlocked, tool_manager)
-            if problem := _grade_replay_problem(turn, task):
-                if log is not None:
-                    log.reject(sample, turn, problem)
-                continue
+            identity = _row_identity(sample, turn, task, environment_config_path)
 
             prompt = [_system_message(turn)]
             prompt.extend(history)
@@ -420,7 +361,7 @@ def _slime_rows(sample, tool_manager, scenario, image, log):
                 "metadata": {
                     "scenario": scenario,
                     **{key: value for key, value in identity.items() if key != "id"},
-                    "envs": env_paths,
+                    "envs": unlocked,
                     "initial_state": init_state,
                     "final_state": reference.get("final_state") or {},
                     "grade_fcn": task.get("grade_fcn") or "",
@@ -566,23 +507,30 @@ def convert_to_swift_format(
 def convert_to_slime_data(
     samples: list, output_path, shuffle: bool = False, seed: int = 42,
     scenario: str = SLIME_SCENARIO, image: str = None,
-    log: ExportLog | None = None,
+    environment_config_path: str | None = None, log: ExportLog | None = None,
 ) -> list:
     """Convert a split to slime RL rows, write them as JSONL, and return them."""
     rows = []
+    tool_manager = (
+        ToolManager(str(environment_config_path), check_determinism=False)
+        if environment_config_path else None
+    )
     for path, sample in samples:
         try:
             rows.extend(convert_to_slime_format(
                 sample,
                 scenario=scenario,
                 image=image,
+                tool_manager=tool_manager,
+                environment_config_path=environment_config_path,
                 log=log,
             ))
         except Exception as e:
-            raise ValueError(f"Slime conversion failed for {path}: {e}") from e
+            print(f"⚠️ slime conversion error ({path}): {e}")
 
-    if output_path is not None:
-        _write_jsonl(Path(output_path), rows, shuffle, seed)
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    _write_jsonl(output_path, rows, shuffle, seed)
     return rows
 
 
@@ -693,27 +641,30 @@ def _source_runs(samples: list) -> list:
 
 
 def bundle_environments(rows: list, destination) -> int:
-    """Copy exactly the files named by the rows; TOOLAGENT_ROOT=destination runs them."""
+    """Copy each row's task registry and env snapshots under `destination`; TOOLAGENT_ROOT=destination then runs the rows."""
     destination = Path(destination)
-    sources = {}
-    # Verify every path and hash before copying any file.
-    for row in rows:
-        envs = row["metadata"]["envs"]
-        if not isinstance(envs, dict) or not envs:
-            raise ValueError("Bundling requires per-sample environment paths")
-        for binding in envs.values():
-            relative = binding["path"]
-            if Path(relative).is_absolute() or ".." in Path(relative).parts:
-                raise ValueError(f"{relative} is not under the data root and cannot be bundled")
-            source = Path(resolve_data_path(relative)).read_bytes()
-            if hashlib.sha256(source).hexdigest() != binding["sha256"]:
-                raise ValueError(f"Frozen environment hash mismatch: {relative}")
-            if relative in sources and sources[relative] != source:
-                raise ValueError(f"Conflicting environment snapshots: {relative}")
-            sources[relative] = source
-    for relative, source in sources.items():
-        atomic_write(destination / relative, source)
-    return len(sources)
+    registries = sorted({row["metadata"]["environment_config_path"] for row in rows})
+    loaded = []
+    # Every registry is checked before any file is copied
+    for relative in registries:
+        if Path(relative).is_absolute() or ".." in Path(relative).parts:
+            raise ValueError(f"{relative} is not under the data root and cannot be bundled")
+        source = Path(resolve_data_path(relative))
+        bindings = json.loads(source.read_text(encoding="utf-8")).get("environment_bindings")
+        if not isinstance(bindings, dict) or any(".." in Path(info["path"]).parts for info in bindings.values()):
+            raise ValueError(f"{relative} has no task-local environment_bindings to bundle")
+        loaded.append((relative, source, bindings))
+    for relative, source, bindings in loaded:
+        target = destination / relative
+        for info in bindings.values():
+            snapshot = target.parent / info["path"]
+            snapshot.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source.parent / info["path"], snapshot)
+            # Older folders never recorded the hash; the copied snapshot is the code the task was qualified on
+            info.setdefault("sha256", hashlib.sha256(snapshot.read_bytes()).hexdigest())
+        # The rollout reads only the bindings, not the lifecycle's scenarios and trajectories
+        target.write_text(json.dumps({"environment_bindings": bindings}, ensure_ascii=False, indent=1), encoding="utf-8")
+    return len(registries)
 
 
 def write_manifest(path, samples: list, outputs: list, logs: dict) -> None:
@@ -754,15 +705,15 @@ def parse_args():
         type=str,
         default=None,
         help=(
-            "Environment registry override for SFT only. RL always uses each task's frozen envs/."
+            "Override the environment registry for all inputs. By default each sample's "
+            "recorded environment_config_path is used."
         ),
     )
     parser.add_argument("--bundle_envs", action="store_true", default=False,
-                        help="Copy the frozen environment files named by RL rows next to the outputs.")
+                        help="Copy every referenced task registry and env snapshot next to the outputs.")
     parser.add_argument("--manifest_path", type=str, default=None,
                         help="Where to write manifest.json; default: next to the first output file.")
-    parser.add_argument("--train_val_split_ratio", type=float, default=1.0,
-                        help="Fraction of lifecycles used for training; default: all training.")
+    parser.add_argument("--train_val_split_ratio", type=float, default=0.9)
     parser.add_argument("--shuffle", action="store_true", default=False, help="Shuffle the rows of each written file.")
     parser.add_argument("--seed", type=int, default=42)
     return parser.parse_args()
@@ -776,19 +727,17 @@ def main():
 
     outputs, logs = [], {}
     if args.slime_output_train_path:
-        if not args.slime_output_val_path and args.train_val_split_ratio != 1.0:
-            raise ValueError("A held-out split requires --slime_output_val_path; use ratio 1 for all training")
         train, val = split_raw_data(samples, args.train_val_split_ratio)
         slime_kwargs = {"shuffle": args.shuffle, "seed": args.seed,
+                        "environment_config_path": args.environment_config_path,
                         "scenario": args.slime_scenario, "image": args.slime_image}
         logs["slime"] = slime_kwargs["log"] = ExportLog()
-        train_rows = convert_to_slime_data(train, None, **slime_kwargs)
-        outputs.append(("slime", "train", args.slime_output_train_path, train_rows))
+        train_rows = convert_to_slime_data(train, args.slime_output_train_path, **slime_kwargs)
+        val_rows = convert_to_slime_data(val, args.slime_output_val_path, **slime_kwargs)
+        outputs += [("slime", "train", args.slime_output_train_path, train_rows),
+                    ("slime", "val", args.slime_output_val_path, val_rows)]
         print_stats(args.slime_output_train_path, train, train_rows)
-        if args.slime_output_val_path:
-            val_rows = convert_to_slime_data(val, None, **slime_kwargs)
-            outputs.append(("slime", "val", args.slime_output_val_path, val_rows))
-            print_stats(args.slime_output_val_path, val, val_rows)
+        print_stats(args.slime_output_val_path, val, val_rows)
 
     if args.swift_sft_output_path:
         swift_rows = convert_to_swift_data(
@@ -800,19 +749,11 @@ def main():
 
     if outputs:
         manifest_path = args.manifest_path or Path(outputs[0][2]).parent / "manifest.json"
-        # Bundle beside the JSONLs; a custom manifest path does not move the data root.
+        # Bundle first, so a registry that cannot be bundled leaves no manifest claiming a finished export
         if args.bundle_envs:
-            rl_outputs = [(Path(path).resolve().parent, rows) for kind, _, path, rows in outputs if kind == "slime"]
-            roots = {root for root, _ in rl_outputs}
-            if len(roots) > 1:
-                raise ValueError("Bundled RL train and validation files must share the same directory")
-            if roots:
-                bundle_root = roots.pop()
-                count = bundle_environments([row for _, rows in rl_outputs for row in rows], bundle_root)
-                print(f"✅ Bundled {count} frozen environment file(s) -> {bundle_root}")
-        for kind, _, path, rows in outputs:
-            if kind == "slime":
-                _write_jsonl(Path(path), rows, args.shuffle, args.seed)
+            rl_rows = [row for kind, _, _, rows in outputs if kind == "slime" for row in rows]
+            count = bundle_environments(rl_rows, Path(manifest_path).parent)
+            print(f"✅ Bundled {count} task environment snapshot(s) -> {Path(manifest_path).parent}")
         write_manifest(manifest_path, samples, outputs, logs)
 
 

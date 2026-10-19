@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # One-off: HF Qwen3.5-4B -> Megatron torch_dist, needed for slime --ref-load.
-set -euo pipefail
+set -xeuo pipefail
 MODEL_SIZE=${MODEL_SIZE:-4B}
-MODEL_PATH=${MODEL_PATH:-/data/user/mxubh/models/Qwen3.5/Qwen3.5-${MODEL_SIZE}}
-PROJECT_DIR=$(cd "${PROJECT_DIR:-$(dirname "${BASH_SOURCE[0]}")/../..}" && pwd)
+MODEL_PATH=/data/user/mxubh/models/Qwen3.5/Qwen3.5-${MODEL_SIZE}
+PROJECT_DIR=/data/user/mxubh/ToolAgent
 SLIME_DIR=${SLIME_DIR:-$PROJECT_DIR/slime}
 MEGATRON_LM_DIR=${MEGATRON_LM_DIR:-/data/user/mxubh/slime_build/Megatron-LM}
 export PYTHONPATH="${SLIME_DIR}:${MEGATRON_LM_DIR}:${PROJECT_DIR}"

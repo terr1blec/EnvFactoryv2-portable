@@ -63,7 +63,7 @@ Responses 以 `store: false` 调用，保留每轮完整 output，并在工具�
 
 `QWEN_CHECKPOINT` 必须包含本地 tokenizer，并与 SGLang 返回的 `model_path` 一致；服务需支持配置的上下文长度。Qwen3.5-35B-A3B 已在双 A100 上完成原三题实测，见 [与 DeepSeek 的合并结果及分析](output/runs/qwen35_iter6_pass4_0930/README.md)。
 
-Slime 与 verl RL JSONL 均可直接读取；输入也可使用加引号的 glob。新 Slime 数据的 `metadata.envs` 直接保存每个可用环境的 `{path, sha256}`，评测使用这些冻结文件并校验哈希，无需环境注册表。Python 工具代码必须随数据可访问，单个 JSONL 不包含整个可执行环境。旧数据仍可使用其记录的环境注册表。
+Slime 与 verl RL JSONL 均可直接读取；输入也可使用加引号的 glob。环境注册表与 Python 工具代码必须随数据可访问，单个 JSONL 不包含整个可执行环境。
 
 `evaldata/toolagent_slime_rl_20261014-1/` 已包含 121 条 train、7 条 val，以及全部 100 份注册表和 318 个环境快照。其 `task/...` 路径相对于数据包根目录；运行时设置 `TOOLAGENT_ROOT`，无需将任务目录复制到仓库根部：
 
