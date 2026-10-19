@@ -25,7 +25,8 @@ EnvGen.for_evolution(config).evolve(batch_folder)
 ## Storage
 
 Generation writes two places only:
-- `envs/`: the latest shared environments (`tools/`, `sketches/`, `research/`, `judges/`). During
+- `envs/`: the latest shared environments (`tools/`, `sketches/`, `research/`, `judges/`) and
+  per-environment publication histories (`evolution/<env>.json`). During
   a commit it also holds `envs/.pending_publication.json`, removed when the commit finishes or rolls back.
 - `tasks/<batch_id>/`: one folder per batch. Evolution's critique, diff, validation and traces go
   to `tasks/<batch_id>/logs/EnvEvo/`; the outcome goes to `run.json` under `evolution`. An offline
@@ -85,7 +86,7 @@ baseline and the candidate:
 - **No bypass.** No other read tool, called as the reference called it, without arguments, or with
   the tool's own arguments, still returns a lost distinctive value (free text, codes, amounts) for
   the same subject (DrinkingWater `list_sample_collections`). Name such tools in `tools` too.
-- An environment is decomposed at most once per run (`run_id` on its judge revisions).
+- An environment is decomposed at most once per run (`run_id` in its evolution history).
 - Parameters, write tools and the state schema never change, so saved worlds stay valid.
 - Saved references replay with result comparison skipped for the decomposed tool only, which must
   still succeed where it succeeded. The final state must still match, because read results never
@@ -149,8 +150,14 @@ reference's replay. So were new business rules: they change outcomes of old traj
   lock it can only be a dead committer's) or the next run_gen start. In run_gen, lifecycles on other
   environments evolve concurrently; those sharing an environment evolve one at a time, in finish order.
 - **Stale check.** It covers only the edited environment (registry entry, source, sketch, judge
-  record). A stale edit is `rejected`.
-- **History.** A publication keeps the original Judge admission and appends to `revisions` in
-  `envs/judges/<env>.json`. Rejections stay in their batch (`run.json` `evolution`, `logs/EnvEvo/decision.json`);
+  record and evolution history). A stale edit is `rejected`.
+- **History.** A publication keeps the original Judge admission/current validation in
+  `envs/judges/<env>.json` and appends to `revisions` in `envs/evolution/<env>.json`. Each revision
+  records the action and reason, publication timestamp, triggering batch name/path, before/after code
+  hashes, edit/run IDs and validation summary. Existing judge revisions move to the history on the
+  first successful publication. Source, history, judge, registry and batch outcome share the rollback
+  receipt; dry runs and rejected changes add no published history. This is a change record, not an
+  archive of source versions: historical tasks retain their frozen `tasks/<batch>/envs/` code.
+  Rejections stay in their batch (`run.json` `evolution`, `logs/EnvEvo/decision.json`);
   the critique sees the newest three on its environments (`earlier_rejections`) and the revise agent
   those on the environment it edits, so a rejected change is not resent.

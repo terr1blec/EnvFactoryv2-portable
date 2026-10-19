@@ -280,15 +280,24 @@ class EnvEvolution:
         summary = _validation_summary(report)
         source_path = Path(entry["path"]).resolve()
         judge_path = (config.judge_folder / f"{env}.json").resolve()
+        history_path = self._evolution_path(env).resolve()
         edit_id = uuid4().hex
         result = EvolutionResult("published", decision.reason, decision.action, [env], summary,
                                  {env: {"before": sha256_bytes(before), "after": sha256_bytes(candidate.source)}}, edit_id)
-        # The original admission and its Judge verdict stay; each publish appends its revision
+        # Keep admissions/current validation separate from the append-only publication history.
+        # Existing libraries migrate their judge revisions only on a successful publication.
         prior = json.loads(baseline_files[judge_path]) if baseline_files[judge_path] else {}
-        revision = {**candidate.admission, "action": decision.action, "trigger_batch": folder.name,
+        history = (json.loads(baseline_files[history_path]) if baseline_files[history_path]
+                   else {"env_name": env, "revisions": prior.get("revisions", [])})
+        revision = {"action": decision.action, "reason": decision.reason,
+                    "published_at": utc_now(), "trigger_batch": folder.name, "trigger_batch_path": str(folder),
+                    "before_sha256": sha256_bytes(before), "after_sha256": sha256_bytes(candidate.source),
                     "edit_id": edit_id, "run_id": run_id(), "validation": summary}
-        judge = {**prior, "registered": True, "code_sha256": sha256_bytes(candidate.source),
-                 "validation": summary, "revisions": [*prior.get("revisions", []), revision]}
+        history = {**history, "env_name": env, "revisions": [*history.get("revisions", []), revision]}
+        judge = {**{key: value for key, value in prior.items() if key != "revisions"},
+                 "registered": True, "code_sha256": sha256_bytes(candidate.source), "validation": summary}
+        run_path = folder / "run.json"
+        run_record = {**read_run_metadata(folder), "evolution": result.to_dict()}
 
         def stale(registry: dict) -> str:
             # Other environments may be registered meanwhile; only this one's files must be unchanged.
@@ -300,18 +309,22 @@ class EnvEvolution:
 
         refusal = commit(
             config.tool_folder, config.environment_config_path,
-            {source_path: candidate.source, judge_path: json_bytes(judge)},
+            {source_path: candidate.source, judge_path: json_bytes(judge), history_path: json_bytes(history),
+             run_path: json_bytes(run_record)},
             lambda registry: {**registry, env: {**entry, "code_sha256": sha256_bytes(candidate.source),
                                                 "run_id": run_id(), "admitted_at": utc_now()}},
             guard=stale, batch_folder=folder, edit_id=edit_id,
-            # Outcome persistence is part of publication, before receipt removal and agent-log writes.
-            on_written=lambda: merge_run_metadata(folder, durable=True, evolution=result.to_dict()),
         )
         return EvolutionResult("rejected", refusal, decision.action, validation=summary) if refusal else result
 
+    def _evolution_path(self, env: str) -> Path:
+        return self.config.tool_folder.parent / "evolution" / f"{env}.json"
+
     def _decomposed_this_run(self, env: str) -> bool:
-        judge = self.config.judge_folder / f"{env}.json"
-        revisions = json.loads(judge.read_text()).get("revisions", []) if judge.is_file() else []
+        history = self._evolution_path(env)
+        if not history.is_file():
+            history = self.config.judge_folder / f"{env}.json"
+        revisions = json.loads(history.read_text()).get("revisions", []) if history.is_file() else []
         return any(item.get("action") == "decompose" and item.get("run_id") == run_id() for item in revisions)
 
     def _frozen_environments(self, folder: Path):
@@ -329,8 +342,10 @@ class EnvEvolution:
                 continue
             sketch_bytes = sketch.read_bytes()
             judge = (self.config.judge_folder / f"{env}.json").resolve()
+            history = self._evolution_path(env).resolve()
             entries[env] = deepcopy(registry[env])
-            baseline[env] = {sketch.resolve(): sketch_bytes, judge: judge.read_bytes() if judge.is_file() else None}
+            baseline[env] = {sketch.resolve(): sketch_bytes, judge: judge.read_bytes() if judge.is_file() else None,
+                             history: history.read_bytes() if history.is_file() else None}
             environments[env] = {"source": snapshot.read_text(), "sketch": json.loads(sketch_bytes)}
         return environments, entries, baseline
 

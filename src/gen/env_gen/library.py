@@ -26,7 +26,7 @@ def json_bytes(value) -> bytes:
 
 
 def pending_receipt(tool_folder) -> Path:
-    """The only library file besides environments; it exists only during a commit."""
+    """A rollback receipt that exists only during a library commit."""
     return Path(tool_folder).parent / ".pending_publication.json"
 
 
@@ -72,10 +72,13 @@ def library_lock(tool_folder):
 
 def _restore(receipt: dict, registry_path: Path, tool_folder: Path) -> None:
     prepared = []
+    batch_run = ((Path(receipt["batch_folder"]) / "run.json").resolve()
+                 if receipt.get("batch_folder") else None)
     # Validate every restore target and every backup before writing anything.
     for entry in receipt["files"]:
         path = Path(entry["path"]).resolve()
-        if path != registry_path.resolve() and not path.is_relative_to(tool_folder.resolve().parent):
+        if (path not in (registry_path.resolve(), batch_run)
+                and not path.is_relative_to(tool_folder.resolve().parent)):
             raise ValueError(f"Invalid recovery destination: {path}")
         value = None if entry["before"] is None else base64.b64decode(entry["before"], validate=True)
         if value is not None and sha256_bytes(value) != entry["before_sha256"]:
@@ -120,12 +123,12 @@ def recover_pending_publication(environment_config_path, tool_folder="envs/tools
 def commit(
     tool_folder, registry_path, files: dict[Path, bytes], update_registry: Callable[[dict], dict], *,
     guard: Optional[Callable[[dict], str]] = None, batch_folder: Optional[Path] = None,
-    on_written: Optional[Callable[[], None]] = None, edit_id: Optional[str] = None,
+    edit_id: Optional[str] = None,
 ) -> str:
     """Write ``files`` and the updated registry together under the library lock; return "" or the guard's refusal.
 
-    ``guard`` sees the current registry under the lock; ``on_written`` runs before the receipt is removed,
-    so a failure there rolls everything back.
+    ``guard`` sees the current registry under the lock. Include the batch outcome in ``files`` so it
+    shares the same rollback receipt as the source, history and admission records.
     """
     tool_folder, registry_path = Path(tool_folder), Path(registry_path).resolve()
     with library_lock(tool_folder) as locked:
@@ -155,8 +158,6 @@ def commit(
         try:
             for path, value in replacements.items():
                 atomic_bytes(path, value)
-            if on_written:
-                on_written()
             pending.unlink()
             _sync_directory(pending.parent)
         except BaseException:
