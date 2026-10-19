@@ -491,7 +491,7 @@ def _rl_json(value, default):
 def _rl_envs(raw):
     """The environment names a row's tools are drawn from."""
     envs = (raw.get('metadata') or {}).get('envs') or []
-    return [str(e) for e in envs] if isinstance(envs, list) else []
+    return [str(e) for e in envs] if isinstance(envs, (list, dict)) else []
 
 
 def _rl_gold_calls(raw):
@@ -555,7 +555,7 @@ def validate_rl_row(raw, prompt, envs, gold_calls, metadata):
     initial = metadata.get('initial_state')
     if not isinstance(initial, dict) or not initial:
         warnings.append('initial_state is not a non-empty JSON object')
-    elif envs and set(initial) != set(envs):
+    elif envs and not set(envs).issubset(initial):
         warnings.append('envs and initial_state disagree on which environments are present')
     if not isinstance(metadata.get('final_state'), dict):
         warnings.append('final_state is not a JSON object — the state reward has nothing to compare')

@@ -1,0 +1,126 @@
+# Training evaluation
+
+Slime calls `src.eval.eval_rollout.eval_rollout` before training and at the
+launcher's evaluation interval. Training rows still load their own frozen tool
+environments. Evaluation builds an independent benchmark dataset and tool manager;
+it never selects environments from the training dataset or shared registry.
+
+## AutomationBench
+
+The default configuration in `configs/slime/slime_config.yaml` selects
+[AutomationBench](https://github.com/zapier/AutomationBench) at commit
+`4a8e1061254004d9dac807054eed33fad7d1ff14`, with `verifiers==0.2.1` for its official
+tool-schema conversion. We retain the upstream task builders, simulated world,
+tools, and executable assertions. The six public domains (sales, marketing,
+operations, support, finance, and HR) supply 600 tasks. `simple` is an optional
+200-task diagnostic domain, excluded from the default score.
+
+The `api` tool mode exposes `api_search`, `api_fetch`, and `base64_encode`, matching
+the upstream CLI default. Endpoint documentation is part of the tool response, so
+evaluation does not apply the training tool-response truncation limit. Each task
+receives one greedy model rollout with up to 50 interaction rounds. Context and
+generated-token limits remain the launcher's `--eval-max-context-len` and
+`--eval-max-response-len` settings.
+The round limit counts model responses, matching the pinned upstream runner:
+calls emitted on the last permitted response are recorded as attempts but are
+not executed. At a budget stop, native assertions still grade the world produced
+by earlier executed calls; truncation is reported separately.
+
+Tools run against an isolated in-memory world. Reward uses deterministic Python
+assertions, including the upstream treatment of assertions satisfied initially;
+it does not call an LLM judge. The adapter grades the world actually produced by
+executed calls, so a recorded but unexecuted last call cannot receive credit.
+The tool worker has model credentials removed and network access blocked.
+Upstream optional ChatGPT helper tools use their offline simulated behavior under
+this protocol. Model inference itself still runs through the configured SGLang
+service, as it does for training.
+
+The primary metric is strict task completion (`task_completed_correctly`);
+partial credit and per-domain results help diagnose failures. Runtime/evaluator
+errors are reported separately from model task failures. Keep the benchmark
+revision, tool mode, domains, seed, response/context limits, round limit, and
+sampling settings fixed when comparing checkpoints. These are public development
+scores; the official leaderboard uses a separate private task set.
+
+By default, `eval_fail_on_error: true` aborts an evaluation containing ungraded
+tasks instead of publishing a misleading model score. For diagnosis only, setting
+it to `false` retains the attempted-task denominator and reports the ungraded
+count and rate explicitly.
+
+## Install and launch
+
+AutomationBench requires Python 3.13 while the Slime environment may use 3.12.
+Its worker runs in a separate CPU environment; installing it does not upgrade the
+training interpreter or install a second GPU training stack.
+
+```bash
+# Example if the cluster uses Conda and has no Python 3.13 interpreter:
+conda create -n automationbench-bootstrap python=3.13
+EVAL_PYTHON_BIN="$(conda run -n automationbench-bootstrap python -c 'import sys; print(sys.executable)')" \
+  bash scripts/eval/setup_automationbench.sh
+
+# Or use any existing Python 3.13 interpreter directly:
+EVAL_PYTHON_BIN=python3.13 bash scripts/eval/setup_automationbench.sh
+```
+
+The setup script clones a clean pinned checkout at `../AutomationBench`, creates
+its `.venv/`, installs upstream dependencies, and writes an installed-package
+snapshot to `.venv/toolagent-requirements.freeze.txt`. It refuses to overwrite an
+existing checkout at another revision or one with modified or untracked source files. Set
+`AUTOMATIONBENCH_ROOT` and `AUTOMATIONBENCH_VENV` before setup to choose other
+locations; export the `AUTOMATIONBENCH_ROOT` and `TOOLAGENT_EVAL_PYTHON` paths printed
+afterward when launching training.
+
+For a cluster without internet access, transfer a clean checkout including its
+Git metadata and the required Python 3.13 wheels first. Setup honors pip's
+`PIP_NO_INDEX=1` and `PIP_FIND_LINKS=/shared/wheels` settings for offline installation.
+
+```bash
+export AUTOMATIONBENCH_ROOT=/shared/benchmarks/AutomationBench
+export TOOLAGENT_EVAL_PYTHON=/shared/benchmarks/AutomationBench/.venv/bin/python
+bash scripts/slime/run_grpo.sh
+```
+
+These absolute paths must exist on every Ray node. The benchmark checkout and
+runtime stay on shared storage rather than being included in Ray's project
+upload. The launchers check the runtime before starting Ray or creating training
+artifacts. They do not install benchmark packages automatically.
+
+The YAML options `eval_automationbench_root` and `eval_python` override these
+environment variables when explicitly set. `eval_domains`, `eval_ratio`,
+`eval_samples`, and `eval_seed` control a reproducible evaluation subset.
+The ratio applies within each domain; `eval_samples` caps the total after the
+selected domains are interleaved. The default evaluates all 600 public tasks.
+`eval_max_concurrent` bounds concurrent benchmark rollouts; the default is 32.
+
+## Add a benchmark
+
+`src/eval/backend.py` dispatches built-in benchmark names and supports an explicit
+`eval_backend: your_package.benchmark_backend` module in custom configuration.
+Keep benchmark-specific dataset loading, tool state, and scoring in that module.
+The common rollout layer handles model generation and concurrency.
+
+Implement the same three operations as the built-in backends:
+
+- `build_eval_rows(args)` constructs prompts, hidden labels, and replay metadata.
+- `create_eval_manager(args, metadata)` creates an isolated tool manager for one task.
+- `grade_sample(args, sample, **kwargs)` returns the task score and diagnostics.
+
+Use the manager contract in `src/eval/base.py`, keep hidden assertions and initial
+state out of model-visible prompts, and score only calls that actually executed.
+Report infrastructure errors distinctly. Set a stable benchmark name in
+`eval_dataset`; adding a custom module does not require modifying the generator
+or Slime rollout code. BFCL v3 remains available through `eval_dataset: bfcl_v3`
+for historical comparisons, but is no longer the default.
+
+```yaml
+eval_dataset: my_benchmark
+eval_backend: my_package.evaluation.backend
+```
+
+Rows may set `eval_domain` for domain metrics and `eval_scored: false` for a
+diagnostic group excluded from the overall benchmark score. A grader returns
+`score`, `success`, and `graded` in `[0, 1]`, with optional `partial_credit`.
+`graded: 0` denotes an evaluator failure, rather than an ordinary unsuccessful
+task. The default `eval_fail_on_error: true` prevents publishing a checkpoint
+score when such failures occur.

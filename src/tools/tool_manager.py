@@ -2,8 +2,10 @@
 
 from contextlib import contextmanager
 from copy import deepcopy
+from collections import OrderedDict
 import ast
 import ctypes
+import hashlib
 import inspect
 import json
 import logging
@@ -11,11 +13,11 @@ import os
 import re
 import signal
 import threading
-from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel
+from src.utils.data_root import resolve_data_path
 
 from .tool_schema import OpenAIFunctionToolSchema
 from .tool_validation import release_module, validate_env_file
@@ -147,10 +149,11 @@ class ToolManager:
         logger.info(f"✅ Load {loaded} / {len(servers)} {kind}server(s) from {config_path}.")
         return bundled
 
-    def register_server(self, server_name: str, server_path: str) -> bool:
+    def register_server(self, server_name: str, server_path: str, *, source_code: bytes | None = None) -> bool:
         """Register a tool server."""
         try:
-            result = validate_env_file(server_name, server_path, check_determinism=self._check_determinism)
+            result = validate_env_file(server_name, server_path, check_determinism=self._check_determinism,
+                                       source_code=source_code)
         except Exception as e:
             logger.warning(f"❌ Fail to load server {server_name}: {e}")
             return False
@@ -164,7 +167,7 @@ class ToolManager:
             "database_schema": result.database_schema,
             "module": result.module,
             "path": str(server_path),
-            "source_code": Path(server_path).read_bytes(),
+            "source_code": result.source_code,
         }
 
         # Register tool schemas
@@ -561,11 +564,53 @@ class ToolManager:
         self.shutdown()
 
 
-@lru_cache(maxsize=None)
-def get_tool_manager(server_config_path: str) -> ToolManager:
-    """Return a process-wide cached ToolManager for a registry path.
+_SNAPSHOT_MANAGERS: OrderedDict = OrderedDict()
+_SNAPSHOT_MANAGER_LOCK = threading.Lock()
+_SNAPSHOT_CACHE_SIZE = 32
 
-    Servers/schemas are static and shared; only clients are per-rollout, so a
-    single manager is reused across all rollouts in a worker process.
+
+def get_snapshot_tool_manager(envs: dict) -> ToolManager:
+    """Load only a row's active frozen environments, checked by path and source hash.
+
+    Managers share immutable code and schemas; each rollout owns separate clients.
+    Verify every file even on cache hits, so changed snapshots cannot hide behind a
+    previously loaded version. Eviction releases only the cache's reference: live
+    rollouts may still be using that manager.
     """
-    return ToolManager(server_config_path)
+    if not isinstance(envs, dict) or not envs:
+        raise ValueError("Snapshot envs must be a nonempty mapping of environment bindings.")
+    sources, names = [], set()
+    for name, binding in envs.items():
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", name) or name.lower() in names:
+            raise ValueError(f"Invalid or duplicate snapshot environment name: {name!r}")
+        names.add(name.lower())
+        if not isinstance(binding, dict):
+            raise ValueError(f"{name} snapshot binding must contain path and sha256.")
+        path, digest = binding.get("path"), binding.get("sha256")
+        if (not isinstance(path, str) or not path.strip() or not isinstance(digest, str)
+                or not re.fullmatch(r"[0-9a-fA-F]{64}", digest)):
+            raise ValueError(f"{name} snapshot binding must contain path and a SHA-256 hash.")
+        resolved = str(Path(resolve_data_path(path)).resolve())
+        source = Path(resolved).read_bytes()
+        if hashlib.sha256(source).hexdigest() != digest.lower():
+            raise ValueError(f"{name} snapshot SHA-256 mismatch: {resolved}")
+        sources.append((name, resolved, digest.lower(), source))
+    sources.sort(key=lambda item: item[0])
+    key = tuple((name, path, digest) for name, path, digest, _ in sources)
+    with _SNAPSHOT_MANAGER_LOCK:
+        if key in _SNAPSHOT_MANAGERS:
+            _SNAPSHOT_MANAGERS.move_to_end(key)
+            return _SNAPSHOT_MANAGERS[key]
+        manager = ToolManager(check_determinism=False, builtin_config_path="")
+        try:
+            for name, path, _, source in sources:
+                if (not manager.register_server(name, path, source_code=source)
+                        or not manager._servers[name]["tool_names"]):
+                    raise ValueError(f"Cannot load frozen environment {name}: {path}")
+        except BaseException:
+            manager.shutdown()
+            raise
+        _SNAPSHOT_MANAGERS[key] = manager
+        if len(_SNAPSHOT_MANAGERS) > _SNAPSHOT_CACHE_SIZE:
+            _SNAPSHOT_MANAGERS.popitem(last=False)
+        return manager

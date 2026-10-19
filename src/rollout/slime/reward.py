@@ -60,12 +60,14 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
 
     if _is_eval_sample(sample):
         try:
-            result = grade_eval_sample(args, sample)
+            # Benchmark simulators/checkers can block; keep the rollout event loop free.
+            result = await asyncio.to_thread(grade_eval_sample, args, sample)
             if inspect.isawaitable(result):
                 return await result
             return result
         except Exception as e:
             logger.warning(f"⚠️ Eval reward failed for sample {sample.index}: {e}")
+            sample.metadata["eval_error"] = f"{type(e).__name__}: {e}"
             return dict(_ZERO_REWARD)
 
     extra_info = _extra_info(sample)

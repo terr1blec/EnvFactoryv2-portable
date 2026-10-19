@@ -1,46 +1,11 @@
 #!/usr/bin/env bash
 # PPO | Qwen3.5 (Dense + MoE) | slime + Megatron + SGLang | multi-turn tool agent.
 
-set -xeuo pipefail
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
-# slime leaves sglang/ray processes behind on a hard kill.
-pkill -9 sglang || true
-sleep 3
-ray stop --force || true
-pkill -9 ray || true
-pkill -9 python || true
-sleep 3
-pkill -9 ray || true
-pkill -9 python || true
-
-export PYTHONUNBUFFERED=1
-export HF_HUB_OFFLINE=1
-export RAY_RUNTIME_ENV_IGNORE_GITIGNORE=1
-unset ROCR_VISIBLE_DEVICES HIP_VISIBLE_DEVICES
-unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
-
-export TRITON_CACHE_DIR="/tmp/triton_cache_mxubh"
-rm -rf "$TRITON_CACHE_DIR"; mkdir -p "$TRITON_CACHE_DIR"
-
-module load gcc/11.5 || true
-
-########################### user-adjustable ###########################
-# Project paths
-PROJECT_DIR="$PWD"
-SLIME_DIR="$PROJECT_DIR/slime"
-MEGATRON_LM_DIR=/mnt/public/dengheyuan/project/Megatron-LM
-
-# Experiment and model
-MODEL_SIZE=35B-A3B
-MODEL_PATH=/mnt/public/dengheyuan/models/Qwen3.5-${MODEL_SIZE}
-project_name=ToolAgent3.5-${MODEL_SIZE}
-experiment_name=${project_name}-slime-ppo-exp7
-ckpt_dir="$PROJECT_DIR/slime_checkpoints"
-
-# Cluster
-NNODES=1
-NGPUS_PER_NODE=8
-MASTER_ADDR=127.0.0.1
+project_name=${PROJECT_NAME:-ToolAgent3.5-${MODEL_SIZE}}
+experiment_name=${EXPERIMENT_NAME:-${project_name}-ppo-$(date -u +%Y%m%dT%H%M%SZ)}
 
 # Model parallelism and memory
 OFFLOAD_OPTIMIZER=0
@@ -53,10 +18,8 @@ case ${MODEL_SIZE} in
     *) echo "Unknown MODEL_SIZE: ${MODEL_SIZE}" >&2; exit 1 ;;
 esac
 
-# Data and configs
-train_files="$PROJECT_DIR/data/rl/toolagent_slime_rl.jsonl"
-custom_config="$PROJECT_DIR/configs/slime/slime_config.yaml"
-megatron_config="$PROJECT_DIR/configs/slime/megatron_roles.yaml"
+megatron_config=${MEGATRON_CONFIG:-$PROJECT_DIR/configs/slime/megatron_roles.yaml}
+case "$megatron_config" in /*) ;; *) megatron_config="$PROJECT_DIR/$megatron_config" ;; esac
 
 # Rollout and batching
 rollout_batch_size=64
@@ -105,22 +68,11 @@ debug_train_data_path="$PROJECT_DIR/log_rollout/${experiment_name}/train_data/{r
 
 ############################### validation ###############################
 # Read-only: nothing is created on disk until every check below has passed.
-die() { echo "❌ $*" >&2; exit 1; }
 
 WORLD_SIZE=$((NNODES * NGPUS_PER_NODE))
 base_save="${ckpt_dir}/${experiment_name}"
 model_script="${SLIME_DIR}/scripts/models/qwen3.5-${MODEL_SIZE}.sh"
 
-[ -f "${SLIME_DIR}/train.py" ] || die "slime submodule missing at ${SLIME_DIR}; run: git submodule update --init --recursive"
-[ -f "${model_script}" ] || {
-   echo "Available MODEL_SIZE values:" >&2
-   ls "${SLIME_DIR}/scripts/models/" | grep '^qwen3\.5-' | sed 's/^qwen3\.5-/  /; s/\.sh$//' >&2 || true
-   die "no slime model definition for MODEL_SIZE=${MODEL_SIZE} at ${model_script}"
-}
-[ -d "${MODEL_PATH}" ] || die "HF checkpoint not found at ${MODEL_PATH}"
-[ -d "${MODEL_PATH}_torch_dist" ] || die "torch_dist checkpoint not found at ${MODEL_PATH}_torch_dist (--ref-load); convert it first, see scripts/slime/convert/"
-[ -f "${train_files}" ] || die "train file not found at ${train_files}"
-[ -f "${custom_config}" ] || die "custom config not found at ${custom_config}"
 [ -f "${megatron_config}" ] || die "megatron role config not found at ${megatron_config}"
 
 # Megatron needs WORLD_SIZE divisible by TP*CP*PP.
@@ -138,34 +90,35 @@ model_script="${SLIME_DIR}/scripts/models/qwen3.5-${MODEL_SIZE}.sh"
 # global_batch_size is an integer division, so a non-divisible product would silently drop trajectories.
 [ $((rollout_batch_size * n_samples_per_prompt % num_steps_per_rollout)) -eq 0 ] || die "num_steps_per_rollout ${num_steps_per_rollout} does not divide rollout_batch_size*n_samples_per_prompt = $((rollout_batch_size * n_samples_per_prompt))"
 
-# Render the critic's __RUN_DIR__ overrides once; setup below writes this same string to disk.
-critic_yaml=$(sed "s|__RUN_DIR__|${base_save%/}|g" "${megatron_config}")
-for key in save load; do
-   critic_path=$(printf '%s\n' "${critic_yaml}" | grep -oP "^\s*${key}:\s*\K\S+" || true)
-   # Critic must override save/load, or it deepcopies the actor's and both write the same directory.
-   [ -n "${critic_path}" ] || die "megatron_roles.yaml must override the critic's '${key}'"
-   # Path must be absolute -- relative paths resolve against the ray worker's ephemeral runtime-env dir.
-   case "${critic_path}" in /*) ;; *) die "critic ${key} '${critic_path}' must be absolute" ;; esac
-   # Path must not collide with the actor's own save/load directory.
-   [ "${critic_path%/}" != "${base_save%/}" ] || die "critic ${key} '${critic_path}' collides with the actor's --${key}"
-   # Path must be scoped to this experiment, not a stale name reused from a previous run.
-   case "${critic_path}" in *"${experiment_name}"*) ;; *) die "critic ${key} '${critic_path}' does not contain '${experiment_name}'; use the __RUN_DIR__ placeholder" ;; esac
-done
+# Render and validate the critic paths against this launch's resolved settings.
+critic_yaml=$("$PYTHON_BIN" - "$megatron_config" "$base_save" "$num_critic_only_steps" "$num_steps_per_rollout" <<'PY_CONFIG'
+import sys
+from pathlib import Path
+import yaml
 
-# num_critic_only_steps (rollouts) must outlast the critic's lr warmup (optimizer steps), or the actor unfreezes against an untrained critic and EOS gets suppressed.
-critic_warmup=$(printf '%s\n' "${critic_yaml}" | grep -oP '^\s*lr_warmup_iters:\s*\K\S+' || echo 0)
-critic_warmup_rollouts=$(( (critic_warmup + num_steps_per_rollout - 1) / num_steps_per_rollout ))
-[ "${num_critic_only_steps}" -gt "${critic_warmup_rollouts}" ] || die "num_critic_only_steps (${num_critic_only_steps} rollouts) must exceed the critic's lr warmup (${critic_warmup} iters / ${num_steps_per_rollout} = ${critic_warmup_rollouts} rollouts)"
+source, run_dir, critic_only, steps = sys.argv[1:]
+config = yaml.safe_load(Path(source).read_text())
+critics = [entry for entry in config["megatron"] if entry.get("role") == "critic"]
+if len(critics) != 1:
+    raise SystemExit("Megatron config must declare exactly one critic.")
+overrides = critics[0]["overrides"]
+base = Path(run_dir).resolve()
+for key in ("save", "load"):
+    value = str(overrides.get(key, "")).replace("__RUN_DIR__", str(base))
+    path = Path(value)
+    if not value or not path.is_absolute() or not path.resolve().is_relative_to(base) or path.resolve() == base:
+        raise SystemExit(f"Critic {key} must be an absolute child of {base}; use __RUN_DIR__/critic.")
+    overrides[key] = value
+warmup_rollouts = (int(overrides.get("lr_warmup_iters", 0)) + int(steps) - 1) // int(steps)
+if int(critic_only) <= warmup_rollouts:
+    raise SystemExit("num_critic_only_steps must exceed the critic warmup in rollout steps.")
+print(yaml.safe_dump(config, sort_keys=False))
+PY_CONFIG
+)
 
 ################################## setup ##################################
-SLIME_PYTHONPATH="${PROJECT_DIR}:${SLIME_DIR}:${MEGATRON_LM_DIR}"
-export PYTHONPATH="${SLIME_PYTHONPATH}:${PYTHONPATH:-}"
+prepare_launch
 
-NVLINK_COUNT=$(nvidia-smi topo -m 2>/dev/null | grep -o 'NV[0-9][0-9]*' | wc -l)
-if [ "$NVLINK_COUNT" -gt 0 ]; then HAS_NVLINK=1; else HAS_NVLINK=0; fi
-echo "HAS_NVLINK: $HAS_NVLINK (detected $NVLINK_COUNT NVLink references)"
-
-# Defines MODEL_ARGS.
 source "${model_script}"
 
 # Timestamped dir per launch, so the config a checkpoint was produced under travels with it; resumes add a dir, never overwrite.
@@ -180,7 +133,7 @@ printf '%s\n' "${critic_yaml}" > "${megatron_config}"
 ################################ arguments ################################
 CKPT_ARGS=(
    --hf-checkpoint "${MODEL_PATH}"
-   --ref-load "${MODEL_PATH}_torch_dist"
+   --ref-load "${REF_LOAD}"
    --load "${base_save}"
    --save "${base_save}"
    --save-interval ${save_interval}
@@ -328,28 +281,7 @@ TRAIN_ARGS=(
    "$@"
 )
 
-RUNTIME_ENV_JSON=$(cat <<EOF_JSON
-{
-  "working_dir": "${PROJECT_DIR}",
-  "excludes": ["/.git", "/slime", "/verl", "/data", "/checkpoints", "/checkpoints_slime", "/slime_checkpoints",
-               "/sft_checkpoints", "/tensorboard_log", "/log", "/logs", "/log_rollout",
-               "/log_validation", "/outputs", "/wandb", "**/__pycache__", "*.log",
-               "/envs/judges", "/envs/research", "/envs/sketches"],
-  "env_vars": {
-    "PYTHONPATH": "${SLIME_PYTHONPATH}",
-    "BFCL_EVAL_DATA_DIR": "${PROJECT_DIR}/data/bfcl_v3",
-    "CUDA_DEVICE_MAX_CONNECTIONS": "1",
-    "NCCL_NVLS_ENABLE": "0",
-    "HF_HUB_OFFLINE": "1",
-    "PYTHONUNBUFFERED": "1",
-    "TENSORBOARD_DIR": "${TENSORBOARD_DIR}",
-    "LOGGING_LEVEL": "INFO",
-    "SGLANG_ENABLE_LOGITS_PROCESSER_CHUNK": "1",
-    "SGLANG_LOGITS_PROCESSER_CHUNK_SIZE": "1024"
-  }
-}
-EOF_JSON
-)
+RUNTIME_ENV_JSON=$(make_runtime_env ppo)
 
 ############################ config dump ############################
 printf '%s\n' "${TRAIN_ARGS[@]}" > "${config_dump_dir}/train_args.txt"
@@ -362,5 +294,5 @@ ray start --head --node-ip-address "${MASTER_ADDR}" \
 
 ray job submit --address="http://127.0.0.1:8265" \
    --runtime-env-json="${RUNTIME_ENV_JSON}" \
-   -- python3 "${SLIME_DIR}/train.py" \
+   -- "$PYTHON_BIN" "${SLIME_DIR}/train.py" \
    "${TRAIN_ARGS[@]}"

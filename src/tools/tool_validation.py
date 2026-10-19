@@ -49,10 +49,12 @@ class ToolValidationResult:
     tool_class: type
     database_schema: list
     tools: Dict[str, OpenAIFunctionToolSchema]
+    source_code: bytes
 
 
-def load_module_from_path(server_name: str, path: str):
-    """Load module from `.py` file."""
+def load_module_from_path(server_name: str, path: str, *, source_code: bytes | None = None):
+    """Execute captured source bytes, bypassing timestamp-based bytecode caches."""
+    source_code = Path(path).read_bytes() if source_code is None else source_code
     module_name = f"agent_tools.{server_name}_{next(_load_counter)}"
     spec = importlib.util.spec_from_file_location(module_name, path)
     if spec is None or spec.loader is None:
@@ -60,7 +62,7 @@ def load_module_from_path(server_name: str, path: str):
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     try:
-        spec.loader.exec_module(module)
+        exec(compile(source_code, str(path), "exec"), module.__dict__)
     except BaseException:
         sys.modules.pop(spec.name, None)
         raise
@@ -236,13 +238,13 @@ def _dotted_name(node) -> str:
     parts.append(node.id)
     return ".".join(reversed(parts))
 
-def _check_determinism(tool_class, path: str) -> List[str]:
+def _check_determinism(tool_class, source_code: bytes) -> List[str]:
     """Static nondeterministic-call scan plus determinism checks."""
     errors: List[str] = []
 
     # Static scan: nondeterminism stable within a process but varying across processes (e.g. `hash()`).
     try:
-        tree = ast.parse(Path(path).read_text(encoding="utf-8"))
+        tree = ast.parse(source_code)
     except Exception:
         tree = None
     seen = set()
@@ -294,23 +296,27 @@ def validate_env_file(
     *,
     check_determinism: bool = True,
     max_tools: Optional[int] = None,
+    source_code: bytes | None = None,
 ) -> ToolValidationResult:
     """Validate environment file from `.py`"""
     # Load module and attributes; an import-time exception is a defect in the generated code
     if not Path(path).is_file():
         raise ImportError(f"Cannot load module from {path}")
+    source_code = Path(path).read_bytes() if source_code is None else source_code
     try:
-        module = load_module_from_path(server_name, path)
+        module = load_module_from_path(server_name, path, source_code=source_code)
     except Exception as e:
         raise ToolValidationError([f"Importing the module raised {type(e).__name__}: {e}{_where(e, path)}"]) from e
     try:
-        return _validate_module(module, path, check_determinism=check_determinism, max_tools=max_tools)
+        return _validate_module(module, path, source_code=source_code,
+                                check_determinism=check_determinism, max_tools=max_tools)
     except BaseException:
         release_module(module) # A rejected file's module must not outlive its check
         raise
 
 
-def _validate_module(module, path: str, *, check_determinism: bool, max_tools: Optional[int]) -> ToolValidationResult:
+def _validate_module(module, path: str, *, source_code: bytes, check_determinism: bool,
+                     max_tools: Optional[int]) -> ToolValidationResult:
     tool_class, database_schema = _require_attrs(module)
 
     # Check consistency
@@ -347,10 +353,10 @@ def _validate_module(module, path: str, *, check_determinism: bool, max_tools: O
 
     # Check for nondeterministic behaviors
     if check_determinism:
-        errors += _check_determinism(tool_class, path)
+        errors += _check_determinism(tool_class, source_code)
 
     # Raise on errors
     if errors:
         raise ToolValidationError(errors)
 
-    return ToolValidationResult(module, tool_class, database_schema, built_tools)
+    return ToolValidationResult(module, tool_class, database_schema, built_tools, source_code)

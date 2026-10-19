@@ -2,7 +2,20 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import Any, Awaitable, Protocol
+
+
+EvalRow = tuple[list[dict], dict, dict]
+
+
+class EvalBackend(Protocol):
+    """A benchmark module supplies these three functions; no registry subclass needed."""
+
+    def build_eval_rows(self, args: Any) -> list[EvalRow]: ...
+
+    def create_eval_manager(self, args: Any, metadata: dict) -> "EvalManager": ...
+
+    def grade_sample(self, args: Any, sample: Any, **kwargs: Any) -> dict | Awaitable[dict]: ...
 
 
 class EvalManager(Protocol):
