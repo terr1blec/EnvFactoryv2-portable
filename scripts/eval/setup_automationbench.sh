@@ -32,7 +32,8 @@ if [ ! -x "$AUTOMATIONBENCH_VENV/bin/python" ]; then
 fi
 eval_python="$AUTOMATIONBENCH_VENV/bin/python"
 "$eval_python" -I -c 'import sys; assert (3, 13) <= sys.version_info < (3, 14), "The existing evaluation venv must use Python 3.13."'
-"$eval_python" -m pip install -e "$AUTOMATIONBENCH_ROOT" 'verifiers==0.2.1'
+# Upstream's uv.lock pins openai-agents, which renders the tool schemas; follow it, not pip's newest.
+"$eval_python" -m pip install -c "$PROJECT_DIR/scripts/eval/automationbench-constraints.txt" -e "$AUTOMATIONBENCH_ROOT" 'verifiers==0.2.1'
 "$eval_python" -I -c 'import automationbench.runner, datasets; from importlib.metadata import version; assert version("verifiers") == "0.2.1"; print("AutomationBench runtime imports passed.")'
 "$eval_python" -m pip freeze > "$AUTOMATIONBENCH_VENV/toolagent-requirements.freeze.txt"
 
