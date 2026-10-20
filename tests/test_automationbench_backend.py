@@ -73,6 +73,34 @@ time.sleep(20)
         worker.request("close", session="stale")
 
 
+def test_invalid_unicode_from_the_model_is_cleaned_without_closing_the_worker(monkeypatch):
+    original = subprocess.Popen
+    script = '''import json,sys
+for line in sys.stdin:
+    request=json.loads(line)
+    print(json.dumps({"id":request["id"],"ok":True,"result":request}),flush=True)
+'''
+    monkeypatch.setattr(backend.subprocess, "Popen", lambda command, **kwargs: original([sys.executable, "-c", script], **kwargs))
+    worker = backend._Worker(backend._configuration(SimpleNamespace(eval_worker_timeout=5)))
+    try:
+        # A split surrogate pair is rejoined, a lone one replaced, and the shared worker stays open.
+        split, lone = chr(0xD83D) + chr(0xDE00), chr(0xD83D)
+        echoed = worker.request("call", calls=[{"name": "send", "arguments": f'{{"text": "hi {split} and {lone}"}}'}])
+        assert echoed["calls"][0]["arguments"] == '{"text": "hi ' + chr(0x1F600) + ' and ' + chr(0xFFFD) + '"}'
+        assert worker.request("close", session="s")["command"] == "close"
+    finally:
+        worker.close()
+
+
+def test_worker_cleans_surrogate_escapes_before_tools_see_them():
+    from src.eval.automationbench import worker as runtime
+    server = runtime.Server.__new__(runtime.Server)
+    server.sessions = {"s": {"world": None, "executed_calls": 0}}
+    server.tools = {"echo": lambda text: text}
+    calls = [{"name": "echo", "arguments": '{"text": "a\\ud83d\\ude00b\\ud83d"}'}]
+    assert server.call("s", calls, ["echo"]) == ["a" + chr(0x1F600) + "b" + chr(0xFFFD)]
+
+
 @pytest.fixture(scope="module")
 def real_args():
     root = os.environ.get("AUTOMATIONBENCH_ROOT")

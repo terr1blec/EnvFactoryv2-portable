@@ -42,6 +42,17 @@ class OfflineViolation(RuntimeError):
     pass
 
 
+def _valid_unicode(value):
+    """Join split surrogate pairs and replace lone ones, which tools and UTF-8 output cannot carry."""
+    if isinstance(value, str):
+        return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    if isinstance(value, list):
+        return [_valid_unicode(item) for item in value]
+    if isinstance(value, dict):
+        return {_valid_unicode(key): _valid_unicode(item) for key, item in value.items()}
+    return value
+
+
 def _terminal_digest(terminal: dict) -> str:
     envelope = {key: value for key, value in terminal.items() if key != "terminal_sha256"}
     return hashlib.sha256(json.dumps(envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
@@ -202,8 +213,8 @@ class Server:
         for call in calls:
             name = call.get("name")
             try:
-                # StatefulToolEnv parses arguments before looking up the tool.
-                arguments = json.loads(call.get("arguments"))
+                # StatefulToolEnv parses arguments before looking up the tool; \ud800-style escapes must not reach it.
+                arguments = _valid_unicode(json.loads(call.get("arguments")))
                 if not isinstance(arguments, dict):
                     raise ValueError(
                         f"Expected tool arguments to be a dict, got {type(arguments).__name__}: {arguments}"

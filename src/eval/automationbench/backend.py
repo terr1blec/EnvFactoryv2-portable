@@ -71,6 +71,14 @@ class WorkerError(RuntimeError):
     """An evaluator/runtime failure, never a model failure or a passing task."""
 
 
+def _utf8(text: str) -> bytes:
+    """Encode a request, joining split surrogate pairs from model text and replacing lone ones with U+FFFD."""
+    try:
+        return text.encode()
+    except UnicodeEncodeError:
+        return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace").encode()
+
+
 class _Worker:
     def __init__(self, config: dict[str, Any]) -> None:
         self.config = config
@@ -165,9 +173,10 @@ class _Worker:
                 raise self._failure("AutomationBench worker is unavailable; existing task sessions cannot be resumed")
             self._sequence += 1
             request_id = self._sequence
+            # Serialize before the fail-closed block: an unsent request cannot have changed any world.
+            raw = _utf8(json.dumps({"id": request_id, "command": command, **payload}, ensure_ascii=False)) + b"\n"
             try:
                 deadline = time.monotonic() + self.config["timeout"]
-                raw = json.dumps({"id": request_id, "command": command, **payload}, ensure_ascii=False).encode() + b"\n"
                 self._write(raw, deadline)
                 result = json.loads(self._readline(deadline))
                 if result.get("id") != request_id:
