@@ -198,7 +198,9 @@ class Server:
         normalize = self.runtime["strip_none_values"]
         initial = normalize(info.get("initial_state", {}))
         info["assertions"] = [normalize(assertion) for assertion in info.get("assertions", [])]
-        world = self.runtime["WorldState"](**initial)
+        # Upstream builds the world from a deep copy; Pydantic shares nested
+        # containers, so in-place tool edits would also rewrite `initial`.
+        world = self.runtime["WorldState"](**copy.deepcopy(initial))
         world.meta.allowed_services = self.runtime["compute_allowed_services"](
             initial, info["assertions"], info.get("zapier_tools", []),
         )
@@ -246,16 +248,30 @@ class Server:
         # reconstructing that world would add a new validation rule and turn a
         # legitimate model outcome into an evaluator error.
         grading_state = {"world": state["world"], "info": state["info"], "initial_state": state["initial"]}
-        partial = self.runtime["partial_credit"](grading_state)
-        strict = self.runtime["task_completed_correctly"](grading_state)
+        rubric_errors = []
+
+        def score(function: str) -> float:
+            # Upstream verifiers' Rubric scores a raising reward function 0.0 and
+            # keeps the task in the denominator; one bad assertion is not an
+            # evaluator outage.
+            try:
+                return float(self.runtime[function](grading_state))
+            except Exception as exc:
+                rubric_errors.append(f"{function}: {type(exc).__name__}: {exc}")
+                return 0.0
+
+        partial = score("partial_credit")
+        strict = score("task_completed_correctly")
         native_grade = {
-            "score": float(strict),
-            "success": float(strict),
-            "partial_credit": float(partial),
+            "score": strict,
+            "success": strict,
+            "partial_credit": partial,
             "graded": 1,
-            "task_completed_correctly": float(strict),
+            "task_completed_correctly": strict,
             "assertion_results": grading_state.get("_assertion_results", []),
         }
+        if rubric_errors:
+            native_grade["rubric_errors"] = rubric_errors
         terminal = {
             "world": grading_state.get("_end_state") or state["world"].model_dump(mode="json"),
             "task_key": state["task"]["task_key"],

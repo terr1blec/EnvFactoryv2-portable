@@ -101,6 +101,24 @@ def test_worker_cleans_surrogate_escapes_before_tools_see_them():
     assert server.call("s", calls, ["echo"]) == ["a" + chr(0x1F600) + "b" + chr(0xFFFD)]
 
 
+def test_raising_assertion_scores_zero_without_failing_the_worker():
+    """Upstream verifiers' Rubric scores a raising reward function 0.0; the task stays graded."""
+    from src.eval.automationbench import worker as runtime
+
+    def partial_credit(state):
+        raise AttributeError("'NoneType' object has no attribute 'email'")
+
+    world = SimpleNamespace(model_dump=lambda mode: {"contacts": []})
+    server = runtime.Server.__new__(runtime.Server)
+    server.runtime = {"partial_credit": partial_credit,
+                      "task_completed_correctly": lambda state: float(state.get("partial_credit", 0.0) == 1.0)}
+    task = {"task_key": "sales:1", "task_contract_sha256": "a" * 64}
+    server.sessions = {"s": {"world": world, "task": task, "initial": {}, "info": {"assertions": []}, "executed_calls": 1}}
+    grade = server.close("s")["native_grade"]
+    assert (grade["score"], grade["partial_credit"], grade["graded"]) == (0.0, 0.0, 1)
+    assert grade["rubric_errors"] == ["partial_credit: AttributeError: 'NoneType' object has no attribute 'email'"]
+
+
 @pytest.fixture(scope="module")
 def real_args():
     root = os.environ.get("AUTOMATIONBENCH_ROOT")
