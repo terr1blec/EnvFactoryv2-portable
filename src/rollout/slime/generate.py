@@ -467,7 +467,9 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
 
             # Check the remaining context and response budgets.
             remaining_context = max_context_len - len(sample.tokens)
-            remaining_response = max_response_len - sample.effective_response_length # effective_response_length counts only trainable tokens and ignores tool responses
+            # Training shares one response budget per trajectory (effective_response_length counts only
+            # trainable tokens). Benchmarks bound each model call instead, as upstream harnesses do.
+            remaining_response = max_response_len if evaluation else max_response_len - sample.effective_response_length
             if remaining_context <= 0 or remaining_response <= 0:
                 sample.status = Sample.Status.TRUNCATED
                 break
