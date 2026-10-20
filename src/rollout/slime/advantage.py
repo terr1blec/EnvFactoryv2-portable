@@ -1,30 +1,8 @@
-"""Decoupled GAE with shift-only advantage centering for slime PPO
-(--custom-advantage-function-path).
+"""PPO GAE with action-token centering and Monte Carlo critic targets.
 
-The shield against the critic's *level* error — the one error a slime critic
-reliably makes (ppo-exp4: pass-1 value_loss equaled bias^2 with per-token
-variance ~0.03-0.09, i.e. the differential was learned almost perfectly while
-the level sat 0.4 below returns; ppo-exp6: response length tracked
-sign(values - returns) through three swings, because at lambda<1 the level
-error concentrates in the terminal ~1/(1-lambda) tokens where the EOS credit
-lives and a mean over thousands of tokens cannot touch it).
-
-As of ppo-exp7 the shield is the PAIR lambda=1 + shift-only centering: at
-gamma=1, lambda=1 the advantage is A_t = R - V_t, so a level error is UNIFORM
-across every token and the centering below cancels it exactly — EOS included.
-(exp4 ran lambda=1 uncentered and clone-collapsed on the uncancelled +0.4;
-exp5/6 ran lambda=0.95 + centering and left the terminal region exposed.)
-Centering: masked mean over action tokens, all-reduced across the DP-with-CP
-group, subtracted. Shift ONLY — the variance-rescaling half of
---normalize-advantages is what amplified exp3's critic noise into
-full-strength gradients, so it stays off.
-
-Actor advantages still honor args.lambd, so the lambda<1 regime remains
-available as a fallback (run_ppo.sh documents when). Critic regression targets
-stay unbiased Monte-Carlo returns (a second GAE pass at lambda=1, identical to
-the actor pass when args.lambd == 1; value-independent at gamma=1). The KL
-tensors in rollout_data are not mutated in place, so rollout/kl logs the raw
-KL. See docs/slime_exp.md Exp4/Exp6.
+Center advantages without variance scaling. With gamma=lambda=1, this removes
+uniform critic bias from every action token, including EOS. Context-parallel
+ranks reduce masked statistics together even when a rank has no action tokens.
 """
 
 import torch
@@ -72,21 +50,32 @@ def compute_decoupled_gae(args, rollout_data):
     total_lengths = rollout_data["total_lengths"]
     loss_masks = rollout_data["loss_masks"]
 
-    cp_rank = mpu.get_context_parallel_rank()
+    cp_size = mpu.get_context_parallel_world_size()
     token_rewards = []
-    for reward, k in zip(rewards, kl, strict=False):
+    for index, (reward, k) in enumerate(zip(rewards, kl, strict=True)):
         r = -args.kl_coef * k
-        if cp_rank == 0:
+        if cp_size == 1:
             r[-1] += reward
+        else:
+            from slime.backends.megatron_utils.cp_utils import get_logits_and_tokens_offset_with_cp
+
+            _, _, _, offsets = get_logits_and_tokens_offset_with_cp(total_lengths[index], response_lengths[index])
+            local_start = 0
+            for start, end in offsets:
+                # Padding can move the final real token away from CP rank zero.
+                if start <= total_lengths[index] - 1 < end:
+                    r[local_start + total_lengths[index] - 1 - start] += reward
+                local_start += end - start
         token_rewards.append(r)
 
     with torch.no_grad():
-        advantages, _ = get_advantages_and_returns_batch(
+        advantages, returns = get_advantages_and_returns_batch(
             total_lengths, response_lengths, values, token_rewards, args.gamma, args.lambd
         )
-        _, returns = get_advantages_and_returns_batch(
-            total_lengths, response_lengths, values, token_rewards, args.gamma, 1.0
-        )
+        if args.lambd != 1.0:
+            _, returns = get_advantages_and_returns_batch(
+                total_lengths, response_lengths, values, token_rewards, args.gamma, 1.0
+            )
 
         # Shift-only centering. The collective is unconditional: a CP rank can own
         # zero response tokens for a prompt-heavy sample, and skipping the
@@ -97,7 +86,7 @@ def compute_decoupled_gae(args, rollout_data):
             loss_masks,
             total_lengths,
             response_lengths,
-            mpu.get_context_parallel_world_size(),
+            cp_size,
             device,
         )
         flat_adv = (

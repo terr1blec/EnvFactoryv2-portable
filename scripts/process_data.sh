@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# Convert phase snapshots under task into RL train/val JSONL.
+# Export qualified phases and their frozen environments into a portable RL dataset.
 set -euo pipefail
 
-# UTF-8 so the ✅/⚠️ progress logs print on Windows (cp936/GBK) consoles.
 export PYTHONIOENCODING=utf-8
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$PROJECT_DIR"
+OUTPUT_DIR="${OUTPUT_DIR:-$PROJECT_DIR/data/rl}"
+if [ "$#" -eq 0 ]; then
+    set -- tasks
+fi
 
-# slime rows keep everything the rollout needs in `metadata`; --bundle_envs makes the export self-contained (TOOLAGENT_ROOT=data_v5/rl)
+# Pass one or more task roots, e.g. bash scripts/process_data.sh task tasks.
+# Each row names its own frozen files; TOOLAGENT_ROOT=OUTPUT_DIR resolves bundled paths.
+# Export all eligible phases into one training file, without a validation split.
 python -m src.data.process_data \
-    --raw_data_folder task \
-    --slime_output_train_path data_v5/rl/toolagent_slime_train.jsonl \
-    --slime_output_val_path data_v5/rl/toolagent_slime_val.jsonl \
+    --raw_data_folder "$@" \
+    --slime_output_train_path "$OUTPUT_DIR/toolagent_slime_train.jsonl" \
     --bundle_envs \
-    --train_val_split_ratio 0.95 \
+    --train_val_split_ratio 1.0 \
     --seed 42 \
     --shuffle
-
-# python -m src.data.process_data \
-#     --raw_data_folder task \
-#     --swift_sft_output_path data_v5/sft/toolagent.jsonl \
-#     --seed 42 \
-#     --shuffle

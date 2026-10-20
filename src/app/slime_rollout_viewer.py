@@ -311,7 +311,9 @@ def validate_sample(sample, reward, stats):
 
     if not metadata.get('rollout_state'):
         warnings.append('no rollout_state — the grade function scored the trace alone')
-    if not float(reward.get('graded', 0.0)) and metadata.get('grade_fcn'):
+    if float(reward.get('grader_error', 0.0)):
+        warnings.append('grade function crashed on this rollout — scored 0')
+    elif not float(reward.get('graded', 0.0)) and metadata.get('grade_fcn'):
         warnings.append('grade function present but the reward is not marked graded')
     if stats['num_parse_failures']:
         warnings.append(f"{stats['num_parse_failures']:.0f} malformed tool call(s)")
@@ -353,7 +355,9 @@ def summarize_sample(sample, position, group_size):
         pills.append(_pill('pill-bad', 'fa-ban', 'removed'))
     pills.append(_pill('pill-muted', 'fa-layer-group', f'group {sample_group(sample, position, group_size)}'))
     pills.append(_pill('pill-env', 'fa-screwdriver-wrench', f"{stats['num_tool_calls']:.0f} calls"))
-    if not float(reward.get('graded', 0.0)):
+    if float(reward.get('grader_error', 0.0)):
+        pills.append(_pill('pill-bad', 'fa-bug', 'grader crashed'))
+    elif not float(reward.get('graded', 0.0)):
         pills.append(_pill('pill-muted', 'fa-scale-balanced', 'rule reward'))
 
     query = ''

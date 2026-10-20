@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# Shared paths and Ray packaging for the two ToolAgent training launchers.
+
+die() { echo "$*" >&2; exit 1; }
+
+PROJECT_DIR=$(cd "${PROJECT_DIR:-$(dirname "${BASH_SOURCE[0]}")/../..}" && pwd)
+SLIME_DIR=${SLIME_DIR:-$PROJECT_DIR/slime}
+MEGATRON_LM_DIR=${MEGATRON_LM_DIR:-/data/user/mxubh/slime_build/Megatron-LM}
+MODEL_SIZE=${MODEL_SIZE:-4B}
+MODEL_PATH=${MODEL_PATH:-/data/user/mxubh/models/Qwen3.5/Qwen3.5-${MODEL_SIZE}}
+REF_LOAD=${REF_LOAD:-${MODEL_PATH}_torch_dist}
+train_files=${TRAIN_FILE:-$PROJECT_DIR/data/rl/toolagent_slime_train.jsonl}
+custom_config=${CUSTOM_CONFIG:-$PROJECT_DIR/configs/slime/slime_config.yaml}
+ckpt_dir=${CKPT_DIR:-$PROJECT_DIR/slime_checkpoints}
+PYTHON_BIN=${PYTHON_BIN:-python3}
+NNODES=${NNODES:-1}
+NGPUS_PER_NODE=${NGPUS_PER_NODE:-8}
+MASTER_ADDR=${MASTER_ADDR:-127.0.0.1}
+# These inputs are validated before launching and, for PPO, determine critic paths.
+for argument in "$@"; do
+    case "$argument" in
+        --hf-checkpoint|--hf-checkpoint=*|--ref-load|--ref-load=*|--load|--load=*|--save|--save=*|--prompt-data|--prompt-data=*|--custom-config-path|--custom-config-path=*|--megatron-config-path|--megatron-config-path=*|--actor-num-nodes|--actor-num-nodes=*|--actor-num-gpus-per-node|--actor-num-gpus-per-node=*|--num-gpus-per-node|--num-gpus-per-node=*|--rollout-num-gpus|--rollout-num-gpus=*)
+            die "Set MODEL_PATH, REF_LOAD, TRAIN_FILE, CUSTOM_CONFIG, MEGATRON_CONFIG, CKPT_DIR/EXPERIMENT_NAME or NNODES/NGPUS_PER_NODE in the environment instead of overriding $argument."
+            ;;
+    esac
+done
+
+for name in SLIME_DIR MEGATRON_LM_DIR MODEL_PATH REF_LOAD train_files custom_config ckpt_dir; do
+    case "${!name}" in /*) ;; *) printf -v "$name" '%s/%s' "$PROJECT_DIR" "${!name}" ;; esac
+done
+[ -f "$SLIME_DIR/train.py" ] || die "Slime submodule missing at $SLIME_DIR."
+[ -d "$MEGATRON_LM_DIR" ] || die "Megatron checkout not found at $MEGATRON_LM_DIR."
+[ -f "$SLIME_DIR/scripts/models/qwen3.5-${MODEL_SIZE}.sh" ] || die "Missing Slime model definition for $MODEL_SIZE."
+[ -d "$MODEL_PATH" ] || die "HF checkpoint not found at $MODEL_PATH."
+[ -d "$REF_LOAD" ] || die "Megatron reference checkpoint not found at $REF_LOAD; see scripts/slime/convert_ckpt.sh."
+[ -f "$train_files" ] || die "Training dataset not found at $train_files; run scripts/process_data.sh first."
+[ -f "$custom_config" ] || die "Custom config not found at $custom_config."
+TOOLAGENT_ROOT=${TOOLAGENT_ROOT:-$(dirname "$train_files")}
+case "$TOOLAGENT_ROOT" in /*) ;; *) TOOLAGENT_ROOT="$PROJECT_DIR/$TOOLAGENT_ROOT" ;; esac
+TOOLAGENT_ROOT=$(cd "$TOOLAGENT_ROOT" && pwd)
+export TOOLAGENT_ROOT
+case "$PYTHON_BIN" in */*) case "$PYTHON_BIN" in /*) ;; *) PYTHON_BIN="$PROJECT_DIR/$PYTHON_BIN" ;; esac ;; esac
+PYTHON_BIN=$(command -v "$PYTHON_BIN") || die "Python interpreter not found: $PYTHON_BIN."
+
+# Keep one implementation of benchmark setup and Ray path propagation.
+source "$(dirname "${BASH_SOURCE[0]}")/../eval/automationbench_launch.sh"
+
+# Read the forwarded values used by our preflight. Slime receives these same
+# arguments last, so checking only the defaults would validate a different run.
+validate_training_settings() {
+    PP_SIZE=1
+    EP_SIZE=${EP_SIZE:-1}
+    ETP_SIZE=${ETP_SIZE:-1}
+    local key name value prompt_overridden=0
+    while [ "$#" -gt 0 ]; do
+        key=${1%%=*}
+        case "$key" in
+            --tensor-model-parallel-size) name=TP_SIZE ;;
+            --context-parallel-size) name=CP_SIZE ;;
+            --pipeline-model-parallel-size) name=PP_SIZE ;;
+            --expert-model-parallel-size) name=EP_SIZE ;;
+            --expert-tensor-parallel-size) name=ETP_SIZE ;;
+            --max-tokens-per-gpu) name=MAX_TOKENS_PER_GPU ;;
+            --rollout-num-gpus-per-engine) name=ROLLOUT_GPUS_PER_ENGINE ;;
+            --rollout-max-context-len) name=max_context_length ;;
+            --rollout-max-response-len) name=max_response_length ;;
+            --rollout-max-prompt-len) name=max_prompt_length; prompt_overridden=1 ;;
+            --rollout-batch-size) name=rollout_batch_size ;;
+            --n-samples-per-prompt) name=n_samples_per_prompt ;;
+            --global-batch-size) name=global_batch_size ;;
+            --num-steps-per-rollout) name=num_steps_per_rollout ;;
+            --num-critic-only-steps) name=num_critic_only_steps ;;
+            *) shift; continue ;;
+        esac
+        case "$1" in
+            *=*) value=${1#*=} ;;
+            *) shift; [ "$#" -gt 0 ] || die "$key requires a value."; value=$1 ;;
+        esac
+        [[ "$value" =~ ^[0-9]+$ ]] || die "$key must be an integer."
+        printf -v "$name" '%s' "$((10#$value))"
+        shift
+    done
+    for name in NNODES NGPUS_PER_NODE TP_SIZE CP_SIZE PP_SIZE EP_SIZE ETP_SIZE MAX_TOKENS_PER_GPU ROLLOUT_GPUS_PER_ENGINE max_context_length max_response_length rollout_batch_size n_samples_per_prompt global_batch_size; do
+        value=${!name}
+        [[ "$value" =~ ^[1-9][0-9]*$ ]] || die "$name must be a positive integer."
+    done
+    [ $(((NNODES * NGPUS_PER_NODE) % (TP_SIZE * CP_SIZE * PP_SIZE))) -eq 0 ] || die "TP*CP*PP must divide NNODES*NGPUS_PER_NODE."
+    [ $(((NNODES * NGPUS_PER_NODE) % (EP_SIZE * ETP_SIZE * PP_SIZE))) -eq 0 ] || die "EP*ETP*PP must divide NNODES*NGPUS_PER_NODE."
+    [ $((NGPUS_PER_NODE % ROLLOUT_GPUS_PER_ENGINE)) -eq 0 ] || die "Rollout GPUs per engine must divide NGPUS_PER_NODE."
+    [ "$max_context_length" -le $((CP_SIZE * MAX_TOKENS_PER_GPU)) ] || die "max_context_length $max_context_length exceeds CP_SIZE*MAX_TOKENS_PER_GPU = $((CP_SIZE * MAX_TOKENS_PER_GPU))."
+    [ "$max_response_length" -lt "$max_context_length" ] || die "max_response_length must leave room for a prompt."
+    [ "$prompt_overridden" -eq 1 ] || max_prompt_length=$((max_context_length - max_response_length))
+    [ "$max_prompt_length" -gt 0 ] && [ "$max_prompt_length" -lt "$max_context_length" ] || die "max_prompt_length must be positive and smaller than max_context_length."
+    if [ "${num_steps_per_rollout:-}" ]; then
+        [[ "$num_steps_per_rollout" =~ ^[1-9][0-9]*$ ]] || die "num_steps_per_rollout must be a positive integer."
+        [ $((rollout_batch_size * n_samples_per_prompt % num_steps_per_rollout)) -eq 0 ] || die "num_steps_per_rollout must divide rollout_batch_size*n_samples_per_prompt."
+        [ "$global_batch_size" -eq $((rollout_batch_size * n_samples_per_prompt / num_steps_per_rollout)) ] || die "global_batch_size must match rollout_batch_size*n_samples_per_prompt/num_steps_per_rollout."
+    else
+        [ $((rollout_batch_size * n_samples_per_prompt % global_batch_size)) -eq 0 ] || die "global_batch_size must divide rollout_batch_size*n_samples_per_prompt."
+    fi
+}
+
+validate_evaluation() {
+    automationbench_preflight "$custom_config" "$PROJECT_DIR"
+}
+
+prepare_launch() {
+    validate_evaluation
+    export PYTHONUNBUFFERED=1 HF_HUB_OFFLINE=1
+    unset ROCR_VISIBLE_DEVICES HIP_VISIBLE_DEVICES http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
+    # Honor .gitignore, and explicitly exclude generated artifacts below as well.
+    unset RAY_RUNTIME_ENV_IGNORE_GITIGNORE
+    export TRITON_CACHE_DIR=${TRITON_CACHE_DIR:-${TMPDIR:-/tmp}/toolagent-triton-${USER:-user}-${experiment_name}}
+    mkdir -p "$TRITON_CACHE_DIR"
+    if command -v module >/dev/null 2>&1; then
+        module load gcc/11.5 || echo "Warning: module load gcc/11.5 failed; continuing without it." >&2
+    fi
+    SLIME_PYTHONPATH="${PROJECT_DIR}:${SLIME_DIR}:${MEGATRON_LM_DIR}"
+    export PYTHONPATH="${SLIME_PYTHONPATH}:${PYTHONPATH:-}"
+}
+
+make_runtime_env() {
+    local nvlinks
+    nvlinks=$(nvidia-smi topo -m 2>/dev/null | grep -c 'NV[0-9]' || true)
+    # NVLS speeds collectives on NVLink nodes; export NCCL_NVLS_ENABLE=0 before launching to turn it off.
+    export NCCL_NVLS_ENABLE=${NCCL_NVLS_ENABLE:-$(( ${nvlinks:-0} > 0 ? 1 : 0 ))}
+    echo "NCCL_NVLS_ENABLE=${NCCL_NVLS_ENABLE} (${nvlinks:-0} NVLink rows in nvidia-smi topo -m)" >&2
+    "$PYTHON_BIN" - "$PROJECT_DIR" "$SLIME_PYTHONPATH" "${1:-grpo}" <<'PY' | automationbench_ray_runtime_env
+import json
+import os
+import sys
+
+root, pythonpath, mode = sys.argv[1:]
+env = {
+    "PYTHONPATH": pythonpath, "TOOLAGENT_ROOT": os.environ["TOOLAGENT_ROOT"],
+    "BFCL_EVAL_DATA_DIR": root + "/data/bfcl_v3", "CUDA_DEVICE_MAX_CONNECTIONS": "1",
+    "NCCL_NVLS_ENABLE": os.environ["NCCL_NVLS_ENABLE"], "HF_HUB_OFFLINE": "1", "PYTHONUNBUFFERED": "1",
+    "TENSORBOARD_DIR": os.environ["TENSORBOARD_DIR"], "LOGGING_LEVEL": "INFO",
+    "TRITON_CACHE_DIR": os.environ["TRITON_CACHE_DIR"],
+}
+if mode == "ppo":
+    env.update(SGLANG_ENABLE_LOGITS_PROCESSER_CHUNK="1", SGLANG_LOGITS_PROCESSER_CHUNK_SIZE="1024")
+print(json.dumps({"working_dir": root, "excludes": [
+    "/.git", "/slime", "/verl", "/data", "/data_v*", "/task", "/tasks", "/artifacts", "/sites",
+    "/checkpoints", "/checkpoints_slime", "/slime_checkpoints", "/sft_checkpoints",
+    "/tensorboard_log", "/log", "/logs", "/log_rollout", "/log_validation", "/outputs", "/wandb",
+    "**/__pycache__", "*.log", "/envs", "/benchmarks",
+], "env_vars": env}))
+PY
+}

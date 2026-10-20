@@ -1,4 +1,7 @@
+import hashlib
 import json
+from copy import deepcopy
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -8,6 +11,76 @@ from src.gen.evidence import current_time_note
 from src.utils import data_root
 
 TASK = Path(__file__).resolve().parents[1] / "task" / "hr-onboarding-access-handoff_20261008_ab06595b"
+
+
+@pytest.fixture
+def qualified_task(tmp_path, monkeypatch):
+    """A current tool/state task with an independently replayable reference."""
+    from src.data.task_bundle import save_task
+    from src.gen.grade_gen.evidence import candidate_input_identity, qualification_evidence_digest
+    from src.gen.grade_gen.grade import CheckSpec, GradeSpec, bind_grade_spec
+    from src.gen.query_gen.query import Attempt, Judge, Phase, Scenario, Task, Turn
+    from src.gen.task_contract import parse_task_spec
+    from src.tools.tool_manager import ToolManager
+    from src.utils.hashing import sha256_json, sha256_text
+
+    monkeypatch.setenv("TOOLAGENT_ROOT", str(tmp_path))
+    source = tmp_path / "library" / "Counter.py"
+    source.parent.mkdir()
+    source.write_text('''from pydantic import BaseModel
+from src.utils.decorator import tool
+class State(BaseModel):
+    done: bool = False
+class Counter:
+    def __init__(self, config: dict):
+        self.config = State(**config)
+    @tool
+    def complete(self) -> dict:
+        """Complete the work."""
+        self.config.done = True
+        return {"done": True}
+DATABASE_SCHEMA = [State]
+TOOL_CLASS = Counter
+''')
+    manager = ToolManager(builtin_config_path="")
+    assert manager.register_server("Counter", str(source))
+    opening, final = {"Counter": {"done": False}}, {"Counter": {"done": True}}
+    query = "Complete the outstanding work."
+    trajectory = [
+        {"role": "user", "content": query},
+        {"role": "assistant", "content": "", "tools": [{"name": "counter_complete", "arguments": "{}"}]},
+        {"role": "tool", "content": "", "tools": [{"name": "counter_complete", "result": '{"done": true}'}]},
+        {"role": "assistant", "content": "Completed."},
+    ]
+    grade_spec = GradeSpec(subgoals=[CheckSpec("done", "The work is complete")])
+    code = bind_grade_spec(grade_spec, '''def evaluate(trajectory, initial_state, final_state):
+    return verdict({"done": (final_state["Counter"]["done"] is True, {})})
+''')
+    task = Task(query=query, covered=["phase_1"], validity_status="valid", grade_status="successful",
+                grade_trustworthy=True, grade_fcn=code, grade_spec=asdict(grade_spec),
+                spec=parse_task_spec({"goal": "Complete the work", "rationale": "Find the outstanding work",
+                    "levers": [{"lever": "implicit_reference", "realization": "Find the outstanding work"},
+                               {"lever": "affected_set", "realization": "Complete the outstanding item"}],
+                    "checks": [{"id": "done", "intent": "The work is complete", "evidence_kind": "state", "mistake": "Leave it unfinished"}]}),
+                reference=Attempt(trajectory=trajectory, final_state=final, termination_reason="assistant_final",
+                                  judge=Judge(decision=True, evidence="The work is complete", check_results={"done": True})))
+    start = "2026-10-19T08:00:00Z"
+    identity = candidate_input_identity(manager, opening=opening, query=query, spec=asdict(task.spec),
+        evidence={}, tool_calls=[], history="No previous conversation.", opening_time=start, active_envs=["Counter"])
+    task.construction["input_identity"] = identity
+    task.construction["qualification"] = {"status": "qualified", "input_sha256": identity["digest"],
+        "grade_fcn_sha256": sha256_text(code), "contract_sha256": sha256_json(asdict(task.spec)),
+        "grade_spec_sha256": sha256_json(task.grade_spec), "evidence_sha256": qualification_evidence_digest(task)}
+    turn = Turn(start_time=start, init_state=opening, final_state=final, next_state=final, best_task=task)
+    scenario = Scenario(state=opening, phases=[Phase(id="phase_1", envs=["Counter"], status="done")], turns=[turn])
+    sample = {"id": "qualified-counter", "envs": ["Counter"], "status": "finalized", "outcome": "succeeded",
+              "scenarios": [asdict(scenario)]}
+    folder = tmp_path / "task" / "qualified-counter"
+    try:
+        save_task(sample, folder, manager)
+    finally:
+        manager.shutdown()
+    return folder
 
 
 def test_current_time_note_matches_the_probe_suffix():
@@ -70,9 +143,8 @@ def test_manifest_lists_files_filters_and_exclusions(tmp_path):
     assert manifest["files"][str(tmp_path / "none")]["sha256"] is None
 
 
-@pytest.mark.skipif(not TASK.is_dir(), reason="no local task folder")
-def test_exported_rows_carry_clock_and_identity():
-    sample = process_data.load_query_sample(TASK)
+def test_exported_rows_carry_clock_and_identity(qualified_task):
+    sample = process_data.load_query_sample(qualified_task)
     start = sample["scenarios"][0]["turns"][0]["start_time"]
     log = process_data.ExportLog()
     rows = process_data.convert_to_slime_format(sample, log=log)
@@ -81,10 +153,133 @@ def test_exported_rows_carry_clock_and_identity():
     meta = row["metadata"]
     system = row["prompt"][0]["content"]
     assert system.endswith(f"Current time: {start}") and meta["start_time"] == start
-    assert meta["environment_config_path"] == f"task/{TASK.name}/lifecycle.json"
+    assert "environment_config_path" not in meta
+    assert meta["envs"]
+    for env, binding in meta["envs"].items():
+        assert binding["path"] == f"task/{qualified_task.name}/envs/{env}.py"
+        assert binding["sha256"] == hashlib.sha256((qualified_task / "envs" / f"{env}.py").read_bytes()).hexdigest()
+    assert "Author" not in meta["envs"] and "Clock" not in meta["envs"]
     assert meta["qualification"]["grade_fcn_sha256"] and row["id"] == f"{sample['id']}:{meta['phase_id']}"
     assert meta["difficulty"]["level"] in {"easy", "medium", "hard"}
     assert log.counts["exported"] >= 1
+
+
+def test_overlapping_input_roots_load_each_task_once(qualified_task):
+    samples = process_data.load_raw_data([qualified_task.parent, qualified_task])
+    assert len(samples) == 1
+    rows = process_data.convert_to_slime_data(samples, None)
+    assert len(rows) == len({row["id"] for row in rows}) == 1
+
+
+def test_duplicate_row_ids_do_not_replace_an_existing_dataset(tmp_path, qualified_task):
+    sample = process_data.load_query_sample(qualified_task)
+    destination = tmp_path / "train.jsonl"
+    destination.write_text("previous export\n")
+    with pytest.raises(ValueError, match="Duplicate RL row id"):
+        process_data.convert_to_slime_data([("first", sample), ("second", deepcopy(sample))], destination)
+    assert destination.read_text() == "previous export\n"
+
+
+def test_default_partition_keeps_all_samples_for_training():
+    samples = [(str(index), {"id": str(index)}) for index in range(5)]
+    assert process_data.split_raw_data(samples) == (samples, [])
+
+
+@pytest.mark.parametrize("ratio", [-0.1, 1.1, float("nan"), float("inf")])
+def test_invalid_partition_ratio_is_rejected(ratio):
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        process_data.split_raw_data([], ratio)
+
+
+@pytest.mark.parametrize("option", ["--slime_output_val_path", "--swift_sft_output_path", "--manifest_path"])
+def test_colliding_output_paths_cannot_overwrite_an_existing_dataset(tmp_path, monkeypatch, option):
+    import sys
+
+    destination = tmp_path / "train.jsonl"
+    destination.write_text("previous export\n")
+    monkeypatch.setattr(sys, "argv", ["process_data", "--slime_output_train_path", str(destination),
+                                     option, str(destination)])
+    with pytest.raises(ValueError, match="output paths must be distinct"):
+        process_data.main()
+    assert destination.read_text() == "previous export\n"
+
+
+def test_sft_conversion_releases_each_loaded_environment_even_on_failure(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    closed = []
+    monkeypatch.setattr(process_data, "_sample_tool_manager", lambda sample, manager:
+                        SimpleNamespace(shutdown=lambda: closed.append(sample["id"])))
+
+    def convert(sample, manager):
+        if sample["id"] == "bad":
+            raise ValueError("invalid reference")
+        return [{"messages": []}]
+
+    monkeypatch.setattr(process_data, "convert_to_swift_format", convert)
+    rows = process_data.convert_to_swift_data([("a", {"id": "bad"}), ("b", {"id": "good"})], tmp_path / "sft.jsonl")
+    assert rows == [{"messages": []}]
+    assert closed == ["bad", "good"]
+
+
+@pytest.mark.skipif(not TASK.is_dir(), reason="no local legacy task folder")
+def test_legacy_reply_dependent_grader_is_excluded_without_changing_artifacts():
+    from src.gen.grade_gen.grade import compile_grade_fcn
+
+    artifacts = [TASK / "lifecycle.json", *(path for folder in TASK.glob("phase_*")
+                  for path in folder.iterdir() if path.is_file())]
+    before = {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in artifacts}
+    sample = process_data.load_query_sample(TASK)
+    turn = sample["scenarios"][0]["turns"][0]
+    task = turn["best_task"]
+    report = compile_grade_fcn(task["grade_fcn"], execution_timeout=10.0).evaluate(
+        task["reference"]["trajectory"], turn["init_state"], task["reference"]["final_state"])
+    assert report.reward == 0.75 and not report.success and not report.error
+    assert report.failed_subgoal_ids == ["onboarding_handoff_payload"]
+    log = process_data.ExportLog()
+    rows = process_data.convert_to_slime_format(sample, log=log)
+    assert not any(row["metadata"]["phase_id"] == "phase_1" for row in rows)
+    assert any(item["phase"] == "phase_1" and item["reason"].startswith("grade_replay_reference:")
+               and "onboarding_handoff_payload" in item["reason"] for item in log.excluded)
+    assert {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in artifacts} == before
+
+
+@pytest.mark.parametrize("expression, expected", [
+    ("True", "grade_replay_noop"),
+    ("False", "grade_replay_reference"),
+    ("1 / 0", "grade_replay_reference_error"),
+    ("(", "grade_replay_compile_error"),
+])
+def test_export_rechecks_saved_grader_instead_of_trusting_qualification_flags(qualified_task, expression, expected):
+    from src.utils.hashing import sha256_text
+
+    sample = process_data.load_query_sample(qualified_task)
+    task = sample["scenarios"][0]["turns"][0]["best_task"]
+    predicate = "final_state['Counter']['done'] is True"
+    assert predicate in task["grade_fcn"]
+    task["grade_fcn"] = task["grade_fcn"].replace(predicate, expression)
+    task["construction"]["qualification"]["grade_fcn_sha256"] = sha256_text(task["grade_fcn"])
+    log = process_data.ExportLog()
+    assert process_data.convert_to_slime_format(sample, log=log) == []
+    assert log.counts["rejected_" + expected] == 1
+    assert log.excluded[0]["reason"].startswith(expected + ":")
+    assert not log.counts["exported"]
+
+
+def test_export_replay_configures_a_bounded_grader_execution(qualified_task, monkeypatch):
+    compile_grade = process_data.compile_grade_fcn
+
+    def compile_quick_timeout(code, *, execution_timeout):
+        assert execution_timeout == 10.0
+        return compile_grade(code, execution_timeout=0.02)
+
+    monkeypatch.setattr(process_data, "compile_grade_fcn", compile_quick_timeout)
+    sample = process_data.load_query_sample(qualified_task)
+    turn = sample["scenarios"][0]["turns"][0]
+    task = turn["best_task"]
+    task["grade_fcn"] = task["grade_fcn"].replace("final_state['Counter']['done'] is True", 'hang()')
+    task["grade_fcn"] += "\ndef hang():\n    while True:\n        pass\n"
+    assert process_data._grade_replay_problem(turn, task).startswith("grade_replay_reference_error:TimeoutError:")
 
 
 def _trajectory(*calls):
@@ -130,30 +325,197 @@ def test_profile_counts_nested_write_values_and_skips_reads():
 
 
 def test_bundled_rows_resolve_to_their_own_env_snapshots(tmp_path, monkeypatch):
-    import hashlib
     from src.data.process_data import bundle_environments
     folder = tmp_path / "root" / "task" / "b_0000"
     (folder / "envs").mkdir(parents=True)
     (folder / "envs" / "Env.py").write_text("old snapshot")
-    (folder / "lifecycle.json").write_text(json.dumps({
-        "scenarios": [{"turns": []}],
-        "environment_bindings": {"Env": {"path": "envs/Env.py", "source_path": "envs/tools/Env.py"}},
-    }))
+    # A portable training bundle needs no registry or lifecycle files.
     monkeypatch.setenv("TOOLAGENT_ROOT", str(tmp_path / "root"))
-    rows = [{"metadata": {"environment_config_path": "task/b_0000/lifecycle.json"}}] * 2
+    binding = {"path": "task/b_0000/envs/Env.py", "sha256": hashlib.sha256(b"old snapshot").hexdigest()}
+    rows = [{"metadata": {"envs": {"Env": binding}}}] * 2
     assert bundle_environments(rows, tmp_path / "out") == 1
-    bundled = json.loads((tmp_path / "out" / "task" / "b_0000" / "lifecycle.json").read_text())
-    assert set(bundled) == {"environment_bindings"}
-    assert (tmp_path / "out" / "task" / "b_0000" / "envs" / "Env.py").read_text() == "old snapshot"
-    assert bundled["environment_bindings"]["Env"]["sha256"] == hashlib.sha256(b"old snapshot").hexdigest()
+    relative = f"envs/{binding['sha256']}.py"
+    assert (tmp_path / "out" / relative).read_text() == "old snapshot"
+    assert binding["path"] == relative
+    assert not (tmp_path / "out" / "task").exists()
+    assert rows[0]["metadata"]["envs"]["Env"] == binding
+    monkeypatch.setenv("TOOLAGENT_ROOT", str(tmp_path / "out"))
+    assert bundle_environments(rows, tmp_path / "out") == 1
+    assert list((tmp_path / "out").rglob("*.py")) == [tmp_path / "out" / relative]
 
 
-def test_bundling_refuses_a_shared_registry_before_copying(tmp_path, monkeypatch):
+def test_bundling_deduplicates_identical_sources_and_keeps_distinct_versions(tmp_path, monkeypatch):
+    root, destination = tmp_path / "root", tmp_path / "out"
+    rows, originals = [], {}
+    for folder, source in (("task/a", b"version one"), ("tasks/b", b"version one"),
+                           ("tasks/c", b"version two")):
+        relative = f"{folder}/envs/Env.py"
+        path = root / relative
+        path.parent.mkdir(parents=True)
+        path.write_bytes(source)
+        originals[path] = source
+        rows.append({"id": folder, "prompt": [{"role": "user", "content": "Keep the task"}],
+                     "metadata": {"initial_state": {"Env": {"value": 1}}, "grade_fcn": "saved grader",
+                                  "envs": {"Env": {"path": relative, "sha256": hashlib.sha256(source).hexdigest()}}}})
+    original_rows = deepcopy(rows)
+    monkeypatch.setenv("TOOLAGENT_ROOT", str(root))
+    assert process_data.bundle_environments(rows, destination) == 2
+    bindings = [row["metadata"]["envs"]["Env"] for row in rows]
+    assert bindings[0]["path"] == bindings[1]["path"] != bindings[2]["path"]
+    assert len(list(destination.rglob("*.py"))) == 2
+    for original, after, binding in zip(original_rows, rows, bindings):
+        before = deepcopy(original)
+        assert (destination / binding["path"]).read_bytes() == originals[root / before["metadata"]["envs"]["Env"]["path"]]
+        before["metadata"]["envs"]["Env"]["path"] = binding["path"]
+        assert before == after
+    assert all(path.read_bytes() == source for path, source in originals.items())
+    assert process_data.bundle_environments(original_rows, destination) == 2
+    assert original_rows == rows
+    assert len(list(destination.rglob("*.py"))) == 2
+
+
+def test_bundle_write_failure_keeps_all_row_bindings_and_source_files(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    rows = []
+    for name in ("one", "two"):
+        (root / f"{name}.py").write_text(name)
+        rows.append({"metadata": {"envs": {"Env": {"path": f"{name}.py", "sha256": hashlib.sha256(name.encode()).hexdigest()}}}})
+    original_rows = deepcopy(rows)
+    monkeypatch.setenv("TOOLAGENT_ROOT", str(root))
+    write, written = process_data.atomic_write, []
+
+    def fail_second_write(path, source):
+        if written:
+            raise OSError("bundle destination unavailable")
+        write(path, source)
+        written.append(path)
+
+    monkeypatch.setattr(process_data, "atomic_write", fail_second_write)
+    with pytest.raises(OSError, match="bundle destination unavailable"):
+        process_data.bundle_environments(rows, tmp_path / "out")
+    assert rows == original_rows
+    assert (root / "one.py").read_text() == "one"
+    assert (root / "two.py").read_text() == "two"
+
+
+def test_bundling_verifies_all_hashes_and_paths_before_copying(tmp_path, monkeypatch):
     from src.data.process_data import bundle_environments
     (tmp_path / "root" / "envs").mkdir(parents=True)
-    (tmp_path / "root" / "envs" / "environment_config.json").write_text(json.dumps({"Env": {"path": "envs/tools/Env.py"}}))
+    (tmp_path / "root" / "envs" / "Env.py").write_text("source")
     monkeypatch.setenv("TOOLAGENT_ROOT", str(tmp_path / "root"))
-    for path in ("envs/environment_config.json", "/abs/lifecycle.json", "../lifecycle.json"):
+    good = {"path": "envs/Env.py", "sha256": hashlib.sha256(b"source").hexdigest()}
+    for path in ("envs/Env.py", "../Env.py"):
         with pytest.raises(ValueError):
-            bundle_environments([{"metadata": {"environment_config_path": path}}], tmp_path / "out")
+            bundle_environments([{"metadata": {"envs": {"Good": good, "Bad": {"path": path, "sha256": "0" * 64}}}}],
+                                tmp_path / "out")
     assert not (tmp_path / "out").exists()
+
+
+def test_bundling_accepts_frozen_tasks_outside_the_data_root(tmp_path, monkeypatch, qualified_task):
+    root = tmp_path / "other-root"
+    root.mkdir()
+    monkeypatch.setenv("TOOLAGENT_ROOT", str(root))
+    rows = process_data.convert_to_slime_format(process_data.load_query_sample(qualified_task))
+    assert Path(rows[0]["metadata"]["envs"]["Counter"]["path"]).is_absolute()
+    destination = tmp_path / "bundle"
+    assert process_data.bundle_environments(rows, destination) == 1
+    binding = rows[0]["metadata"]["envs"]["Counter"]
+    assert binding["path"] == f"envs/{binding['sha256']}.py"
+    assert (destination / binding["path"]).read_bytes() == (qualified_task / "envs" / "Counter.py").read_bytes()
+
+
+def test_rl_export_rejects_shared_environment_bindings(tmp_path, qualified_task):
+    sample = process_data.load_query_sample(qualified_task)
+    sample["environment_config_path"] = str(tmp_path / "registry.json")
+    (tmp_path / "registry.json").write_text("{}")
+    with pytest.raises(ValueError, match="frozen environment_bindings"):
+        process_data._snapshot_paths(sample, ["Counter"], object())
+
+
+def test_bundled_export_loads_without_any_registry(tmp_path, monkeypatch, qualified_task):
+    from src.tools import tool_manager as managers
+
+    rows = process_data.convert_to_slime_format(process_data.load_query_sample(qualified_task))
+    assert rows
+    bundled = tmp_path / "bundled"
+    process_data.bundle_environments(rows, bundled)
+    monkeypatch.setenv("TOOLAGENT_ROOT", str(bundled))
+    monkeypatch.setattr(managers, "_SNAPSHOT_MANAGERS", type(managers._SNAPSHOT_MANAGERS)())
+    try:
+        for row in rows:
+            manager = managers.get_snapshot_tool_manager(row["metadata"]["envs"])
+            assert set(manager.servers) == set(row["metadata"]["envs"])
+            assert not manager.builtin_servers
+            assert manager.filter_tools(list(row["metadata"]["envs"]))
+    finally:
+        for manager in managers._SNAPSHOT_MANAGERS.values():
+            manager.shutdown()
+
+
+def test_snapshot_export_failure_does_not_replace_dataset(tmp_path, qualified_task):
+    import shutil
+
+    copied = tmp_path / "copied-task"
+    shutil.copytree(qualified_task, copied)
+    registry_path = copied / "lifecycle.json"
+    registry = json.loads(registry_path.read_text())
+    registry["environment_bindings"]["Counter"]["sha256"] = "0" * 64
+    registry_path.write_text(json.dumps(registry))
+    destination = tmp_path / "train.jsonl"
+    destination.write_text("previous export\n")
+    with pytest.raises(ValueError, match="Frozen environment hash mismatch"):
+        process_data.convert_to_slime_data([(str(copied), process_data.load_query_sample(copied))], destination)
+    assert destination.read_text() == "previous export\n"
+
+
+def test_custom_manifest_does_not_move_the_bundle_root(tmp_path, monkeypatch, qualified_task):
+    import sys
+
+    out = tmp_path / "dataset"
+    manifest = tmp_path / "reports" / "manifest.json"
+    monkeypatch.setattr(sys, "argv", ["process_data", "--raw_data_folder", str(qualified_task),
+        "--slime_output_train_path", str(out / "train.jsonl"),
+        "--manifest_path", str(manifest), "--bundle_envs"])
+    process_data.main()
+    rows = [json.loads(line) for line in (out / "train.jsonl").read_text().splitlines()]
+    assert rows and manifest.is_file()
+    assert all((out / binding["path"]).is_file() for row in rows for binding in row["metadata"]["envs"].values())
+    assert not list(manifest.parent.rglob("*.py"))
+    assert not (out / "val.jsonl").exists()
+    assert {entry["split"] for entry in json.loads(manifest.read_text())["files"].values()} == {"train"}
+
+
+@pytest.mark.parametrize("arguments, message", [
+    (["--raw_data_folder", "{missing}", "--bundle_envs"], "No task folders"),
+    (["--slime_output_val_path", "{val}"], "ratio 1 leaves it empty"),
+])
+def test_export_cli_never_replaces_a_dataset_it_cannot_rebuild(tmp_path, monkeypatch, arguments, message):
+    import sys
+
+    destination = tmp_path / "train.jsonl"
+    destination.write_text("previous export\n")
+    arguments = [value.format(missing=tmp_path / "missing", val=tmp_path / "val.jsonl") for value in arguments]
+    monkeypatch.setattr(sys, "argv", ["process_data", "--slime_output_train_path", str(destination), *arguments])
+    with pytest.raises(ValueError, match=message):
+        process_data.main()
+    assert destination.read_text() == "previous export\n"
+
+
+def test_untrusted_samples_without_a_registry_are_rejected_not_fatal(qualified_task):
+    sample = process_data.load_query_sample(qualified_task)
+    sample.pop("environment_config_path")
+    for scenario in sample["scenarios"]:
+        for turn in scenario["turns"]:
+            turn["best_task"]["grade_trustworthy"] = False
+    log = process_data.ExportLog()
+    assert process_data.convert_to_slime_data([("raw", sample)], None, log=log) == []
+    assert log.counts["rejected_untrusted"] == 1
+
+
+def test_export_replay_runs_off_the_main_thread(qualified_task):
+    from concurrent.futures import ThreadPoolExecutor
+
+    turn = process_data.load_query_sample(qualified_task)["scenarios"][0]["turns"][0]
+    with ThreadPoolExecutor(1) as pool:
+        assert pool.submit(process_data._grade_replay_problem, turn, turn["best_task"]).result() == ""

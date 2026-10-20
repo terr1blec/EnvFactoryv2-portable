@@ -122,9 +122,13 @@ def test_invalid_worker_timeout_fails_preflight(benchmark, value):
 def test_launchers_preflight_before_startup_and_wire_runtime(name):
     path = ROOT / "scripts/slime" / name
     source = path.read_text()
-    assert "common.sh" not in source
-    assert source.index("automationbench_preflight ") < source.index("pkill ")
-    assert "RUNTIME_ENV_JSON=$(automationbench_ray_runtime_env <<EOF_JSON" in source
+    common = (ROOT / "scripts/slime/common.sh").read_text()
+    assert "common.sh" in source
+    assert source.index("prepare_launch") < source.index("ray start ")
+    assert "automationbench_preflight " in common
+    assert "| automationbench_ray_runtime_env" in common
+    assert "RUNTIME_ENV_JSON=$(make_runtime_env" in source
+    assert "pkill " not in source and "ray stop" not in source
     subprocess.run(["bash", "-n", str(path)], check=True, capture_output=True, text=True)
 
 

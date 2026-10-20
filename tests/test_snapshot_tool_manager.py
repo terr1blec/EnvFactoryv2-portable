@@ -1,0 +1,201 @@
+"""Frozen training tools keep their qualified source and isolate rollout state."""
+import hashlib
+import json
+import os
+import py_compile
+from pathlib import Path
+
+import pytest
+
+from src.tools import tool_manager as managers
+from src.tools import tool_validation
+
+
+SOURCE = b'''from pydantic import BaseModel
+from src.utils.decorator import tool
+
+class State(BaseModel):
+    count: int = 0
+
+class Desk:
+    def __init__(self, config: dict):
+        self.config = State(**config)
+
+    @tool
+    def increment(self, amount: int = 1) -> dict:
+        """Increment the counter.
+
+        Args:
+            amount: Amount to add.
+        """
+        self.config.count += amount * 1
+        return {"count": self.config.count}
+
+DATABASE_SCHEMA = [State]
+TOOL_CLASS = Desk
+'''
+
+
+@pytest.fixture(autouse=True)
+def clear_snapshot_cache():
+    for manager in managers._SNAPSHOT_MANAGERS.values():
+        manager.shutdown()
+    managers._SNAPSHOT_MANAGERS.clear()
+    yield
+    for manager in managers._SNAPSHOT_MANAGERS.values():
+        manager.shutdown()
+    managers._SNAPSHOT_MANAGERS.clear()
+
+
+def binding(path: Path, source: bytes = SOURCE) -> dict:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(source)
+    return {"path": str(path), "sha256": hashlib.sha256(source).hexdigest()}
+
+
+def increment(manager, session: str, initial=None):
+    client = f"Desk-{session}"
+    manager.get_or_create_client(client, initial or {})
+    return json.loads(manager.call_tool(client, "desk_increment", {}))["count"]
+
+
+def test_rows_load_their_own_versions_and_keep_clients_separate(tmp_path, monkeypatch):
+    monkeypatch.setenv("TOOLAGENT_ROOT", str(tmp_path))
+    old = binding(tmp_path / "tasks/old/envs/Desk.py")
+    new = binding(tmp_path / "tasks/new/envs/Desk.py", SOURCE.replace(b"amount * 1", b"amount * 9"))
+    old["path"] = "tasks/old/envs/Desk.py"
+    new["path"] = "tasks/new/envs/Desk.py"
+    first = managers.get_snapshot_tool_manager({"Desk": old})
+    second = managers.get_snapshot_tool_manager({"Desk": new})
+    assert first is managers.get_snapshot_tool_manager({"Desk": old})
+    assert first is not second
+    assert first.servers == second.servers == ["Desk"]
+    assert first.builtin_servers == second.builtin_servers == []
+    assert first._servers["Desk"]["module"].__name__ != second._servers["Desk"]["module"].__name__
+    opening = {"count": 7}
+    assert increment(first, "a", opening) == 8
+    assert increment(first, "b") == 1
+    assert increment(second, "a") == 9
+    assert opening == {"count": 7}
+    assert first.close_client("Desk-a") == {"count": 8}
+    assert increment(first, "b") == 2
+    assert second.get_config("Desk-a") == {"count": 9}
+
+
+def test_changed_snapshot_is_rejected_even_when_manager_is_cached(tmp_path):
+    env = binding(tmp_path / "Desk.py")
+    managers.get_snapshot_tool_manager({"Desk": env})
+    (tmp_path / "Desk.py").write_bytes(SOURCE.replace(b"amount * 1", b"amount * 9"))
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        managers.get_snapshot_tool_manager({"Desk": env})
+
+
+def test_all_files_are_verified_before_importing_any(tmp_path):
+    marker = tmp_path / "imported"
+    first = binding(tmp_path / "Desk.py", f"from pathlib import Path\nPath({str(marker)!r}).touch()\n".encode() + SOURCE)
+    second = binding(tmp_path / "Other.py")
+    second["sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        managers.get_snapshot_tool_manager({"Desk": first, "Other": second})
+    assert not marker.exists()
+    assert not managers._SNAPSHOT_MANAGERS
+    second["path"] = str(tmp_path / "missing.py")
+    with pytest.raises(FileNotFoundError):
+        managers.get_snapshot_tool_manager({"Desk": first, "Other": second})
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("envs", [{}, [], {"Desk": {}}, {"bad_name": {}}, {"Desk": {"path": "x", "sha256": "bad"}}])
+def test_incomplete_bindings_are_rejected(envs):
+    with pytest.raises(ValueError):
+        managers.get_snapshot_tool_manager(envs)
+
+
+def test_invalid_environment_fails_the_entire_load_and_releases_modules(tmp_path):
+    import sys
+    first = binding(tmp_path / "Desk.py")
+    second = binding(tmp_path / "Invalid.py", b"NOT_AN_ENVIRONMENT = True\n")
+    before = {name for name in sys.modules if name.startswith("agent_tools.")}
+    with pytest.raises(ValueError, match="Cannot load frozen environment Invalid"):
+        managers.get_snapshot_tool_manager({"Desk": first, "Invalid": second})
+    assert {name for name in sys.modules if name.startswith("agent_tools.")} == before
+    assert not managers._SNAPSHOT_MANAGERS
+
+
+def test_environment_without_public_tools_is_rejected(tmp_path):
+    source = SOURCE.replace(b"    @tool\n", b"")
+    with pytest.raises(ValueError, match="Cannot load frozen environment Desk"):
+        managers.get_snapshot_tool_manager({"Desk": binding(tmp_path / "Desk.py", source)})
+
+
+def test_loader_ignores_stale_timestamp_bytecode(tmp_path):
+    path = tmp_path / "Desk.py"
+    env = binding(path)
+    stamp = path.stat().st_mtime
+    py_compile.compile(str(path), doraise=True)
+    changed = SOURCE.replace(b"amount * 1", b"amount * 9")
+    path.write_bytes(changed)
+    os.utime(path, (stamp, stamp))
+    env["sha256"] = hashlib.sha256(changed).hexdigest()
+    manager = managers.get_snapshot_tool_manager({"Desk": env})
+    assert increment(manager, "fresh") == 9
+    assert manager._servers["Desk"]["source_code"] == changed
+
+
+def test_registration_keeps_the_bytes_it_executed_when_disk_changes(tmp_path, monkeypatch):
+    path = tmp_path / "Desk.py"
+    binding(path)
+    load = tool_validation.load_module_from_path
+
+    def change_after_import(*args, **kwargs):
+        module = load(*args, **kwargs)
+        path.write_bytes(SOURCE.replace(b"amount * 1", b"amount * 9"))
+        return module
+
+    monkeypatch.setattr(tool_validation, "load_module_from_path", change_after_import)
+    manager = managers.ToolManager(builtin_config_path="")
+    try:
+        assert manager.register_server("Desk", str(path))
+        assert increment(manager, "captured") == 1
+        assert manager._servers["Desk"]["source_code"] == SOURCE
+        assert path.read_bytes() != SOURCE
+    finally:
+        manager.shutdown()
+
+
+def test_eviction_keeps_a_live_rollouts_manager_usable(tmp_path, monkeypatch):
+    monkeypatch.setattr(managers, "_SNAPSHOT_CACHE_SIZE", 1)
+    first = managers.get_snapshot_tool_manager({"Desk": binding(tmp_path / "first.py")})
+    assert increment(first, "live") == 1
+    second = managers.get_snapshot_tool_manager({"Desk": binding(tmp_path / "second.py")})
+    try:
+        assert len(managers._SNAPSHOT_MANAGERS) == 1
+        assert first is not second
+        assert increment(first, "live") == 2
+    finally:
+        first.shutdown()
+
+
+def test_close_releases_session_even_when_final_state_cannot_serialize(tmp_path, monkeypatch):
+    manager = managers.get_snapshot_tool_manager({'Desk': binding(tmp_path / 'Desk.py')})
+    increment(manager, 'broken')
+
+    def broken_state(_client_id):
+        raise ValueError('state cannot serialize')
+
+    monkeypatch.setattr(manager, 'get_config', broken_state)
+    with pytest.raises(ValueError, match='state cannot serialize'):
+        manager.close_client('Desk-broken')
+    assert manager._clients == {}
+
+
+def test_shutdown_discards_unserializable_worlds_and_releases_modules(tmp_path, monkeypatch):
+    import sys
+
+    manager = managers.get_snapshot_tool_manager({'Desk': binding(tmp_path / 'Desk.py')})
+    increment(manager, 'broken')
+    module_name = manager._servers['Desk']['module'].__name__
+    monkeypatch.setattr(manager, 'get_config', lambda _: pytest.fail('shutdown serialized a discarded world'))
+    manager.shutdown()
+    assert manager._clients == {}
+    assert module_name not in sys.modules

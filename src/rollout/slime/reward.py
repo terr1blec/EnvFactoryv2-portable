@@ -22,7 +22,7 @@ DEFAULT_TRACE_WEIGHT = 0.5
 DEFAULT_STATE_WEIGHT = 0.5
 DEFAULT_SUCCESS_BONUS = 0.3
 
-_ZERO_REWARD = {"score": 0.0, "success": 0.0, "penalty": 0.0, "graded": 0.0}
+_ZERO_REWARD = {"score": 0.0, "success": 0.0, "penalty": 0.0, "graded": 0.0, "grader_error": 0.0}
 
 
 def _cfg(args, name: str, default: Any) -> Any:
@@ -70,6 +70,9 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
             sample.metadata["eval_error"] = f"{type(e).__name__}: {e}"
             return dict(_ZERO_REWARD)
 
+    if sample.remove_sample or sample.status is Sample.Status.FAILED:
+        return dict(_ZERO_REWARD)
+
     extra_info = _extra_info(sample)
     if not extra_info.get("rollout_state"):
         logger.warning(f"⚠️ Sample {sample.index}: no rollout_state; grading trace only.")
@@ -93,7 +96,20 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
         )
     except Exception as e:
         logger.warning(f"⚠️ Reward failed for sample {sample.index}: {e}")
+        sample.remove_sample = True
+        if isinstance(sample.metadata, dict):
+            sample.metadata["reward_error"] = f"{type(e).__name__}: {e}"
         return dict(_ZERO_REWARD)
+
+    if extra_info.get("grade_fcn") and not result.get("graded"):
+        if result.get("grader_error"):
+            # A grader that crashes on this rollout scores it 0 and the sample still trains.
+            sample.metadata["reward_error"] = "The generated grader crashed on this rollout; scored 0."
+        else:
+            # A grader that could not load, run or finish in time is not a negative policy example.
+            sample.remove_sample = True
+            sample.metadata["reward_error"] = "The generated grader did not complete successfully."
+            return dict(_ZERO_REWARD)
 
     # Truncation will zero the reward
     if sample.status is Sample.Status.TRUNCATED:

@@ -197,7 +197,11 @@ async def test_stage_tags_inside_a_bare_code_fence_are_stripped(reply):
     assert result["grade"].strip() == "SUBGOALS = []" and "<" not in result["grade"]
 
 
-def test_a_crashing_grader_is_not_reported_as_graded(monkeypatch):
+@pytest.mark.parametrize("report, crashed", [
+    ({"error": "NameError: x"}, 1.0),
+    ({"error": "TimeoutError: evaluate exceeded 10.0s", "timed_out": True}, 0.0),
+])
+def test_a_crashing_grader_is_not_reported_as_graded(monkeypatch, report, crashed):
     import src.rewards.tool_reward_fcn as module
     from src.gen.grade_gen.grade import GradeReport
     evaluated = []
@@ -205,7 +209,7 @@ def test_a_crashing_grader_is_not_reported_as_graded(monkeypatch):
     class Crashing:
         def evaluate(self, *args):
             evaluated.append(args)
-            return GradeReport(error="NameError: x")
+            return GradeReport(**report)
 
     class Parser:
         def reconstruct_trajectory(self, text):
@@ -216,3 +220,5 @@ def test_a_crashing_grader_is_not_reported_as_graded(monkeypatch):
     result = module.compute_tool_reward_fcn("src", "", "[]", {"grade_fcn": "code"})
     # The grader ran and reported its own crash; a stub that raised would only exercise the generic except
     assert evaluated and result["graded"] == 0.0 and result["score"] == 0.0
+    # Only a crash is scored 0 in training; a timeout stays ungraded so the sample is dropped
+    assert result["grader_error"] == crashed

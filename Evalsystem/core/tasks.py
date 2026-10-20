@@ -1,8 +1,8 @@
 """Read authoritative RL rows, or QueryGen openings for construction diagnostics."""
 import copy
 import glob
+import hashlib
 import json
-import shutil
 from pathlib import Path
 
 from ..runtime.common import _trajectory_to_messages, public_messages
@@ -10,6 +10,7 @@ from ..runtime.manager import EvaluationToolManager
 from ..runtime.prompts import SOLVER_INSTRUCTION
 from .storage import read, write
 from .config import ROOT
+from src.tools.tool_manager import ENVIRONMENT_NAME
 from src.utils.data_root import resolve_data_path
 from src.utils.query_sample import load_query_sample, load_environment_registry, query_sample_paths
 
@@ -54,13 +55,14 @@ def _load_rl_tasks(selection):
                 query = messages[-1].get('content')
                 if not isinstance(query, str) or not query.strip():
                     raise ValueError(f'{path}:{line_number}: current user query is empty')
-                if not isinstance(envs, list) or not envs or not isinstance(state, dict) or not set(envs).issubset(state):
+                if not isinstance(envs, (list, dict)) or not envs or not isinstance(state, dict) or not set(envs).issubset(state):
                     raise ValueError(f'{path}:{line_number}: missing envs or initial_state')
                 if meta.get('refine_reference') or _json_value(meta.get('user_turns', [])):
                     raise ValueError('Independent stage evaluation does not accept refine_reference or future user_turns')
-                registry = selection.get('environment_config') or meta.get('environment_config_path')
+                registry = (copy.deepcopy(envs) if isinstance(envs, dict) else
+                            selection.get('environment_config') or meta.get('environment_config_path'))
                 if not registry:
-                    raise ValueError(f'{path}:{line_number}: missing environment_config_path')
+                    raise ValueError(f'{path}:{line_number}: missing environment paths or environment_config_path')
                 difficulty = meta.get('difficulty')
                 if not isinstance(difficulty, dict) or not difficulty.get('level'):
                     legacy_level = (meta.get('metrics') or {}).get('difficulty')
@@ -68,7 +70,7 @@ def _load_rl_tasks(selection):
                 tasks.append({'source': {'format': format_name, 'rl_jsonl': str(Path(path).resolve()),
                                          'row': row_index, 'line': line_number, 'dataset_id': row.get('id')},
                               'query': query, 'messages': copy.deepcopy(messages),
-                              'envs': copy.deepcopy(envs), 'initial_state': copy.deepcopy(state),
+                              'envs': list(envs), 'initial_state': copy.deepcopy(state),
                               'opening_time': meta.get('start_time'), 'registry_source': registry,
                               'private': {'label': row.get('label'), 'reward_model': row.get('reward_model'),
                                           'construction_difficulty': copy.deepcopy(difficulty),
@@ -175,20 +177,34 @@ def _load_query_tasks(selections):
 
 def freeze_tasks(tasks, run_dir):
     for task in tasks:
-        registry = load_environment_registry(resolve_data_path(task.pop('registry_source')))
+        source = task['registry_source']
+        direct_paths = isinstance(source, dict)
+        registry = source if direct_paths else load_environment_registry(resolve_data_path(source))
         frozen = {}
+        if any(not isinstance(env, str) or not ENVIRONMENT_NAME.fullmatch(env)
+               for env in task['envs']):
+            raise ValueError('Environment names must contain only ASCII letters and digits and start with a letter')
+        if len({env.lower() for env in task['envs']}) != len(task['envs']):
+            raise ValueError('Environment names must be unique ignoring case')
         missing = set(task['envs']) - set(registry)
         if missing:
             raise ValueError(f'Environment registry is missing {sorted(missing)}')
-        # Match training's registry order, not the order of the envs metadata list.
-        for env in registry:
+        # Snapshot training exposes environments in sorted binding order.
+        for env in sorted(registry) if direct_paths else registry:
             if env not in task['envs']:
                 continue
-            original = ROOT / registry[env]['path']
-            target = Path('environments') / task['id'] / original.name
+            info = registry[env]
+            original = Path(resolve_data_path(info['path'])) if direct_paths else ROOT / info['path']
+            code = original.read_bytes()
+            digest = hashlib.sha256(code).hexdigest()
+            if direct_paths and str(info.get('sha256', '')).lower() != digest:
+                raise ValueError(f'Frozen environment hash mismatch: {env}')
+            # Different task snapshots can both be named e.g. tools.py. The
+            # logical environment name keeps their frozen paths distinct.
+            target = Path('environments') / task['id'] / f'{env}.py'
             (run_dir / target).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(original, run_dir / target)
-            frozen[env] = {'path': str(target), 'source_path': str(original)}
+            (run_dir / target).write_bytes(code)
+            frozen[env] = {'path': str(target), 'source_path': str(original), 'sha256': digest}
         task['registry'] = frozen
         manager = make_manager(task, run_dir)
         try:
@@ -199,14 +215,26 @@ def freeze_tasks(tasks, run_dir):
                     raise ValueError(result)
         finally:
             manager.shutdown()
+        task.pop('registry_source')
     write(run_dir / 'tasks.json', [{k: v for k, v in t.items() if k != 'private'} for t in tasks])
     write(run_dir / 'private.json', {t['id']: t['private'] for t in tasks})
     return [{k: v for k, v in t.items() if k != 'private'} for t in tasks]
 
 
 def make_manager(task, run_dir):
-    manager = EvaluationToolManager(builtin_config_path='', check_determinism=False)
+    sources = []
     for env, info in task['registry'].items():
-        if not manager.register_server(env, str(Path(run_dir) / info['path'])):
-            raise ValueError(f'Cannot load environment: {env}')
+        path = Path(run_dir) / info['path']
+        source = path.read_bytes()
+        if info.get('sha256') and hashlib.sha256(source).hexdigest() != info['sha256'].lower():
+            raise ValueError(f'Frozen environment hash mismatch: {env}')
+        sources.append((env, path, source))
+    manager = EvaluationToolManager(builtin_config_path='', check_determinism=False)
+    try:
+        for env, path, source in sources:
+            if not manager.register_server(env, str(path), source_code=source):
+                raise ValueError(f'Cannot load environment: {env}')
+    except BaseException:
+        manager.shutdown()
+        raise
     return manager

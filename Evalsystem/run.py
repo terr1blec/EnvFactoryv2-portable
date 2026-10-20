@@ -55,8 +55,8 @@ def prepare(config_path, run_dir, **overrides):
         shutil.copytree(ROOT / folder, run_dir / 'implementation' / folder,
                         ignore=shutil.ignore_patterns('__pycache__', 'output', 'view'))
     for source in ('src/tools/tool_manager.py', 'src/tools/tool_parser.py', 'src/data/process_data.py',
-                   'src/gen/grade_gen/grade.py', 'src/gen/evidence.py',
-                   'src/utils/code.py'):
+                   'src/gen/grade_gen/grade.py', 'src/gen/evidence.py', 'src/rewards/grade_runtime.py',
+                   'src/utils/trajectory.py', 'src/utils/code.py'):
         target = run_dir / 'implementation' / source
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / source, target)
@@ -136,7 +136,8 @@ async def run_judges(run_dir, manifest, tasks, judge_id, judge_config=None, disp
                        'Evalsystem/evaluation/grade.py', 'Evalsystem/runtime/backends.py',
                        'Evalsystem/run.py', 'Evalsystem/core/results.py',
                        'Evalsystem/evaluation/metrics.py', 'Evalsystem/evaluation/compare.py',
-                       'src/gen/grade_gen/grade.py', 'src/gen/evidence.py', 'src/utils/code.py'):
+                       'src/gen/grade_gen/grade.py', 'src/gen/evidence.py', 'src/rewards/grade_runtime.py',
+                       'src/utils/trajectory.py', 'src/utils/code.py'):
             target = settings_path.parent / 'implementation' / source
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / source, target)

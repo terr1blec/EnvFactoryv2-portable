@@ -65,10 +65,12 @@ success rates over the final exported RL JSONL dataset. See [EnvEval](Evalsystem
 for terminal input/trajectory visualization, offline replay, resumable runs, separate judging and server-side Qwen/SGLang configuration.
 
 ```bash
-python -m Evalsystem --input data_v5/rl/your_latest_slime_rl.jsonl
+TOOLAGENT_ROOT="$PWD/data/rl" python -m Evalsystem --input data/rl/toolagent_slime_train.jsonl
 # Existing local model service (QWEN_CHECKPOINT and QWEN_ENDPOINT must be set):
-python -m Evalsystem --input data_v5/rl/your_latest_slime_rl.jsonl --backend sglang
+TOOLAGENT_ROOT="$PWD/data/rl" python -m Evalsystem --input data/rl/toolagent_slime_train.jsonl --backend sglang
 ```
+
+These runs measure performance on the exported training tasks.
 
 An async pipeline can call the same runner after exporting RL data:
 
@@ -82,12 +84,52 @@ result = await evaluate(exported_rl_path, backend="api", samples=4)
 
 ```bash
 bash scripts/process_data.sh
+# Include older task roots explicitly when needed:
+bash scripts/process_data.sh task tasks
 ```
+
+The script exports all eligible phases from `tasks/` into
+`data/rl/toolagent_slime_train.jsonl` and bundles their frozen Python files.
+All exported rows are training data; no validation split is created. Each RL row
+contains only its phase's active environments:
+
+```json
+"envs": {
+  "ExampleDesk": {
+    "path": "envs/<source_sha256>.py",
+    "sha256": "<SHA-256 of the frozen source>"
+  }
+}
+```
+
+Export checks the saved qualification identity and assessment, then requires the
+saved reference to score 1 and a no-op to score 0 under the current tool/state
+grading contract. `manifest.json` records excluded phases and their reasons.
+
+Paths in `metadata.envs` resolve against `TOOLAGENT_ROOT`. Training loads and verifies
+these files directly; it never selects tools from the evolving shared registry.
+Bundling keeps one `envs/<sha256>.py` file per distinct source version. Move the
+training JSONL and its bundled `envs/` directory together. For training, existing
+datasets with environment-name lists must be re-exported from their saved task folders;
+Evalsystem still evaluates them through their recorded registry.
+Shared environment publication history is recorded in `envs/evolution/<Env>.json`;
+each task's `envs/` remains frozen.
 
 ## Train
 
-RL training uses the `slime` submodule. SFT training uses MS-Swift. Review the
-model, dataset, and cluster paths in each script before launching.
+RL training uses the pinned `slime` submodule with plain GRPO or PPO. Self-refinement
+has been removed. Set `MODEL_PATH`, `MEGATRON_LM_DIR`, and `REF_LOAD` for your cluster;
+`TRAIN_FILE` defaults to `data/rl/toolagent_slime_train.jsonl`. The launchers set
+`TOOLAGENT_ROOT` to the dataset's directory unless explicitly supplied. Set
+`EXPERIMENT_NAME` to resume a particular run; the default creates a new run name.
+Project, Slime, Megatron, model, checkpoint, and dataset paths must be accessible
+on every Ray node. Set `NNODES` and `NGPUS_PER_NODE` in the environment; pass
+training options such as learning rate, context length, and batch size through
+CLI flags. Keep `CUSTOM_CONFIG` YAML for adapter, reward, and evaluation settings:
+Slime applies it after checking its core training arguments, so core training
+settings belong in the launcher environment or CLI. Training retains full tool
+observations within the total token context budget, avoiding character cuts that
+could remove evidence needed by the policy or grader. SFT training uses MS-Swift.
 
 Training evaluates on AutomationBench's 600 public tasks using simulated API tools
 and executable assertions. Its CPU evaluation worker uses a separate Python 3.13

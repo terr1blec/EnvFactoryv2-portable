@@ -1,40 +1,48 @@
-"""Multi-turn tool-agent reward post-processing for slime using ToolManager."""
+"""Reward grouping and sampling filters that exclude infrastructure failures."""
 
-from __future__ import annotations
-
-import torch
+import statistics
 
 from slime.utils.types import Sample
 
 
+def check_reward_nonzero_std(args, samples: list[Sample], **kwargs):
+    """Prefer informative groups without endlessly resampling a uniform policy."""
+    from slime.rollout.filter_hub.base_types import DynamicFilterOutput
+
+    rewards = [sample.get_reward_value(args) for sample in samples if not sample.remove_sample]
+    keep = len(rewards) > 1 and statistics.pstdev(rewards) > 1e-6
+    return DynamicFilterOutput(
+        keep=keep, reason=None if keep else "no_valid_reward_variance",
+        keep_when_insufficient=True,
+    )
+
+
 def post_process_rewards(args, samples: list[Sample]) -> tuple[list[float], list[float]]:
-    """Drop-in replacement for slime's default `_post_process_rewards`."""
+    """Center each prompt group using only valid rollouts, keeping their order."""
     raw_rewards = [sample.get_reward_value(args) for sample in samples]
+    if samples and all(sample.remove_sample for sample in samples):
+        raise RuntimeError("Every rollout in the training batch failed; refusing an entirely masked update.")
+    rewards = [0.0 if sample.remove_sample else value for sample, value in zip(samples, raw_rewards)]
     if not (
         args.advantage_estimator in ["grpo", "gspo", "cispo", "reinforce_plus_plus_baseline"]
         and args.rewards_normalization
     ):
-        return raw_rewards, raw_rewards
+        return raw_rewards, rewards
 
-    rewards = torch.tensor(raw_rewards, dtype=torch.float)
-    keep = torch.tensor([0.0 if sample.remove_sample else 1.0 for sample in samples], dtype=torch.float)
-    if rewards.shape[-1] == args.n_samples_per_prompt * args.rollout_batch_size:
-        rewards = rewards.reshape(-1, args.n_samples_per_prompt)
-        keep = keep.reshape(-1, args.n_samples_per_prompt)
-    else:
-        # when samples count are not equal in each group
-        rewards = rewards.view(-1, rewards.shape[-1])
-        keep = keep.view(-1, keep.shape[-1])
+    groups = {}
+    for index, sample in enumerate(samples):
+        group = sample.group_index
+        if group is None:
+            group = index // args.n_samples_per_prompt
+        if not sample.remove_sample:
+            groups.setdefault(group, []).append(index)
 
-    # Masked group mean; a group with every sample removed contributes all-zero advantages.
-    counts = keep.sum(dim=-1, keepdim=True)
-    mean = (rewards * keep).sum(dim=-1, keepdim=True) / counts.clamp(min=1.0)
-    rewards = (rewards - mean) * keep
-
-    if args.advantage_estimator in ["grpo", "gspo", "cispo"] and args.grpo_std_normalization:
-        # Unbiased std over kept samples, matching torch.std's default correction of the
-        # default implementation (rewards are already centered, so E[x] = 0).
-        var = (rewards * rewards).sum(dim=-1, keepdim=True) / (counts - 1.0).clamp(min=1.0)
-        rewards = rewards / (var.sqrt() + 1e-6)
-
-    return raw_rewards, rewards.flatten().tolist()
+    normalize_std = args.advantage_estimator in ["grpo", "gspo", "cispo"] and args.grpo_std_normalization
+    for indices in groups.values():
+        values = [raw_rewards[index] for index in indices]
+        mean = statistics.fmean(values)
+        std = statistics.stdev(values) if normalize_std and len(values) > 1 else 0.0
+        scale = std + 1e-6 if normalize_std else 1.0
+        for index in indices:
+            rewards[index] = (raw_rewards[index] - mean) / scale
+    return raw_rewards, rewards

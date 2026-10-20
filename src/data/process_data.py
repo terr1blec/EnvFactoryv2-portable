@@ -2,7 +2,6 @@ import argparse
 import hashlib
 import json
 import random
-import shutil
 from collections import Counter
 from pathlib import Path
 
@@ -10,22 +9,20 @@ from src.data.task_bundle import LIFECYCLE, assessment_verdict
 from src.gen.evidence import current_time_note
 from src.gen.query_gen.prompts import REFERENCE_ASSISTANT_PROMPT as INSTRUCTION
 from src.gen.grade_gen.evidence import candidate_input_identity, qualification_problem
+from src.gen.grade_gen.grade import compile_grade_fcn
 from src.gen.query_gen.complexity import difficulty_level, reference_profile
 from src.gen.query_gen.execute import probe_outcome
 from src.gen.query_gen.query import load_turn, render_turns
-from src.tools.tool_manager import ToolManager
+from src.rewards.grade_runtime import GRADE_TIMEOUT, enforceable_timeout
+from src.tools.tool_manager import ENVIRONMENT_NAME, ToolManager
 from src.utils.data_root import portable_path, resolve_data_path
 from src.utils.hashing import sha256_text
+from src.utils.run_metadata import atomic_write
 from src.utils.parser import to_JSON
 from src.utils.tool_result import MALFORMED_CALL
 from src.utils.query_sample import (
     is_query_sample, sample_turns, load_query_sample, query_sample_paths, selected_task_turn,
 )
-
-
-# The uni-agent scenario these rows are executed by, written into every row so
-# routing is visible in the data instead of depending on the launcher's shell.
-SLIME_SCENARIO = "toolagent"
 
 
 def _sample_tool_manager(sample: dict, tool_manager=None):
@@ -236,7 +233,7 @@ def load_raw_data(raw_data_folders) -> list:
     if isinstance(raw_data_folders, (str, Path)):
         raw_data_folders = [raw_data_folders]
 
-    samples = []
+    samples, seen = [], set()
     for raw_data_folder in raw_data_folders:
         folder = Path(raw_data_folder)
         files = query_sample_paths(folder)
@@ -244,6 +241,10 @@ def load_raw_data(raw_data_folders) -> list:
             print(f"⚠️ No sample files found in {folder}")
 
         for f in files:
+            identity = f.resolve()
+            if identity in seen:
+                continue
+            seen.add(identity)
             try:
                 data = load_query_sample(f)
             except Exception as e:
@@ -256,8 +257,10 @@ def load_raw_data(raw_data_folders) -> list:
     return samples
 
 
-def split_raw_data(samples: list, train_val_split_ratio: float = 0.9):
+def split_raw_data(samples: list, train_val_split_ratio: float = 1.0):
     """Keep a lifecycle's task folders in the same train/val partition."""
+    if not 0 <= train_val_split_ratio <= 1:
+        raise ValueError("train_val_split_ratio must be between 0 and 1")
     samples = list(samples)
     if not samples:
         return [], []
@@ -294,7 +297,7 @@ def _task_difficulty(task: dict, reference: dict) -> dict:
     }
 
 
-def _row_identity(sample: dict, turn: dict, task: dict, environment_config_path: str | None) -> dict:
+def _row_identity(sample: dict, turn: dict, task: dict) -> dict:
     """Who a row is: `<lifecycle id>:<phase id>`, its opening clock and the hashes it was qualified under."""
     phase_id = (task.get("covered") or [None])[0]
     qualification = (task.get("construction") or {}).get("qualification") or {}
@@ -302,9 +305,60 @@ def _row_identity(sample: dict, turn: dict, task: dict, environment_config_path:
         "id": f"{sample.get('id')}:{phase_id}",
         "phase_id": phase_id,
         "start_time": turn.get("start_time", ""),
-        "environment_config_path": portable_path(environment_config_path or sample.get("environment_config_path")),
         "qualification": {key: qualification.get(key) for key in ("input_sha256", "grade_fcn_sha256")},
     }
+
+
+def _snapshot_paths(sample: dict, active_envs: list[str], tool_manager: ToolManager) -> dict:
+    """The active phase's frozen files, with hashes of the exact qualified code."""
+    registry = Path(resolve_data_path(sample["environment_config_path"]))
+    bindings = json.loads(registry.read_text(encoding="utf-8")).get("environment_bindings")
+    if not isinstance(bindings, dict):
+        raise ValueError("RL export requires a task's frozen environment_bindings, not a shared registry")
+    snapshots = (registry.parent / "envs").resolve()
+    if len({env.lower() for env in active_envs}) != len(active_envs):
+        raise ValueError(f"Active environment names must be unique ignoring case: {active_envs}")
+    paths = {}
+    for env in active_envs:
+        # Reject here what the training loader would reject on every rollout.
+        if not ENVIRONMENT_NAME.fullmatch(env) or not tool_manager._servers[env]["tool_names"]:
+            raise ValueError(f"{env} cannot be loaded for training: invalid name or no public tools")
+        binding = bindings[env]
+        path = (registry.parent / binding["path"]).resolve()
+        if not path.is_relative_to(snapshots):
+            raise ValueError(f"{env} does not point into the task's frozen envs/: {path}")
+        source = path.read_bytes()
+        digest = hashlib.sha256(source).hexdigest()
+        if str(binding.get("sha256", digest)).lower() != digest:
+            raise ValueError(f"Frozen environment hash mismatch: {env}")
+        if source != tool_manager._servers[env]["source_code"]:
+            raise ValueError(f"Frozen environment changed during export: {env}")
+        paths[env] = {"path": portable_path(path), "sha256": digest}
+    if not paths:
+        raise ValueError("RL export requires at least one active frozen environment")
+    return paths
+
+
+def _grade_replay_problem(turn: dict, task: dict) -> str:
+    """A saved qualification must still grade reference=1 and no-op=0 today."""
+    try:
+        grade = compile_grade_fcn(task["grade_fcn"], execution_timeout=enforceable_timeout(GRADE_TIMEOUT))
+    except Exception as exc:
+        return f"grade_replay_compile_error:{type(exc).__name__}: {exc}"[:500]
+    opening = turn.get("init_state") or {}
+    reference = task["reference"]
+    report = grade.evaluate(reference.get("trajectory") or [], opening, reference.get("final_state") or {})
+    if report.error:
+        return f"grade_replay_reference_error:{report.error}"[:500]
+    if not report.success or report.reward != 1.0:
+        failed = report.failed_constraint_ids + report.failed_subgoal_ids
+        return f"grade_replay_reference:reward={report.reward:g},success={report.success},failed={','.join(failed)}"
+    noop = grade.evaluate([], opening, opening)
+    if noop.error:
+        return f"grade_replay_noop_error:{noop.error}"[:500]
+    if noop.reward != 0.0:
+        return f"grade_replay_noop:reward={noop.reward:g}"
+    return ""
 
 
 def _system_message(turn: dict) -> dict:
@@ -314,22 +368,25 @@ def _system_message(turn: dict) -> dict:
 
 def convert_to_slime_format(
     sample: dict,
-    scenario: str = SLIME_SCENARIO,
-    image: str = None,
     *,
     tool_manager=None,
-    environment_config_path: str | None = None,
     log: ExportLog | None = None,
 ) -> list:
-    """Convert one sample into slime RL rows, one per solvable task, with prior turns as frozen history.
+    """Convert qualified tasks into RL rows with frozen environments and prior-turn history."""
+    # Only trusted turns can export rows; others are rejected without loading environments.
+    trusted = any((turn.get("best_task") or {}).get("grade_trustworthy") is True
+                  for turn, _ in turns_with_phases(sample))
+    own_manager = tool_manager is None and trusted
+    if own_manager:
+        tool_manager = _sample_tool_manager(sample, tool_manager)
+    try:
+        return _slime_rows(sample, tool_manager, log)
+    finally:
+        if own_manager:
+            tool_manager.shutdown()
 
-    `scenario` and `image` travel in each row's metadata because slime's uni-agent
-    router reads them from the sample, and rollouts run in Ray workers that only
-    receive an allow-listed subset of the launcher's environment -- a scenario or
-    image exported at launch time never reaches them.
-    """
-    if tool_manager is None and environment_config_path:
-        tool_manager = ToolManager(environment_config_path, check_determinism=False)
+
+def _slime_rows(sample, tool_manager, log):
     rows = []
     history = []
     for turn, phases, exportable in _training_turns(sample, require_trust=True, tool_manager=tool_manager, log=log):
@@ -346,7 +403,12 @@ def convert_to_slime_format(
                     log.reject(sample, turn, "no_gold_calls")
                 continue
             query = task.get("query", "")
-            identity = _row_identity(sample, turn, task, environment_config_path)
+            identity = _row_identity(sample, turn, task)
+            env_paths = _snapshot_paths(sample, unlocked, tool_manager)
+            if problem := _grade_replay_problem(turn, task):
+                if log is not None:
+                    log.reject(sample, turn, problem)
+                continue
 
             prompt = [_system_message(turn)]
             prompt.extend(history)
@@ -359,9 +421,8 @@ def convert_to_slime_format(
                 "prompt": prompt,
                 "label": {"ground_truth": gold_calls},
                 "metadata": {
-                    "scenario": scenario,
                     **{key: value for key, value in identity.items() if key != "id"},
-                    "envs": unlocked,
+                    "envs": env_paths,
                     "initial_state": init_state,
                     "final_state": reference.get("final_state") or {},
                     "grade_fcn": task.get("grade_fcn") or "",
@@ -369,9 +430,6 @@ def convert_to_slime_format(
                     "difficulty": _task_difficulty(task, reference),
                 },
             })
-            if image:
-                rows[-1]["metadata"]["image"] = image
-
         # Add the best attempt to history
         best_task = turn.get("best_task") or {}
         best_traj = (best_task.get("reference") or {}).get("trajectory")
@@ -506,31 +564,22 @@ def convert_to_swift_format(
 
 def convert_to_slime_data(
     samples: list, output_path, shuffle: bool = False, seed: int = 42,
-    scenario: str = SLIME_SCENARIO, image: str = None,
-    environment_config_path: str | None = None, log: ExportLog | None = None,
+    log: ExportLog | None = None,
 ) -> list:
     """Convert a split to slime RL rows, write them as JSONL, and return them."""
-    rows = []
-    tool_manager = (
-        ToolManager(str(environment_config_path), check_determinism=False)
-        if environment_config_path else None
-    )
+    rows, row_ids = [], set()
     for path, sample in samples:
         try:
-            rows.extend(convert_to_slime_format(
-                sample,
-                scenario=scenario,
-                image=image,
-                tool_manager=tool_manager,
-                environment_config_path=environment_config_path,
-                log=log,
-            ))
+            for row in convert_to_slime_format(sample, log=log):
+                if row["id"] in row_ids:
+                    raise ValueError(f"Duplicate RL row id: {row['id']}")
+                row_ids.add(row["id"])
+                rows.append(row)
         except Exception as e:
-            print(f"⚠️ slime conversion error ({path}): {e}")
+            raise ValueError(f"Slime conversion failed for {path}: {e}") from e
 
-    output_path = Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    _write_jsonl(output_path, rows, shuffle, seed)
+    if output_path is not None:
+        _write_jsonl(Path(output_path), rows, shuffle, seed)
     return rows
 
 
@@ -548,14 +597,20 @@ def convert_to_swift_data(
     )
 
     rows = []
-    for path, sample in samples:
-        try:
-            rows.extend(convert_to_swift_format(
-                sample,
-                _sample_tool_manager(sample, tool_manager),
-            ))
-        except Exception as e:
-            print(f"⚠️ Swift SFT conversion error ({path}): {e}")
+    try:
+        for path, sample in samples:
+            manager = None
+            try:
+                manager = _sample_tool_manager(sample, tool_manager)
+                rows.extend(convert_to_swift_format(sample, manager))
+            except Exception as e:
+                print(f"⚠️ Swift SFT conversion error ({path}): {e}")
+            finally:
+                if tool_manager is None and manager is not None:
+                    manager.shutdown()
+    finally:
+        if tool_manager is not None:
+            tool_manager.shutdown()
 
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -641,30 +696,33 @@ def _source_runs(samples: list) -> list:
 
 
 def bundle_environments(rows: list, destination) -> int:
-    """Copy each row's task registry and env snapshots under `destination`; TOOLAGENT_ROOT=destination then runs the rows."""
+    """Bundle each source version once, then point rows at ``envs/<sha256>.py``."""
     destination = Path(destination)
-    registries = sorted({row["metadata"]["environment_config_path"] for row in rows})
-    loaded = []
-    # Every registry is checked before any file is copied
-    for relative in registries:
-        if Path(relative).is_absolute() or ".." in Path(relative).parts:
-            raise ValueError(f"{relative} is not under the data root and cannot be bundled")
-        source = Path(resolve_data_path(relative))
-        bindings = json.loads(source.read_text(encoding="utf-8")).get("environment_bindings")
-        if not isinstance(bindings, dict) or any(".." in Path(info["path"]).parts for info in bindings.values()):
-            raise ValueError(f"{relative} has no task-local environment_bindings to bundle")
-        loaded.append((relative, source, bindings))
-    for relative, source, bindings in loaded:
-        target = destination / relative
-        for info in bindings.values():
-            snapshot = target.parent / info["path"]
-            snapshot.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source.parent / info["path"], snapshot)
-            # Older folders never recorded the hash; the copied snapshot is the code the task was qualified on
-            info.setdefault("sha256", hashlib.sha256(snapshot.read_bytes()).hexdigest())
-        # The rollout reads only the bindings, not the lifecycle's scenarios and trajectories
-        target.write_text(json.dumps({"environment_bindings": bindings}, ensure_ascii=False, indent=1), encoding="utf-8")
-    return len(registries)
+    sources, paths, bindings = {}, {}, []
+    # Verify every path and hash before copying any file.
+    for row in rows:
+        envs = row["metadata"]["envs"]
+        if not isinstance(envs, dict) or not envs:
+            raise ValueError("Bundling requires per-sample environment paths")
+        for binding in envs.values():
+            relative = binding["path"]
+            if ".." in Path(relative).parts:
+                raise ValueError(f"{relative} traverses outside the data root and cannot be bundled")
+            if relative not in paths:
+                source = Path(resolve_data_path(relative)).read_bytes()
+                digest = hashlib.sha256(source).hexdigest()
+                sources[digest] = source
+                paths[relative] = digest
+            digest = paths[relative]
+            if digest != str(binding["sha256"]).lower():
+                raise ValueError(f"Frozen environment hash mismatch: {relative}")
+            bindings.append((binding, f"envs/{digest}.py"))
+    for digest, source in sources.items():
+        atomic_write(destination / "envs" / f"{digest}.py", source)
+    # Shared rows/bindings remain valid if validation or a file write fails.
+    for binding, relative in bindings:
+        binding["path"] = relative
+    return len(sources)
 
 
 def write_manifest(path, samples: list, outputs: list, logs: dict) -> None:
@@ -694,26 +752,21 @@ def parse_args():
     parser.add_argument("--raw_data_folder", type=str, nargs="+", default=["tasks"])
     parser.add_argument("--slime_output_train_path", type=str, default=None)
     parser.add_argument("--slime_output_val_path", type=str, default=None)
-    parser.add_argument("--slime_scenario", type=str, default=SLIME_SCENARIO,
-                        help="uni-agent scenario written into every slime row's metadata")
-    parser.add_argument("--slime_image", type=str, default=None,
-                        help="sandbox image written into every slime row's metadata; "
-                             "omit to let the scenario fall back to its own default")
     parser.add_argument("--swift_sft_output_path", type=str, default=None)
     parser.add_argument(
         "--environment_config_path",
         type=str,
         default=None,
         help=(
-            "Override the environment registry for all inputs. By default each sample's "
-            "recorded environment_config_path is used."
+            "Environment registry override for SFT only. RL always uses each task's frozen envs/."
         ),
     )
     parser.add_argument("--bundle_envs", action="store_true", default=False,
-                        help="Copy every referenced task registry and env snapshot next to the outputs.")
+                        help="Copy the frozen environment files named by RL rows next to the outputs.")
     parser.add_argument("--manifest_path", type=str, default=None,
                         help="Where to write manifest.json; default: next to the first output file.")
-    parser.add_argument("--train_val_split_ratio", type=float, default=0.9)
+    parser.add_argument("--train_val_split_ratio", type=float, default=1.0,
+                        help="Fraction of lifecycles used for training; default: all training.")
     parser.add_argument("--shuffle", action="store_true", default=False, help="Shuffle the rows of each written file.")
     parser.add_argument("--seed", type=int, default=42)
     return parser.parse_args()
@@ -721,23 +774,41 @@ def parse_args():
 
 def main():
     args = parse_args()
+    if args.slime_output_val_path and not args.slime_output_train_path:
+        raise ValueError("--slime_output_val_path requires --slime_output_train_path")
+    destinations = [Path(path).resolve() for path in (
+        args.slime_output_train_path, args.slime_output_val_path, args.swift_sft_output_path,
+    ) if path]
+    manifest_path = args.manifest_path or (destinations[0].parent / "manifest.json" if destinations else None)
+    if destinations:
+        destinations.append(Path(manifest_path).resolve())
+        if len(destinations) != len(set(destinations)):
+            raise ValueError("Dataset and manifest output paths must be distinct")
+
+    if args.slime_output_train_path:
+        if not args.slime_output_val_path and args.train_val_split_ratio != 1.0:
+            raise ValueError("A held-out split requires --slime_output_val_path; use ratio 1 for all training")
+        if args.slime_output_val_path and args.train_val_split_ratio == 1.0:
+            raise ValueError("--slime_output_val_path needs --train_val_split_ratio below 1; ratio 1 leaves it empty")
 
     samples = load_raw_data(args.raw_data_folder)
     print(f"✅ Load {len(samples)} raw data samples.")
+    if not samples:
+        # A missing or mistyped root must not delete the previous export.
+        raise ValueError(f"No task folders or samples found in {args.raw_data_folder}; existing exports are unchanged")
 
     outputs, logs = [], {}
     if args.slime_output_train_path:
         train, val = split_raw_data(samples, args.train_val_split_ratio)
-        slime_kwargs = {"shuffle": args.shuffle, "seed": args.seed,
-                        "environment_config_path": args.environment_config_path,
-                        "scenario": args.slime_scenario, "image": args.slime_image}
+        slime_kwargs = {"shuffle": args.shuffle, "seed": args.seed}
         logs["slime"] = slime_kwargs["log"] = ExportLog()
-        train_rows = convert_to_slime_data(train, args.slime_output_train_path, **slime_kwargs)
-        val_rows = convert_to_slime_data(val, args.slime_output_val_path, **slime_kwargs)
-        outputs += [("slime", "train", args.slime_output_train_path, train_rows),
-                    ("slime", "val", args.slime_output_val_path, val_rows)]
+        train_rows = convert_to_slime_data(train, None, **slime_kwargs)
+        outputs.append(("slime", "train", args.slime_output_train_path, train_rows))
         print_stats(args.slime_output_train_path, train, train_rows)
-        print_stats(args.slime_output_val_path, val, val_rows)
+        if args.slime_output_val_path:
+            val_rows = convert_to_slime_data(val, None, **slime_kwargs)
+            outputs.append(("slime", "val", args.slime_output_val_path, val_rows))
+            print_stats(args.slime_output_val_path, val, val_rows)
 
     if args.swift_sft_output_path:
         swift_rows = convert_to_swift_data(
@@ -748,12 +819,19 @@ def main():
         outputs.append(("sft", "all", args.swift_sft_output_path, swift_rows))
 
     if outputs:
-        manifest_path = args.manifest_path or Path(outputs[0][2]).parent / "manifest.json"
-        # Bundle first, so a registry that cannot be bundled leaves no manifest claiming a finished export
+        # Bundle beside the JSONLs; a custom manifest path does not move the data root.
         if args.bundle_envs:
-            rl_rows = [row for kind, _, _, rows in outputs if kind == "slime" for row in rows]
-            count = bundle_environments(rl_rows, Path(manifest_path).parent)
-            print(f"✅ Bundled {count} task environment snapshot(s) -> {Path(manifest_path).parent}")
+            rl_outputs = [(Path(path).resolve().parent, rows) for kind, _, path, rows in outputs if kind == "slime"]
+            roots = {root for root, _ in rl_outputs}
+            if len(roots) > 1:
+                raise ValueError("Bundled RL train and validation files must share the same directory")
+            if roots:
+                bundle_root = roots.pop()
+                count = bundle_environments([row for _, rows in rl_outputs for row in rows], bundle_root)
+                print(f"✅ Bundled {count} frozen environment file(s) -> {bundle_root}")
+        for kind, _, path, rows in outputs:
+            if kind == "slime":
+                _write_jsonl(Path(path), rows, args.shuffle, args.seed)
         write_manifest(manifest_path, samples, outputs, logs)
 
 

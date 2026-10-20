@@ -1,11 +1,14 @@
 import logging
+import json
 import os
-import signal
+import subprocess
+import sys
 import threading
 from copy import deepcopy
 from functools import lru_cache
+from pathlib import Path
 
-from src.gen.grade_gen.grade import GradeFCN, compile_grade_fcn
+from src.rewards.grade_runtime import GRADE_TIMEOUT, GradeFCN, compile_grade_fcn, enforceable_timeout
 from src.rewards.penalty import calculate_penalty, parse_tool_calls
 from src.rewards.tool_reward_rule import compute_tool_reward_rule
 from src.tools.tool_parser import get_tool_parser
@@ -15,16 +18,14 @@ logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "WARN"))
 
 
-def _reward(score=0.0, success=0.0, penalty=0.0, graded=0.0, success_bonus=0.0) -> dict:
+def _reward(score=0.0, success=0.0, penalty=0.0, graded=0.0, success_bonus=0.0, grader_error=0.0) -> dict:
     return {
         "score": max(0.0, score + success_bonus * success),
         "success": success,
         "penalty": penalty,
         "graded": graded,
+        "grader_error": grader_error,
     }
-
-
-GRADE_TIMEOUT = 10.0 # Same deadline as qualification; a looping grader scores 0 instead of hanging the worker
 
 
 @lru_cache(maxsize=256)
@@ -34,9 +35,21 @@ def compile_grade_fcn_cache(code: str, timeout: float | None = None) -> GradeFCN
 
 
 def _grade_timeout() -> float | None:
-    """The SIGALRM deadline only works on the main thread; other reward workers run graders unbounded."""
-    main = threading.current_thread() is threading.main_thread() and hasattr(signal, "setitimer")
-    return GRADE_TIMEOUT if main else None
+    """Use the in-process deadline only where POSIX signals are supported."""
+    return enforceable_timeout(GRADE_TIMEOUT)
+
+
+def _grade_in_worker(payload: dict) -> dict:
+    """Run threaded training rewards on a killable Python main thread."""
+    result = subprocess.run(
+        [sys.executable, "-m", "src.rewards.grade_worker"],
+        # stderr is inherited so the child's grader failures reach the worker log.
+        input=json.dumps(payload), text=True, stdout=subprocess.PIPE, timeout=GRADE_TIMEOUT, check=True,
+        cwd=Path(__file__).resolve().parents[2],
+        # One hash seed for every grading, so set-order-dependent graders score identical rollouts alike.
+        env={"PYTHONHASHSEED": "0", **os.environ},
+    )
+    return json.loads(result.stdout)
 
 
 def get_state(extra_info: dict, key: str = "rollout_state") -> dict:
@@ -89,6 +102,20 @@ def compute_tool_reward_fcn(
         )
 
     try:
+        if threading.current_thread() is not threading.main_thread():
+            # asyncio.to_thread cannot use SIGALRM, and cancelling an executor
+            # future leaves its Python code running. A spawned interpreter has
+            # a hard wall deadline; subprocess.run kills and reaps it on expiry.
+            return _grade_in_worker({
+                "data_source": data_source, "solution_str": solution_str,
+                "ground_truth": ground_truth,
+                # The graded path reads only these fields, not the rollout transcript.
+                "extra_info": {key: extra_info[key] for key in ("grade_fcn", "initial_state", "rollout_state")
+                               if key in extra_info},
+                "trace_weight": trace_weight, "state_weight": state_weight,
+                "success_bonus": success_bonus, "tool_format": tool_format,
+                **kwargs,
+            })
         grade_fcn = compile_grade_fcn_cache(code, _grade_timeout())
         trajectory = get_tool_parser(tool_format).reconstruct_trajectory(solution_str)
         initial_state, final_state = get_grade_states(extra_info)
@@ -99,9 +126,9 @@ def compute_tool_reward_fcn(
             )
         report = grade_fcn.evaluate(trajectory, initial_state, final_state)
         if report.error:
-            # A crashing grader is not a graded 0: graded stays 0 so the sample can be told apart
+            # graded stays 0 so failures stay visible; grader_error marks a crash on this rollout, which scores 0
             logger.warning(f"⚠️ compute_tool_reward_fcn: grade function failed: {report.error}")
-            return _reward()
+            return _reward(grader_error=0.0 if report.timed_out else 1.0)
 
         gt_calls = to_JSON(ground_truth)
         sol_calls, n_fail = parse_tool_calls(solution_str, tool_format)

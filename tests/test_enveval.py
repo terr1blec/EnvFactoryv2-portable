@@ -1,6 +1,7 @@
 """EnvEval boundary regressions: isolation, public inputs, budgets, resume and denominators."""
 import asyncio
 import copy
+import hashlib
 import json
 import io
 import tempfile
@@ -868,6 +869,32 @@ class EnvEvalTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('PRIVATE', json.dumps({k: v for k, v in selected.items() if k != 'private'}))
         self.assertEqual(selected['private']['label'], row['label'])
 
+    def test_rl_direct_snapshot_paths_freeze_without_registry(self):
+        from Evalsystem.core.tasks import freeze_tasks, make_manager
+
+        source = ROOT / 'envs/tools/Clock.py'
+        binding = {'path': str(source), 'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}
+        row = {'prompt': [{'role': 'user', 'content': 'What is the current time?'}],
+               'metadata': {'envs': {'Clock': binding}, 'initial_state': {'Clock': {}}}}
+        path = self.directory / 'snapshots.jsonl'
+        path.write_text(json.dumps(row) + '\n')
+        selected = load_tasks([{'rl_jsonl': str(path), 'environment_config': 'must-not-be-used.json'}])
+        self.assertEqual(selected[0]['envs'], ['Clock'])
+        run_dir = self.directory / 'frozen'
+        frozen = freeze_tasks(selected, run_dir)
+        self.assertEqual(frozen[0]['registry']['Clock']['sha256'], binding['sha256'])
+        manager = make_manager(frozen[0], run_dir)
+        try:
+            self.assertEqual(manager.servers, ['Clock'])
+            self.assertTrue(manager.tool_schemas)
+        finally:
+            manager.shutdown()
+
+        row['metadata']['envs']['Clock']['sha256'] = '0' * 64
+        path.write_text(json.dumps(row) + '\n')
+        with self.assertRaisesRegex(ValueError, 'hash mismatch'):
+            freeze_tasks(load_tasks([{'rl_jsonl': str(path)}]), self.directory / 'bad')
+
     def test_verl_json_strings_and_row_selection(self):
         row = {'prompt': json.dumps(task()['messages']), 'envs': '["Test"]',
                'extra_info': {'initial_state': json.dumps(task()['initial_state']),
@@ -885,6 +912,47 @@ class EnvEvalTests(unittest.IsolatedAsyncioTestCase):
             load_tasks([{'rl_jsonl': str(path), 'row': 2}])
         with self.assertRaises(ValueError):
             load_tasks([{'rl_jsonl': str(path)}, {'rl_jsonl': str(path), 'row': 0}])
+
+    def test_snapshot_freezing_keeps_environments_with_the_same_filename_distinct(self):
+        from Evalsystem.core.tasks import freeze_tasks, make_manager
+
+        bindings = {}
+        for env in ('Clock', 'Author'):
+            source = (ROOT / f'envs/tools/{env}.py').read_bytes()
+            path = self.directory / env / 'tools.py'
+            path.parent.mkdir()
+            path.write_bytes(source)
+            bindings[env] = {'path': str(path), 'sha256': hashlib.sha256(source).hexdigest().upper()}
+        row = {'prompt': [{'role': 'user', 'content': 'Inspect the world.'}],
+               'metadata': {'envs': bindings, 'initial_state': {'Clock': {}, 'Author': {}}}}
+        path = self.directory / 'snapshots.jsonl'
+        path.write_text(json.dumps(row) + '\n')
+        run_dir = self.directory / 'frozen'
+        frozen = freeze_tasks(load_tasks([{'rl_jsonl': str(path)}]), run_dir)[0]
+        self.assertEqual(list(frozen['registry']), ['Author', 'Clock'])
+        paths = [info['path'] for info in frozen['registry'].values()]
+        self.assertEqual(len(set(paths)), 2)
+        manager = make_manager(frozen, run_dir)
+        try:
+            self.assertEqual(set(manager.default_world('Clock')), {'current_time'})
+            self.assertEqual(set(manager.default_world('Author')), {'unused'})
+        finally:
+            manager.shutdown()
+
+    def test_failed_snapshot_manager_releases_previously_loaded_modules(self):
+        import sys
+        from Evalsystem.core.tasks import make_manager
+
+        valid = self.directory / 'Clock.py'
+        valid.write_bytes((ROOT / 'envs/tools/Clock.py').read_bytes())
+        invalid = self.directory / 'Invalid.py'
+        invalid.write_text('NOT_AN_ENVIRONMENT = True\n')
+        registry = {env: {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+                    for env, path in [('Clock', valid), ('Invalid', invalid)]}
+        before = {name for name in sys.modules if name.startswith('agent_tools.')}
+        with self.assertRaisesRegex(ValueError, 'Cannot load environment: Invalid'):
+            make_manager({'registry': registry}, self.directory)
+        self.assertEqual({name for name in sys.modules if name.startswith('agent_tools.')}, before)
 
     def test_rl_difficulty_preserves_probe_metadata_and_legacy_labels(self):
         row = {'prompt': task()['messages'], 'metadata': {
