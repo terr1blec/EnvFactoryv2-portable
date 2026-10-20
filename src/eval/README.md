@@ -18,9 +18,13 @@ operations, support, finance, and HR) supply 600 tasks. `simple` is an optional
 The `api` tool mode exposes `api_search`, `api_fetch`, and `base64_encode`, matching
 the upstream CLI default. Endpoint documentation is part of the tool response, so
 evaluation does not apply the training tool-response truncation limit. Each task
-receives one greedy model rollout with up to 50 interaction rounds. Context and
-generated-token limits remain the launcher's `--eval-max-context-len` and
-`--eval-max-response-len` settings.
+receives one greedy model rollout with up to 50 interaction rounds.
+`--eval-max-response-len` bounds each model call, not the episode: upstream
+verifiers sets no total completion limit. `--eval-max-context-len` bounds the
+whole conversation. The launchers set both from the rollout lengths (16384 per
+call and a 40960-token context by default); repeated endpoint documentation can
+exceed that context, so pass a larger `--eval-max-context-len` after the launcher
+command when the serving engine allows it.
 The round limit counts model responses, matching the pinned upstream runner:
 calls emitted on the last permitted response are recorded as attempts but are
 not executed. At a budget stop, native assertions still grade the world produced
@@ -30,6 +34,9 @@ Tools run against an isolated in-memory world. Reward uses deterministic Python
 assertions, including the upstream treatment of assertions satisfied initially;
 it does not call an LLM judge. The adapter grades the world actually produced by
 executed calls, so a recorded but unexecuted last call cannot receive credit.
+As in upstream's rubric, an assertion that raises scores the task 0 and keeps it
+in the denominator; the error is recorded in `rubric_errors`, not reported as an
+evaluator failure.
 The tool worker has model credentials removed and network access blocked.
 Upstream optional ChatGPT helper tools use their offline simulated behavior under
 this protocol. Model inference itself still runs through the configured SGLang
@@ -64,7 +71,9 @@ EVAL_PYTHON_BIN=python3.13 bash scripts/eval/setup_automationbench.sh
 ```
 
 The setup script clones a clean pinned checkout at `../AutomationBench`, creates
-its `.venv/`, installs upstream dependencies, and writes an installed-package
+its `.venv/`, installs upstream dependencies at the versions in upstream's
+`uv.lock` (exported to `scripts/eval/automationbench-constraints.txt`; openai-agents
+renders the tool schemas), and writes an installed-package
 snapshot to `.venv/toolagent-requirements.freeze.txt`. It refuses to overwrite an
 existing checkout at another revision or one with modified or untracked source files. Set
 `AUTOMATIONBENCH_ROOT` and `AUTOMATIONBENCH_VENV` before setup to choose other
@@ -93,6 +102,30 @@ The ratio applies within each domain; `eval_samples` caps the total after the
 selected domains are interleaved. The default evaluates all 600 public tasks.
 `eval_max_concurrent` bounds concurrent benchmark rollouts; the default is 32.
 
+## BFCL v3 multi-turn
+
+`eval_dataset: bfcl_v3` evaluates the four BFCL v3 multi-turn categories (base,
+miss_func, miss_param, long_context; 200 tasks each). Questions, ground truth,
+and function docs are copied from upstream Gorilla `6ea5797`, which now publishes
+these categories under `BFCL_v4_*` file names; the function backends and the
+state/response checker match that revision. Data and backend must move together: upstream changes
+both in the same commits, and an older ground truth replayed on a newer backend
+records failure states as the reference.
+
+The prompt follows upstream's Qwen FC handler: no added system prompt, the
+Python 3 hint on the initially available function docs, and held-out functions
+announced in a user message with upstream's prompting template. As upstream, an
+announced function appears only in that message; the rendered tool list does not
+change. Unlike upstream's handler, which hard-codes Qwen3's JSON tool-call template,
+the prompt uses the model's own chat template. Live calls run through the grader's
+executor. A user turn may execute at most 20 steps (upstream's
+`MAXIMUM_STEP_LIMIT`); exceeding it ends the rollout. As upstream, a rollout that
+misses a later user turn fails, and one stopped on its last turn is graded as it
+stands. `eval_max_interaction_turns` still caps the whole conversation, so
+raise it above 50 for BFCL. The score is the mean over all selected tasks, which
+equals the mean of the four category scores when every category is complete.
+BFCL is kept for historical comparisons; AutomationBench is the default.
+
 ## Add a benchmark
 
 `src/eval/backend.py` dispatches built-in benchmark names and supports an explicit
@@ -110,8 +143,7 @@ Use the manager contract in `src/eval/base.py`, keep hidden assertions and initi
 state out of model-visible prompts, and score only calls that actually executed.
 Report infrastructure errors distinctly. Set a stable benchmark name in
 `eval_dataset`; adding a custom module does not require modifying the generator
-or Slime rollout code. BFCL v3 remains available through `eval_dataset: bfcl_v3`
-for historical comparisons, but is no longer the default.
+or Slime rollout code.
 
 ```yaml
 eval_dataset: my_benchmark

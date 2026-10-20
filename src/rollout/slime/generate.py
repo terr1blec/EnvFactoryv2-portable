@@ -455,6 +455,9 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
         "num_content_after_tool_call": 0,
         "num_hallucinated_tool_responses": 0,
     }
+    # A benchmark may cap executed steps per user turn; exceeding it ends the rollout (BFCL's force_quit).
+    step_limit = getattr(eval_manager, "max_steps_per_user_turn", None)
+    user_turn_steps = 0
 
     # Start the multi-turn tool-agent rollout
     try:
@@ -467,7 +470,8 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
 
             # Check the remaining context and response budgets.
             remaining_context = max_context_len - len(sample.tokens)
-            remaining_response = max_response_len - sample.effective_response_length # effective_response_length counts only trainable tokens and ignores tool responses
+            # Training shares one budget of trainable tokens per trajectory; benchmarks bound each call, as upstream does.
+            remaining_response = max_response_len if evaluation else max_response_len - sample.effective_response_length
             if remaining_context <= 0 or remaining_response <= 0:
                 sample.status = Sample.Status.TRUNCATED
                 break
@@ -552,6 +556,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                     args, sample, turn_metadata, messages, eval_manager, tool_schemas,
                     tokenizer, eos, tool_manager_in_thread, tool_max_workers, max_context_len,
                 ):
+                    user_turn_steps = 0
                     if turn == max_turns - 1:
                         sample.status = Sample.Status.TRUNCATED
                         break
@@ -584,6 +589,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                     )
                 sample.non_generation_time += time.perf_counter() - tool_call_start
                 all_tool_calls[-1] = attempted_tool_calls[-1]
+                user_turn_steps += 1
             results = [_truncate(r, max_tool_response_length, truncate_side) or "" for r in results]
 
             # Render, commit, and append the observation as non-trainable: the model did not write it.
@@ -593,6 +599,9 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 eos, tool_manager_in_thread, tool_max_workers, max_context_len,
             )
             if truncated_by_observation:
+                sample.status = Sample.Status.TRUNCATED
+                break
+            if step_limit is not None and user_turn_steps > step_limit:
                 sample.status = Sample.Status.TRUNCATED
                 break
     finally:

@@ -293,6 +293,39 @@ def test_evaluation_budgets_preserve_full_tool_documentation(adapter, monkeypatc
     assert sample.metadata["messages"][2] == {"role": "tool", "content": documentation}
 
 
+@pytest.mark.parametrize("evaluation, expected_budgets, expected_status", [
+    (True, [256, 256, 256], "COMPLETED"),
+    (False, [256, 56], "TRUNCATED"),
+])
+def test_eval_response_limit_bounds_each_call_not_the_episode(adapter, monkeypatch, evaluation, expected_budgets, expected_status):
+    """Benchmarks cap each model call; only training shares one budget across the trajectory."""
+    from src.eval import backend
+
+    manager = SimpleNamespace(tool_schemas=[], tools={"test_add"}, call_tools=lambda *args: ["ok"],
+                              take_user_turn=lambda metadata: None, close_all=lambda: {})
+    monkeypatch.setattr(backend, "create_eval_manager", lambda args, metadata: manager)
+    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: Manager())
+    parser = SimpleNamespace(extract_tool_calls=lambda text, tools: [SimpleNamespace(name="test_add", arguments='{"amount":1}')] if text.startswith("s") else [],
+                             is_tool_call_attempt=lambda text: False, tool_call_end_token="search",
+                             tool_response_start_token="<tool_response>")
+    monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
+    responses = iter(["s" * 200, "s" * 200, "done"])
+    budgets = []
+
+    async def post(*args, **kwargs):
+        budgets.append(args[1]["sampling_params"]["max_new_tokens"])
+        text = next(responses)
+        return {"text": text, "meta_info": {"finish_reason": {"type": "stop"},
+                "output_token_logprobs": [(-0.1, ord(c), None) for c in text]}}
+
+    monkeypatch.setattr(adapter, "post", post)
+    config = args(False)
+    config.max_interaction_turns = config.eval_max_interaction_turns = 4
+    sample = asyncio.run(adapter.generate(config, Sample(row()), {}, evaluation=evaluation))
+    assert budgets == expected_budgets
+    assert sample.status == getattr(Sample.Status, expected_status)
+
+
 def test_cancellation_during_eval_initialization_closes_the_created_manager(adapter, monkeypatch):
     from src.eval import backend
 
@@ -600,3 +633,36 @@ def test_training_preserves_full_observations_within_the_token_context_budget(ad
         assert documentation in sample.response
     else:
         assert len(sample.tokens) == context_limit
+
+
+@pytest.mark.parametrize("limit, user_turns, status", [(2, 1, "TRUNCATED"), (3, 2, "COMPLETED")])
+def test_per_user_turn_step_limit_ends_the_rollout(adapter, monkeypatch, limit, user_turns, status):
+    """BFCL force-quits an entry once one user turn executes more than its step limit; later turns never run."""
+    from src.eval import backend
+
+    executed = []
+    turns = [[{"role": "user", "content": "next"}]]
+    manager = SimpleNamespace(tool_schemas=[], tools={"step"}, max_steps_per_user_turn=limit,
+                              call_tools=lambda *args: executed.append(1) or ["ok"],
+                              take_user_turn=lambda metadata: turns.pop(0) if turns else None,
+                              close_all=lambda: {})
+    monkeypatch.setattr(backend, "create_eval_manager", lambda args, metadata: manager)
+    parser = SimpleNamespace(extract_tool_calls=lambda text, tools: [SimpleNamespace(name="step", arguments="{}")] if text == "step" else [],
+                             is_tool_call_attempt=lambda text: False, tool_call_end_token="step",
+                             tool_response_start_token="<tool_response>")
+    monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
+    # Three steps in the first user turn, then a reply, then the second turn's reply.
+    responses = iter(["step", "step", "step", "done", "done"])
+
+    async def post(*args, **kwargs):
+        text = next(responses)
+        return {"text": text, "meta_info": {"finish_reason": {"type": "stop"},
+                "output_token_logprobs": [(-0.1, ord(c), None) for c in text]}}
+
+    monkeypatch.setattr(adapter, "post", post)
+    config = args(False)
+    config.eval_max_interaction_turns = 10
+    sample = asyncio.run(adapter.generate(config, Sample({}), {}, evaluation=True))
+    assert len(executed) == 3
+    assert sum(message["role"] == "user" for message in sample.metadata["messages"]) == user_turns
+    assert sample.status == getattr(Sample.Status, status)

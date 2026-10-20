@@ -525,8 +525,24 @@ class Qwen35ToolParser(ToolParser):
             name = fn.get("name")
             props = (fn.get("parameters") or {}).get("properties") or {}
             if name:
-                types[name] = {k: v.get("type") for k, v in props.items()}
+                types[name] = {k: Qwen35ToolParser._schema_type(v) for k, v in props.items()}
         return types
+
+    @staticmethod
+    def _schema_type(schema: dict):
+        """A property's ``type``, or its ``anyOf``/``oneOf`` member types as a union.
+
+        Pydantic renders ``Optional[str]`` as ``anyOf: [{type: string}, {type: null}]``
+        with no top-level ``type``; without this the value would be JSON-decoded.
+        """
+        if schema.get("type") is not None:
+            return schema["type"]
+        members = schema.get("anyOf") or schema.get("oneOf") or []
+        types = []
+        for member in members:
+            member_type = member.get("type") if isinstance(member, dict) else None
+            types.extend(member_type if isinstance(member_type, list) else [member_type] if member_type else [])
+        return types or None
 
     @staticmethod
     def _strip_newlines(value: str) -> str:

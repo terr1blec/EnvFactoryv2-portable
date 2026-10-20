@@ -43,7 +43,11 @@ def execute_multi_turn_func_call(
             class_name, method_name, args, kwargs = _parse_method_call(func_call, class_method_name_mapping)
             result = getattr(registry[class_name], method_name)(*args, **kwargs)
             if isinstance(result, dict):
-                result = json.dumps(result)
+                # Some functions return values json cannot encode (e.g. mpmath's mpf).
+                try:
+                    result = json.dumps(result)
+                except (TypeError, ValueError):
+                    result = str(result)
             elif not isinstance(result, str):
                 result = str(result)
             execution_results.append(result)
@@ -76,7 +80,7 @@ def _parse_method_call(
 
     class_name = method_to_class.get(method_name)
     if class_name is None:
-        raise ValueError(f"Unknown function '{method_name}'")
+        raise NameError(f"name '{method_name}' is not defined")  # Upstream's eval() error text.
     if qualified_class is not None and qualified_class != class_name:
         raise ValueError(f"Function '{method_name}' does not belong to '{qualified_class}'")
 
